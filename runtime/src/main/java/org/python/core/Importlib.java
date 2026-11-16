@@ -400,8 +400,9 @@ final class Importlib {
      * {@code spec_from_file_location(name, location=None, *, loader=None,
      * submodule_search_locations=_POPULATE)}.
      *
-     * <p>Only a {@code .py} file is understood; anything else answers {@code None}, which is how the
-     * reference says no loader supports the location.
+     * <p>A {@code .py} file gets a {@link PySourceFileLoader} and a {@code .pyc} a
+     * {@link PySourcelessFileLoader}, which is the reference's own order; any other suffix answers
+     * {@code None}, which is how the reference says no loader supports the location.
      */
     private static PyObject specFromFileLocation(PyObject[] args, String[] kwNames) {
         PyObject[] values = Arguments.unpackKeywords(
@@ -435,10 +436,15 @@ final class Importlib {
         if (explicitLoader) {
             loader = loaderValue;
         } else {
-            if (!location.endsWith(".py")) {
+            if (location.endsWith(".py")) {
+                loader = new PySourceFileLoader(name, location);
+            } else if (location.endsWith(".pyc")) {
+                // The reference reaches the same loader through the same suffix table; running what it
+                // finds there is the loader's refusal, not this function's.
+                loader = new PySourcelessFileLoader(name, location);
+            } else {
                 return PyNone.INSTANCE;
             }
-            loader = new PySourceFileLoader(name, location);
         }
         PyObject locations = values[3];
         if (locations == null) {

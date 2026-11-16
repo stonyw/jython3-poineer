@@ -6,6 +6,8 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * {@code SourceFileLoader}: the loader {@link PathFinder} hands back for a {@code .py} file.
@@ -47,6 +49,20 @@ public final class PySourceFileLoader extends PyObject {
                     PySourceFileLoader::pathStats);
 
     private final PyDict dictionary;
+
+    /**
+     * Compiled source by path, so a file imported twice is compiled once.
+     *
+     * <p>This is the whole of the cache: an entry is reused only while the file's modification time
+     * and size are unchanged, and nothing is written beside the source. A disk cache under a
+     * Jython-style name is the named follow-up in {@code PLAN.md}; until then this map is what keeps a
+     * second import from re-reading the front end's work.
+     */
+    private static final Map<String, Compiled> COMPILED = new ConcurrentHashMap<>();
+
+    /** One cache entry: the two file facts it is keyed on, and the code they produced. */
+    private record Compiled(long modified, long size, PyCode code) {
+    }
 
     PySourceFileLoader(String fullname, String path) {
         super(PyType.SOURCE_FILE_LOADER);
@@ -213,11 +229,30 @@ public final class PySourceFileLoader extends PyObject {
 
     private PyCode codeFor(PyObject fullname) {
         checkName(fullname);
-        String source = source();
-        if (source == null) {
-            throw Slots.importError("cannot read %s", path());
+        String path = path();
+        Path file = Path.of(path);
+        long size;
+        long modified;
+        try {
+            Instant stamp = Files.getLastModifiedTime(file).toInstant();
+            modified = stamp.getEpochSecond() * 1_000_000_000L + stamp.getNano();
+            size = Files.size(file);
+        } catch (IOException missing) {
+            throw Slots.importError("cannot read %s", path);
         }
-        return PyRuntime.compileSource(source, path());
+        Compiled cached = COMPILED.get(path);
+        if (cached != null && cached.modified() == modified && cached.size() == size) {
+            return cached.code();
+        }
+        String source;
+        try {
+            source = Files.readString(file, StandardCharsets.UTF_8);
+        } catch (IOException missing) {
+            throw Slots.importError("cannot read %s", path);
+        }
+        PyCode code = PyRuntime.compileSource(source, path);
+        COMPILED.put(path, new Compiled(modified, size, code));
+        return code;
     }
 
     private String source() {

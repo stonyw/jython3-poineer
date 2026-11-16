@@ -1318,8 +1318,8 @@ complex decline）、`complex` 走 `complexSlot`（全部数值）。反射槽�
 - **10 err 在 `RunModuleTestCase`／6 err 在 `RunPathTestCase`**：运行时不在 import 时写 `.pyc`，
   test 的 `make_legacy_pyc` 分支因此 `FileNotFoundError`（对象是 `__cached__` 与 legacy pyc）；另含
   zip import 未实现与 `marshal` 读 code object 的两例。
-- 顺带补上 `sys.dont_write_bytecode`（可读可写，初值随 `-B`，`sys.flags` 仍是启动快照）；它只补
-  API，不会凭空造出上面的 `.pyc`——**不写成已支持字节码落盘**。
+- 顺带补上 `sys.dont_write_bytecode`（可读可写，初值随 `-B`，`sys.flags` 仍是启动快照；切片 78 起
+  改为恒 `True`，见 §3.34）；它只补 API，不会凭空造出上面的 `.pyc`——**不写成已支持字节码落盘**。
 
 **语料**：`43_m_run_module.py` 已登记 `Jy3LauncherTest.m5Corpus()`，与 3.14.10 **逐字节相同**。它写
 普通模块、带 `__init__`／`__main__` 的包、无 `__main__` 的包与自行 `sys.exit(3)` 的模块，覆盖
@@ -1381,6 +1381,111 @@ stdin、`-`、`- x y` 的 `sys.argv`／`__file__`／`__spec__`／`path0`，stdin
 **门禁**：`env -u PYTHONPATH ./gradlew check --no-watch-fs -Dorg.gradle.vfs.watch=false`
 **BUILD SUCCESSFUL**（8m41s，26 任务：9 executed／17 up-to-date），JUnit 汇总 runtime 749／embedding
 583（0 失败 0 错误 0 跳过），`:harness:check` 的 smoke 12/12 PASS、surprises 0。
+
+### 3.34 M5 切片 78：导入缓存走 Jython 路线（不落 `.pyc`）与 zipimport 的完整接口（2026-11-17）
+
+**用户决定**：不产生 CPython 兼容的 `.pyc`。目标不是与 CPython 二进制互通，而是在 JVM 上贴近参考
+语义。因此本切片只做三件事：`sys.dont_write_bytecode` 如实报告「不写字节码缓存」、把 zipimport 的
+finder/loader 接口补齐、核实 marshal 对 code object 的现状（不改）。
+
+**一、`.pyc` 不再产生，`sys.dont_write_bytecode` 恒 `True`**。运行时本来就没有任何写
+`__pycache__` 的代码路径（本切片全量 grep 复核）；此前它把 `-B` 的启动值原样报出（默认 `False`），
+与实际行为不符，于是参考测试里 `if not sys.dont_write_bytecode:` 的「写 pyc 再跑编译分支」全都撞在
+不存在的缓存上（`FileNotFoundError`）。现在 `sys.dont_write_bytecode` 恒为 `True`、可读可写，
+`sys.flags.dont_write_bytecode` 的启动快照恒为 `1`——这正是参考 `-B` 的状态，参考自己的
+`test_runpy`／`test_importlib`／`test_importlib.util._ignore_bytecode` 都用这个开关跳过「必须能写
+pyc」的分支；**不是把缓存伪装成写成功**。`-B` 仍被接受（值相同）。legacy pyc 分支因此有了可解释的
+行为：参考测试自己不再要求磁盘上存在 `.pyc`，用户代码里 `dont_write_bytecode == False` 只表示「你
+允许写」，本运行时没有可写的 CPython 产物，也不会写。
+
+**内存缓存**：`PySourceFileLoader` 以「路径＋纳秒 mtime＋size」为键缓存编译结果，同一文件二次导入
+不再重新前端编译；文件被改写（任一键变化）就重编。**磁盘缓存待办（具名）**：若以后要像 Jython 2 那
+样在源码旁落 `$py.class`，产物名必须是 Jython 风格、且读取侧必须拒绝被当 CPython 字节码；本切片
+不做，故没有落盘加速。
+
+**二、zipimport**（新增 `PyZipImporter`，`ZipImport` 由空壳改为真模块）：
+
+- `zipimporter(path)`：只收 `str`；`archive` 是原样路径、`prefix` 以 `/` 结尾；路径逐段向上找到存在
+  的文件，不存在/是目录 → `ZipImportError("not a Zip file")`，存在但打不开 →
+  `"not a Zip file: '<path>'"`；`repr` 为 `<zipimporter object "archive/prefix">`。
+- `find_spec`：只看 `fullname` 最后一段（`pkg.mod` 对 `prefix == ""` 的 importer 返回 `None`，子模块
+  由父包 `__path__ = ['archive/pkg']` 派生的 prefix importer 找到）；命中顺序 `__init__.py`、`.py`、
+  `__init__.pyc`、`.pyc`；源码给 `PyModuleSpec.located`（`origin` 为 archive 内路径、`cached` 按
+  `cache_from_source` 给、包则 `submodule_search_locations = ['archive/pkg']`）；归档里有目录但没有
+  `__init__.py` 时给 namespace spec（`origin = None`、`has_location = False`）。
+- **归档目录表**：`zipimport._zip_directory_cache` 与 `zipimporter._get_files()` 共用一份，键是归档内
+  条目名；归档里没有显式目录条目时按文件名的前缀补 `dir/`（参考 `_read_directory` 的行为），所以
+  `_is_dir` 与 namespace 包在「只写了文件条目」的 zip 上也成立。
+- **拒绝 CPython 字节码**：只有 `.pyc` 时 `find_spec` 仍给 spec（参考亦然），`get_code`／
+  `exec_module` 抛 `ZipImportError`：`cannot run CPython bytecode in '<origin>': this runtime reads
+  source, not CPython bytecode cache files`——是 `ImportError` 子类，不是崩溃、不是静默失败。
+- **只读归档**：读源码用 `ZipFile` 只读打开、在内存里 `decode_source` + `compileSource`，从不回写；
+  语料把归档 `chmod 0444` 后导入，前后成员表与目录内容逐字比较。
+- **属性面**：`archive`／`prefix`／`find_spec`／`get_code`／`get_data`／`get_filename`／`get_source`／
+  `is_package`／`create_module`／`exec_module`／`load_module`／`invalidate_caches`／`_get_files` 全部
+  按参考给；`get_data` 缺键 → `OSError(0, '', key)`。探针与 `python3.14` 对拍只有四处具名差异：
+  `_files` 缺失时 AttributeError 的类型限定名（参考 `'zipimporter'`，本运行时
+  `'zipimport.zipimporter'`）、pyc-only 的 spec 我们把 `origin` 指向 pyc 而不是 `<unknown>`（为了
+  拒绝时能点名）、`spec_from_file_location` 里 `SourceFileLoader` 的 repr（既有差异）、pyc-only 的
+  拒绝文案（刻意不同）。
+- 另外把 `PathFinder`／`FileFinder`／`WindowsRegistryFinder` 补进 `importlib._bootstrap_external`
+  的模块面（参考就放在这里）。此前 `importlib.abc` 断在 `PathFinder` 并被具名为「不补」；现在它推进
+  到下一道墙 `_LoaderBasics`（见下），`importlib.abc` 的类层级仍是后续切片的事。
+
+**三、legacy `.pyc` 变成可解释的拒绝**：`spec_from_file_location` 对 `.pyc` 返回
+`SourcelessFileLoader` 的 spec（`has_location True`、`cached None`，与参考一致），`PyFileFinder` 在
+目录里也认 `.pyc`（源码优先、`.pyc` 其次、`.py` 优先于 `.pyc` 的顺序同参考）；真正执行时
+`PySourcelessFileLoader.get_code`／`exec_module` 抛 `ImportError`：
+`cannot read CPython bytecode cache '<path>' for <name>: this runtime compiles source, not CPython
+.pyc files`。于是「`__pycache__` 下的 `.pyc` 读失败」不再以 `FileNotFoundError` 或
+`AttributeError: 'NoneType'` 露面，而是一个点名原因的 `ImportError`。
+
+**四、marshal 的 code object：只核实、不改**。用 `python3.14 -S` 与 jy3 双向对拍四种形态（函数、类
+体、带闭包、带异常表）：jy3 的 `marshal.dumps(code)` 全部
+`ValueError: unmarshallable object`；`marshal.loads(<CPython 3.14 流>)` 全部
+`ValueError: cannot unmarshal code objects: this runtime keeps code in its own form`。**双向都不能
+互读**。但 jy3 的 `py_compile` 产物本身是 CPython 可执行的 `.pyc`（前端 `Cpython314Code` 保留了原
+始 marshal 流），`python3.14 -S` 能直接运行它——所以不能靠 `py_compile` 兜底 `test_runpy`。是否让
+code object 与 CPython marshal 互通，等用户决定；本切片未改一行 marshal 代码。
+
+**判据一：`test_runpy` 40 ran／38 ok／0 fail／2 err**（参考 40／40／0／0／0；切片 77 为
+40／24／0／16）。16 err 逐条去向：
+
+| 去向 | 条目 | 原因 |
+|---|---|---|
+| 转绿 3 | `test_zipfile`、`test_zipfile_error`、`test_main_recursion_error` | zipimport 落地 |
+| 转绿 10 | `RunModuleTestCase` 的 `test_explicit_relative_import`、`test_main_relative_import`、`test_run_module`、`test_run_module_alter_sys`、`test_run_module_in_namespace_package`、`test_run_namespace_package`、`test_run_namespace_package_in_namespace_package`、`test_run_package`、`test_run_package_alter_sys`、`test_run_package_in_namespace_package` | 参考自己的 `if not sys.dont_write_bytecode:` 跳过 `make_legacy_pyc` 的编译分支，源码分支全过 |
+| 转绿 1 | `test_directory_compiled` | 同上，该用例整段由 `sys.dont_write_bytecode` 守卫 |
+| 仍具名不补 1 | `test_script_compiled` | `run_path(.pyc)` 走 `marshal.loads`，`ValueError: cannot unmarshal code objects…`；要过必须读 CPython code object |
+| 仍具名不补 1 | `test_zipfile_compiled` | 归档里只有 `__main__.pyc`，本运行时在 `loader.get_code` 抛 `ZipImportError`（点名「不读 CPython 字节码」），runpy 的 `_get_main_module_details` 把它包成 `ImportError: can't find '__main__' module in '<zip>'`（参考在坏 magic 时也是同一句包装） |
+
+**判据二：四套导入相关基线**（都是本切片首次记录）：
+- `test_importlib` **217 ran／79 ok／26 fail／106 err／6 skip**（按包递归收集，`test.support` 的
+  C 模块 `_testmultiphase` 缺席使 29 个子模块只能 `SkipTest`；`test_lazy`／`test_namespace_pkgs`／
+  `metadata.test_api`／`metadata.test_main`／`metadata.test_zip` 五个断在
+  `_bootstrap_external._LoaderBasics`，即新的 `importlib.abc` 墙，具名不补）。
+- `test_zipimport`：**收集阶段失败**——模块体就 `marshal.dumps(test_co)`，与「不产生 CPython 字节码
+  缓存」的路线直接冲突，0 用例可跑。这不是新退化，是 marshal 决定的直接后果，等用户决定。
+- `test_zipimport_support`：**收集阶段失败**——`import test.test_zipimport_support` 先 `import
+  importlib.abc`，断在 `_LoaderBasics`（同上）。
+- `test_marshal`：**收集阶段失败**——模块体 `sys.getsizeof` 缺席（已登记的结构性缺口）。
+
+`test_json` 保持 **225／224／0／0／1**。六套回归逐数不变：`test_types` 128／124／0／2／2、
+`test_descr` 163／147／4／4／8、`test_class` 42／39／1／0／2、`test_builtin` 147／−663／1／801／8、
+`test_re` 166／129／21／12／4、`test_statistics` 400／400／0／0／0。297 名普查 **238／57／2**，无逐名
+变动。
+
+**语料**：`45_zipimport.py` 登记进 `m5Corpus()`，与 `python3.14 -S` **逐字节相同**：zip 内 `import
+top`／`import pkg.mod`／namespace 包、`__file__`／`__cached__`／`__path__`、`zipimporter` 的
+`archive`／`prefix`／`get_filename`／`is_package`／`get_source`／`get_data`／`get_code`／`find_spec`
+（含「只看最后一段」）、`sys.path_importer_cache` 里的 importer 类型、`_zip_directory_cache`、只含
+`.pyc` 的包/模块只比较异常类型（文案刻意不同）、`chmod 0444` 的只读归档导入且成员表与目录内容不变、
+缺模块的 `ModuleNotFoundError`。
+
+**门禁**：`env -u PYTHONPATH ./gradlew check --no-watch-fs -Dorg.gradle.vfs.watch=false` **BUILD
+SUCCESSFUL**（8m 32s，26 任务：10 executed／16 up-to-date），JUnit 汇总 runtime 749／embedding 584
+（0 失败 0 错误 0 跳过，`Jy3LauncherTest` 418 例含新语料 `45_zipimport.py`）、
+`:harness:check` 的 smoke 12/12 PASS、surprises 0。
 
 ## 4. 明确不做
 

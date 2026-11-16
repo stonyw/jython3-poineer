@@ -115,28 +115,51 @@ final class PyFileFinder extends PyObject {
             return PyNone.INSTANCE;
         }
         for (Detail detail : details) {
-            if (detail.loader() != PyType.SOURCE_FILE_LOADER) {
-                continue;
-            }
-            for (String suffix : detail.suffixes()) {
-                Path directory = Path.of(basePath, tail);
-                Path init = Path.of(directory.toString(), "__init__" + suffix);
-                if (Files.isRegularFile(init)) {
-                    return PyModuleSpec.source(
-                            fullname,
-                            new PySourceFileLoader(fullname, init.toString()),
-                            init.toString(),
-                            directory.toString());
+            if (detail.loader() == PyType.SOURCE_FILE_LOADER) {
+                for (String suffix : detail.suffixes()) {
+                    Path directory = Path.of(basePath, tail);
+                    Path init = Path.of(directory.toString(), "__init__" + suffix);
+                    if (Files.isRegularFile(init)) {
+                        return PyModuleSpec.source(
+                                fullname,
+                                new PySourceFileLoader(fullname, init.toString()),
+                                init.toString(),
+                                directory.toString());
+                    }
                 }
-            }
-            for (String suffix : detail.suffixes()) {
-                Path file = Path.of(basePath, tail + suffix);
-                if (Files.isRegularFile(file)) {
-                    return PyModuleSpec.source(
-                            fullname,
-                            new PySourceFileLoader(fullname, file.toString()),
-                            file.toString(),
-                            null);
+                for (String suffix : detail.suffixes()) {
+                    Path file = Path.of(basePath, tail + suffix);
+                    if (Files.isRegularFile(file)) {
+                        return PyModuleSpec.source(
+                                fullname,
+                                new PySourceFileLoader(fullname, file.toString()),
+                                file.toString(),
+                                null);
+                    }
+                }
+            } else if (detail.loader() == PyType.SOURCELESS_FILE_LOADER) {
+                // A source-less module is found the same way, in the same order the reference uses: the
+                // package's `__init__` first, then the plain file. Running it is the loader's refusal.
+                for (String suffix : detail.suffixes()) {
+                    Path directory = Path.of(basePath, tail);
+                    Path init = Path.of(directory.toString(), "__init__" + suffix);
+                    if (Files.isRegularFile(init)) {
+                        return PyModuleSpec.located(
+                                fullname,
+                                new PySourcelessFileLoader(fullname, init.toString()),
+                                init.toString(),
+                                PyList.of(PyStr.of(directory.toString())));
+                    }
+                }
+                for (String suffix : detail.suffixes()) {
+                    Path file = Path.of(basePath, tail + suffix);
+                    if (Files.isRegularFile(file)) {
+                        return PyModuleSpec.located(
+                                fullname,
+                                new PySourcelessFileLoader(fullname, file.toString()),
+                                file.toString(),
+                                PyNone.INSTANCE);
+                    }
                 }
             }
         }

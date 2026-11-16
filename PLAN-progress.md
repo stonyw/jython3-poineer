@@ -2069,3 +2069,75 @@ surprises 0。提交：代码 `4568400`、`869d3c8`、`beeffb1`、`6a306df` 四�
 - `env -u PYTHONPATH ./gradlew check --no-watch-fs -Dorg.gradle.vfs.watch=false` **BUILD
   SUCCESSFUL**（8m41s，26 任务：9 executed／17 up-to-date），JUnit 汇总 runtime 749／embedding 583
   （0 失败 0 错误 0 跳过），smoke 12/12、surprises 0。
+
+## M5 切片 78 明细（导入缓存不落 `.pyc`、zipimport 接口；2026-11-17）
+
+**一、路线：不产生 CPython `.pyc`**
+
+- 全量 grep 复核：runtime 里没有写 `__pycache__` 的代码路径。此前 `sys.dont_write_bytecode` 把 `-B`
+  的启动值原样报出（默认 `False`），与实际行为不符，参考测试里「写 pyc 再跑编译分支」的用例全部撞在
+  不存在的缓存上（`FileNotFoundError`）。
+- 现在 `sys.dont_write_bytecode` 恒 `True`（可读可写）、`sys.flags.dont_write_bytecode` 的启动快照
+  恒 `1`，就是参考 `-B` 的状态；参考自己的 `test_runpy`／`test_importlib`／
+  `test_importlib.util._ignore_bytecode` 用这个开关跳过「必须能写 pyc」的分支。不是把缓存伪装成写成功。
+- 内存缓存：`PySourceFileLoader` 以「路径＋纳秒 mtime＋size」为键缓存编译结果；键变化就重编。
+  **磁盘缓存待办**：Jython 2 风格的 `$py.class` 产物未做（读取侧必须拒绝把它当 CPython 字节码），
+  本切片只做内存缓存，故没有落盘加速。
+
+**二、zipimport**
+
+- 新增 `PyZipImporter`（`archive`／`prefix`／构造错误文案／`repr` 按参考）；`ZipImport` 从空壳改为
+  真模块，`_zip_directory_cache` 与 `_get_files()` 共用一份目录表；归档没有显式目录条目时按文件名
+  前缀补 `dir/`，于是 namespace 包与 `_is_dir` 在「只写文件条目」的 zip 上也成立。
+- `find_spec` 只看 `fullname` 最后一段；命中顺序 `__init__.py` → `.py` → `__init__.pyc` → `.pyc`；
+  源码在内存里 `decode_source` + `compileSource` 执行，**从不回写**；只有 `.pyc` 的模块/包
+  `find_spec` 仍给 spec，`get_code`／`exec_module` 抛 `ZipImportError`（`ImportError` 子类）点名
+  「不读 CPython 字节码」。
+- 顺带把 `PathFinder`／`FileFinder`／`WindowsRegistryFinder` 补进
+  `importlib._bootstrap_external` 的模块面（参考就在这里）；`importlib.abc` 的墙从 `PathFinder`
+  推进到 `_LoaderBasics`。
+- 探针与 `python3.14` 对拍只剩四处具名差异（`_files` 缺失时 AttributeError 的类型限定名、
+  pyc-only spec 的 `origin`／`locations` 故意更明确、`SourceFileLoader` 的 repr 既有差异、
+  pyc-only 的拒绝文案）。
+
+**三、legacy `.pyc` 的明确定义**
+
+- `spec_from_file_location('.pyc')` → `SourcelessFileLoader` spec（`has_location True`、
+  `cached None`）；`PyFileFinder` 在目录里也认 `.pyc`（顺序同参考：`__init__.py` → `.py` →
+  `__init__.pyc` → `.pyc`，源码优先）。
+- 新增 `PySourcelessFileLoader`：`get_filename`／`is_package`／`get_data`／`get_source`（`None`）
+  按参考给，`get_code`／`exec_module` 抛 `ImportError`：`cannot read CPython bytecode cache
+  '<path>' for <name>: this runtime compiles source, not CPython .pyc files`。`__pycache__` 下的
+  `.pyc` 读失败因此是点名原因的 `ImportError`，不再是 `FileNotFoundError` 或
+  `'NoneType' object has no attribute 'cached'`。
+
+**四、marshal 核实（不改代码）**
+
+- 四形态（函数／类体／带闭包／带异常表）双向对拍：jy3 `marshal.dumps(code)` 全
+  `ValueError: unmarshallable object`；`marshal.loads(<CPython 3.14 流>)` 全
+  `ValueError: cannot unmarshal code objects: this runtime keeps code in its own form`。
+  **双向不能互读**。
+- 但 jy3 的 `py_compile` 产物是 CPython 可执行的 `.pyc`（前端保留了原始 marshal 流），
+  `python3.14 -S` 能直接运行它——所以不能靠 `py_compile` 兜底 `test_runpy`。是否让 code object
+  与 CPython marshal 互通，等用户决定。
+
+**五、判据**
+
+- `test_runpy` **40 ran／38 ok／0 fail／2 err**（参考 40／40／0／0／0；切片 77 为 40／24／0／16）：
+  3 条 zip 用例转绿；10 条 `RunModuleTestCase` 与 `test_directory_compiled` 因
+  `sys.dont_write_bytecode == True` 走参考自己的跳过分支而转绿；剩 `test_script_compiled`
+  （marshal `ValueError`）与 `test_zipfile_compiled`（`ZipImportError` 被 runpy 包成
+  `ImportError: can't find '__main__' module`）具名不补。
+- 四套导入基线：`test_importlib` **217／79／26／106／6**（29 个子模块因缺 `_testmultiphase`
+  只能 SkipTest，5 个断在 `_LoaderBasics`）；`test_zipimport`、`test_zipimport_support`、
+  `test_marshal` **收集阶段失败**（分别是模块体 `marshal.dumps`、`importlib.abc._LoaderBasics`、
+  `sys.getsizeof`），0 用例可跑。
+- `test_json` 保持 **225／224／0／0／1**；六套回归逐数不变：`test_types` 128／124／0／2／2、
+  `test_descr` 163／147／4／4／8、`test_class` 42／39／1／0／2、`test_builtin` 147／−663／1／801／8、
+  `test_re` 166／129／21／12／4、`test_statistics` 400／400／0／0／0；普查 297 名 **238／57／2**。
+- 语料 `45_zipimport.py` 登记进 `m5Corpus()`，与 `python3.14 -S` 逐字节相同（zip 内导入源码/包/
+  namespace、`__file__`／`__cached__`／`__path__`、importer 属性面与 spec、`_zip_directory_cache`、
+  pyc-only 只比异常类型、只读归档前后成员表与目录内容不变、缺模块 `ModuleNotFoundError`）。
+- `env -u PYTHONPATH ./gradlew check --no-watch-fs -Dorg.gradle.vfs.watch=false` **BUILD
+  SUCCESSFUL**（8m 32s，26 任务：10 executed／16 up-to-date），JUnit 汇总 runtime 749／embedding 584
+  （0 失败 0 错误 0 跳过，`Jy3LauncherTest` 418 例含新语料 `45_zipimport.py`）、smoke 12/12、surprises 0。

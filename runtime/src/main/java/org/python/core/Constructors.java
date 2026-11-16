@@ -278,6 +278,9 @@ final class Constructors {
         if (type == PyType.SOURCE_FILE_LOADER) {
             return PySourceFileLoader.called(args, keywordNames);
         }
+        if (type == PyType.SOURCELESS_FILE_LOADER) {
+            return PySourcelessFileLoader.called(args, keywordNames);
+        }
         if (type == PyType.FILE_FINDER) {
             return PyFileFinder.called(args, keywordNames);
         }

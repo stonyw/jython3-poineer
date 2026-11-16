@@ -1810,7 +1810,9 @@ public final class PyRuntime {
         namespace.set("inspect", PyInt.of(0));
         namespace.set("interactive", PyInt.of(0));
         namespace.set("optimize", PyInt.of(commandLine.optimize()));
-        namespace.set("dont_write_bytecode", PyInt.of(commandLine.dontWriteBytecode() ? 1 : 0));
+        // This runtime never writes a CPython bytecode cache, which is the state `-B` reports, so the
+        // read-only startup snapshot says 1 whether or not the launcher was given `-B`.
+        namespace.set("dont_write_bytecode", PyInt.of(1));
         namespace.set("no_user_site", PyInt.of(commandLine.noUserSite() ? 1 : 0));
         namespace.set("no_site", PyInt.of(commandLine.noSite() ? 1 : 0));
         namespace.set("ignore_environment", PyInt.of(0));
@@ -2066,9 +2068,10 @@ public final class PyRuntime {
         // and the global filter list, and the option list to replay `-W` switches. It replays them
         // itself, which is why the strings are handed over verbatim rather than interpreted here.
         sys.set("flags", sysFlags = flags());
-        // The live flag `-B` sets, which a program may flip; `sys.flags` keeps the value the process
-        // started with, exactly as the reference's read-only snapshot does.
-        sys.set("dont_write_bytecode", PyBool.of(commandLine.dontWriteBytecode()));
+        // The live flag, which a program may flip. It is true because this runtime does not write
+        // CPython bytecode caches at all — the same state `-B` asks for — so code that guards a cache
+        // write with this flag (the reference's own tests do) takes the no-cache branch here.
+        sys.set("dont_write_bytecode", PyBool.TRUE);
         // `importlib._bootstrap_external.cache_from_source` branches on this; with `None` there is no
         // `-X pycache_prefix` redirect, so the cache sits in `__pycache__` beside its source.
         sys.set("pycache_prefix", PyNone.INSTANCE);

@@ -194,6 +194,12 @@ final class Members {
             // Every spec the finder answers carries a loader of this class, and a program asks it for
             // its filename before any module has been imported, so the table is filed by its value class.
             Map.entry(PyType.SOURCE_FILE_LOADER, PySourceFileLoader.class),
+            // A spec made for a `.pyc` names this loader, and its `get_filename`/`is_package` are asked
+            // before the refusal that `get_code` gives, so the table is filed by its value class too.
+            Map.entry(PyType.SOURCELESS_FILE_LOADER, PySourcelessFileLoader.class),
+            // `zipimport.zipimporter` files its eleven rows the same way: `zipimporter.find_spec` is
+            // asked of the type before any archive has been opened.
+            Map.entry(PyType.ZIP_IMPORTER, PyZipImporter.class),
             // The directory importer and the namespace package's path and loader are asked for their
             // methods through their types before any of them has been built, so each files its table
             // from its own class.

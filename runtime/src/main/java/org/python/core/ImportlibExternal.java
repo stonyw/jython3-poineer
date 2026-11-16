@@ -75,6 +75,12 @@ final class ImportlibExternal {
         module.set("SourcelessFileLoader", PyType.SOURCELESS_FILE_LOADER);
         module.set("ExtensionFileLoader", PyType.EXTENSION_FILE_LOADER);
         module.set("NamespaceLoader", PyType.NAMESPACE_LOADER);
+        // `importlib.abc` registers these three against the frozen classes, looking each name up in
+        // `_frozen_importlib` first and here when that module does not have it. All three live in this
+        // module in the reference, so `importlib.abc` — and everything built on it — needs them here.
+        module.set("PathFinder", PathFinder.type());
+        module.set("FileFinder", PyType.FILE_FINDER);
+        module.set("WindowsRegistryFinder", PyType.WINDOWS_REGISTRY_FINDER);
 
         module.set("_pack_uint32", PyNativeFunction.positional("_pack_uint32", args -> {
             Arguments.exactly("_pack_uint32", args, null, 1);
