@@ -186,6 +186,16 @@ public final class PyRuntime {
     private static SourceCompiler sourceCompiler;
 
     /**
+     * The format the installed front end writes its code objects as, for the caches {@code py_compile}
+     * and {@code compileall} write and {@code SourcelessFileLoader} reads.
+     *
+     * <p>Installed beside {@link #sourceCompiler} and for the same design reason: only the layer that
+     * built a code object knows how to put it back into bytes, so that ability is handed down rather
+     * than reached up for.
+     */
+    private static CodeCacheFormat codeCacheFormat;
+
+    /**
      * One item of {@code tstate->exc_info}: the exception a handler is running for, and the item the
      * handler outside it was running for.
      *
@@ -1484,6 +1494,37 @@ public final class PyRuntime {
         sourceCompiler = compiler;
     }
 
+    /**
+     * The bytes this runtime writes into a {@code .pyc} file, and the code objects they carry.
+     *
+     * <p>It is installed the same way and for the same reason the compiler is: the format of a code
+     * object belongs to whatever front end built it, and a layer below that front end can neither
+     * write one nor read one back. What {@code importlib._bootstrap_external._code_to_*_pyc} writes
+     * is therefore this runtime's own cache form, not CPython's marshal stream — a file the reference
+     * interpreter cannot execute — and {@code SourcelessFileLoader} reads that form back with the same
+     * hand-in.
+     */
+    public static void setCodeCacheFormat(CodeCacheFormat format) {
+        codeCacheFormat = format;
+    }
+
+    /**
+     * The cache payload for {@code code}, or {@code null} when the installed format does not describe
+     * this object — which is what {@code _code_to_timestamp_pyc} reports rather than writing a header
+     * over nothing.
+     */
+    static byte[] cachePayload(PyCode code) {
+        return codeCacheFormat == null ? null : codeCacheFormat.encode(code);
+    }
+
+    /**
+     * The code object a cache payload carries, or {@code null} when the payload is not this runtime's
+     * own form — CPython's marshal bytes, for instance, which are refused by name further up.
+     */
+    static PyCode readCachePayload(byte[] payload) {
+        return codeCacheFormat == null ? null : codeCacheFormat.decode(payload);
+    }
+
     /** Whether a compiler has been handed in, which {@code _ast} needs to build its node classes. */
     static boolean hasSourceCompiler() {
         return sourceCompiler != null;
@@ -1819,9 +1860,12 @@ public final class PyRuntime {
         namespace.set("inspect", PyInt.of(0));
         namespace.set("interactive", PyInt.of(0));
         namespace.set("optimize", PyInt.of(commandLine.optimize()));
-        // This runtime never writes a CPython bytecode cache, which is the state `-B` reports, so the
-        // read-only startup snapshot says 1 whether or not the launcher was given `-B`.
-        namespace.set("dont_write_bytecode", PyInt.of(1));
+        // The startup snapshot `-B` sets, and only that: like the reference's, it is read-only and
+        // does not follow a later assignment to `sys.dont_write_bytecode`. The runtime still writes no
+        // cache of its own accord — that is the named deviation recorded in `PLAN.md` — but the value
+        // reported here is the truth about the launcher's switches rather than a default chosen to
+        // describe that deviation.
+        namespace.set("dont_write_bytecode", PyInt.of(commandLine.dontWriteBytecode() ? 1 : 0));
         namespace.set("no_user_site", PyInt.of(commandLine.noUserSite() ? 1 : 0));
         namespace.set("no_site", PyInt.of(commandLine.noSite() ? 1 : 0));
         namespace.set("ignore_environment", PyInt.of(0));
@@ -2077,10 +2121,12 @@ public final class PyRuntime {
         // and the global filter list, and the option list to replay `-W` switches. It replays them
         // itself, which is why the strings are handed over verbatim rather than interpreted here.
         sys.set("flags", sysFlags = flags());
-        // The live flag, which a program may flip. It is true because this runtime does not write
-        // CPython bytecode caches at all — the same state `-B` asks for — so code that guards a cache
-        // write with this flag (the reference's own tests do) takes the no-cache branch here.
-        sys.set("dont_write_bytecode", PyBool.TRUE);
+        // The live flag, which a program may flip. It starts at the reference's default — false, or
+        // true under `-B` — and this runtime honours the assignment by reporting it, not by starting to
+        // write caches: it still writes none of its own accord, which is the named deviation in
+        // `PLAN.md`. A program that guards a cache write with this flag therefore sees the branch the
+        // reference sees, even though the write that branch authorises is not one this runtime makes.
+        sys.set("dont_write_bytecode", PyBool.of(commandLine.dontWriteBytecode()));
         // `importlib._bootstrap_external.cache_from_source` branches on this; with `None` there is no
         // `-X pycache_prefix` redirect, so the cache sits in `__pycache__` beside its source.
         sys.set("pycache_prefix", PyNone.INSTANCE);

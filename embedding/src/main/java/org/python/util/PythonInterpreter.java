@@ -6,6 +6,7 @@ import org.python.core.PyObject;
 import org.python.core.PyRaise;
 import org.python.core.PyRuntime;
 import org.python.core.Slots;
+import org.python.front.cpython314.CodeCacheStream;
 import org.python.front.cpython314.Cpython314Compiler;
 import org.python.javaclass.JavaConvert;
 import org.python.javaclass.JavaInterop;
@@ -65,6 +66,7 @@ public class PythonInterpreter {
         // The runtime reads imported source through this hand-in, because by design it cannot see the
         // compiler itself; an embedder that imports a module needs the same one the launcher uses.
         PyRuntime.setSourceCompiler(Cpython314Compiler.COMPILER);
+        PyRuntime.setCodeCacheFormat(CodeCacheStream.FORMAT);
         JavaInterop.install();
         this.namespace = module;
     }

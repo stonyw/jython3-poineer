@@ -24,6 +24,7 @@ import org.python.core.PyStr;
 import org.python.core.Slots;
 import org.python.core.TracebackReport;
 import org.python.javaclass.JavaInterop;
+import org.python.front.cpython314.CodeCacheStream;
 import org.python.front.cpython314.Cpython314Compiler;
 
 /**
@@ -534,6 +535,9 @@ public final class jy3 {
         // After startup, because the finders it installs go into the module table startup builds.
         JavaInterop.install();
         PyRuntime.setSourceCompiler(Cpython314Compiler.COMPILER);
+        // The cache form a `py_compile` file carries, from the same front end that built the code
+        // object. Without it the writers refuse rather than emit CPython marshal bytes.
+        PyRuntime.setCodeCacheFormat(CodeCacheStream.FORMAT);
         // `-W` and `PYTHONWARNINGS` are replayed by `warnings` itself when it is imported, so the
         // reference imports it during startup whenever it has options; doing the same is what puts
         // the module in `sys.modules` before the script runs and what reports a malformed option.

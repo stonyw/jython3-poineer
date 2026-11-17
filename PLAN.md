@@ -1578,6 +1578,83 @@ SUCCESSFUL**（8m 5s，26 任务：7 executed／19 up-to-date），JUnit 汇总 
 **585**（0 失败 0 错误 0 跳过，新增语料 `46_importlib_metadata.py` 计入 `Jy3LauncherTest`），
 `:harness:check` 的 smoke 12/12 PASS、surprises 0。
 
+### 3.36 M5 切片 80：`sys.dont_write_bytecode` 归位与自有字节码缓存格式（2026-11-17）
+
+切片 79 末尾挂了两条账，用户给出决定：`sys.dont_write_bytecode` 改回参考默认值，`py_compile` 的产物
+换成自有 code object 形式。两条都落地，切片 78 的「恒 True」与「产物可被 CPython 执行」一起取消。
+
+**参考怎么走**：`sys.dont_write_bytecode` 是 `PyConfig.write_bytecode` 的活值，`-B` 把它置真，默认假，
+程序可以改写；`sys.flags.dont_write_bytecode` 是启动时 `PyConfig` 的只读 structseq 快照，**不随后续赋值
+变化**（语料 47 与 `python3.14 -S` 逐字节证实）。缓存写出分两条路：导入系统在
+`SourceLoader.get_code` 里按 `sys.dont_write_bytecode` 决定是否 `set_data`，`py_compile` 是显式调用、
+不受该开关约束。`SourcelessFileLoader.get_code` 读文件、跳过 16 字节头、`marshal.loads` 载荷。
+
+**改了什么**（都运行时真做，无空壳、无常量骗断言）：
+
+- **决策一**：`PyRuntime` 的 `sys.flags.dont_write_bytecode` 改由 `commandLine.dontWriteBytecode()` 决定
+  （原来恒 `1`），`sys.dont_write_bytecode` 同样（原来恒 `True`）。默认 `False`／`0`，`-B` 下 `True`／`1`；
+  赋值只改 `sys` 属性，`sys.flags` 保持启动快照 —— 与参考一致，不是漏同步。
+- **决策二的接缝**：新增运行时接口 `CodeCacheFormat`（`encode`／`decode`），`PyRuntime` 增加
+  `setCodeCacheFormat` 与 `cachePayload`／`readCachePayload`，由 `embedding` 在装编译器旁边一起装
+  （`jy3` 与 `PythonInterpreter`）。理由与 `SourceCompiler` 相同：code object 的形状属于造它的前端，
+  下层既写不出也读不回。
+- **写出**：`ImportlibExternal.payloadOf` 从 `PyCode.marshalStream()` 改为 `PyRuntime.cachePayload`；
+  16 字节头一字未动（`MAGIC_NUMBER`、flags、mtime／size 或 hash），所以 `importlib.util.MAGIC_NUMBER`
+  与 `test_compileall` 的头校验仍然描述我们写的文件；载荷换成自有形式。`PyCode.marshalStream`、
+  `Cpython314Code` 的记录字段、`MarshalReader` 的登记一起删除，不留一条会误导的 API。
+- **格式**：新增 `front-cpython314.CodeCacheStream`：标记 `JY3C` + 版本 1 + 全部字段（参数计数、
+  栈深、flags、首行、文件名／名字／qualname、三张 byte 表、localsplus 名字与 kinds、常量表、名字表），
+  常量按标签递归（`None`／`True`／`False`／`Ellipsis`／int（`BigInteger` 保宽度）／float／complex／
+  str／bytes／tuple／frozenset／嵌套 code）。长度读写带剩余字节校验，截断报 `IllegalArgumentException`。
+  能被 `code.replace` 造出的 body 也写得出来 —— 它持有全部字段，不像 marshal 流那样只有编译器产物才有。
+- **读回**：`PySourcelessFileLoader.get_code`／`exec_module`／`load_module` 不再是点名拒绝，而是读文件、
+  校验 16 字节头、交给 `PyRuntime.readCachePayload`，成功则 `PyRuntime.exec`。载荷不是自有形式（含
+  CPython marshal 流）仍抛原来的点名 `ImportError`；带自有标记但截断／版本不符则抛点名损害原因的
+  `ImportError`，两种失败不混成静默。
+
+**决策一的具名偏差（写进本文件，不用默认值掩盖）**：无论 `sys.dont_write_bytecode` 是多少，本运行时的
+导入系统都不写任何缓存 —— 参考在 `False` 时会写 `__pycache__`。这是实现选择，不是「顺手恒 True」：值
+如实报告、如实接受赋值，只有「写」这一步没做。后果照实承受，见下面的 `test_runpy` 10 条
+`FileNotFoundError`。后续若要让导入系统也落自有格式缓存，需补 `set_data`／`SourceLoader.get_code`
+的读缓存分支与失效校验，那是另一片，不在本轮用改默认值来遮。
+
+**判据一：逐项对比切片 79**（同一收集器）：
+
+| 套件 | 切片 79 | 切片 80 | 说明 |
+|---|---|---|---|
+| `test_runpy` | 40／38／0／2 | **40／28／0／12** | 新增 10 条 err：`RunModuleTestCase` 的 `test_run_module`／`test_run_package`／`test_run_namespace_package`／`test_run_module_in_namespace_package`／`test_run_package_in_namespace_package`／`test_run_namespace_package_in_namespace_package`／`test_run_module_alter_sys`／`test_run_package_alter_sys`／`test_explicit_relative_import`／`test_main_relative_import`。它们先 `__import__` 再 `make_legacy_pyc` 搬 `__pycache__` 里的缓存，本运行时导入不写缓存，故 `FileNotFoundError`；参考靠「会写 pyc」变绿，属口径差，不是本切片改坏的既有行为（这些分支在切片 78 被 `-B` 状态挡住） |
+| `test_importlib` | 304／295／0／2／7 | **304／297／0／0／7** | 这 2 条正是 `resources.test_files.ImplicitContextFiles{Disk,Zip}Tests.test_implicit_files_with_compiled_importlib`：它们用 `py_compile` 把整个 `importlib` 包编译成无源 `c_resources`，再靠 `SourcelessFileLoader` 导入。切片 79 的产物是 CPython marshal 流、被点名拒绝；现在写出自有形式、读回并真跑通，是决策二要求的往返，不是断言虚涨 |
+| `test_json` | 225／224／0／0／1 | **225／224／0／0／1** | 不变 |
+| `test_py_compile` | 34／24／4／6 | **34／24／4／6** | 不变；4 fail／6 err 仍是缺 `_classify_pyc`／`_validate_*_pyc` 与路径过滤器，属切片 78 已登记项 |
+| `test_compileall` | 无法导入 | **无法导入** | 收集期即断在 `test.support` 需要的 `_testmultiphase`（C 扩展装载机），跑不了数字，按「若存在」如实记 |
+
+`test_runpy` 的另外 2 条 err 是切片 79 就有的 `test_script_compiled`（`pkgutil.read_code` 用
+`marshal.loads` 读 `.pyc`，自有载荷不是 marshal 流 —— 这正是决策二要的）与 `test_zipfile_compiled`
+（zip 里找不到 `__main__`）。
+
+**判据二：六套回归逐数不变**：`test_types` 128／124／0／2／2、`test_descr` 163／147／4／4／8、
+`test_class` 42／39／1／0／2、`test_builtin` 147／−663／1／801／8、`test_re` 166／129／21／12／4、
+`test_statistics` 400／400／0／0／0。297 名普查保持 **239／56／2**，无一名字因降级翻绿。
+
+**语料**：新增 `47_bytecode_cache.py` 并登记 `m5Corpus()`，与 `python3.14 -S` **逐字节相同**（普通
+`python3.14` 亦相同）：默认 `False`／`0`、置 `True` 后 `True`／`0`（flags 不快照回写）、置回 `False`；
+`dont_write_bytecode` 为真时 `py_compile` 仍写；写出文件的头等于 `importlib.util.MAGIC_NUMBER`、flags
+字为 `0`、载荷非空；删掉源文件后从 legacy `.pyc` 无源导入，值与 `SourcelessFileLoader` 一致。
+「CPython 读我们产物应失败」与「我们读 CPython `.pyc` 应点名 `ImportError`」是跨解释器断言，差分语料
+两边各读各的文件、无法对拍，改由 `Jy3LauncherTest.aBytecodeCacheCrossesInterpretersOnlyAsARefusal`
+两个方向各跑一次真进程。
+
+**后续切 `.class` 的回顾项（显式记账）**：本轮只换内容格式，文件名与目录布局不动（仍是
+`__pycache__/x.cpython-314.pyc`，头仍用参考 magic）。切到 `.class` 输出时必须回头一起看两件事——
+`CodeCacheStream` 是否还需要存在（`.class` 本身就是可执行形式），以及文件是否改成 `$py.class` 一类
+Jython 风格名字；届时「头声称是 `.pyc`、内容不是」这个暂时的折衷应随之消失。
+
+**门禁**：`env -u PYTHONPATH ./gradlew check --no-watch-fs -Dorg.gradle.vfs.watch=false` **BUILD
+SUCCESSFUL**（8m 28s，26 任务：4 executed／22 up-to-date），JUnit runtime **749**／embedding **587**
+（0 失败 0 错误 0 跳过；`Jy3LauncherTest` 421 例，含新增语料 `47_bytecode_cache.py` 与跨解释器用例）、
+smoke 12/12、surprises 0。语料与两个 `-c` 片段在脚本里把参考标准库插进 `sys.path` 取 `os`／`py_compile`
+（纯 Python 模块，本运行时与其余语料同一条路），门禁清空 `PYTHONPATH` 后仍全绿。
+
 ## 4. 明确不做
 
 Python 子类化 Java / JavaAdapter、`.class` 导出（D3 后置）；CPython C-API 扩展模块兼容（numpy 等）；

@@ -2209,3 +2209,70 @@ surprises 0。提交：代码 `4568400`、`869d3c8`、`beeffb1`、`6a306df` 四�
 - `env -u PYTHONPATH ./gradlew check --no-watch-fs -Dorg.gradle.vfs.watch=false`：**BUILD SUCCESSFUL**
   （8m 5s，26 任务：7 executed／19 up-to-date），JUnit runtime **749**／embedding **585**
   （0 失败 0 错误 0 跳过）、smoke 12/12、surprises 0。
+
+## M5 切片 80 明细（`sys.dont_write_bytecode` 归位与自有字节码缓存；2026-11-17）
+
+**一、两条决策（用户给定，切片 78 的挂账取消）**
+
+- 决策一：`sys.dont_write_bytecode` 默认 `False`、`sys.flags.dont_write_bytecode` 默认 `0`，`-B` 下各自
+  `True`／`1`；程序赋值如实反映在 `sys` 属性上，`sys.flags` 是启动快照、不随后续赋值变化（语料 47 与
+  `python3.14 -S` 逐字节证实）。无论该值是多少，本运行时导入系统**内部不写任何缓存**——这是实现选择，
+  在 PLAN §3.36 具名，不用「恒 True」把默认值偏离藏起来。代价照实承受（见下面的 `test_runpy` 10 err）。
+- 决策二：`py_compile.compile()`／`compileall` 写出的载荷换成自有 `JY3C` 形式，CPython 3.14 读不了、
+  不能执行；自有 `SourcelessFileLoader`／`PyFileFinder` 能读回并导入；CPython legacy `.pyc` 仍按切片 78
+  点名 `ImportError` 拒绝，不放宽成静默失败；16 字节头、文件名与目录布局本轮不动。
+
+**二、改了什么（运行时真做，无空壳、无常量骗断言）**
+
+- 运行时：`PyRuntime` 的 `sys.flags.dont_write_bytecode` 与 `sys.dont_write_bytecode` 改由
+  `commandLine.dontWriteBytecode()` 决定（原来恒 `1`／`True`）；新增 `CodeCacheFormat` 接口与
+  `setCodeCacheFormat`／`cachePayload`／`readCachePayload`。格式放在前端（D2）：code object 的形状属于
+  造它的编译器，下层写不出也读不回，与 `SourceCompiler` 同一接缝。
+- 前端：新增 `CodeCacheStream`——标记 `JY3C`、版本 1、全部字段（参数计数、栈深、flags、首行、
+  文件名／名字／qualname、code／line／exception 三张 byte 表、localsplus 名字与 kinds、常量表、名字表），
+  常量按标签递归（`None`／`True`／`False`／`Ellipsis`／int（`BigInteger` 保宽度）／float／complex／str／
+  bytes／tuple／frozenset／嵌套 code）；长度读写校验剩余字节，截断报 `IllegalArgumentException`。
+  `PyCode.marshalStream()`、`Cpython314Code` 的流记录字段、`MarshalReader` 的登记一并删除。
+- 写出：`ImportlibExternal.payloadOf` 改走 `PyRuntime.cachePayload`；参考的 16 字节头与
+  `MAGIC_NUMBER` 一字未动，`importlib.util.MAGIC_NUMBER`／`test_compileall` 的头校验仍成立。
+- 读回：`PySourcelessFileLoader` 的 `get_code`／`exec_module`／`load_module` 读文件、校验头、交
+  `PyRuntime.readCachePayload`，成功则 `PyRuntime.exec`；非自有载荷（含 CPython marshal 流）仍点名
+  `ImportError`，带标记但截断／版本不符报带原因的 `ImportError`，两种失败不混成静默。
+- embedding：`jy3` 与 `PythonInterpreter` 在 `setSourceCompiler` 旁装 `CodeCacheStream.FORMAT`。
+
+**三、数字（同一收集器，逐项对比切片 79）**
+
+| 套件 | 切片 79 | 切片 80 | 说明 |
+|---|---|---|---|
+| `test_runpy` | 40／38／0／2 | **40／28／0／12** | 新增 10 err 全是「先 `__import__` 再 `make_legacy_pyc` 搬 `__pycache__`」的用例；导入不写缓存故 `FileNotFoundError`。切片 78 这些分支被 `-B` 状态挡住，现在进真实分支。参考靠会写 pyc 变绿，属口径差 |
+| `test_importlib` | 304／295／0／2／7 | **304／297／0／0／7** | 2 err（`ImplicitContextFiles{Disk,Zip}Tests.test_implicit_files_with_compiled_importlib`）转绿：`py_compile` → 自有载荷 → `SourcelessFileLoader` 真跑通，是决策二要求的往返 |
+| `test_json` | 225／224／0／0／1 | **225／224／0／0／1** | 不变 |
+| `test_py_compile` | 34／24／4／6 | **34／24／4／6** | 不变；仍缺 `_classify_pyc`／`_validate_*_pyc`（切片 78 登记） |
+| `test_compileall` | 无法导入 | **无法导入** | 收集期断在 `test.support` 要的 `_testmultiphase`，不造桩、不给假数字 |
+
+六套回归逐数不变：`test_types` 128／124／0／2／2、`test_descr` 163／147／4／4／8、`test_class`
+42／39／1／0／2、`test_builtin` 147／−663／1／801／8、`test_re` 166／129／21／12／4、`test_statistics`
+400／400／0／0／0。297 名普查保持 **239／56／2**，无一名字因降级翻绿。
+
+**四、具名不补**
+
+- 「导入系统不写缓存」是决策一的具名偏差（PLAN §3.36），`test_runpy` 那 10 err 因此不修；不用改默认值
+  或偷偷写缓存换数字。
+- `test_runpy` 原有 2 err：`test_script_compiled`（`pkgutil.read_code` 走 `marshal.loads`，自有载荷不是
+  marshal 流——正是决策二要的结果）与 `test_zipfile_compiled`（zip 里找不到 `__main__`），照旧。
+- `test_py_compile` 的 4 fail／6 err、`test_compileall` 无法导入：切片 78 已登记，本片不动。
+- 16 字节头仍声称参考 magic、内容却不是 `.pyc`：暂时的折衷，已在 PLAN §3.36 记下切 `.class` 时要一起
+  回顾（`CodeCacheStream` 是否还需要、文件名是否换 `$py.class`）。
+
+**五、语料与门禁**
+
+- 新增 `47_bytecode_cache.py` 并登记 `m5Corpus()`，与 `python3.14 -S` 逐字节相同：默认 `False`／`0`、
+  置 `True` 与置回 `False` 的如实反映、`flags` 不快照回写、`dont_write_bytecode` 为真时 `py_compile`
+  仍写、头等于 `MAGIC_NUMBER` 且载荷非空、删源后无源导入得到的值与 `SourcelessFileLoader` 一致。
+- 跨解释器两方向由 `Jy3LauncherTest.aBytecodeCacheCrossesInterpretersOnlyAsARefusal` 真进程各跑一次：
+  jy3 产物被参考 import 失败；参考 `py_compile` 的 `.pyc` 被 jy3 以点名 `ImportError` 拒绝。
+- 首轮门禁抓到语料与两个 `-c` 片段在清空 `PYTHONPATH` 后取不到 `os`／`py_compile`（纯 Python 标准库
+  模块）：按其余语料的办法在脚本里 `sys.path.insert(0, STD)`，未改成让运行时依赖外部 `PYTHONPATH`。
+- `env -u PYTHONPATH ./gradlew check --no-watch-fs -Dorg.gradle.vfs.watch=false`：**BUILD SUCCESSFUL**
+  （8m 28s，26 任务：4 executed／22 up-to-date），JUnit runtime **749**／embedding **587**
+  （0 失败 0 错误 0 跳过，`Jy3LauncherTest` 421 例）、smoke 12/12、surprises 0。

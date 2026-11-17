@@ -5,16 +5,18 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.Arrays;
 
 /**
  * {@code SourcelessFileLoader}: the loader the reference gives a {@code .pyc} that has no source
  * beside it.
  *
  * <p>This runtime compiles source and keeps code in its own form, so a CPython bytecode cache is
- * something it can name but not run. The spec, the filename, the file's bytes and the directory it
- * would search are all answered exactly as the reference answers them; only {@code get_code} — and
- * therefore {@code exec_module} — refuses, with an {@link ImportError} that says why. That refusal is
- * the deliberate behaviour of design D2, not an accident of a missing file.
+ * something it can name but not run. A cache this runtime wrote itself is read back and executed — the
+ * payload is {@link CodeCacheFormat}'s, not CPython's marshal stream — while a {@code .pyc} from the
+ * reference interpreter is refused by name with an {@link ImportError} that says why. That refusal is
+ * the deliberate behaviour of design D2, not an accident of a missing file. The spec, the filename, the
+ * file's bytes and the directory it would search are answered exactly as the reference answers them.
  */
 public final class PySourcelessFileLoader extends PyObject {
 
@@ -28,13 +30,13 @@ public final class PySourcelessFileLoader extends PyObject {
                     PySourcelessFileLoader::isPackage)
             .add("create_module", "Create a module from a spec, or None to let the import system.",
                     PySourcelessFileLoader::createModule)
-            .add("exec_module", "Refuse: this runtime does not execute CPython bytecode.",
+            .add("exec_module", "Execute the module's code in the module's namespace.",
                     PySourcelessFileLoader::execModule)
             .add("load_module", "Load a module by name, the way the old import protocol did.",
                     PySourcelessFileLoader::loadModule)
             .add("get_source", "Return None: a sourceless module has no source.",
                     PySourcelessFileLoader::getSource)
-            .add("get_code", "Refuse: this runtime does not execute CPython bytecode.",
+            .add("get_code", "Return the code object a cache written by this runtime carries.",
                     PySourcelessFileLoader::getCode)
             .add("get_data", "Return the file's bytes.", PySourcelessFileLoader::getData)
             .add("path_stats", "Return the mtime and size a cache compares.",
@@ -76,8 +78,12 @@ public final class PySourcelessFileLoader extends PyObject {
     private static PyObject execModule(PyObject self, PyObject[] args, String[] kwNames) {
         ImportArguments.bind(
                 "SourcelessFileLoader.exec_module", args, kwNames, new String[] {"module"}, 1);
-        PyObject name = Slots.getAttr(args[0], "__name__");
-        throw bytecodeRefused(((PySourcelessFileLoader) self).path(), Slots.str(name));
+        PySourcelessFileLoader loader = (PySourcelessFileLoader) self;
+        PyObject module = args[0];
+        PyObject name = Slots.getAttr(module, "__name__");
+        PyCode code = loader.code(Slots.str(name));
+        PyRuntime.exec(code, (PyModule) module, null);
+        return PyNone.INSTANCE;
     }
 
     private static PyObject loadModule(PyObject self, PyObject[] args, String[] kwNames) {
@@ -85,7 +91,7 @@ public final class PySourcelessFileLoader extends PyObject {
                 "SourcelessFileLoader.load_module", args, kwNames, new String[] {"fullname"}, 1);
         PySourcelessFileLoader loader = (PySourcelessFileLoader) self;
         loader.checkName(args[0]);
-        throw bytecodeRefused(loader.path(), Slots.str(args[0]));
+        return PyRuntime.importModule(Slots.str(args[0]));
     }
 
     // --- what a reader asks ---------------------------------------------------------------
@@ -120,7 +126,7 @@ public final class PySourcelessFileLoader extends PyObject {
                 "SourcelessFileLoader.get_code", args, kwNames, new String[] {"fullname"}, 1);
         PySourcelessFileLoader loader = (PySourcelessFileLoader) self;
         loader.checkName(args[0]);
-        throw bytecodeRefused(loader.path(), Slots.str(args[0]));
+        return (PyObject) loader.code(Slots.str(args[0]));
     }
 
     private static PyObject getData(PyObject self, PyObject[] args, String[] kwNames) {
@@ -167,7 +173,54 @@ public final class PySourcelessFileLoader extends PyObject {
 
     // --- underneath ----------------------------------------------------------------------
 
-    /** The refusal {@code exec_module}, {@code get_code} and {@code load_module} share. */
+    /** The size of the header {@code py_compile} writes: magic, flags, then two stamp fields. */
+    private static final int HEADER_SIZE = 16;
+
+    /**
+     * Read and decode this loader's file.
+     *
+     * <p>The header is the reference's, so what decides whether a file is readable is the payload:
+     * this runtime's own cache form decodes, and anything else — the marshal stream of a CPython
+     * {@code .pyc} above all — is refused by name rather than ignored. A file carrying this runtime's
+     * marker but cut short is refused with the damage named, so "somebody else's format" and "ours,
+     * broken" do not collapse into one silent failure.
+     */
+    private PyCode code(String fullname) {
+        byte[] data;
+        try {
+            data = Files.readAllBytes(Path.of(path()));
+        } catch (IOException unreadable) {
+            throw Slots.importError("cannot read %s", path());
+        }
+        if (data.length < HEADER_SIZE || !hasMagic(data)) {
+            throw bytecodeRefused(path(), fullname);
+        }
+        PyCode decoded;
+        try {
+            decoded = PyRuntime.readCachePayload(
+                    Arrays.copyOfRange(data, HEADER_SIZE, data.length));
+        } catch (IllegalArgumentException broken) {
+            throw Slots.importError(
+                    "cannot read the bytecode cache '%s' for %s: %s",
+                    path(), fullname, broken.getMessage());
+        }
+        if (decoded == null) {
+            throw bytecodeRefused(path(), fullname);
+        }
+        return decoded;
+    }
+
+    private boolean hasMagic(byte[] data) {
+        byte[] magic = ImportlibExternal.MAGIC_NUMBER;
+        for (int i = 0; i < magic.length; i++) {
+            if (data[i] != magic[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** The refusal {@code get_code} and {@code exec_module} share for a file this runtime cannot read. */
     static PyRaise bytecodeRefused(String path, String fullname) {
         return Slots.importError(
                 "cannot read CPython bytecode cache '%s' for %s: this runtime compiles source, "

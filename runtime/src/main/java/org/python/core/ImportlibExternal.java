@@ -20,12 +20,12 @@ import java.nio.file.StandardOpenOption;
  * and {@code importlib.util} actually read: the magic number, the two {@code .pyc} header writers,
  * the two path functions that name a cache file, and the three small helpers around them.
  *
- * <p>{@code _code_to_timestamp_pyc} and {@code _code_to_hash_pyc} need the code object's marshal
- * payload. {@link PyCode#marshalStream()} is that payload for any code this runtime compiled — the
- * stream the compiler produced is exactly {@code marshal.dumps(code)} — so a {@code .pyc} written
- * here holds a code object the reference interpreter can also load. A code object built by
- * {@code code.replace} or {@code code.__new__} has no such stream, and the writers refuse it by
- * name rather than writing a header over nothing.
+ * <p>{@code _code_to_timestamp_pyc} and {@code _code_to_hash_pyc} glue a header to the code object's
+ * payload. The header keeps the reference's layout and magic number; the payload is this runtime's own
+ * {@link CodeCacheFormat}, so a {@code .pyc} written here is not a file the reference interpreter can
+ * load or execute. Only {@code SourcelessFileLoader} on this side reads it back. A code object the
+ * installed format cannot describe makes the writers refuse by name rather than write a header over
+ * nothing.
  *
  * <p>Known gaps, all named: no {@code _classify_pyc} / {@code _validate_*_pyc} / {@code _fix_up_module}
  * / {@code _bless_my_loader}, and no {@code _get_supported_file_loaders}. {@code _LoaderBasics},
@@ -565,18 +565,26 @@ final class ImportlibExternal {
         return PyByteArray.of(out.toByteArray());
     }
 
-    /** The marshal stream of a code object, which is what a {@code .pyc} carries after its header. */
+    /**
+     * The payload of this runtime's own cache form, which is what a {@code .pyc} carries after its
+     * header.
+     *
+     * <p>It is not a marshal stream: the header keeps the reference's layout and magic number, but the
+     * bytes behind it belong to the front end that built the code object, so the reference interpreter
+     * cannot execute the file. {@link CodeCacheFormat} is that form, handed down through
+     * {@link PyRuntime#cachePayload}.
+     */
     private static byte[] payloadOf(PyObject code) {
         if (!(code instanceof PyCode pyCode)) {
             throw Slots.typeError(
                     "_code_to_*_pyc() argument 1 must be a code object, not %s",
                     Slots.argumentName(code));
         }
-        byte[] payload = pyCode.marshalStream();
+        byte[] payload = PyRuntime.cachePayload(pyCode);
         if (payload == null) {
             throw Slots.typeError(
-                    "this code object has no marshal stream to write: it was built by "
-                            + "code.replace() or code.__new__() rather than by the compiler");
+                    "this code object has no cache form to write: the installed front end does not "
+                            + "describe it");
         }
         return payload;
     }

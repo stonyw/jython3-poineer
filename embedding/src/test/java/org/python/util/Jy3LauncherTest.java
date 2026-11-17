@@ -575,6 +575,63 @@ class Jy3LauncherTest {
         answersExactlyAsCpython("m5/corpus", scriptName);
     }
 
+    /**
+     * M5 slice 80: the two directions a bytecode cache can cross interpreters, which a corpus script
+     * cannot compare because each interpreter reads its own file in a differential run.
+     *
+     * <p>A cache this runtime writes must not be runnable by the reference, even though its header is
+     * the header the reference recognises; and a cache the reference wrote must be refused here by
+     * name, not skipped in silence. Both are deliberate — this runtime's code objects are its own —
+     * so both are checked rather than assumed.
+     */
+    @Test
+    void aBytecodeCacheCrossesInterpretersOnlyAsARefusal() throws Exception {
+        write("bcc_subject.py", "VALUE = 80\n");
+        Result wrote = jy3(List.of("-c",
+                "import sys\n"
+                        + "sys.path.insert(0, '" + REFERENCE_STDLIB + "')\n"
+                        + "import py_compile\n"
+                        + "py_compile.compile('bcc_subject.py', cfile='bcc_ours.pyc', doraise=True)\n"
+                        + "print('wrote')\n"));
+        assertThat(wrote.exit()).as("jy3 py_compile").isEqualTo(0);
+        assertThat(wrote.out()).as("jy3 py_compile").isEqualTo("wrote\n");
+        Files.delete(work.resolve("bcc_subject.py"));
+
+        Result reference = cpython(List.of("-c",
+                "import sys\n"
+                        + "sys.path.insert(0, '.')\n"
+                        + "try:\n"
+                        + "    import bcc_ours\n"
+                        + "except BaseException as problem:\n"
+                        + "    print('reference-failed', type(problem).__name__)\n"
+                        + "else:\n"
+                        + "    print('reference-ran', bcc_ours.VALUE)\n"));
+        assertThat(reference.out()).as("the reference reading our cache")
+                .startsWith("reference-failed");
+
+        write("bcc_theirs.py", "VALUE = 81\n");
+        Result theirs = cpython(List.of("-c",
+                "import py_compile\n"
+                        + "py_compile.compile('bcc_theirs.py', cfile='bcc_theirs.pyc', doraise=True)\n"));
+        assertThat(theirs.exit()).as("reference py_compile").isEqualTo(0);
+        Files.delete(work.resolve("bcc_theirs.py"));
+
+        Result ours = jy3(List.of("-c",
+                "import sys\n"
+                        + "sys.path.insert(0, '.')\n"
+                        + "try:\n"
+                        + "    import bcc_theirs\n"
+                        + "except BaseException as problem:\n"
+                        + "    print(type(problem).__name__, problem)\n"));
+        assertThat(ours.out()).as("our runtime reading a CPython cache")
+                .contains("ImportError")
+                .contains("cannot read CPython bytecode cache");
+    }
+
+    /** Where the reference keeps the pure-Python standard library this runtime reads as its own. */
+    private static final String REFERENCE_STDLIB =
+            "/opt/homebrew/Cellar/python@3.14/3.14.10/Frameworks/Python.framework/Versions/3.14/lib/python3.14";
+
     private static List<String> m5Corpus() {
         return List.of(
                 "01_ast_nodes_and_parse.py",
@@ -622,7 +679,8 @@ class Jy3LauncherTest {
                 "43_m_run_module.py",
                 "44_stdin_and_interrupt.py",
                 "45_zipimport.py",
-                "46_importlib_metadata.py");
+                "46_importlib_metadata.py",
+                "47_bytecode_cache.py");
     }
 
     private static List<String> m3Corpus() {
