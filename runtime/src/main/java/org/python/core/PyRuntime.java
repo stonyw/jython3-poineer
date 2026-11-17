@@ -44,7 +44,7 @@ public final class PyRuntime {
      * extension modules, which are imports this runtime answers in Java instead.
      */
     private static final String[] BUILTIN_MODULE_NAMES =
-            {"builtins", "sys", "_ast", "_datetime", "_socket", "_io", "_tokenize", "_opcode", "_signal",
+            {"builtins", "sys", "_abc", "_ast", "_datetime", "_socket", "_io", "_tokenize", "_opcode", "_signal",
                 "_string", "_types", "_weakref", "itertools", "_thread", "atexit", "_imp", "_random",
                 "_struct", "binascii", "zlib", "array", "mmap", "_hashlib", "_md5", "_sha1", "_sha2", "_sha3",
                 "_blake2", "_codecs", "_multibytecodec", "_codecs_cn", "_codecs_hk", "_codecs_jp",
@@ -809,6 +809,12 @@ public final class PyRuntime {
         if (dotted.equals("_ast")) {
             return cached(AstModule.install(), dotted);
         }
+        // `_abc` is a C module in the reference; here its helpers are Python source beside the Java
+        // class, so `abc.py` takes its C-shaped path (the wrapper frame that lets typing's reckless
+        // protocol checks through) instead of falling back to `_py_abc`.
+        if (dotted.equals("_abc")) {
+            return cached(AbcModule.install(), dotted);
+        }
         // `_datetime` is in the same position and for the same reason: its six types are written in
         // Python and compiled on first import, and `datetime.py` imports it from module scope.
         if (dotted.equals("_datetime")) {
@@ -880,6 +886,9 @@ public final class PyRuntime {
         }
         if (name.equals("_ast")) {
             return keep(AstModule.install(), name);
+        }
+        if (name.equals("_abc")) {
+            return keep(AbcModule.install(), name);
         }
         if (name.equals("_datetime")) {
             return keep(DatetimeModule.install(), name);

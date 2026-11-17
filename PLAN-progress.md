@@ -2141,3 +2141,71 @@ surprises 0。提交：代码 `4568400`、`869d3c8`、`beeffb1`、`6a306df` 四�
 - `env -u PYTHONPATH ./gradlew check --no-watch-fs -Dorg.gradle.vfs.watch=false` **BUILD
   SUCCESSFUL**（8m 32s，26 任务：10 executed／16 up-to-date），JUnit 汇总 runtime 749／embedding 584
   （0 失败 0 错误 0 跳过，`Jy3LauncherTest` 418 例含新语料 `45_zipimport.py`）、smoke 12/12、surprises 0。
+
+## M5 切片 79 明细（`test_importlib` 的 err/fail 面；2026-11-17）
+
+**一、归因普查（入口 `217／79／26／106／6`，132 个非绿 = 26 fail + 106 err）**
+
+| 类 | 条数 | 代表用例 | 根因 |
+|---|---|---|---|
+| A | 125 | `resources.test_read.ReadDiskTests.test_read_bytes`、`test_open.Common*Tests`、`test_resource.ResourceZipTests.test_is_file_exists` | `importlib.resources` 读取链：装载机无 `get_resource_reader`（89 条 `Can't open orphan path`、15 条 `is_*` 断言、11 条内容清单、6 条 `CompatibilityFiles.SpecPath.joinpath()`、2 条 `read_text(errors=)`、1 条 reader 为 `None`、1 条 `str + PurePosixPath`） |
+| B | 2 | `resources.test_files.ImplicitContextFiles{Disk,Zip}Tests.test_implicit_files_with_compiled_importlib` | `pathString` 未走 `os.fspath`：`expected str, bytes or os.PathLike object, not PosixPath` |
+| C | 5 | `resources.test_custom.CustomTraversableResourcesTests.test_custom_loader`、`test_files.Open{Disk,Namespace,NamespaceZip,Zip}Tests.test_traversable` | 缺 `_abc`，`abc.py` 走 `_py_abc`：`Protocols with non-method members don't support issubclass()` |
+| D | 5 个子模块 | `metadata.test_api`／`test_main`／`test_zip`、`test_lazy`、`test_namespace_pkgs` | `importlib.abc` 需要 `_bootstrap_external._LoaderBasics`／`FileLoader`／`SourceLoader`／`AppleFrameworkLoader`；`test_lazy` 另需 `_bootstrap._load_module_shim` |
+| E | 29 个子模块 | `builtin/*`、`extension/*`、`frozen/*`、`import_/*`、`source/*`、`test_abc` 等 | `SkipTest: No module named '_testmultiphase'`（CPython ABI 扩展装载机），具名不补 |
+| F | 63 err＋6 fail | `metadata.test_api.APITests.test_entry_points` 等 | D 解锁后新暴露：`PathFinder` 无 `find_distributions`，`Distribution._discover_resolvers()` 为空，全部 `PackageNotFoundError`／空断言 |
+
+**二、修了什么（运行时真做，无空壳、无常量骗断言）**
+
+- A：`PySourceFileLoader`／`PySourcelessFileLoader`／`PyZipImporter`／`PyNamespaceLoader` 补
+  `get_resource_reader`；`ImportlibExternal.reader(className, ...)` 从 `importlib.readers` 取
+  `FileReader`／`ZipReader`／`NamespaceReader` 并按构造签名传 loader（或 module／path）。
+- B：`ImportlibExternal.pathString` 先走 `os.fspath`（`__fspath__` 与 `Path` 都接受）；两条
+  `test_implicit_files_with_compiled_importlib` 由此推进到更深的 `.pyc` 一层。
+- C：新增 `AbcModule`（Java）与 `abc-bootstrap.py`（资源），`_abc` 成为内建模块，`abc.py` 走
+  `from _abc import ...` 的 C 形状；`_abc_init`／`_abc_register`（用 `issubclass`，对应
+  `PyObject_IsSubclass`）／`_reset_registry`／`_reset_caches`／`get_cache_token`／`_get_dump`／
+  `_counter` 按参考。`_abc_instancecheck`／`_abc_subclasscheck` **用 Java 写**：参考里它们是 C 函数、
+  不产生 Python 帧，`typing._caller(2)` 才看到 `abc`；Python 实现会多 `_abc` 一帧而继续误拒 Protocol。
+- D：`_bootstrap_external` 按参考补 `_LoaderBasics`／`FileLoader`／`SourceLoader`／
+  `AppleFrameworkLoader`（堆类型，函数体照参考）；`_bootstrap` 补 `_load_module_shim`
+  （`DeprecationWarning` → `spec_from_loader` → 已在 `sys.modules` 则 `exec`，否则 `load`）。
+- F：`PathFinder` 补 `find_distributions` 静态方法，转调
+  `importlib.metadata.MetadataPathFinder.find_distributions`，关键字参数如实透传。
+
+**三、数字（同一收集器，包递归）**
+
+| 阶段 | ran | ok | fail | err | skip |
+|---|---|---|---|---|---|
+| 切片入口 | 217 | 79 | 26 | 106 | 6 |
+| A 修后 | 217 | 204 | 0 | 7 | 6 |
+| B＋C 修后 | 217 | 209 | 0 | 2 | 6 |
+| D 解锁后（新暴露 F） | 304 | 228 | 6 | 63 | 7 |
+| **F 修后** | **304** | **295** | **0** | **2** | **7** |
+
+`test_runpy` 保持 40／38／0／2；`test_json` 225／224／0／0／1；六套回归逐数不变（`test_types`
+128／124／0／2／2、`test_descr` 163／147／4／4／8、`test_class` 42／39／1／0／2、`test_builtin`
+147／−663／1／801／8、`test_re` 166／129／21／12／4、`test_statistics` 400／400／0／0／0）。297 名普查
+238／57／2 → **239／56／2**：唯一变动是 `_abc` 转 `OK`，无退化。
+
+**四、具名不补**
+
+- 2 err：`test_implicit_files_with_compiled_importlib` 要读 CPython 编译的 `c_resources/__init__.pyc`；
+  切片 78 已把这条路径定为点名 `ImportError`，属「CPython code object 交换」，与 `.pyc` 路线一起挂账。
+- 29 个子模块：`_testmultiphase`（C 扩展装载机），JVM 不能加载 CPython ABI `.so`；不写桩。
+- `SourceLoader.get_code` 不读写 `.pyc`；`_classify_pyc`／`_validate_*_pyc`／`_fix_up_module`／
+  `_bless_my_loader`／`_get_supported_file_loaders` 仍缺（切片 78 已登记）。
+- `sys.getsizeof`、C 扩展装载机、CPython code object 交换：结构性硬墙，按 PLAN §4 具名，不给假值。
+- 切片 78 挂账（`sys.dont_write_bytecode` 恒 `True`、`py_compile` 产物、code object 自有形式）一行未改。
+
+**五、语料与门禁**
+
+- 新增 `46_importlib_metadata.py` 并登记 `m5Corpus()`，与 `python3.14 -S` 逐字节相同：`.dist-info` 与
+  legacy `.egg-info` 的发现、名字规范化、`metadata`／`metadata.json`／`read_text`／`files`／
+  `requires`／`entry_points`／`Distribution.at`、`distributions(path=)`、`_search_paths`、`Context`、
+  `PathFinder.find_distributions(context=...)` 的关键字透传、`PackageNotFoundError`／空名 `ValueError`。
+  脚本把参考标准库插进 `sys.path` 后修正 `importlib.__path__`（本运行时在脚本路径存在前就建好内建
+  `importlib`；参考侧该条目本就在，插入只重复一次）。
+- `env -u PYTHONPATH ./gradlew check --no-watch-fs -Dorg.gradle.vfs.watch=false`：**BUILD SUCCESSFUL**
+  （8m 5s，26 任务：7 executed／19 up-to-date），JUnit runtime **749**／embedding **585**
+  （0 失败 0 错误 0 跳过）、smoke 12/12、surprises 0。

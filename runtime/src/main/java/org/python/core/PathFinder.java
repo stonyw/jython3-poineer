@@ -50,6 +50,18 @@ final class PathFinder {
         namespace.put(
                 PyStr.interned("find_spec"),
                 new PyClassMethod(new PyNativeFunction("find_spec", PathFinder::findSpec)));
+        // The reference declares this as a staticmethod that imports `importlib.metadata` and hands
+        // the call to `MetadataPathFinder.find_distributions`. `importlib.metadata` reaches its
+        // distributions through a walk over `sys.meta_path`, so without this attribute every search
+        // finds no resolver at all.
+        namespace.put(
+                PyStr.interned("find_distributions"),
+                new PyStaticMethod(
+                        new PyNativeFunction(
+                                "find_distributions", PathFinder::findDistributions)
+                                .documented(
+                                        "Find distributions along sys.path, through\n"
+                                                + "importlib.metadata.MetadataPathFinder.")));
         namespace.put(PyStr.interned("__static_attributes__"), PyTuple.of());
         PyType made =
                 (PyType)
@@ -60,6 +72,25 @@ final class PathFinder {
                                 },
                                 null);
         return made.filedUnder("_frozen_importlib_external.PathFinder");
+    }
+
+    /**
+     * {@code find_distributions(*args, **kwargs)}: the reference hands this to
+     * {@code importlib.metadata.MetadataPathFinder.find_distributions}, which is what the metadata
+     * tests read off {@code sys.meta_path}.
+     */
+    private static PyObject findDistributions(PyObject[] args, String[] kwNames) {
+        PyObject metadata = PyRuntime.importModule("importlib.metadata");
+        PyObject finder = Slots.getAttr(metadata, "MetadataPathFinder");
+        PyTuple names = null;
+        if (kwNames != null && kwNames.length != 0) {
+            PyObject[] spelled = new PyObject[kwNames.length];
+            for (int i = 0; i < kwNames.length; i++) {
+                spelled[i] = PyStr.of(kwNames[i]);
+            }
+            names = PyTuple.of(spelled);
+        }
+        return Slots.call(Slots.getAttr(finder, "find_distributions"), args, names);
     }
 
     /**

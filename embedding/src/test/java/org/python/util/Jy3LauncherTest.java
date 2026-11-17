@@ -621,7 +621,8 @@ class Jy3LauncherTest {
                 "42_numeric_slot_order.py",
                 "43_m_run_module.py",
                 "44_stdin_and_interrupt.py",
-                "45_zipimport.py");
+                "45_zipimport.py",
+                "46_importlib_metadata.py");
     }
 
     private static List<String> m3Corpus() {

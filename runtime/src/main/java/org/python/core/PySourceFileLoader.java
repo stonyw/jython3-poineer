@@ -46,7 +46,9 @@ public final class PySourceFileLoader extends PyObject {
             .add("source_to_code", "Compile source bytes or text into a code object.",
                     PySourceFileLoader::sourceToCode)
             .add("path_stats", "Return the mtime and size a timestamp cache compares.",
-                    PySourceFileLoader::pathStats);
+                    PySourceFileLoader::pathStats)
+            .add("get_resource_reader", "Return a reader for the package's resources.",
+                    PySourceFileLoader::getResourceReader);
 
     private final PyDict dictionary;
 
@@ -214,6 +216,13 @@ public final class PySourceFileLoader extends PyObject {
             throw Slots.osError(
                     "%s", unreadable.getMessage() == null ? path : unreadable.getMessage());
         }
+    }
+
+    /** {@code get_resource_reader(fullname)}: the reference's lazy import of {@code FileReader}. */
+    private static PyObject getResourceReader(PyObject self, PyObject[] args, String[] kwNames) {
+        ImportArguments.bind("SourceFileLoader.get_resource_reader", args, kwNames,
+                new String[] {"fullname"}, 1);
+        return ImportlibExternal.reader("FileReader", self);
     }
 
     // --- underneath ----------------------------------------------------------------------

@@ -79,8 +79,46 @@ final class ImportlibBootstrap {
                 "_handle_fromlist", ImportlibBootstrap::handleFromList));
         module.set("_call_with_frames_removed", new PyNativeFunction(
                 "_call_with_frames_removed", ImportlibBootstrap::callWithFramesRemoved));
+        module.set("_load_module_shim", new PyNativeFunction(
+                "_load_module_shim", ImportlibBootstrap::loadModuleShim));
         module.set("_new_module", new PyNativeFunction("_new_module", ImportlibBootstrap::newModule0));
         return module;
+    }
+
+    /**
+     * {@code _load_module_shim(self, fullname)}: the deprecated loading path, warning first.
+     *
+     * <p>This is the reference's body in its order — the deprecation warning, the spec built from the
+     * loader, and then either execution into the module already in {@code sys.modules} or a fresh
+     * load. {@code importlib._bootstrap_external._LoaderBasics.load_module} is its only caller.
+     */
+    private static PyObject loadModuleShim(PyObject[] args, String[] kwNames) {
+        PyObject[] values = ImportArguments.bind(
+                "_load_module_shim", args, kwNames, new String[] {"self", "fullname"}, 2);
+        PyObject loader = values[0];
+        PyObject fullname = values[1];
+        PyModule warnings = (PyModule) PyRuntime.importModule("_warnings");
+        Slots.call(
+                Slots.getAttr(warnings, "warn"),
+                new PyObject[] {
+                    PyStr.of("the load_module() method is deprecated and slated for removal in "
+                            + "Python 3.15; use exec_module() instead"),
+                    PyRuntime.builtin("DeprecationWarning")
+                },
+                null);
+        PyObject spec = specFromLoader(new PyObject[] {fullname, loader}, null);
+        if (!(fullname instanceof PyStr name)) {
+            throw Slots.typeError(
+                    "_load_module_shim() argument 2 must be str, not %s",
+                    fullname.getType().filedName());
+        }
+        PyDict table = PyRuntime.moduleTable();
+        PyStr key = PyStr.interned(name.getValue());
+        PyObject filed = table.get(key);
+        if (filed != null) {
+            return exec(new PyObject[] {spec, filed}, null);
+        }
+        return load(new PyObject[] {spec}, null);
     }
 
     private static PyObject load(PyObject[] args, String[] kwNames) {

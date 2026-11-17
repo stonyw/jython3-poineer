@@ -26,7 +26,9 @@ final class PyNamespaceLoader extends PyObject {
             .addOne("create_module", "Create a module from a spec.",
                     (self, argument) -> PyNone.INSTANCE)
             .addOne("exec_module", "Execute the module's code.",
-                    (self, argument) -> PyNone.INSTANCE);
+                    (self, argument) -> PyNone.INSTANCE)
+            .add("get_resource_reader", "Return a reader for the namespace's resources.",
+                    PyNamespaceLoader::getResourceReader);
 
     private final PyDict fields;
 
@@ -34,6 +36,14 @@ final class PyNamespaceLoader extends PyObject {
         super(PyType.NAMESPACE_LOADER);
         this.fields = PyDict.empty();
         fields.put(PATH, path);
+    }
+
+    /** {@code get_resource_reader(module)}: the reference's lazy import of {@code NamespaceReader}. */
+    private static PyObject getResourceReader(PyObject self, PyObject[] args, String[] kwNames) {
+        ImportArguments.bind("NamespaceLoader.get_resource_reader", args, kwNames,
+                new String[] {"module"}, 1);
+        return ImportlibExternal.reader(
+                "NamespaceReader", ((PyNamespaceLoader) self).fields.get(PATH));
     }
 
     @Override

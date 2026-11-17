@@ -28,9 +28,10 @@ import java.nio.file.StandardOpenOption;
  * name rather than writing a header over nothing.
  *
  * <p>Known gaps, all named: no {@code _classify_pyc} / {@code _validate_*_pyc} / {@code _fix_up_module}
- * / {@code _bless_my_loader}, no {@code FileLoader} / {@code SourceLoader} / {@code _LoaderBasics}
- * class bodies (only the four types this runtime already has are re-exported), and no
- * {@code _get_supported_file_loaders}. {@code debug_override} is honoured but does not warn, and
+ * / {@code _bless_my_loader}, and no {@code _get_supported_file_loaders}. {@code _LoaderBasics},
+ * {@code FileLoader} and {@code SourceLoader} are assembled as heap types from the reference's bodies,
+ * except that {@code SourceLoader.get_code} does not read or write a {@code .pyc} (this runtime has no
+ * readable cache format yet). {@code debug_override} is honoured but does not warn, and
  * {@code _write_atomic} takes its permission from the process umask instead of the {@code mode}
  * argument, because this runtime has no {@code fchmod}.
  */
@@ -74,6 +75,9 @@ final class ImportlibExternal {
         module.set("SourceFileLoader", PyType.SOURCE_FILE_LOADER);
         module.set("SourcelessFileLoader", PyType.SOURCELESS_FILE_LOADER);
         module.set("ExtensionFileLoader", PyType.EXTENSION_FILE_LOADER);
+        // The reference declares this right after `FileFinder`, without a platform guard, and the
+        // metadata tests read it from this module by name.
+        module.set("AppleFrameworkLoader", PyType.APPLE_FRAMEWORK_LOADER);
         module.set("NamespaceLoader", PyType.NAMESPACE_LOADER);
         // `importlib.abc` registers these three against the frozen classes, looking each name up in
         // `_frozen_importlib` first and here when that module does not have it. All three live in this
@@ -116,7 +120,398 @@ final class ImportlibExternal {
         module.set("_get_cached",
                 PyNativeFunction.positional("_get_cached", ImportlibExternal::getCached)
                         .documented("Return the cache path for a source name, if it has one."));
+        module.set("_LoaderBasics", loaderBasics = newLoaderBasics());
+        module.set("FileLoader", newFileLoader());
+        module.set("SourceLoader", newSourceLoader(loaderBasics));
         return module;
+    }
+
+    /** The {@code _LoaderBasics} type built for this module, so {@code FileLoader.load_module} can reach it. */
+    private static PyType loaderBasics;
+
+    // --- _LoaderBasics -------------------------------------------------------------------
+
+    /**
+     * {@code _LoaderBasics}: the four bodies {@code SourceLoader} and {@code SourcelessFileLoader}
+     * inherit, and the two {@code importlib.abc} copies onto {@code InspectLoader}.
+     *
+     * <p>The reference declares the class in this module's own source. This runtime builds
+     * {@code _bootstrap_external} while the interpreter is still starting, before it has a compiler,
+     * so the class is assembled from the same four bodies as a heap type instead of being compiled
+     * from text. {@code importlib.abc} reads {@code exec_module} and {@code load_module} off it at
+     * import time and installs them in its own class bodies, so both have to be genuine
+     * descriptor-bound functions rather than placeholders.
+     */
+    private static PyType newLoaderBasics() {
+        PyDict namespace = PyDict.empty();
+        namespace.put(PyStr.interned("__module__"), PyStr.of("_frozen_importlib_external"));
+        namespace.put(PyStr.interned("__qualname__"), PyStr.of("_LoaderBasics"));
+        namespace.put(PyStr.interned("__doc__"), PyStr.of(
+                "Base class of common code needed by both SourceLoader and\n"
+                        + "SourcelessFileLoader."));
+        namespace.put(PyStr.interned("is_package"),
+                PyNativeFunction.method("is_package", ImportlibExternal::isPackageByFilename));
+        namespace.put(PyStr.interned("create_module"),
+                PyNativeFunction.method("create_module", ImportlibExternal::createModule));
+        namespace.put(PyStr.interned("exec_module"),
+                PyNativeFunction.method("exec_module", ImportlibExternal::execModule));
+        namespace.put(PyStr.interned("load_module"),
+                PyNativeFunction.method("load_module", ImportlibExternal::loadModule));
+        PyType made = (PyType) Classes.newType(
+                PyType.TYPE,
+                new PyObject[] {
+                    PyStr.of("_LoaderBasics"), PyTuple.of(PyType.OBJECT), namespace
+                },
+                null);
+        return made.filedUnder("_frozen_importlib_external._LoaderBasics");
+    }
+
+    /**
+     * {@code is_package(fullname)}: whether {@code get_filename}'s stem is {@code __init__} while the
+     * module's own tail is not.
+     *
+     * <p>The reference splits the path with {@code _path_split} and then cuts the extension with
+     * {@code rsplit('.', 1)}; on POSIX the first split is at the last {@code /}, which is what this
+     * does. A name that is not text is refused the way the reference's {@code rpartition} refuses it.
+     */
+    private static PyObject isPackageByFilename(PyObject[] args, String[] kwNames) {
+        PyObject[] values = ImportArguments.bind(
+                "_LoaderBasics.is_package", args, kwNames, new String[] {"self", "fullname"}, 2);
+        PyObject fullname = values[1];
+        if (!(fullname instanceof PyStr name)) {
+            throw Slots.attributeError(
+                    "'%s' object has no attribute 'rpartition'", fullname.getType().filedName());
+        }
+        PyObject filename = Slots.call(
+                Slots.getAttr(values[0], "get_filename"), new PyObject[] {fullname}, null);
+        String path = pathString(filename);
+        int slash = path.lastIndexOf('/');
+        String tail = slash < 0 ? path : path.substring(slash + 1);
+        int dot = tail.lastIndexOf('.');
+        String stem = dot < 0 ? tail : tail.substring(0, dot);
+        String text = name.getValue();
+        int last = text.lastIndexOf('.');
+        String tailName = last < 0 ? text : text.substring(last + 1);
+        return stem.equals("__init__") && !tailName.equals("__init__")
+                ? PyBool.TRUE
+                : PyBool.FALSE;
+    }
+
+    /** {@code create_module(spec)}: the reference's implicit {@code None}, "use default semantics". */
+    private static PyObject createModule(PyObject[] args, String[] kwNames) {
+        ImportArguments.bind(
+                "_LoaderBasics.create_module", args, kwNames, new String[] {"self", "spec"}, 2);
+        return PyNone.INSTANCE;
+    }
+
+    /**
+     * {@code exec_module(module)}: compile the module's code and run it in the module's dictionary.
+     *
+     * <p>The reference goes through {@code _bootstrap._call_with_frames_removed(exec, code,
+     * module.__dict__)}; that helper is exactly {@code exec(*args)}, so the call is made directly.
+     */
+    private static PyObject execModule(PyObject[] args, String[] kwNames) {
+        PyObject[] values = ImportArguments.bind(
+                "_LoaderBasics.exec_module", args, kwNames, new String[] {"self", "module"}, 2);
+        PyObject module = values[1];
+        PyObject name = Slots.getAttr(module, "__name__");
+        PyObject code = Slots.call(
+                Slots.getAttr(values[0], "get_code"), new PyObject[] {name}, null);
+        if (code instanceof PyNone) {
+            throw Slots.importError(
+                    "cannot load module %s when get_code() returns None", Slots.repr(name));
+        }
+        return Slots.call(
+                PyRuntime.builtin("exec"),
+                new PyObject[] {code, Slots.getAttr(module, "__dict__")},
+                null);
+    }
+
+    /** {@code load_module(fullname)}: the deprecated shim, which lives in {@code importlib._bootstrap}. */
+    private static PyObject loadModule(PyObject[] args, String[] kwNames) {
+        PyObject[] values = ImportArguments.bind(
+                "_LoaderBasics.load_module", args, kwNames, new String[] {"self", "fullname"}, 2);
+        PyModule bootstrap = (PyModule) PyRuntime.importModule("importlib._bootstrap");
+        return Slots.call(
+                Slots.getAttr(bootstrap, "_load_module_shim"),
+                new PyObject[] {values[0], values[1]},
+                null);
+    }
+
+    // --- FileLoader and SourceLoader ------------------------------------------------------
+
+    /**
+     * {@code FileLoader}: the file-system half of the loader protocol, on plain {@code object}.
+     *
+     * <p>The reference's class body is small and every method is genuinely useful to a loader written
+     * in Python that inherits from {@code importlib.abc.FileLoader}, so the bodies are the reference's
+     * own: {@code __init__} files {@code name} and {@code path}, {@code get_filename} answers the
+     * path, {@code get_data} reads bytes, {@code get_resource_reader} hands back a {@code FileReader}.
+     */
+    private static PyType newFileLoader() {
+        PyDict namespace = PyDict.empty();
+        namespace.put(PyStr.interned("__module__"), PyStr.of("_frozen_importlib_external"));
+        namespace.put(PyStr.interned("__qualname__"), PyStr.of("FileLoader"));
+        namespace.put(PyStr.interned("__doc__"), PyStr.of(
+                "Base file loader class which implements the loader protocol methods that\n"
+                        + "require file system usage."));
+        namespace.put(PyStr.interned("__init__"),
+                PyNativeFunction.method("__init__", ImportlibExternal::fileLoaderInit));
+        namespace.put(PyStr.interned("__eq__"),
+                PyNativeFunction.method("__eq__", ImportlibExternal::fileLoaderEq));
+        namespace.put(PyStr.interned("__hash__"),
+                PyNativeFunction.method("__hash__", ImportlibExternal::fileLoaderHash));
+        namespace.put(PyStr.interned("load_module"),
+                PyNativeFunction.method("load_module", ImportlibExternal::fileLoaderLoadModule));
+        namespace.put(PyStr.interned("get_filename"),
+                PyNativeFunction.method("get_filename", ImportlibExternal::fileLoaderGetFilename));
+        namespace.put(PyStr.interned("get_data"),
+                PyNativeFunction.method("get_data", ImportlibExternal::fileLoaderGetData));
+        namespace.put(PyStr.interned("get_resource_reader"),
+                PyNativeFunction.method(
+                        "get_resource_reader", ImportlibExternal::fileLoaderGetResourceReader));
+        return Classes.declare(
+                        "FileLoader", PyTuple.of(PyType.OBJECT), namespace, PyType.TYPE,
+                        new PyObject[0], null)
+                .filedUnder("_frozen_importlib_external.FileLoader");
+    }
+
+    /**
+     * {@code SourceLoader(_LoaderBasics)}: compiling a file to code, and optionally caching it.
+     *
+     * <p>Only the bytecode-cache half is absent: {@code get_code} reads the source and compiles it,
+     * but does not look for or write a {@code .pyc}, because this runtime's own cache format is the
+     * open item from the previous slice and a CPython cache is refused by name rather than read.
+     * Everything else — {@code get_source}, {@code source_to_code}, {@code set_data},
+     * {@code _cache_bytecode}, and the two stat hooks — is the reference's body.
+     */
+    private static PyType newSourceLoader(PyType basics) {
+        PyDict namespace = PyDict.empty();
+        namespace.put(PyStr.interned("__module__"), PyStr.of("_frozen_importlib_external"));
+        namespace.put(PyStr.interned("__qualname__"), PyStr.of("SourceLoader"));
+        namespace.put(PyStr.interned("__doc__"), PyStr.of(
+                "Abstract base class for loading source code (and optionally any corresponding\n"
+                        + "bytecode)."));
+        namespace.put(PyStr.interned("path_mtime"),
+                PyNativeFunction.method("path_mtime", ImportlibExternal::sourceLoaderPathMtime));
+        namespace.put(PyStr.interned("path_stats"),
+                PyNativeFunction.method("path_stats", ImportlibExternal::sourceLoaderPathStats));
+        namespace.put(PyStr.interned("_cache_bytecode"),
+                PyNativeFunction.method(
+                        "_cache_bytecode", ImportlibExternal::sourceLoaderCacheBytecode));
+        namespace.put(PyStr.interned("set_data"),
+                PyNativeFunction.method("set_data", ImportlibExternal::sourceLoaderSetData));
+        namespace.put(PyStr.interned("get_source"),
+                PyNativeFunction.method("get_source", ImportlibExternal::sourceLoaderGetSource));
+        namespace.put(PyStr.interned("source_to_code"),
+                PyNativeFunction.method(
+                        "source_to_code", ImportlibExternal::sourceLoaderSourceToCode));
+        namespace.put(PyStr.interned("get_code"),
+                PyNativeFunction.method("get_code", ImportlibExternal::sourceLoaderGetCode));
+        return Classes.declare(
+                        "SourceLoader", PyTuple.of(basics), namespace, PyType.TYPE,
+                        new PyObject[0], null)
+                .filedUnder("_frozen_importlib_external.SourceLoader");
+    }
+
+    /** {@code FileLoader.__init__(fullname, path)}: the two attributes every other method reads. */
+    private static PyObject fileLoaderInit(PyObject[] args, String[] kwNames) {
+        PyObject[] values = Arguments.unpackKeywords(
+                "FileLoader", args, kwNames, new String[] {"self", "fullname", "path"}, 3, 3);
+        Slots.setAttr(values[0], "name", values[1]);
+        Slots.setAttr(values[0], "path", values[2]);
+        return PyNone.INSTANCE;
+    }
+
+    /** {@code FileLoader.__eq__(other)}: same class and same instance dictionary. */
+    private static PyObject fileLoaderEq(PyObject[] args, String[] kwNames) {
+        PyObject[] values = Arguments.unpackKeywords(
+                "FileLoader.__eq__", args, kwNames, new String[] {"self", "other"}, 2, 2);
+        if (values[0].getType() != values[1].getType()) {
+            return PyBool.FALSE;
+        }
+        return Slots.compareTrue(
+                        CompareOp.EQ,
+                        Slots.getAttr(values[0], "__dict__"),
+                        Slots.getAttr(values[1], "__dict__"))
+                ? PyBool.TRUE
+                : PyBool.FALSE;
+    }
+
+    /** {@code FileLoader.__hash__()}: {@code hash(name) ^ hash(path)}, as the reference answers. */
+    private static PyObject fileLoaderHash(PyObject[] args, String[] kwNames) {
+        PyObject[] values = Arguments.unpackKeywords(
+                "FileLoader.__hash__", args, kwNames, new String[] {"self"}, 1, 1);
+        return PyInt.of(
+                Slots.getAttr(values[0], "name").hash() ^ Slots.getAttr(values[0], "path").hash());
+    }
+
+    /** {@code FileLoader.load_module(fullname=None)}: the name check, then the shared shim. */
+    private static PyObject fileLoaderLoadModule(PyObject[] args, String[] kwNames) {
+        PyObject[] values = Arguments.unpackKeywords(
+                "FileLoader.load_module", args, kwNames,
+                new String[] {"self", "fullname"}, 1, 2);
+        PyObject fullname = checkedName(values[0], values[1]);
+        return Slots.call(
+                Slots.getAttr(loaderBasics, "load_module"),
+                new PyObject[] {values[0], fullname},
+                null);
+    }
+
+    /** {@code FileLoader.get_filename(fullname=None)}: the name check, then {@code self.path}. */
+    private static PyObject fileLoaderGetFilename(PyObject[] args, String[] kwNames) {
+        PyObject[] values = Arguments.unpackKeywords(
+                "FileLoader.get_filename", args, kwNames,
+                new String[] {"self", "fullname"}, 1, 2);
+        checkedName(values[0], values[1]);
+        return Slots.getAttr(values[0], "path");
+    }
+
+    /** {@code FileLoader.get_data(path)}: the file's bytes, through {@code os.fspath}'s rule. */
+    private static PyObject fileLoaderGetData(PyObject[] args, String[] kwNames) {
+        PyObject[] values = Arguments.unpackKeywords(
+                "FileLoader.get_data", args, kwNames, new String[] {"self", "path"}, 2, 2);
+        return readData(pathString(values[1]));
+    }
+
+    /**
+     * {@code FileLoader.get_resource_reader(module=None)}: the reference's {@code FileReader}.
+     *
+     * <p>The reference decorates this one with {@code _check_name} too, so the module name is checked
+     * before the reader is built.
+     */
+    private static PyObject fileLoaderGetResourceReader(PyObject[] args, String[] kwNames) {
+        PyObject[] values = Arguments.unpackKeywords(
+                "FileLoader.get_resource_reader", args, kwNames,
+                new String[] {"self", "module"}, 1, 2);
+        checkedName(values[0], values[1]);
+        return reader("FileReader", values[0]);
+    }
+
+    /** {@code SourceLoader.path_mtime(path)}: the base hook refuses, as the reference's does. */
+    private static PyObject sourceLoaderPathMtime(PyObject[] args, String[] kwNames) {
+        Arguments.unpackKeywords(
+                "SourceLoader.path_mtime", args, kwNames, new String[] {"self", "path"}, 2, 2);
+        throw PyRaise.of(PyOSError.create(ExceptionTypes.OS_ERROR, new PyObject[0]));
+    }
+
+    /** {@code SourceLoader.path_stats(path)}: a one-key dictionary over {@code path_mtime}. */
+    private static PyObject sourceLoaderPathStats(PyObject[] args, String[] kwNames) {
+        PyObject[] values = Arguments.unpackKeywords(
+                "SourceLoader.path_stats", args, kwNames, new String[] {"self", "path"}, 2, 2);
+        PyDict stats = PyDict.empty();
+        stats.put(PyStr.interned("mtime"),
+                Slots.call(
+                        Slots.getAttr(values[0], "path_mtime"),
+                        new PyObject[] {values[1]},
+                        null));
+        return stats;
+    }
+
+    /** {@code SourceLoader._cache_bytecode(source_path, bytecode_path, data)}: delegates to set_data. */
+    private static PyObject sourceLoaderCacheBytecode(PyObject[] args, String[] kwNames) {
+        PyObject[] values = Arguments.unpackKeywords(
+                "SourceLoader._cache_bytecode", args, kwNames,
+                new String[] {"self", "source_path", "bytecode_path", "data"}, 4, 4);
+        return Slots.call(
+                Slots.getAttr(values[0], "set_data"),
+                new PyObject[] {values[2], values[3]},
+                null);
+    }
+
+    /** {@code SourceLoader.set_data(path, data)}: the base body is empty, so it answers None. */
+    private static PyObject sourceLoaderSetData(PyObject[] args, String[] kwNames) {
+        Arguments.unpackKeywords(
+                "SourceLoader.set_data", args, kwNames,
+                new String[] {"self", "path", "data", "_mode"}, 3, 4);
+        return PyNone.INSTANCE;
+    }
+
+    /** {@code SourceLoader.get_source(fullname)}: read and decode, or ImportError. */
+    private static PyObject sourceLoaderGetSource(PyObject[] args, String[] kwNames) {
+        PyObject[] values = Arguments.unpackKeywords(
+                "SourceLoader.get_source", args, kwNames,
+                new String[] {"self", "fullname"}, 2, 2);
+        PyObject path = Slots.call(
+                Slots.getAttr(values[0], "get_filename"), new PyObject[] {values[1]}, null);
+        PyObject data;
+        try {
+            data = Slots.call(
+                    Slots.getAttr(values[0], "get_data"), new PyObject[] {path}, null);
+        } catch (PyRaise failure) {
+            if (Classes.instanceOf(failure.value(), ExceptionTypes.OS_ERROR)) {
+                throw Slots.importError(
+                        "source not available through get_data()");
+            }
+            throw failure;
+        }
+        return PyStr.of(decodeSourceText(data));
+    }
+
+    /** {@code SourceLoader.source_to_code(data, path, *, _optimize=-1)}: {@code compile}. */
+    private static PyObject sourceLoaderSourceToCode(PyObject[] args, String[] kwNames) {
+        PyObject[] values = Arguments.unpackKeywords(
+                "SourceLoader.source_to_code", args, kwNames,
+                new String[] {"self", "data", "path", "_optimize"}, 3, 4);
+        String source;
+        if (values[1] instanceof PyStr text) {
+            source = text.getValue();
+        } else if (values[1] instanceof PyBytes || values[1] instanceof PyByteArray) {
+            source = decodeSourceText(values[1]);
+        } else {
+            throw Slots.typeError(
+                    "compile() arg 1 must be a string, bytes or AST object");
+        }
+        return (PyObject) PyRuntime.compileSource(source, pathString(values[2]));
+    }
+
+    /**
+     * {@code SourceLoader.get_code(fullname)}: the source compiled, without the {@code .pyc} branch.
+     *
+     * <p>The reference first tries the cache beside the source and only compiles when that fails. This
+     * runtime has no readable cache format yet (the previous slice left {@code .pyc} output open), so
+     * the compile path is taken every time; what {@code get_code} answers for a loader that has no
+     * usable cache is therefore the same code object the reference would produce.
+     */
+    private static PyObject sourceLoaderGetCode(PyObject[] args, String[] kwNames) {
+        PyObject[] values = Arguments.unpackKeywords(
+                "SourceLoader.get_code", args, kwNames,
+                new String[] {"self", "fullname"}, 2, 2);
+        PyObject path = Slots.call(
+                Slots.getAttr(values[0], "get_filename"), new PyObject[] {values[1]}, null);
+        PyObject data = Slots.call(
+                Slots.getAttr(values[0], "get_data"), new PyObject[] {path}, null);
+        return Slots.call(
+                Slots.getAttr(values[0], "source_to_code"), new PyObject[] {data, path}, null);
+    }
+
+    /** {@code _check_name}'s body: a loader only answers for the module it was made for. */
+    private static PyObject checkedName(PyObject self, PyObject fullname) {
+        PyObject own = Slots.getAttr(self, "name");
+        if (fullname == null || fullname instanceof PyNone) {
+            return own;
+        }
+        if (!Slots.compareTrue(CompareOp.EQ, fullname, own)) {
+            throw Slots.importError(
+                    "loader for %s cannot handle %s", Slots.repr(own), Slots.repr(fullname));
+        }
+        return fullname;
+    }
+
+    /** A file's bytes, with a missing file reported as {@code FileNotFoundError}. */
+    private static PyObject readData(String path) {
+        try {
+            return PyBytes.of(Files.readAllBytes(Path.of(path)));
+        } catch (java.nio.file.NoSuchFileException missing) {
+            throw PyRaise.of(PyOSError.create(
+                    ExceptionTypes.FILE_NOT_FOUND_ERROR,
+                    new PyObject[] {
+                        PyInt.of(2), PyStr.of("No such file or directory"), PyStr.of(path)
+                    }));
+        } catch (IOException unreadable) {
+            throw Slots.osError(
+                    "%s", unreadable.getMessage() == null ? path : unreadable.getMessage());
+        }
     }
 
     // --- .pyc writers --------------------------------------------------------------------
@@ -405,13 +800,27 @@ final class ImportlibExternal {
 
     // --- shared conversions --------------------------------------------------------------
 
-    /** A path argument as text: a {@code str} as is, bytes read as UTF-8. */
+    /**
+     * Instantiates a reader from {@code importlib.readers}. The reference's loaders import that
+     * module lazily inside {@code get_resource_reader}; this is the same construction made from the
+     * Java side, so the splitter, the directory cache and {@code pathlib} stay in one place.
+     */
+    static PyObject reader(String className, PyObject... arguments) {
+        PyModule readers = (PyModule) PyRuntime.importModule("importlib.readers");
+        return Slots.call(readers.get(className), arguments, null);
+    }
+
+    /** A path argument as text: {@code os.fspath}'s rule, which accepts PathLike values too. */
     static String pathString(PyObject value) {
         if (value instanceof PyStr str) {
             return str.getValue();
         }
         if (value instanceof PyBytes || value instanceof PyByteArray) {
             return new String(PyBytes.octets(value), StandardCharsets.UTF_8);
+        }
+        if (Specials.member(value.getType(), "__fspath__") != null) {
+            return pathString(Slots.call(
+                    Slots.getAttr(value, "__fspath__"), new PyObject[0], null));
         }
         throw Slots.typeError(
                 "expected str, bytes or os.PathLike object, not %s",

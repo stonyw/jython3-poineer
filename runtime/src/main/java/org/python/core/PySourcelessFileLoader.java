@@ -38,7 +38,9 @@ public final class PySourcelessFileLoader extends PyObject {
                     PySourcelessFileLoader::getCode)
             .add("get_data", "Return the file's bytes.", PySourcelessFileLoader::getData)
             .add("path_stats", "Return the mtime and size a cache compares.",
-                    PySourcelessFileLoader::pathStats);
+                    PySourcelessFileLoader::pathStats)
+            .add("get_resource_reader", "Return a reader for the package's resources.",
+                    PySourcelessFileLoader::getResourceReader);
 
     private final PyDict dictionary;
 
@@ -154,6 +156,13 @@ public final class PySourcelessFileLoader extends PyObject {
             throw Slots.osError(
                     "%s", unreadable.getMessage() == null ? path : unreadable.getMessage());
         }
+    }
+
+    /** {@code get_resource_reader(fullname)}: the reference's lazy import of {@code FileReader}. */
+    private static PyObject getResourceReader(PyObject self, PyObject[] args, String[] kwNames) {
+        ImportArguments.bind("SourcelessFileLoader.get_resource_reader", args, kwNames,
+                new String[] {"fullname"}, 1);
+        return ImportlibExternal.reader("FileReader", self);
     }
 
     // --- underneath ----------------------------------------------------------------------

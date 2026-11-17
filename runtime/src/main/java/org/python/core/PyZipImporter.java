@@ -62,7 +62,9 @@ final class PyZipImporter extends PyObject {
             .add("invalidate_caches", "Invalidate the cache of file data of the archive path.",
                     PyZipImporter::invalidateCaches)
             .add("_get_files", "Return the files within the archive path.",
-                    PyZipImporter::getFiles);
+                    PyZipImporter::getFiles)
+            .add("get_resource_reader", "Return a reader for the package's resources.",
+                    PyZipImporter::getResourceReader);
 
     private final PyDict dictionary;
 
@@ -184,6 +186,13 @@ final class PyZipImporter extends PyObject {
                     new PyObject[] {PyInt.of(0), PyStr.of(""), PyStr.of(key)}));
         }
         return PyBytes.of(loader.entryBytes(key));
+    }
+
+    /** {@code get_resource_reader(fullname)}: the reference's lazy import of {@code ZipReader}. */
+    private static PyObject getResourceReader(PyObject self, PyObject[] args, String[] kwNames) {
+        ImportArguments.bind("zipimporter.get_resource_reader", args, kwNames,
+                new String[] {"fullname"}, 1);
+        return ImportlibExternal.reader("ZipReader", self, args[0]);
     }
 
     private static PyObject getFilename(PyObject self, PyObject[] args, String[] kwNames) {
