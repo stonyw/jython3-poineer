@@ -23,6 +23,7 @@ import org.python.core.Opcodes;
 import org.python.core.PyBytes;
 import org.python.core.PyCode;
 import org.python.core.PyModule;
+import org.python.core.PyObject;
 import org.python.core.PyRaise;
 import org.python.core.PyRuntime;
 import org.python.core.PyTuple;
@@ -52,8 +53,6 @@ class NativeCodeDifferentialTest {
         "async def f():\n    await g()\n",
         "async def f():\n    async with g():\n        pass\n",
         "async def f():\n    async for x in g():\n        pass\n",
-        "type X = int\n",
-        "def f[T](a):\n    return a\n",
         "r1 = t'hello'\n",
     };
 
@@ -103,6 +102,39 @@ class NativeCodeDifferentialTest {
                 }
             }
         }
+    }
+
+    /**
+     * A PEP 695 class gets its base through {@code INTRINSIC_SUBSCRIPT_GENERIC}, which the runtime
+     * answers with {@code typing.Generic}. The differential corpus cannot run such a class — this
+     * harness has no standard library, so {@code typing} is not importable — so the form is checked
+     * in the code the compiler emits instead.
+     */
+    @Test
+    void genericClassSubscriptsGenericForItsBase() {
+        NativeCode code = Compiler.compile(
+                Parser.parse("class C[T]:\n    pass\n", "<t>"), "<t>");
+        NativeCode genericParams = null;
+        for (PyObject constant : code.constants().getArray()) {
+            if (constant instanceof NativeCode nested
+                    && nested.name().equals("<generic parameters of C>")) {
+                genericParams = nested;
+            }
+        }
+        assertThat(genericParams).as("the generic-parameter code object").isNotNull();
+
+        boolean typeVar = false;
+        boolean subscriptsGeneric = false;
+        CodeInstructions instructions = genericParams.instructions();
+        for (int i = 0; i < instructions.length(); i++) {
+            if (instructions.opcodeAt(i) != Opcodes.CALL_INTRINSIC_1) {
+                continue;
+            }
+            typeVar |= instructions.argAt(i) == 7;
+            subscriptsGeneric |= instructions.argAt(i) == 10;
+        }
+        assertThat(typeVar).as("INTRINSIC_TYPEVAR for T").isTrue();
+        assertThat(subscriptsGeneric).as("INTRINSIC_SUBSCRIPT_GENERIC for Generic[T]").isTrue();
     }
 
     @Test

@@ -58,6 +58,15 @@ public final class Compiler {
 
     /** {@code CALL_INTRINSIC_2 1}: turns the group and the list of parts into what to reraise. */
     private static final int INTRINSIC_PREP_RERAISE_STAR = 1;
+    private static final int INTRINSIC_TYPEVAR_WITH_BOUND = 2;
+    private static final int INTRINSIC_TYPEVAR_WITH_CONSTRAINTS = 3;
+    private static final int INTRINSIC_SET_FUNCTION_TYPE_PARAMS = 4;
+    private static final int INTRINSIC_SET_TYPEPARAM_DEFAULT = 5;
+    private static final int INTRINSIC_TYPEVAR = 7;
+    private static final int INTRINSIC_PARAMSPEC = 8;
+    private static final int INTRINSIC_TYPEVARTUPLE = 9;
+    private static final int INTRINSIC_SUBSCRIPT_GENERIC = 10;
+    private static final int INTRINSIC_TYPEALIAS = 11;
 
     /** Bit 4 of a {@code COMPARE_OP} argument: the comparison's result is replaced by its truth value. */
     private static final int COMPARE_BOOL = 16;
@@ -86,6 +95,8 @@ public final class Compiler {
         final boolean module;
         final boolean classBody;
         final boolean annotationScope;
+        final boolean typeParamsScope;
+        final boolean typeParamValueScope;
         final boolean canSeeClassScope;
         final String qualName;
         final CodeBuilder builder = new CodeBuilder();
@@ -102,6 +113,10 @@ public final class Compiler {
             this.module = entry.type == Symtable.MODULE_BLOCK;
             this.classBody = entry.type == Symtable.CLASS_BLOCK;
             this.annotationScope = entry.type == Symtable.ANNOTATION_BLOCK;
+            this.typeParamsScope = entry.type == Symtable.TYPE_PARAMETERS_BLOCK;
+            this.typeParamValueScope =
+                    entry.type == Symtable.TYPE_ALIAS_BLOCK
+                            || entry.type == Symtable.TYPE_VARIABLE_BLOCK;
             this.canSeeClassScope = entry.canSeeClassScope;
             this.qualName = qualName;
             collectSymbols(body);
@@ -155,6 +170,21 @@ public final class Compiler {
             if (entry.type == Symtable.FUNCTION_BLOCK && !varNames.contains(RETURN_TEMP)) {
                 varNames.add(RETURN_TEMP);
             }
+            if ((annotationScope || typeParamValueScope) && parent != null) {
+                // CPython lists a type parameter ahead of the other free variables in the code
+                // objects that carry a generic declaration's body (annotations, `type` values and
+                // bounds), so the slot numbers line up with the reference disassembly.
+                List<String> typeParameterFree = new ArrayList<>();
+                List<String> otherFree = new ArrayList<>();
+                for (String name : freeVars) {
+                    (isTypeParameterName(name) ? typeParameterFree : otherFree).add(name);
+                }
+                if (!typeParameterFree.isEmpty()) {
+                    freeVars.clear();
+                    freeVars.addAll(typeParameterFree);
+                    freeVars.addAll(otherFree);
+                }
+            }
             if (body != null) {
                 // Pattern-matching captures live in hidden fast locals until the whole pattern has
                 // matched, so a structurally failed case never leaks a binding: bindings CPython
@@ -191,6 +221,18 @@ public final class Compiler {
                     slots.put(name, next++);
                 }
             }
+        }
+
+        private boolean isTypeParameterName(String name) {
+            for (Scope outer = parent; outer != null; outer = outer.parent) {
+                if (outer.entry.type == Symtable.TYPE_PARAMETERS_BLOCK) {
+                    Integer flags = outer.entry.symbols.get(name);
+                    if (flags != null && (flags & Symtable.DEF_TYPE_PARAM) != 0) {
+                        return true;
+                    }
+                }
+            }
+            return false;
         }
 
         int scopeOf(String name) {
@@ -231,6 +273,32 @@ public final class Compiler {
             }
             throw new IllegalStateException(
                     "no symbol table entry for class '" + name + "' defined at line "
+                            + node.lineno());
+        }
+
+        Symtable.Entry takeTypeParamsEntry(String name, Ast node) {
+            return takeOwnEntry(Symtable.TYPE_PARAMETERS_BLOCK, name, node, "type parameters of");
+        }
+
+        Symtable.Entry takeTypeAliasEntry(String name, Ast node) {
+            return takeOwnEntry(Symtable.TYPE_ALIAS_BLOCK, name, node, "type alias");
+        }
+
+        Symtable.Entry takeTypeVariableEntry(String name, Ast node) {
+            return takeOwnEntry(Symtable.TYPE_VARIABLE_BLOCK, name, node, "type parameter value");
+        }
+
+        private Symtable.Entry takeOwnEntry(int type, String name, Ast node, String label) {
+            for (Symtable.Entry child : entry.children) {
+                if (child.type == type
+                        && child.name.equals(name)
+                        && !usedFunctions.contains(child)) {
+                    usedFunctions.add(child);
+                    return child;
+                }
+            }
+            throw new IllegalStateException(
+                    "no symbol table entry for " + label + " '" + name + "' defined at line "
                             + node.lineno());
         }
 
@@ -443,7 +511,7 @@ public final class Compiler {
             case "AsyncFunctionDef" -> throw refuseLater(node, "async def statements", "5b-4");
             case "Import", "ImportFrom" -> importStatement(node);
             case "Match" -> matchStatement(node);
-            case "TypeAlias" -> throw refuseLater(node, "type alias statements", "5b-3");
+            case "TypeAlias" -> typeAliasStatement(node);
             case "Return" -> returnStatement(node);
             case "Global", "Nonlocal" -> {
                 // The symbol table already resolved every use; the declaration emits nothing.
@@ -1743,9 +1811,6 @@ public final class Compiler {
     }
 
     private void functionDef(Ast node) {
-        if (node.field("type_params") != null && !seq(node.field("type_params")).isEmpty()) {
-            throw refuseLater(node, "type parameters", "5b-3");
-        }
         Ast arguments = ast(node.field("args"));
         Ast returns = node.field("returns") == null ? null : ast(node.field("returns"));
 
@@ -1754,6 +1819,10 @@ public final class Compiler {
         // Decorator expressions are evaluated before the defaults, top to bottom.
         for (Object decorator : decorators) {
             expression(ast(decorator));
+        }
+        if (!seq(node.field("type_params")).isEmpty()) {
+            genericFunctionDef(node, arguments, returns, name, decorators);
+            return;
         }
         Symtable.Entry entry = scope.takeFunctionEntry(name, node);
         Symtable.Entry annotationEntry = scope.takeFunctionAnnotationEntry(entry);
@@ -1792,13 +1861,14 @@ public final class Compiler {
     }
 
     private void classDef(Ast node) {
-        if (node.field("type_params") != null && !seq(node.field("type_params")).isEmpty()) {
-            throw refuseLater(node, "type parameters", "5b-3");
-        }
         String name = str(node.field("name"));
         List<Object> decorators = seq(node.field("decorator_list"));
         for (Object decorator : decorators) {
             expression(ast(decorator));
+        }
+        if (!seq(node.field("type_params")).isEmpty()) {
+            genericClassDef(node, name, decorators);
+            return;
         }
 
         Symtable.Entry entry = scope.takeClassEntry(name, node);
@@ -1918,6 +1988,651 @@ public final class Compiler {
         storeName(node, name);
     }
 
+    // ------------------------------------------------------------------
+    // PEP 695 type parameters and `type` aliases
+    // ------------------------------------------------------------------
+
+    /** Saved frame state while a helper code object is compiled in a nested scope. */
+    private record ScopeState(
+            Scope scope,
+            CodeBuilder builder,
+            Deque<Loop> loops,
+            List<Cleanup> cleanups,
+            int stackBase,
+            boolean inExceptStar,
+            Map<Ast, Integer> annotationIndex,
+            Set<Ast> conditionalAnnotations) {}
+
+    private ScopeState pushScope(Symtable.Entry entry, String qualName) {
+        ScopeState saved =
+                new ScopeState(
+                        scope,
+                        builder,
+                        loops,
+                        new ArrayList<>(cleanups),
+                        stackBase,
+                        inExceptStar,
+                        annotationIndex,
+                        conditionalAnnotations);
+        scope = new Scope(scope, entry, qualName, null);
+        builder = scope.builder;
+        loops = new ArrayDeque<>();
+        cleanups.clear();
+        stackBase = 0;
+        inExceptStar = false;
+        annotationIndex = new IdentityHashMap<>();
+        conditionalAnnotations = Collections.newSetFromMap(new IdentityHashMap<>());
+        return saved;
+    }
+
+    private void popScope(ScopeState saved) {
+        scope = saved.scope();
+        builder = saved.builder();
+        loops = saved.loops();
+        cleanups.clear();
+        cleanups.addAll(saved.cleanups());
+        stackBase = saved.stackBase();
+        inExceptStar = saved.inExceptStar();
+        annotationIndex = saved.annotationIndex();
+        conditionalAnnotations = saved.conditionalAnnotations();
+    }
+
+    private void emitClosureTuple(Ast node, List<String> freeVars) {
+        if (freeVars.isEmpty()) {
+            return;
+        }
+        builder.at(node);
+        for (String free : freeVars) {
+            builder.emit(Opcodes.LOAD_FAST, scope.slot(free));
+        }
+        builder.emit(Opcodes.BUILD_TUPLE, freeVars.size());
+    }
+
+    /** The lazy value function of a `type` alias or of a TypeVar bound/default. */
+    private NativeCode typeValueCode(
+            Ast node,
+            Symtable.Entry entry,
+            String name,
+            String qualName,
+            int firstLine,
+            Ast value,
+            boolean tupleResult) {
+        ScopeState saved = pushScope(entry, qualName);
+        if (!scope.freeVars.isEmpty()) {
+            builder.emit(Opcodes.COPY_FREE_VARS, scope.freeVars.size());
+        }
+        for (String cell : scope.cellVars) {
+            builder.emit(Opcodes.MAKE_CELL, scope.slot(cell));
+        }
+        builder.emit(Opcodes.RESUME, 0);
+
+        // if format > 2: raise NotImplementedError
+        CodeBuilder.Label supported = builder.newLabel();
+        builder.emit(Opcodes.LOAD_FAST, scope.slot(".format"));
+        builder.emit(Opcodes.LOAD_SMALL_INT, 2);
+        builder.emit(Opcodes.COMPARE_OP, CompareOp.GT.ordinal() << 5);
+        builder.emitJump(Opcodes.POP_JUMP_IF_FALSE, supported);
+        builder.emit(Opcodes.LOAD_COMMON_CONSTANT, 1);
+        builder.emit(Opcodes.RAISE_VARARGS, 1);
+        builder.mark(supported);
+
+        if (tupleResult) {
+            for (Object element : seq(value.field("elts"))) {
+                expression(ast(element));
+            }
+            builder.emit(Opcodes.BUILD_TUPLE, seq(value.field("elts")).size());
+        } else {
+            expression(value);
+        }
+        builder.at(node);
+        builder.emit(Opcodes.RETURN_VALUE);
+
+        int flags = CO_OPTIMIZED | CO_NEWLOCALS;
+        if (entry.nested) {
+            flags |= CO_NESTED;
+        }
+        NativeCode code =
+                builder.build(
+                        fileName,
+                        name,
+                        qualName,
+                        firstLine,
+                        1,
+                        1,
+                        0,
+                        flags,
+                        scope.varNames,
+                        scope.cellVars,
+                        scope.freeVars);
+        popScope(saved);
+        return code;
+    }
+
+    private void emitTypeParamThunk(Ast node, NativeCode code, List<String> freeVars) {
+        builder.at(node);
+        builder.emit(
+                Opcodes.LOAD_CONST,
+                builder.addConst(PyTuple.of(new PyObject[] {PyInt.of(1)})));
+        emitClosureTuple(node, freeVars);
+        builder.emit(Opcodes.LOAD_CONST, builder.addConst(code));
+        builder.emit(Opcodes.MAKE_FUNCTION);
+        if (!freeVars.isEmpty()) {
+            builder.emit(Opcodes.SET_FUNCTION_ATTRIBUTE, SET_FUNCTION_CLOSURE);
+        }
+        builder.emit(Opcodes.SET_FUNCTION_ATTRIBUTE, SET_FUNCTION_DEFAULTS);
+    }
+
+    /** Leaves one TypeVar, ParamSpec or TypeVarTuple on the stack. */
+    private void emitTypeParam(Ast node, Ast typeParam, int firstLine) {
+        String name = str(typeParam.field("name"));
+        String kind = typeParam.kind();
+        builder.at(typeParam);
+        builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyStr.of(name)));
+
+        Ast bound = typeParam.field("bound") == null ? null : ast(typeParam.field("bound"));
+        if (bound != null) {
+            boolean constraints = "Tuple".equals(bound.kind());
+            Symtable.Entry boundEntry = scope.takeTypeVariableEntry(name, typeParam);
+            NativeCode code =
+                    typeValueCode(
+                            typeParam,
+                            boundEntry,
+                            name,
+                            qualifiedName(name),
+                            firstLine,
+                            bound,
+                            constraints);
+            emitTypeParamThunk(typeParam, code, closureFreeVars(code));
+            builder.emit(
+                    Opcodes.CALL_INTRINSIC_2,
+                    constraints
+                            ? INTRINSIC_TYPEVAR_WITH_CONSTRAINTS
+                            : INTRINSIC_TYPEVAR_WITH_BOUND);
+        } else {
+            int intrinsic =
+                    switch (kind) {
+                        case "TypeVar" -> INTRINSIC_TYPEVAR;
+                        case "ParamSpec" -> INTRINSIC_PARAMSPEC;
+                        case "TypeVarTuple" -> INTRINSIC_TYPEVARTUPLE;
+                        default -> throw refuse(typeParam, "type parameter " + kind);
+                    };
+            builder.emit(Opcodes.CALL_INTRINSIC_1, intrinsic);
+        }
+
+        Ast defaultValue =
+                typeParam.field("default_value") == null
+                        ? null
+                        : ast(typeParam.field("default_value"));
+        if (defaultValue != null) {
+            Symtable.Entry defaultEntry = scope.takeTypeVariableEntry(name, typeParam);
+            NativeCode code =
+                    typeValueCode(
+                            typeParam,
+                            defaultEntry,
+                            name,
+                            qualifiedName(name),
+                            firstLine,
+                            defaultValue,
+                            false);
+            emitTypeParamThunk(typeParam, code, closureFreeVars(code));
+            builder.emit(Opcodes.CALL_INTRINSIC_2, INTRINSIC_SET_TYPEPARAM_DEFAULT);
+        }
+
+        builder.emit(Opcodes.COPY, 1);
+        if (scope.scopeOf(name) == Symtable.CELL) {
+            builder.emit(Opcodes.STORE_DEREF, scope.slot(name));
+        } else {
+            builder.emit(Opcodes.STORE_FAST, scope.slot(name));
+        }
+    }
+
+    /** Emits every type parameter and replaces them with the `__type_params__` tuple. */
+    private void emitTypeParams(List<Object> typeParams, int firstLine) {
+        for (Object typeParam : typeParams) {
+            emitTypeParam(null, ast(typeParam), firstLine);
+        }
+        builder.emit(Opcodes.BUILD_TUPLE, typeParams.size());
+    }
+
+    private void typeAliasStatement(Ast node) {
+        String name = str(ast(node.field("name")).field("id"));
+        List<Object> typeParams = seq(node.field("type_params"));
+        Ast value = ast(node.field("value"));
+        String qualName = qualifiedName(name);
+        int firstLine = firstLine(node);
+
+        if (typeParams.isEmpty()) {
+            Symtable.Entry aliasEntry = scope.takeTypeAliasEntry(name, node);
+            NativeCode code =
+                    typeValueCode(node, aliasEntry, name, qualName, firstLine, value, false);
+            builder.at(node);
+            builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyStr.of(name)));
+            builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyNone.INSTANCE));
+            emitTypeAliasObject(node, code, closureFreeVars(code));
+        } else {
+            Symtable.Entry typeParamsEntry = scope.takeTypeParamsEntry(name, node);
+            String typeParamsQualName = qualifiedName("<generic parameters of " + name + ">");
+            NativeCode code =
+                    genericAliasParamsCode(
+                            node,
+                            typeParamsEntry,
+                            name,
+                            typeParamsQualName,
+                            firstLine,
+                            typeParams,
+                            value);
+            List<String> freeVars = freeVarsOf(typeParamsEntry);
+            builder.at(node);
+            emitClosureTuple(node, freeVars);
+            builder.emit(Opcodes.LOAD_CONST, builder.addConst(code));
+            builder.emit(Opcodes.MAKE_FUNCTION);
+            if (!freeVars.isEmpty()) {
+                builder.emit(Opcodes.SET_FUNCTION_ATTRIBUTE, SET_FUNCTION_CLOSURE);
+            }
+            builder.emit(Opcodes.PUSH_NULL);
+            builder.emit(Opcodes.CALL, 0);
+        }
+        storeName(node, name);
+    }
+
+    /** Assumes the alias name (and, for a generic alias, the type parameters) is on the stack. */
+    private void emitTypeAliasObject(Ast node, NativeCode code, List<String> freeVars) {
+        builder.emit(
+                Opcodes.LOAD_CONST,
+                builder.addConst(PyTuple.of(new PyObject[] {PyInt.of(1)})));
+        emitClosureTuple(node, freeVars);
+        builder.emit(Opcodes.LOAD_CONST, builder.addConst(code));
+        builder.emit(Opcodes.MAKE_FUNCTION);
+        if (!freeVars.isEmpty()) {
+            builder.emit(Opcodes.SET_FUNCTION_ATTRIBUTE, SET_FUNCTION_CLOSURE);
+        }
+        builder.emit(Opcodes.SET_FUNCTION_ATTRIBUTE, SET_FUNCTION_DEFAULTS);
+        builder.emit(Opcodes.BUILD_TUPLE, 3);
+        builder.emit(Opcodes.CALL_INTRINSIC_1, INTRINSIC_TYPEALIAS);
+    }
+
+    private NativeCode genericAliasParamsCode(
+            Ast node,
+            Symtable.Entry entry,
+            String name,
+            String qualName,
+            int firstLine,
+            List<Object> typeParams,
+            Ast value) {
+        ScopeState saved = pushScope(entry, qualName);
+        Symtable.Entry aliasEntry = scope.takeTypeAliasEntry(name, node);
+        String aliasQualName = qualifiedName(name);
+        NativeCode aliasCode =
+                typeValueCode(
+                        node, aliasEntry, name, aliasQualName, firstLine, value, false);
+
+        builder.at(node);
+        if (!scope.freeVars.isEmpty()) {
+            builder.emit(Opcodes.COPY_FREE_VARS, scope.freeVars.size());
+        }
+        for (String cell : scope.cellVars) {
+            builder.emit(Opcodes.MAKE_CELL, scope.slot(cell));
+        }
+        builder.emit(Opcodes.RESUME, 0);
+        builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyStr.of(name)));
+        emitTypeParams(typeParams, firstLine);
+        emitTypeAliasObject(node, aliasCode, closureFreeVars(aliasCode));
+        builder.at(node);
+        builder.emit(Opcodes.RETURN_VALUE);
+
+        NativeCode code = buildAuxCode(node, "<generic parameters of " + name + ">", qualName, firstLine, 0);
+        popScope(saved);
+        return code;
+    }
+
+    private NativeCode buildAuxCode(Ast node, String name, String qualName, int firstLine, int argCount) {
+        int flags = CO_OPTIMIZED | CO_NEWLOCALS;
+        if (scope.entry.nested) {
+            flags |= CO_NESTED;
+        }
+        return builder.build(
+                fileName,
+                name,
+                qualName,
+                firstLine,
+                argCount,
+                0,
+                0,
+                flags,
+                scope.varNames,
+                scope.cellVars,
+                scope.freeVars);
+    }
+
+    private boolean hasDefaults(Ast arguments) {
+        return !seq(arguments.field("defaults")).isEmpty();
+    }
+
+    private boolean hasKwDefaults(Ast arguments) {
+        for (Object value : seq(arguments.field("kw_defaults"))) {
+            if (value != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void emitFunctionDefaults(Ast node, Ast arguments) {
+        List<Object> defaults = seq(arguments.field("defaults"));
+        if (!defaults.isEmpty()) {
+            for (Object value : defaults) {
+                expression(ast(value));
+            }
+            builder.at(node);
+            builder.emit(Opcodes.BUILD_TUPLE, defaults.size());
+        }
+        List<Object> kwDefaults = seq(arguments.field("kw_defaults"));
+        List<String> names = new ArrayList<>();
+        List<Object> values = new ArrayList<>();
+        for (int i = 0; i < kwDefaults.size(); i++) {
+            if (kwDefaults.get(i) != null) {
+                names.add(str(ast(seq(arguments.field("kwonlyargs")).get(i)).field("arg")));
+                values.add(kwDefaults.get(i));
+            }
+        }
+        if (!values.isEmpty()) {
+            builder.at(node);
+            builder.emit(Opcodes.BUILD_MAP, 0);
+            for (int i = 0; i < values.size(); i++) {
+                builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyStr.of(names.get(i))));
+                expression(ast(values.get(i)));
+                builder.emit(Opcodes.MAP_ADD, 1);
+            }
+        }
+    }
+
+    private void genericFunctionDef(
+            Ast node, Ast arguments, Ast returns, String name, List<Object> decorators) {
+        boolean defaults = hasDefaults(arguments);
+        boolean kwDefaults = hasKwDefaults(arguments);
+        int defaultsCount = (defaults ? 1 : 0) + (kwDefaults ? 1 : 0);
+
+        emitFunctionDefaults(node, arguments);
+
+        Symtable.Entry entry = scope.takeTypeParamsEntry(name, node);
+        String qualName = qualifiedName("<generic parameters of " + name + ">");
+        int firstLine = firstLine(node);
+        NativeCode code =
+                genericFunctionParamsCode(
+                        node, entry, name, arguments, returns, qualName, firstLine, defaults, kwDefaults);
+        List<String> freeVars = closureFreeVars(code);
+
+        builder.at(node);
+        if (defaultsCount == 2) {
+            builder.emit(Opcodes.SWAP, 2);
+        }
+        emitClosureTuple(node, freeVars);
+        builder.emit(Opcodes.LOAD_CONST, builder.addConst(code));
+        builder.emit(Opcodes.MAKE_FUNCTION);
+        if (!freeVars.isEmpty()) {
+            builder.emit(Opcodes.SET_FUNCTION_ATTRIBUTE, SET_FUNCTION_CLOSURE);
+        }
+        if (defaultsCount == 0) {
+            builder.emit(Opcodes.PUSH_NULL);
+            builder.emit(Opcodes.CALL, 0);
+        } else {
+            builder.emit(Opcodes.SWAP, defaultsCount + 1);
+            builder.emit(Opcodes.CALL, defaultsCount - 1);
+        }
+        for (int i = 0; i < decorators.size(); i++) {
+            builder.at(node);
+            builder.emit(Opcodes.CALL, 0);
+        }
+        storeName(node, name);
+    }
+
+    private NativeCode genericFunctionParamsCode(
+            Ast node,
+            Symtable.Entry entry,
+            String name,
+            Ast arguments,
+            Ast returns,
+            String qualName,
+            int firstLine,
+            boolean defaults,
+            boolean kwDefaults) {
+        int defaultsCount = (defaults ? 1 : 0) + (kwDefaults ? 1 : 0);
+        ScopeState saved = pushScope(entry, qualName);
+        Symtable.Entry functionEntry = scope.takeFunctionEntry(name, node);
+        Symtable.Entry annotationEntry = scope.takeFunctionAnnotationEntry(functionEntry);
+        String functionQualName = qualifiedName(name);
+        String annotationQualName = qualifiedName("__annotate__");
+        Annotation annotate =
+                annotationEntry == null
+                        ? null
+                        : annotationCode(
+                                node,
+                                annotationEntry,
+                                annotationQualName,
+                                firstLine,
+                                arguments,
+                                returns,
+                                null);
+        NativeCode functionCode =
+                functionCode(
+                        node,
+                        functionEntry,
+                        name,
+                        functionQualName,
+                        firstLine,
+                        arguments,
+                        null,
+                        seq(node.field("body")));
+
+        builder.at(node);
+        if (!scope.freeVars.isEmpty()) {
+            builder.emit(Opcodes.COPY_FREE_VARS, scope.freeVars.size());
+        }
+        for (String cell : scope.cellVars) {
+            builder.emit(Opcodes.MAKE_CELL, scope.slot(cell));
+        }
+        builder.emit(Opcodes.RESUME, 0);
+        emitTypeParams(seq(node.field("type_params")), firstLine);
+        if (defaultsCount == 2) {
+            builder.emit(Opcodes.LOAD_FAST, scope.slot(".defaults"));
+            builder.emit(Opcodes.LOAD_FAST, scope.slot(".kwdefaults"));
+        } else if (defaultsCount == 1) {
+            builder.emit(Opcodes.LOAD_FAST, scope.slot(".defaults"));
+        }
+        if (annotate != null) {
+            emitAnnotationObject(node, annotate);
+        }
+        List<String> functionFree = closureFreeVars(functionCode);
+        if (!functionFree.isEmpty()) {
+            emitClosureTuple(node, functionFree);
+        }
+        builder.emit(Opcodes.LOAD_CONST, builder.addConst(functionCode));
+        builder.emit(Opcodes.MAKE_FUNCTION);
+        if (!functionFree.isEmpty()) {
+            builder.emit(Opcodes.SET_FUNCTION_ATTRIBUTE, SET_FUNCTION_CLOSURE);
+        }
+        if (annotate != null) {
+            builder.emit(Opcodes.SET_FUNCTION_ATTRIBUTE, SET_FUNCTION_ANNOTATE);
+        }
+        if (kwDefaults) {
+            builder.emit(Opcodes.SET_FUNCTION_ATTRIBUTE, SET_FUNCTION_KWDEFAULTS);
+        }
+        if (defaults) {
+            builder.emit(Opcodes.SET_FUNCTION_ATTRIBUTE, SET_FUNCTION_DEFAULTS);
+        }
+        builder.emit(Opcodes.SWAP, 2);
+        builder.emit(Opcodes.CALL_INTRINSIC_2, INTRINSIC_SET_FUNCTION_TYPE_PARAMS);
+        builder.at(node);
+        builder.emit(Opcodes.RETURN_VALUE);
+
+        NativeCode code =
+                buildAuxCode(
+                        node,
+                        "<generic parameters of " + name + ">",
+                        qualName,
+                        firstLine,
+                        defaultsCount);
+        popScope(saved);
+        return code;
+    }
+
+    private void genericClassDef(Ast node, String name, List<Object> decorators) {
+        Symtable.Entry entry = scope.takeTypeParamsEntry(name, node);
+        String qualName = qualifiedName("<generic parameters of " + name + ">");
+        int firstLine = firstLine(node);
+        NativeCode code = genericClassParamsCode(node, entry, name, qualName, firstLine);
+        List<String> freeVars = closureFreeVars(code);
+
+        builder.at(node);
+        emitClosureTuple(node, freeVars);
+        builder.emit(Opcodes.LOAD_CONST, builder.addConst(code));
+        builder.emit(Opcodes.MAKE_FUNCTION);
+        if (!freeVars.isEmpty()) {
+            builder.emit(Opcodes.SET_FUNCTION_ATTRIBUTE, SET_FUNCTION_CLOSURE);
+        }
+        builder.emit(Opcodes.PUSH_NULL);
+        builder.emit(Opcodes.CALL, 0);
+        for (int i = 0; i < decorators.size(); i++) {
+            builder.at(node);
+            builder.emit(Opcodes.CALL, 0);
+        }
+        storeName(node, name);
+    }
+
+    private NativeCode genericClassParamsCode(
+            Ast node, Symtable.Entry entry, String name, String qualName, int firstLine) {
+        ScopeState saved = pushScope(entry, qualName);
+        Symtable.Entry classEntry = scope.takeClassEntry(name, node);
+        String classQualName = qualifiedName(name);
+        NativeCode classCode =
+                classCode(node, classEntry, name, classQualName, firstLine, seq(node.field("body")));
+        List<String> classFree = closureFreeVars(classCode);
+
+        builder.at(node);
+        if (!scope.freeVars.isEmpty()) {
+            builder.emit(Opcodes.COPY_FREE_VARS, scope.freeVars.size());
+        }
+        for (String cell : scope.cellVars) {
+            builder.emit(Opcodes.MAKE_CELL, scope.slot(cell));
+        }
+        builder.emit(Opcodes.RESUME, 0);
+        emitTypeParams(seq(node.field("type_params")), firstLine);
+        if (scope.scopeOf(".type_params") == Symtable.CELL) {
+            builder.emit(Opcodes.STORE_DEREF, scope.slot(".type_params"));
+        } else {
+            builder.emit(Opcodes.STORE_FAST, scope.slot(".type_params"));
+        }
+
+        builder.emit(Opcodes.LOAD_BUILD_CLASS);
+        builder.emit(Opcodes.PUSH_NULL);
+        emitClosureTuple(node, classFree);
+        builder.emit(Opcodes.LOAD_CONST, builder.addConst(classCode));
+        builder.emit(Opcodes.MAKE_FUNCTION);
+        if (!classFree.isEmpty()) {
+            builder.emit(Opcodes.SET_FUNCTION_ATTRIBUTE, SET_FUNCTION_CLOSURE);
+        }
+        builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyStr.of(name)));
+        if (scope.scopeOf(".type_params") == Symtable.CELL) {
+            builder.emit(Opcodes.LOAD_DEREF, scope.slot(".type_params"));
+        } else {
+            builder.emit(Opcodes.LOAD_FAST, scope.slot(".type_params"));
+        }
+        builder.emit(Opcodes.CALL_INTRINSIC_1, INTRINSIC_SUBSCRIPT_GENERIC);
+        builder.emit(Opcodes.STORE_FAST, scope.slot(".generic_base"));
+
+        List<Object> bases = seq(node.field("bases"));
+        List<Object> keywords = seq(node.field("keywords"));
+        boolean expands = false;
+        for (Object base : bases) {
+            if ("Starred".equals(ast(base).kind())) {
+                expands = true;
+            }
+        }
+        for (Object keyword : keywords) {
+            if (ast(keyword).field("arg") == null) {
+                expands = true;
+            }
+        }
+        if (!expands) {
+            for (Object base : bases) {
+                expression(ast(base));
+            }
+            builder.emit(Opcodes.LOAD_FAST, scope.slot(".generic_base"));
+            int positional = 2 + bases.size() + 1;
+            if (keywords.isEmpty()) {
+                builder.at(node);
+                builder.emit(Opcodes.CALL, positional);
+            } else {
+                List<String> names = new ArrayList<>();
+                for (Object keyword : keywords) {
+                    Ast value = ast(keyword);
+                    expression(ast(value.field("value")));
+                    names.add(str(value.field("arg")));
+                }
+                builder.at(node);
+                builder.emit(Opcodes.LOAD_CONST, builder.addConst(keywordNames(keywords)));
+                builder.emit(Opcodes.CALL_KW, positional + names.size());
+            }
+        } else {
+            builder.at(node);
+            builder.emit(Opcodes.BUILD_LIST, 2);
+            for (Object base : bases) {
+                Ast value = ast(base);
+                if ("Starred".equals(value.kind())) {
+                    expression(ast(value.field("value")));
+                    builder.at(node);
+                    builder.emit(Opcodes.LIST_EXTEND, 1);
+                } else {
+                    expression(value);
+                    builder.at(node);
+                    builder.emit(Opcodes.LIST_APPEND, 1);
+                }
+            }
+            builder.emit(Opcodes.LOAD_FAST, scope.slot(".generic_base"));
+            builder.emit(Opcodes.LIST_APPEND, 1);
+            builder.at(node);
+            builder.emit(Opcodes.CALL_INTRINSIC_1, INTRINSIC_LIST_TO_TUPLE);
+            int fixed = 0;
+            for (Object keyword : keywords) {
+                if (ast(keyword).field("arg") != null) {
+                    fixed++;
+                }
+            }
+            if (fixed > 0 || !keywords.isEmpty()) {
+                for (Object keyword : keywords) {
+                    Ast value = ast(keyword);
+                    if (value.field("arg") != null) {
+                        builder.emit(
+                                Opcodes.LOAD_CONST,
+                                builder.addConst(PyStr.of(str(value.field("arg")))));
+                        expression(ast(value.field("value")));
+                    }
+                }
+                builder.at(node);
+                builder.emit(Opcodes.BUILD_MAP, fixed);
+                for (Object keyword : keywords) {
+                    Ast value = ast(keyword);
+                    if (value.field("arg") == null) {
+                        expression(ast(value.field("value")));
+                        builder.at(node);
+                        builder.emit(Opcodes.DICT_MERGE, 1);
+                    }
+                }
+            } else {
+                builder.emit(Opcodes.PUSH_NULL);
+            }
+            builder.at(node);
+            builder.emit(Opcodes.CALL_FUNCTION_EX, keywords.isEmpty() ? 0 : 1);
+        }
+        builder.at(node);
+        builder.emit(Opcodes.RETURN_VALUE);
+
+        NativeCode code =
+                buildAuxCode(node, "<generic parameters of " + name + ">", qualName, firstLine, 0);
+        popScope(saved);
+        return code;
+    }
+
     private NativeCode classCode(
             Ast node,
             Symtable.Entry entry,
@@ -1959,6 +2674,11 @@ public final class Compiler {
         builder.emit(Opcodes.STORE_NAME, builder.addName("__qualname__"));
         builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyInt.of(firstLine)));
         builder.emit(Opcodes.STORE_NAME, builder.addName("__firstlineno__"));
+        if (inner.freeVars.contains(".type_params")) {
+            builder.emit(Opcodes.LOAD_LOCALS);
+            builder.emit(Opcodes.LOAD_FROM_DICT_OR_DEREF, inner.slot(".type_params"));
+            builder.emit(Opcodes.STORE_NAME, builder.addName("__type_params__"));
+        }
         boolean hasClassdict = inner.cellVars.contains("__classdict__");
         if (hasClassdict) {
             builder.emit(Opcodes.LOAD_LOCALS);
@@ -2477,13 +3197,19 @@ public final class Compiler {
     }
 
     private String qualifiedName(String name) {
-        if (scope.module) {
+        // `<generic parameters of f>` is an implementation detail: everything defined inside it
+        // keeps the qualified name it would have had in the enclosing scope.
+        Scope outer = scope;
+        while (outer.typeParamsScope && outer.parent != null) {
+            outer = outer.parent;
+        }
+        if (outer.module) {
             return name;
         }
-        if (scope.classBody) {
-            return scope.qualName + "." + name;
+        if (outer.classBody) {
+            return outer.qualName + "." + name;
         }
-        return scope.qualName + ".<locals>." + name;
+        return outer.qualName + ".<locals>." + name;
     }
 
     private static int firstLine(Ast node) {
@@ -2498,6 +3224,20 @@ public final class Compiler {
             if (((symbol.getValue() >> 12) & 0xF) == Symtable.FREE) {
                 names.add(symbol.getKey());
             }
+        }
+        return names;
+    }
+
+    /**
+     * The free variables a finished code object actually carries, in its own slot order.
+     *
+     * <p>A closure tuple has to be built in the child's order, which is not always the symbol table's:
+     * an annotation, a {@code type} value or a type-parameter bound lists its type parameters first.
+     */
+    private static List<String> closureFreeVars(NativeCode code) {
+        List<String> names = new ArrayList<>();
+        for (PyObject name : code.freeVars().getArray()) {
+            names.add(((PyStr) name).getValue());
         }
         return names;
     }
@@ -2575,7 +3315,7 @@ public final class Compiler {
             }
             return;
         }
-        if (scope.annotationScope) {
+        if (scope.annotationScope || scope.typeParamValueScope) {
             if (fastHidden(name)) {
                 loadFastName(name);
                 return;
@@ -2588,7 +3328,7 @@ public final class Compiler {
                 }
                 return;
             }
-            if (scope.canSeeClassScope) {
+            if (scope.canSeeClassScope && scope.slots.containsKey("__classdict__")) {
                 // Annotations attached to a class body prefer the class namespace and fall back
                 // to globals, exactly like a LOAD_FROM_DICT_OR_GLOBALS lookup.
                 switch (where) {

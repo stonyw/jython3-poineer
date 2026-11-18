@@ -1,0 +1,3 @@
+{"probe":"value_name","repr":"'int'"}
+{"probe":"param_names","repr":"['T']"}
+{"probe":"value_repr","repr":"'list[T]'"}

@@ -1,0 +1,5 @@
+{"probe":"alias_type","repr":"'TypeAliasType'"}
+{"probe":"alias_name","repr":"'X'"}
+{"probe":"value_name","repr":"'int'"}
+{"probe":"value_callable","repr":"True"}
+{"probe":"param_names","repr":"[]"}

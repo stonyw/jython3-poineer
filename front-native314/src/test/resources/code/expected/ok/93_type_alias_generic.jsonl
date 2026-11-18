@@ -1,0 +1,5 @@
+{"probe":"alias_type","repr":"'TypeAliasType'"}
+{"probe":"alias_name","repr":"'X'"}
+{"probe":"param_names","repr":"['T']"}
+{"probe":"value_repr","repr":"'list[T]'"}
+{"probe":"param_type","repr":"'TypeVar'"}

@@ -443,7 +443,7 @@ PEG 解析器 + 3.14 grammar + AST（手写转写，见 §4.2）。其后建议�
 - **5b-3**：`import`/`from ... import`、`match`、`AnnAssign` 与注解（3.14 `__annotate__`）、
   PEP 695 类型参数与 `type` 别名。该片两次超量，拆为 **5b-3a（已完成，见 §4.8）**：`import`/
   `from ... import`（含相对导入与 `*`）、`match` 全形态、`except*`；**5b-3b（已完成，见 §4.9）**：
-  `AnnAssign` 与模块/函数/类注解；**5b-3c**：PEP 695 类型参数与 `type` 别名。
+  `AnnAssign` 与模块/函数/类注解；**5b-3c（已完成，见 §4.10）**：PEP 695 类型参数与 `type` 别名。
 - **5b-4**：`TemplateStr`（t-string）、`async def`/`await`/`async for`/`async with`。
 - **5c**：`eval`/`single` 编译模式与 `co_consts` 顺序收口。
 
@@ -679,6 +679,57 @@ PEP 695 顺延为 5b-3c。本片未改 `runtime`。
   future，但编译器未改变注解生成方式），目前无语料覆盖。
 - annotate 序言用 `LOAD_FAST` 而非 `LOAD_FAST_BORROW`，且不发射 `NOT_TAKEN`（沿用前端
   无 inline cache、无跳转元数据的既有分歧）。
+
+### 4.10 切片 5b-3c：PEP 695 类型参数与 `type` 别名（2026-11-19，已完成）
+
+**拆分说明**：5b-3 的最后一块。`Parser` 与 `Symtable` 早已按 CPython `symtable.c` 实现
+`TYPE_PARAMETERS_BLOCK`/`TYPE_ALIAS_BLOCK`/`TYPE_VARIABLE_BLOCK`，本片只补 `Compiler` 发码；
+本片仍未改 `runtime`。
+
+**新增能力**（`Compiler`）：
+
+- **`type X = value`**：构造 `(name, type_params 或 None, 值函数)` 三元组后
+  `CALL_INTRINSIC_1(TYPEALIAS)`（id 表见 `Opcodes.INTRINSIC_1`）。值函数带 `.format` 参数与
+  格式检查，`X.__value__` 读取时才求值；`X.__name__`/`__type_params__`/`type(X).__name__`
+  与参考一致。
+- **泛型别名/函数/类**：每个泛型定义生成 `<generic parameters of X>` code object 创建类型
+  参数——`TYPEVAR`(7)、`PARAMSPEC`(8)、`TYPEVARTUPLE`(9)、`SUBSCRIPT_GENERIC`(10)、
+  `TYPEALIAS`(11)；`CALL_INTRINSIC_2` 的 `TYPEVAR_WITH_BOUND`(2)、
+  `TYPEVAR_WITH_CONSTRAINTS`(3)、`SET_FUNCTION_TYPE_PARAMS`(4)、
+  `SET_TYPEPARAM_DEFAULT`(5) 覆盖 `T: int`、`T: (int, str)`、`*Ts`、`**P`、3.14 的 `T = int`。
+- **自由变量顺序**：注解/别名值/类型参数 bound 的代码对象把类型参数排在 `co_freevars`
+  最前（与 CPython 槽位一致）；闭包元组一律按子代码对象实际 `freeVars()` 构建
+  （`closureFreeVars`），修掉了类内 `type Y[T]` 时 classdict 与 `T` 互换的错误。
+- **泛型函数**：`<generic parameters of f>` 同时为内层函数构建闭包，主函数
+  `CALL_INTRINSIC_2(SET_FUNCTION_TYPE_PARAMS)` 挂上 `__type_params__`。
+- **泛型类**：基为 `SUBSCRIPT_GENERIC` 的结果；类体把 `.type_params` 存为
+  `__type_params__`，类命名空间字典继续走 `__classdict__`。
+- **作用域**：模块、类体、函数内与条件分支里的 `type` 别名都能解析（`98_type_alias_nested`
+  覆盖）。
+
+**判据**：`env -u PYTHONPATH ./gradlew :front-native314:test --rerun-tasks` → **259** 例全绿
+（`NativeCodeDifferentialTest` 125 条：差分 120 = ok 97 + err 23，另加拒绝清单、导入指令流、
+泛型类指令形状与 `newCode` 单测）；本轮新增 ok 7（`92`–`98`）/ err 1（`23`，读取
+`X.__value__` 时抛 `NameError`）；基准共 **120** 份，`--check` → **0 stale**；`./gradlew check`
+全绿；测试不依赖 `python3.14`。
+
+**仍拒绝**（`CompileError` 点名 5b-4）：`async def`/`await`/`async for`/`async with`、
+`TemplateStr`。
+
+**受限验证面**：差分 harness 没有标准库，`INTRINSIC_SUBSCRIPT_GENERIC` 需要
+`typing.Generic`，因此 `class C[T]` 的**运行期**探针无法放进语料；改用
+`genericClassSubscriptsGenericForItsBase` 断言编译出的泛参 code object 含 `TYPEVAR` 与
+`SUBSCRIPT_GENERIC`，另以 Stage A 编译器 + `refs/cpython/Lib` 的临时端到端探针核对
+`C.__type_params__`/`C[int]`，结果与参考一致（harness 能力限制，不是代码生成差异）。
+
+**具名分歧**：
+
+- 泛参 code object 的 `co_varnames` 中 `.generic_base` 排在类型参数之前（CPython 相反），
+  仅影响内省。
+- `STORE_FAST_LOAD_FAST` 一律拆成 `STORE_FAST` + `LOAD_FAST`；`LOAD_FAST_BORROW` 仍用
+  `LOAD_FAST`；不发射 `NOT_TAKEN`（沿用既有分歧）。
+- 类体里同时用 `STORE_NAME` 的名字保留快槽，使 `LOAD_FROM_DICT_OR_DEREF` 的 oparg 比
+  CPython 大 1；空类体多一个 `NOP`。语义等价。
 
 ## 5. M5.2 标准库分发与引导
 

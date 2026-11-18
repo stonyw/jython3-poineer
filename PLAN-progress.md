@@ -2732,3 +2732,51 @@ err 6）；基准共 **80** 份，`--check` → **0 stale**；测试不依赖 `p
 `CALL_INTRINSIC_1(TYPEVAR/TYPEVARTUPLE)`、`SET_FUNCTION_ATTRIBUTE 32`（type params）与
 `CALL_INTRINSIC_1(TYPEALIAS)`；`Symtable` 需识别类型参数作用域（TYPE_PARAMETERS/
 TYPE_ALIAS 块），`NativeCode` 无待改项。
+
+## M5.1 切片 5b-3c 明细：PEP 695 类型参数与 `type` 别名（2026-11-19）
+
+**拆分说明**：5b-3 的最后一块。`Parser`/`Symtable` 早已按 CPython `symtable.c` 实现
+TYPE_PARAMETERS/TYPE_ALIAS/TYPE_VARIABLE 块，本片只补发码；`runtime` 未改。
+
+**范围**（`Compiler.java`、差分测试与语料）：
+
+- **`type X = value`**：`(name, type_params 或 None, 值函数)` 三元组 +
+  `CALL_INTRINSIC_1(TYPEALIAS=11)`；值函数带 `.format` 与格式检查，`X.__value__` 读取时才求值。
+- **泛型别名/函数/类**：`<generic parameters of X>` code object 创建类型参数
+  （`TYPEVAR`=7、`PARAMSPEC`=8、`TYPEVARTUPLE`=9、`SUBSCRIPT_GENERIC`=10、
+  `CALL_INTRINSIC_2` 的 bound=2/constraints=3/SET_FUNCTION_TYPE_PARAMS=4/
+  SET_TYPEPARAM_DEFAULT=5）；覆盖 `T: int`、`T: (int, str)`、`*Ts`、`**P`、`T = int`。
+- **自由变量顺序**：注解/别名值/类型参数 bound 的 code object 把类型参数排 `co_freevars`
+  最前；闭包元组按子代码对象实际 `freeVars()` 构建（`closureFreeVars`），修掉类内
+  `type Y[T]` 时 classdict 与 `T` 互换的错误。
+- **泛型函数**：泛参 code object 同时为内层函数建闭包，主函数
+  `CALL_INTRINSIC_2(SET_FUNCTION_TYPE_PARAMS)`。
+- **泛型类**：基为 `SUBSCRIPT_GENERIC` 结果；类体把 `.type_params` 存为
+  `__type_params__`，类字典继续走 `__classdict__`。
+- **作用域**：模块、类体、函数内与条件分支中的 `type` 别名均可解析。
+
+**判据**：`env -u PYTHONPATH ./gradlew :front-native314:test --rerun-tasks` → **259** 例全绿
+（`NativeCodeDifferentialTest` 125 条：差分 120 = ok 97 + err 23，另加拒绝清单、导入指令流、
+泛型类指令形状与 `newCode`）；本轮新增 ok 7（`92`–`98`）/ err 1（`23`）；基准共 **120** 份，
+`--check` → **0 stale**；`./gradlew check` 全绿；测试不依赖 `python3.14`。
+
+**仍拒绝**（`CompileError` 点名 5b-4）：`async def`/`await`/`async for`/`async with`、
+`TemplateStr`。
+
+**受限验证面**：harness 无标准库，`SUBSCRIPT_GENERIC` 需要 `typing.Generic`，故
+`class C[T]` 的运行期探针不进语料；改以 `genericClassSubscriptsGenericForItsBase` 断言泛参
+code object 含 `TYPEVAR` 与 `SUBSCRIPT_GENERIC`，并用 Stage A + `refs/cpython/Lib` 的临时
+端到端探针核对 `C.__type_params__`/`C[int]`（harness 能力限制，非代码生成差异）。
+
+**具名分歧**：
+
+- 泛参 code object 的 `co_varnames` 中 `.generic_base` 排在类型参数之前（CPython 相反）。
+- `STORE_FAST_LOAD_FAST` 拆成 `STORE_FAST`+`LOAD_FAST`；`LOAD_FAST_BORROW` 仍用 `LOAD_FAST`；
+  不发射 `NOT_TAKEN`。
+- 类体里同时用 `STORE_NAME` 的名字保留快槽，`LOAD_FROM_DICT_OR_DEREF` oparg 比 CPython 大 1；
+  空类体多一个 `NOP`。语义等价。
+
+**下一片接口**：5b-4 在 `Compiler` 补 `TemplateStr`（`BUILD_TEMPLATE`/`BUILD_INTERPOLATION`
+或 3.14 的 `LOAD_SPECIAL` 形态，以 `dis` 为准）与 async 家族（`GET_AWAITABLE`/
+`SEND`/`END_SEND`/`CLEANUP_THROW`、`async with`/`async for`、`ASYNC_GEN_WRAP`），
+`CodeBuilder` 需补对应栈效应；`Symtable` 的 coroutine/async generator 标志已就位。
