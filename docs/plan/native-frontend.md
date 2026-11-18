@@ -61,8 +61,8 @@
 6. **`compile` 面**：`compile()`／`eval()`／`exec()`／`-m` 在无 `python3.14` 时同样成立。
 7. **缓存**：自有 `JY3C` 格式由 M5.1 自己产出并可读回；运行时不保留任何 `marshal` 读取路径。
 
-**切片起点**：M5.1 切片 1 = tokenizer 移植（按 3.14 词法规则，已落地，见 §4.1）。其后建议顺序：
-切片 2 pegen 生成器读 `Grammar/python.gram` 产出 Java 解析器；切片 3 AST 与 `ast` 模块接缝；
+**切片起点**：M5.1 切片 1 = tokenizer 移植（按 3.14 词法规则，已落地，见 §4.1）；切片 2 =
+PEG 解析器 + 3.14 grammar + AST（手写转写，见 §4.2）。其后建议顺序：切片 3 AST 与 `ast` 模块接缝；
 切片 4 symtable；切片 5 code object / `NativeCode`；切片 6 解释器接缝（`PyCode` 接口）；
 切片 7 语法错误消息对齐；切片 8 `compile()`/`eval()`/`exec()`；切片 9 缓存格式；切片 10 `-m`/REPL 收口。
 
@@ -131,6 +131,140 @@
   已产出的前缀，`kind()`/`row()`/`offset()`/`text()` 保留 Python 侧可见信息。
 - pegen 可直接按 `type` 分派、按 `string` 取原文、按位置建 AST，不需要再碰缓冲、缩进或
   f-string 模式栈；`Tokenizer` 无全局状态，可并发调用。
+
+### 4.2 切片 2：PEG 解析器 + 3.14 grammar + AST（2026-11-19，已完成）
+
+**范围**：仍在 `front-native314`，包 `org.python.front.native314`。新增
+`Peg`（引擎）/`Parser`（语句与模块）/`ParserExpr`（表达式、字面量、目标、模式、类型参数）/
+`Ast`/`Literal`/`ParseError`，独立入口 `ParserMain <file.py>` 输出**单行 JSON**
+（成功 `{"dump": ast.dump(tree, include_attributes=True)}`，失败
+`{"error": {type, message, lineno, offset, end_lineno, end_offset, text}}`）。
+不调用 `python3.14` 子进程；`runtime` 的 `SourceCompiler` 契约一行未改，仍不接管默认执行链。
+
+**grammar 落地方式：手写转写 `Grammar/python.gram`**（选项二选一后定稿）：
+
+- 理由：`python.gram` 的语句/表达式规则里大量 action 是 `_PyPegen_*`/`_PyAST_*` 调用（拼接字符串、
+  构造 arguments、断言上下文、错误恢复），写一个生成器必须把这套 C 语义一起翻译；生成出来的
+  Java 也不便单步调试。手写后每条规则可保留原名与注释，`grep` 规则名即可定位，回溯点与 memo
+  键显式可见。
+- 维护代价：CPython 改动 `python.gram` 时需要手工同步；本切片通过「规则名一一对应 + 差分语料齐平」
+  控制风险。若后续 3.15 grammar 变动较大，再评估“加载 `.gram` 后编译”的路线，届时现有
+  `Peg` 引擎与 AST 层可原样复用。
+
+**引擎语义**（对照 `refs/cpython/Parser/pegen.c` 与生成的 C 解析器）：
+
+- 有序选择 + 完整回溯：失败抛 `Fail` 并复位 `pos`；packrat memo 以 `(ruleId, pos)` 缓存成功值与
+  失败。
+- 直接左递归：规则入口检测「同规则同位置正在解析」→ 直接失败，外层再以循环改写（`sum`/`term`/
+  `shift`/`primary`/`t_primary` 等），与 pegen 生成器的左结合结果一致。
+- `furthest` 记录访问过的最大 token 下标，对应 pegen 的 `fill-1`，用于第一遍错误定位。
+- `initialize_token` 等价物：硬关键字映射为 `KEYWORD_BASE` 之后的伪类型；软关键字（`match`/
+  `case`/`type`/`_`）保持 NAME，由文本匹配。
+
+**AST 对齐 `_ast`（3.14）**：
+
+- 节点与字段均按 `_ast` 定义；`PEP 695` 的 `TypeAlias`/`TypeVar`/`ParamSpec`/`TypeVarTuple`、
+  `PEP 634` 的 `Match*` 家族、`PEP 701` 的 `JoinedStr`/`FormattedValue`、3.14 的
+  `TemplateStr`/`Interpolation` 全部构造。
+- 位置：`lineno`/`col_offset`/`end_lineno`/`end_col_offset`；**`col_offset` 是 UTF-8 字节列**
+  （`Ast` 内部统一用 byte 列，语料里用 `é`/`变量` 验证）。
+- 复合语句/表达式的结束位置 = 最后一个非 `NEWLINE`/`INDENT`/`DEDENT`/`ENDMARKER` token
+  （`_PyPegen_get_last_nonnwhitespace_token`）。
+- `ast.dump(show_empty=False)` 语义：None 可选字段与空 list 省略；`Constant.value` 与
+  `MatchSingleton.value` 的 `None` 必打印；`match_case`/`arguments`/`withitem`/`comprehension`
+  无属性。
+- f-string/t-string 专项：
+  - `JoinedStr`/`TemplateStr` 取 `FSTRING_START`..`FSTRING_END` 全跨度，`FormattedValue`/
+    `Interpolation` 取 `{`..`}`。
+  - **middle 常量的结束列取「下一个 token 的起点」**：C lexer 在 `{{`/`}}` 转义后报告的
+    `end_col_offset` 是吃掉两个花括号后的位置，而 `tokenize.py`（切片 1 的口径）停在第二个
+    符号之前；解析器按 C 语义修正，不改 tokenizer。
+  - `strings` 规则对任何含 f/t-string 的序列（即使单段）走拼接：展开嵌套 `JoinedStr`、丢弃空
+    常量、**合并相邻常量**（首起末止、`kind` 取首），因此 `f"a{x=}"` 得到
+    `Constant('ax=')`。
+  - debug `=`：默认 `conversion='r'` 仅在**没有** format spec 时生效；debug 常量跨度为
+    `{`+1 至 `!`/`:`/`}` 起始列。
+  - t-string 的 `Interpolation.str` 是 `{` 与 `!`/`:`/`}` 之间的原文，debug 形态按
+    `_strip_interpolation_debug_expr` 去掉 `=` 及其后的空白（保留 `=` 前的空白）。
+  - t-string 的 format spec 内嵌套字段按 grammar 走 `tstring_format_spec_replacement_field`，
+    产出 `FormattedValue` 而不是 `Interpolation`。
+
+**错误产出**（第一遍 + tokenizer 映射；第二遍见“具名分歧”）：
+
+- 解析失败时取 `furthest` token：普通情况报 `SyntaxError: invalid syntax`，`offset` 用**字符**
+  列（`_PyPegen_byte_offset_to_character_offset`，与 AST 的字节列不同）；`INDENT` →
+  `IndentationError: unexpected indent`（`offset` = 缩进宽度，`end_offset=-1`）；`DEDENT` →
+  `IndentationError: unexpected unindent`（`offset=0`，`end_offset=-1`）。
+- tokenizer 异常先于解析：`INDENTATION_ERROR` → `IndentationError`（保留行/列），
+  `TAB_ERROR` → `TabError`（`offset=1`/`end_offset=0`），其余 `TOKEN_ERROR` → `SyntaxError`。
+- `text` 统一为出错行 + `\n`（源码无尾换行也一样）；`filename` 固定 `"<unknown>"`
+  （`ast.parse` 默认）。
+
+**判据**（可执行）：
+
+1. `env -u PYTHONPATH ./gradlew check --no-watch-fs -Dorg.gradle.vfs.watch=false` →
+   `BUILD SUCCESSFUL`；`ParserDifferentialTest` 28/28（ok 11 + err 17）通过。
+2. 正向语料 **11 份 414 行**：逐份与 `python3.14` 的
+   `ast.dump(ast.parse(src), include_attributes=True)` **逐字节相同**（单行 JSON）。
+3. 错误语料 **17 份 28 行**：`type`/`msg`/`lineno`/`offset`/`end_lineno`/`end_offset`/`text`
+   七项逐项相同。
+4. 参考输出由 `front-native314/tools/generate_parser_expected.py`（python3.14）生成，
+   `--check` 可验证未漂移；语料位置
+   `front-native314/src/test/resources/parser/corpus/{ok,err}/*.py`，期望在
+   `src/test/resources/parser/expected/{ok,err}/*.jsonl`。
+
+**正向覆盖**（每类至少一份语料实际落到 AST）：
+
+- 语句：表达式语句、普通/链式/带星/带注解/增量赋值、`del`（含 tuple/下标/属性）、
+  `pass`/`break`/`continue`、`return`、`raise`/`raise from`、`import`/`from ... import`
+  （相对层级、`as`、括号、`*`）、`global`/`nonlocal`、`assert`、`type` 别名（含类型参数）、
+  `if`/`elif`/`else`、`while`/`else`、`for`/`else`（含星号目标）、`with`（`as`、括号多项、
+  逗号多项）、`try`（`except`/`as`/`else`/`finally`/`except*`）、函数定义（装饰器、`/`、
+  `*`、`**`、默认值、注解、`*Ts` 星号注解、3.14 类型参数含默认值、`async def`）、类定义
+  （基类、关键字参数、`metaclass`、装饰器、类型参数）、`match`（字面量/负数字面量/复数、
+  capture、wildcard、序列（含 `*`）、映射（含 `**`）、类模式（位置/关键字/点号）、`as`、
+  or、guard）。
+- 表达式：布尔/二元/一元/比较链（`not in`/`is not`）、条件表达式、walrus、`lambda`
+  （含默认值/`*`/kwonly/`**`）、`await`、`yield`/`yield from`、全部字面量（各进制整数、
+  浮点、虚数、bytes、raw、f-string、t-string、`...`、`True`/`False`/`None`）、属性/下标/
+  切片（含星号切片）、调用（`*`/`**`/关键字/生成器表达式）、tuple/list/set/dict 显示与
+  解包、四种推导式（嵌套、多 `for`+`if`、`async`）。
+- 词法接缝：软关键字作标识符、Unicode 标识符（验证字节列）、PEP 701 同引号嵌套、
+  三引号 f-string 跨行、字符串隐式/显式拼接、行连接。
+
+**已具名分歧**（不在上述语料内，或已在语料里只对齐第一遍形状）：
+
+- **错误恢复第二遍（`invalid_*` 规则）未实现**：CPython 在通用 `invalid syntax` 之外还有一批
+  专属消息与位置，例如 `if x` 缺冒号 → `expected ':'`；`1 = x` → `cannot assign to literal
+  here. Maybe you meant '==' instead of '='?`；`del 1` → `cannot delete literal`；
+  `f(a=1, 2)` → `positional argument follows keyword argument`；`'a' + b'a'` →
+  `cannot mix bytes and nonbytes literals`；“Perhaps you forgot a comma”。当前这些输入统一
+  报 `invalid syntax`（`f(a=1, 2)` 已能被**拒绝**，只是消息不专属）。按用户允许的两段交付，
+  这一片先保证正向正确与第一遍形状，第二遍单独收敛。
+- **期望缩进块**：`def f():\npass`、`if True:\n`、`try:` 后缺块，CPython 报
+  `IndentationError: expected an indented block after ...`（`offset`/`end_offset` 各有专用值）；
+  当前报 `SyntaxError: invalid syntax` 指向下一行。属第二遍/专用路径。
+- **未闭合括号**：`x = [1, 2` 在 `ast.parse` 里报 `'[' was never closed`（带开括号位置）；
+  我们的设计是“先整份 tokenize、再 parse”，tokenizer 先抛 `unexpected EOF in multi-line
+  statement`，于是该错误覆盖了解析错误。这是架构顺序差异，需要切片 7 在 tokenizer 错误里
+  携带开括号信息后再对齐。
+- **`type_comment`/`# type:`**：语法层不消费 `TYPE_COMMENT`（切片 1 的 tokenizer 以
+  `type_comments=0` 口径运行），故 `ast.parse(..., type_comments=True)` 才可见的字段不产出。
+- **`SyntaxWarning` 不建模**：无效转义等只在参考侧由 `warnings` 发出。
+- **编译模式**：只实现 `exec`（module）；`eval`/`single` 入口留到切片 8。
+- **静态校验类错误**：如重复参数、`return` 出现在模块层、`await` 出现在同步函数，CPython 在
+  symtable/编译期报错；本切片只产出语法树，不做这些校验。
+
+**AST 与 `SourceCompiler` 的将来接缝**：
+
+- `Parser.parse(String) -> Ast` 是纯函数；`Ast` 只含 `kind`、有序字段与四个位置，不引用
+  `org.python.core`/`:runtime`，因此 `front-native314` 仍可独立测试。
+- 切片 3 起，`SourceCompiler.compile(source, filename, mode)` 的实现会是
+  `Parser.parse` → symtable → `NativeCode`；`filename` 从参数进入 `ParseError`/AST，
+  取代当前的 `"<unknown>"` 常量。
+- `ParseError` 字段与 `_ast` 的 `SyntaxError` 同构，接缝处直接映射为 runtime 的
+  `SyntaxError`（含 `filename`、`text`），不需要重新解析消息字符串。
+- 由于本切片不接管执行链，`front-cpython314` 与 Stage A 的行为完全未变。
 
 ## 5. M5.2 标准库分发与引导
 

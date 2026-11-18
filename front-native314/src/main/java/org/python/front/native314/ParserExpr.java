@@ -1,0 +1,2145 @@
+package org.python.front.native314;
+
+import java.math.BigInteger;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Expression, literal, target, pattern and type-parameter rules transcribed from
+ * {@code Grammar/python.gram} (CPython 3.14).
+ *
+ * <p>Left-recursive rules are rewritten into loops exactly like the pegen generator does, so the
+ * operator levels are left associative. Every node is built with the same field order and span the
+ * reference parser uses; spans are UTF-8 byte columns.
+ */
+abstract class ParserExpr extends Peg {
+
+    // Rule identifiers for the packrat cache. Values are arbitrary but must be unique.
+    private static final int R_EXPRESSION = 101;
+    private static final int R_DISJUNCTION = 102;
+    private static final int R_CONJUNCTION = 103;
+    private static final int R_INVERSION = 104;
+    private static final int R_COMPARISON = 105;
+    private static final int R_BITWISE_OR = 106;
+    private static final int R_BITWISE_XOR = 107;
+    private static final int R_BITWISE_AND = 108;
+    private static final int R_SHIFT = 109;
+    private static final int R_SUM = 110;
+    private static final int R_TERM = 111;
+    private static final int R_FACTOR = 112;
+    private static final int R_POWER = 113;
+    private static final int R_AWAIT_PRIMARY = 114;
+    private static final int R_PRIMARY = 115;
+    private static final int R_ATOM = 116;
+    private static final int R_NAMED_EXPRESSION = 117;
+    private static final int R_STAR_EXPRESSIONS = 118;
+    private static final int R_STAR_EXPRESSION = 119;
+    private static final int R_STAR_NAMED_EXPRESSION = 120;
+    private static final int R_STRINGS = 121;
+    private static final int R_PATTERN = 122;
+    private static final int R_CLOSED_PATTERN = 123;
+
+    protected ParserExpr(String source, List<Token> tokens) {
+        super(source, tokens);
+    }
+
+    // ================================================================ expressions
+
+    protected Ast expression() {
+        return (Ast) rule(R_EXPRESSION, () -> {
+            int start = mark();
+            if (isName("lambda")) {
+                return lambdef();
+            }
+            Ast body = disjunction();
+            if (isName("if")) {
+                advance();
+                Ast test = disjunction();
+                expectWord("else");
+                Ast orelse = expression();
+                return at(Ast.node("IfExp", "test", test, "body", body, "orelse", orelse), start);
+            }
+            return body;
+        });
+    }
+
+    protected Ast yieldExpr() {
+        int start = mark();
+        if (!eatWord("yield")) {
+            throw Fail.INSTANCE;
+        }
+        if (eatWord("from")) {
+            Ast value = expression();
+            return at(Ast.node("YieldFrom", "value", value), start);
+        }
+        Ast value = (Ast) optional(this::starExpressions);
+        return at(Ast.node("Yield", "value", value), start);
+    }
+
+    protected Ast starExpressions() {
+        return (Ast) rule(R_STAR_EXPRESSIONS, () -> {
+            int start = mark();
+            Ast first = starExpression();
+            if (!isOp(",")) {
+                return first;
+            }
+            List<Object> elts = new ArrayList<>();
+            elts.add(first);
+            while (eatOp(",")) {
+                if (!startsExpression()) {
+                    break;
+                }
+                elts.add(starExpression());
+            }
+            return at(Ast.node("Tuple", "elts", elts, "ctx", Ast.node("Load")), start);
+        });
+    }
+
+    protected Ast starExpression() {
+        return (Ast) rule(R_STAR_EXPRESSION, () -> {
+            int start = mark();
+            if (isOp("*")) {
+                advance();
+                Ast value = bitwiseOr();
+                return at(Ast.node("Starred", "value", value, "ctx", Ast.node("Load")), start);
+            }
+            return expression();
+        });
+    }
+
+    protected Ast starNamedExpression() {
+        return (Ast) rule(R_STAR_NAMED_EXPRESSION, () -> {
+            int start = mark();
+            if (isOp("*")) {
+                advance();
+                Ast value = bitwiseOr();
+                return at(Ast.node("Starred", "value", value, "ctx", Ast.node("Load")), start);
+            }
+            return namedExpression();
+        });
+    }
+
+    protected Ast namedExpression() {
+        return (Ast) rule(R_NAMED_EXPRESSION, () -> {
+            int start = mark();
+            if (isIdentifier() && isOpAt(1, ":=")) {
+                String name = expectName();
+                advance();
+                Ast value = expression();
+                Ast target = Ast.node("Name", "id", name, "ctx", Ast.node("Store"))
+                        .at(startRow(start), startCol(start), endRow(start), endCol(start));
+                return at(Ast.node("NamedExpr", "target", target, "value", value), start);
+            }
+            Ast value = expression();
+            if (isOp(":=")) {
+                throw Fail.INSTANCE;
+            }
+            return value;
+        });
+    }
+
+    /** {@code assignment_expression}: only the walrus form, used inside comprehensions. */
+    protected Ast assignmentExpression() {
+        int start = mark();
+        if (isIdentifier() && isOpAt(1, ":=")) {
+            String name = expectName();
+            advance();
+            Ast value = expression();
+            Ast target = Ast.node("Name", "id", name, "ctx", Ast.node("Store"))
+                    .at(startRow(start), startCol(start), endRow(start), endCol(start));
+            return at(Ast.node("NamedExpr", "target", target, "value", value), start);
+        }
+        return expression();
+    }
+
+    private Ast disjunction() {
+        return (Ast) rule(R_DISJUNCTION, () -> {
+            int start = mark();
+            Ast first = conjunction();
+            if (!isName("or")) {
+                return first;
+            }
+            List<Object> values = new ArrayList<>();
+            values.add(first);
+            while (eatWord("or")) {
+                values.add(conjunction());
+            }
+            return at(Ast.node("BoolOp", "op", Ast.node("Or"), "values", values), start);
+        });
+    }
+
+    private Ast conjunction() {
+        return (Ast) rule(R_CONJUNCTION, () -> {
+            int start = mark();
+            Ast first = inversion();
+            if (!isName("and")) {
+                return first;
+            }
+            List<Object> values = new ArrayList<>();
+            values.add(first);
+            while (eatWord("and")) {
+                values.add(inversion());
+            }
+            return at(Ast.node("BoolOp", "op", Ast.node("And"), "values", values), start);
+        });
+    }
+
+    private Ast inversion() {
+        return (Ast) rule(R_INVERSION, () -> {
+            int start = mark();
+            if (isName("not")) {
+                advance();
+                Ast operand = inversion();
+                return at(Ast.node("UnaryOp", "op", Ast.node("Not"), "operand", operand), start);
+            }
+            return comparison();
+        });
+    }
+
+    private Ast comparison() {
+        return (Ast) rule(R_COMPARISON, () -> {
+            int start = mark();
+            Ast left = bitwiseOr();
+            List<Object> ops = new ArrayList<>();
+            List<Object> comparators = new ArrayList<>();
+            while (true) {
+                String op = comparisonOperator();
+                if (op == null) {
+                    break;
+                }
+                ops.add(Ast.node(op));
+                comparators.add(bitwiseOr());
+            }
+            if (ops.isEmpty()) {
+                return left;
+            }
+            return at(Ast.node("Compare", "left", left, "ops", ops, "comparators", comparators),
+                    start);
+        });
+    }
+
+    /** Consumes a comparison operator and returns its AST kind, or {@code null}. */
+    private String comparisonOperator() {
+        if (isOp("==")) {
+            advance();
+            return "Eq";
+        }
+        if (isOp("!=")) {
+            advance();
+            return "NotEq";
+        }
+        if (isOp("<=")) {
+            advance();
+            return "LtE";
+        }
+        if (isOp("<")) {
+            advance();
+            return "Lt";
+        }
+        if (isOp(">=")) {
+            advance();
+            return "GtE";
+        }
+        if (isOp(">")) {
+            advance();
+            return "Gt";
+        }
+        if (isName("not") && isNameAt(1, "in")) {
+            advance();
+            advance();
+            return "NotIn";
+        }
+        if (isName("in")) {
+            advance();
+            return "In";
+        }
+        if (isName("is")) {
+            advance();
+            if (isName("not")) {
+                advance();
+                return "IsNot";
+            }
+            return "Is";
+        }
+        return null;
+    }
+
+    private Ast bitwiseOr() {
+        return (Ast) rule(R_BITWISE_OR, () -> binaryLevel("|", "BitOr", this::bitwiseXor));
+    }
+
+    private Ast bitwiseXor() {
+        return (Ast) rule(R_BITWISE_XOR, () -> binaryLevel("^", "BitXor", this::bitwiseAnd));
+    }
+
+    private Ast bitwiseAnd() {
+        return (Ast) rule(R_BITWISE_AND, () -> binaryLevel("&", "BitAnd", this::shift));
+    }
+
+    private Ast shift() {
+        return (Ast) rule(R_SHIFT, () -> {
+            int start = mark();
+            Ast left = sum();
+            while (true) {
+                String op = null;
+                if (isOp("<<")) {
+                    op = "LShift";
+                } else if (isOp(">>")) {
+                    op = "RShift";
+                }
+                if (op == null) {
+                    return left;
+                }
+                advance();
+                Ast right = sum();
+                left = at(Ast.node("BinOp", "left", left, "op", Ast.node(op), "right", right), start);
+            }
+        });
+    }
+
+    private Ast sum() {
+        return (Ast) rule(R_SUM, () -> {
+            int start = mark();
+            Ast left = term();
+            while (true) {
+                String op = null;
+                if (isOp("+")) {
+                    op = "Add";
+                } else if (isOp("-")) {
+                    op = "Sub";
+                }
+                if (op == null) {
+                    return left;
+                }
+                advance();
+                Ast right = term();
+                left = at(Ast.node("BinOp", "left", left, "op", Ast.node(op), "right", right), start);
+            }
+        });
+    }
+
+    private Ast term() {
+        return (Ast) rule(R_TERM, () -> {
+            int start = mark();
+            Ast left = factor();
+            while (true) {
+                String op = null;
+                if (isOp("*")) {
+                    op = "Mult";
+                } else if (isOp("@")) {
+                    op = "MatMult";
+                } else if (isOp("/")) {
+                    op = "Div";
+                } else if (isOp("%")) {
+                    op = "Mod";
+                } else if (isOp("//")) {
+                    op = "FloorDiv";
+                }
+                if (op == null) {
+                    return left;
+                }
+                advance();
+                Ast right = factor();
+                left = at(Ast.node("BinOp", "left", left, "op", Ast.node(op), "right", right), start);
+            }
+        });
+    }
+
+    private Ast binaryLevel(String operator, String kind, java.util.function.Supplier<Ast> operand) {
+        int start = mark();
+        Ast left = operand.get();
+        while (isOp(operator)) {
+            advance();
+            Ast right = operand.get();
+            left = at(Ast.node("BinOp", "left", left, "op", Ast.node(kind), "right", right), start);
+        }
+        return left;
+    }
+
+    private Ast factor() {
+        return (Ast) rule(R_FACTOR, () -> {
+            int start = mark();
+            String op = null;
+            if (isOp("+")) {
+                op = "UAdd";
+            } else if (isOp("-")) {
+                op = "USub";
+            } else if (isOp("~")) {
+                op = "Invert";
+            }
+            if (op != null) {
+                advance();
+                Ast operand = factor();
+                return at(Ast.node("UnaryOp", "op", Ast.node(op), "operand", operand), start);
+            }
+            return power();
+        });
+    }
+
+    private Ast power() {
+        return (Ast) rule(R_POWER, () -> {
+            int start = mark();
+            Ast left = awaitPrimary();
+            if (eatOp("**")) {
+                Ast right = factor();
+                return at(Ast.node("BinOp", "left", left, "op", Ast.node("Pow"), "right", right),
+                        start);
+            }
+            return left;
+        });
+    }
+
+    private Ast awaitPrimary() {
+        return (Ast) rule(R_AWAIT_PRIMARY, () -> {
+            int start = mark();
+            if (isName("await")) {
+                advance();
+                Ast value = primary();
+                return at(Ast.node("Await", "value", value), start);
+            }
+            return primary();
+        });
+    }
+
+    private Ast primary() {
+        return (Ast) rule(R_PRIMARY, () -> {
+            int start = mark();
+            Ast node = atom();
+            while (true) {
+                if (isOp(".")) {
+                    advance();
+                    String attr = expectIdentifier();
+                    node = at(Ast.node("Attribute", "value", node, "attr", attr,
+                            "ctx", Ast.node("Load")), start);
+                    continue;
+                }
+                if (isOp("(")) {
+                    int saved = mark();
+                    Ast genexp = null;
+                    try {
+                        genexp = tryGenexpCall(node, start);
+                    } catch (Fail fail) {
+                        reset(saved);
+                    }
+                    if (genexp != null) {
+                        node = genexp;
+                        continue;
+                    }
+                    reset(saved);
+                    node = call(node, start);
+                    continue;
+                }
+                if (isOp("[")) {
+                    advance();
+                    Ast slice = slices();
+                    expectOp("]");
+                    node = at(Ast.node("Subscript", "value", node, "slice", slice,
+                            "ctx", Ast.node("Load")), start);
+                    continue;
+                }
+                return node;
+            }
+        });
+    }
+
+    /** {@code genexp} used as a call argument: {@code f(x for x in y)}. */
+    private Ast tryGenexpCall(Ast func, int start) {
+        int open = mark();
+        expectOp("(");
+        Ast elt = assignmentExpression();
+        if (!startsCompFor()) {
+            throw Fail.INSTANCE;
+        }
+        List<Object> generators = forIfClauses();
+        expectOp(")");
+        Ast genexp = span(Ast.node("GeneratorExp", "elt", elt, "generators", generators),
+                open, pos - 1);
+        return at(Ast.node("Call", "func", func, "args", List.of(genexp),
+                "keywords", List.of()), start);
+    }
+
+    private Ast call(Ast func, int start) {
+        expectOp("(");
+        List<Object> args = new ArrayList<>();
+        List<Object> keywords = new ArrayList<>();
+        if (!isOp(")")) {
+            callArguments(args, keywords);
+        }
+        expectOp(")");
+        return at(Ast.node("Call", "func", func, "args", args, "keywords", keywords), start);
+    }
+
+    protected void callArguments(List<Object> args, List<Object> keywords) {
+        boolean sawKeyword = false;
+        while (true) {
+            if (isOp("**")) {
+                int kstart = mark();
+                advance();
+                Ast value = bitwiseOr();
+                keywords.add(at(Ast.node("keyword", "arg", null, "value", value), kstart));
+            } else if (isOp("*")) {
+                int astart = mark();
+                advance();
+                Ast value = bitwiseOr();
+                args.add(at(Ast.node("Starred", "value", value, "ctx", Ast.node("Load")),
+                        astart));
+            } else if (isIdentifier() && isOpAt(1, "=")) {
+                int kstart = mark();
+                String name = expectName();
+                advance();
+                Ast value = expression();
+                keywords.add(at(Ast.node("keyword", "arg", name, "value", value), kstart));
+                sawKeyword = true;
+            } else {
+                if (sawKeyword) {
+                    throw Fail.INSTANCE;
+                }
+                Ast value = assignmentExpression();
+                args.add(value);
+            }
+            if (!eatOp(",")) {
+                return;
+            }
+            if (isOp(")")) {
+                return;
+            }
+        }
+    }
+
+    /** {@code slices}: one slice or a tuple of slices/starred expressions. */
+    protected Ast slices() {
+        int start = mark();
+        Ast first = sliceOrStarred();
+        boolean starred = first.kind().equals("Starred");
+        if (!starred && !isOp(",")) {
+            return first;
+        }
+        List<Object> elts = new ArrayList<>();
+        elts.add(first);
+        while (eatOp(",")) {
+            if (isOp("]")) {
+                break;
+            }
+            elts.add(sliceOrStarred());
+        }
+        return at(Ast.node("Tuple", "elts", elts, "ctx", Ast.node("Load")), start);
+    }
+
+    private Ast sliceOrStarred() {
+        int start = mark();
+        if (isOp("*")) {
+            advance();
+            Ast value = bitwiseOr();
+            return at(Ast.node("Starred", "value", value, "ctx", Ast.node("Load")), start);
+        }
+        return slice();
+    }
+
+    private Ast slice() {
+        int start = mark();
+        Ast lower = null;
+        if (!isOp(":")) {
+            lower = namedExpression();
+            if (!isOp(":")) {
+                return lower;
+            }
+        }
+        expectOp(":");
+        Ast upper = null;
+        if (!isOp(":") && !isOp("]") && !isOp(",")) {
+            upper = expression();
+        }
+        Ast step = null;
+        if (eatOp(":")) {
+            if (!isOp("]") && !isOp(",")) {
+                step = expression();
+            }
+        }
+        return at(Ast.node("Slice", "lower", lower, "upper", upper, "step", step), start);
+    }
+
+    // ------------------------------------------------------------------- atoms
+
+    private Ast atom() {
+        return (Ast) rule(R_ATOM, () -> {
+            int start = mark();
+            if (isOp("(")) {
+                return parenAtom();
+            }
+            if (isOp("[")) {
+                return listAtom();
+            }
+            if (isOp("{")) {
+                return braceAtom();
+            }
+            if (isOp("...")) {
+                advance();
+                return span(Ast.node("Constant", "value", Ast.ELLIPSIS, "kind", null), start, start);
+            }
+            if (isName("None")) {
+                advance();
+                return span(Ast.node("Constant", "value", null, "kind", null), start, start);
+            }
+            if (isName("True")) {
+                advance();
+                return span(Ast.node("Constant", "value", Boolean.TRUE, "kind", null), start, start);
+            }
+            if (isName("False")) {
+                advance();
+                return span(Ast.node("Constant", "value", Boolean.FALSE, "kind", null), start,
+                        start);
+            }
+            if (type() == Tokens.NUMBER) {
+                Ast node = Ast.node("Constant", "value", number(tok().string()), "kind", null);
+                advance();
+                return span(node, start, pos - 1);
+            }
+            if (type() == Tokens.STRING || type() == Tokens.FSTRING_START
+                    || type() == Tokens.TSTRING_START) {
+                return strings();
+            }
+            if (isIdentifier()) {
+                String name = expectName();
+                return span(Ast.node("Name", "id", name, "ctx", Ast.node("Load")), start, start);
+            }
+            throw Fail.INSTANCE;
+        });
+    }
+
+    private Ast parenAtom() {
+        int start = mark();
+        expectOp("(");
+        if (eatOp(")")) {
+            return at(Ast.node("Tuple", "elts", List.of(), "ctx", Ast.node("Load")), start);
+        }
+        if (isOp("*")) {
+            List<Object> elts = new ArrayList<>();
+            elts.add(starNamedExpression());
+            while (eatOp(",")) {
+                if (isOp(")")) {
+                    break;
+                }
+                elts.add(starNamedExpression());
+            }
+            expectOp(")");
+            return at(Ast.node("Tuple", "elts", elts, "ctx", Ast.node("Load")), start);
+        }
+        Ast first = isName("yield") ? yieldExpr() : namedExpression();
+        if (isOp(",")) {
+            List<Object> elts = new ArrayList<>();
+            elts.add(first);
+            while (eatOp(",")) {
+                if (isOp(")")) {
+                    break;
+                }
+                elts.add(starNamedExpression());
+            }
+            expectOp(")");
+            return at(Ast.node("Tuple", "elts", elts, "ctx", Ast.node("Load")), start);
+        }
+        if (startsCompFor()) {
+            List<Object> generators = forIfClauses();
+            expectOp(")");
+            return at(Ast.node("GeneratorExp", "elt", first, "generators", generators), start);
+        }
+        expectOp(")");
+        return first;
+    }
+
+    private Ast listAtom() {
+        int start = mark();
+        expectOp("[");
+        if (eatOp("]")) {
+            return at(Ast.node("List", "elts", List.of(), "ctx", Ast.node("Load")), start);
+        }
+        if (isOp("*")) {
+            List<Object> elts = new ArrayList<>();
+            elts.add(starNamedExpression());
+            while (eatOp(",")) {
+                if (isOp("]")) {
+                    break;
+                }
+                elts.add(starNamedExpression());
+            }
+            expectOp("]");
+            return at(Ast.node("List", "elts", elts, "ctx", Ast.node("Load")), start);
+        }
+        Ast first = namedExpression();
+        if (startsCompFor()) {
+            List<Object> generators = forIfClauses();
+            expectOp("]");
+            return at(Ast.node("ListComp", "elt", first, "generators", generators), start);
+        }
+        List<Object> elts = new ArrayList<>();
+        elts.add(first);
+        while (eatOp(",")) {
+            if (isOp("]")) {
+                break;
+            }
+            elts.add(starNamedExpression());
+        }
+        expectOp("]");
+        return at(Ast.node("List", "elts", elts, "ctx", Ast.node("Load")), start);
+    }
+
+    private Ast braceAtom() {
+        int start = mark();
+        expectOp("{");
+        if (eatOp("}")) {
+            return at(Ast.node("Dict", "keys", List.of(), "values", List.of()), start);
+        }
+        if (isOp("**")) {
+            advance();
+            List<Object> keys = new ArrayList<>();
+            List<Object> values = new ArrayList<>();
+            keys.add(null);
+            values.add(bitwiseOr());
+            return dictRest(start, keys, values);
+        }
+        if (isOp("*")) {
+            return setRest(start, List.of(starNamedExpression()));
+        }
+        Ast first = expression();
+        if (eatOp(":")) {
+            Ast value = expression();
+            if (startsCompFor()) {
+                List<Object> generators = forIfClauses();
+                expectOp("}");
+                return at(Ast.node("DictComp", "key", first, "value", value,
+                        "generators", generators), start);
+            }
+            List<Object> keys = new ArrayList<>();
+            List<Object> values = new ArrayList<>();
+            keys.add(first);
+            values.add(value);
+            return dictRest(start, keys, values);
+        }
+        if (startsCompFor()) {
+            List<Object> generators = forIfClauses();
+            expectOp("}");
+            return at(Ast.node("SetComp", "elt", first, "generators", generators), start);
+        }
+        return setRest(start, List.of(first));
+    }
+
+    private Ast dictRest(int start, List<Object> keys, List<Object> values) {
+        while (eatOp(",")) {
+            if (isOp("}")) {
+                break;
+            }
+            if (isOp("**")) {
+                advance();
+                keys.add(null);
+                values.add(bitwiseOr());
+                continue;
+            }
+            Ast key = expression();
+            expectOp(":");
+            keys.add(key);
+            values.add(expression());
+        }
+        expectOp("}");
+        return at(Ast.node("Dict", "keys", keys, "values", values), start);
+    }
+
+    private Ast setRest(int start, List<Object> first) {
+        List<Object> elts = new ArrayList<>(first);
+        while (eatOp(",")) {
+            if (isOp("}")) {
+                break;
+            }
+            elts.add(starNamedExpression());
+        }
+        expectOp("}");
+        return at(Ast.node("Set", "elts", elts), start);
+    }
+
+    private boolean startsCompFor() {
+        return isName("for") || (isName("async") && isNameAt(1, "for"));
+    }
+
+    private List<Object> forIfClauses() {
+        List<Object> generators = new ArrayList<>();
+        while (true) {
+            boolean async = false;
+            if (isName("async") && isNameAt(1, "for")) {
+                advance();
+                async = true;
+            }
+            if (!eatWord("for")) {
+                break;
+            }
+            Ast target = starTargets();
+            expectWord("in");
+            Ast iter = disjunction();
+            List<Object> ifs = new ArrayList<>();
+            while (isName("if")) {
+                advance();
+                ifs.add(disjunction());
+            }
+            generators.add(Ast.node("comprehension", "target", target, "iter", iter,
+                    "ifs", ifs, "is_async", async ? 1 : 0));
+            if (!startsCompFor()) {
+                break;
+            }
+        }
+        if (generators.isEmpty()) {
+            throw Fail.INSTANCE;
+        }
+        return generators;
+    }
+
+    // ----------------------------------------------------------------- literals
+
+    protected Ast strings() {
+        return (Ast) rule(R_STRINGS, () -> {
+            int start = mark();
+            List<Ast> parts = new ArrayList<>();
+            while (type() == Tokens.STRING || type() == Tokens.FSTRING_START
+                    || type() == Tokens.TSTRING_START) {
+                if (type() == Tokens.STRING) {
+                    parts.add(stringConstant());
+                } else {
+                    parts.add(joinedStr(type() == Tokens.TSTRING_START));
+                }
+            }
+            if (parts.isEmpty()) {
+                throw Fail.INSTANCE;
+            }
+            return concatenate(parts, start);
+        });
+    }
+
+    private Ast stringConstant() {
+        int start = mark();
+        String tokenText = tok().string();
+        advance();
+        Literal.Value value;
+        try {
+            value = Literal.parse(tokenText);
+        } catch (IllegalArgumentException e) {
+            throw Fail.INSTANCE;
+        }
+        return span(Ast.node("Constant", "value", value.value(), "kind", value.kind()), start,
+                pos - 1);
+    }
+
+    private Ast joinedStr(boolean template) {
+        int start = mark();
+        String prefix = tok().string().toLowerCase();
+        boolean raw = prefix.indexOf('r') >= 0;
+        int middleType = template ? Tokens.TSTRING_MIDDLE : Tokens.FSTRING_MIDDLE;
+        int endType = template ? Tokens.TSTRING_END : Tokens.FSTRING_END;
+        advance();
+        List<Object> values = new ArrayList<>();
+        while (type() != endType) {
+            if (atEnd()) {
+                throw Fail.INSTANCE;
+            }
+            if (type() == middleType) {
+                Token middle = tok();
+                String text;
+                try {
+                    text = Literal.decodeMiddle(middle.string(), raw);
+                } catch (IllegalArgumentException e) {
+                    throw Fail.INSTANCE;
+                }
+                advance();
+                if (!text.isEmpty()) {
+                    // The C lexer reports a middle part's end as the position reached after
+                    // consuming `{{`/`}}`, which is exactly where the next token starts.
+                    Token next = tok();
+                    Ast constant = Ast.node("Constant", "value", text, "kind", null)
+                            .at(middle.startRow(), middle.startCol(),
+                                    next.startRow(), next.startCol());
+                    values.add(constant);
+                }
+                continue;
+            }
+            if (isOp("{")) {
+                values.addAll(replacementField(template, raw, template));
+                continue;
+            }
+            if (isOp("}")) {
+                advance();
+                continue;
+            }
+            throw Fail.INSTANCE;
+        }
+        advance();
+        Ast node = Ast.node(template ? "TemplateStr" : "JoinedStr", "values", values);
+        return at(node, start);
+    }
+
+    /** Replaces a {@code {…}} field; only a t-string's top-level field becomes an Interpolation. */
+    private List<Object> replacementField(boolean template, boolean raw, boolean interpolation) {
+        int brace = mark();
+        expectOp("{");
+        Ast value = annotatedRhs();
+        boolean debug = eatOp("=");
+        int delimiter = -1;
+        int conversion = -1;
+        if (isOp("!")) {
+            delimiter = mark();
+            advance();
+            String name = expectIdentifier();
+            conversion = switch (name) {
+                case "s" -> 115;
+                case "r" -> 114;
+                case "a" -> 97;
+                default -> -1;
+            };
+            if (conversion < 0) {
+                throw Fail.INSTANCE;
+            }
+        }
+        Ast format = null;
+        if (isOp(":")) {
+            if (delimiter < 0) {
+                delimiter = mark();
+            }
+            format = formatSpec(template, raw);
+        }
+        expectOp("}");
+        int rbrace = pos - 1;
+        if (delimiter < 0) {
+            delimiter = rbrace;
+        }
+        if (debug && conversion < 0 && format == null) {
+            conversion = 114;
+        }
+
+        List<Object> result = new ArrayList<>();
+        if (debug) {
+            String debugText = slice(tokenAt(brace).startRow(), tokenAt(brace).startCol() + 1,
+                    tokenAt(delimiter).startRow(), tokenAt(delimiter).startCol());
+            Ast constant = Ast.node("Constant", "value", debugText, "kind", null)
+                    .at(startRow(brace), startCol(brace) + 1,
+                            startRow(delimiter), startCol(delimiter));
+            result.add(constant);
+        }
+
+        if (interpolation) {
+            String text = slice(tokenAt(brace).startRow(), tokenAt(brace).startCol() + 1,
+                    tokenAt(delimiter).startRow(), tokenAt(delimiter).startCol());
+            if (debug) {
+                text = stripDebug(text);
+            }
+            Ast node = Ast.node("Interpolation",
+                    "value", value,
+                    "str", text,
+                    "conversion", conversion,
+                    "format_spec", format);
+            result.add(at(node, brace));
+        } else {
+            Ast formatted = Ast.node("FormattedValue",
+                    "value", value,
+                    "conversion", conversion,
+                    "format_spec", format);
+            result.add(at(formatted, brace));
+        }
+        return result;
+    }
+
+    /**
+     * Mirrors {@code _strip_interpolation_debug_expr}: drop whitespace (and line continuations)
+     * after the debug {@code =}, then the {@code =} itself; whitespace before it is preserved.
+     */
+    private static String stripDebug(String text) {
+        int end = text.length();
+        while (end > 0) {
+            boolean hasNewline = false;
+            while (end > 0) {
+                char c = text.charAt(end - 1);
+                if (!Character.isWhitespace(c)) {
+                    break;
+                }
+                if (c == '\r' || c == '\n') {
+                    hasNewline = true;
+                }
+                end--;
+            }
+            if (!hasNewline || end == 0 || text.charAt(end - 1) != '\\') {
+                break;
+            }
+            end--;
+        }
+        if (end == 0 || text.charAt(end - 1) != '=') {
+            return text;
+        }
+        return text.substring(0, end - 1);
+    }
+
+    private Ast formatSpec(boolean template, boolean raw) {
+        int colon = mark();
+        expectOp(":");
+        List<Object> values = new ArrayList<>();
+        while (!isOp("}")) {
+            if (atEnd()) {
+                throw Fail.INSTANCE;
+            }
+            if (type() == (template ? Tokens.TSTRING_MIDDLE : Tokens.FSTRING_MIDDLE)) {
+                Token middle = tok();
+                String text;
+                try {
+                    text = Literal.decodeMiddle(middle.string(), raw);
+                } catch (IllegalArgumentException e) {
+                    throw Fail.INSTANCE;
+                }
+                advance();
+                if (!text.isEmpty()) {
+                    Token next = tok();
+                    appendConstant(values, Ast.node("Constant", "value", text, "kind", null)
+                            .at(middle.startRow(), middle.startCol(),
+                                    next.startRow(), next.startCol()));
+                }
+                continue;
+            }
+            if (isOp("{")) {
+                values.addAll(replacementField(template, raw, false));
+                continue;
+            }
+            throw Fail.INSTANCE;
+        }
+        int last = lastNonWhite(pos - 1);
+        Ast spec = Ast.node("JoinedStr", "values", values);
+        return span(spec, colon, last);
+    }
+
+    protected Ast annotatedRhs() {
+        if (isName("yield")) {
+            return yieldExpr();
+        }
+        return starExpressions();
+    }
+
+    private Ast concatenate(List<Ast> parts, int start) {
+        boolean anyJoined = false;
+        boolean anyTemplate = false;
+        for (Ast part : parts) {
+            if (part.kind().equals("JoinedStr")) {
+                anyJoined = true;
+            } else if (part.kind().equals("TemplateStr")) {
+                anyTemplate = true;
+            }
+        }
+        if (anyJoined && anyTemplate) {
+            throw Fail.INSTANCE;
+        }
+        if (parts.size() == 1 && !anyJoined && !anyTemplate) {
+            // A lone plain string keeps its own kind and token span, as
+            // _PyPegen_concatenate_strings does when no f-string is involved.
+            return parts.get(0);
+        }
+        if (anyJoined || anyTemplate) {
+            List<Object> values = new ArrayList<>();
+            for (Ast part : parts) {
+                if (part.kind().equals("JoinedStr") || part.kind().equals("TemplateStr")) {
+                    Object raw = part.field("values");
+                    if (raw instanceof List<?> list) {
+                        for (Object value : list) {
+                            appendConstant(values, (Ast) value);
+                        }
+                    }
+                } else {
+                    appendConstant(values, part);
+                }
+            }
+            Ast node = Ast.node(anyJoined ? "JoinedStr" : "TemplateStr", "values", values);
+            return at(node, start);
+        }
+        boolean bytes = false;
+        boolean text = false;
+        for (Ast part : parts) {
+            if (part.field("value") instanceof byte[]) {
+                bytes = true;
+            } else {
+                text = true;
+            }
+        }
+        if (bytes && text) {
+            throw Fail.INSTANCE;
+        }
+        Object value;
+        if (bytes) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            for (Ast part : parts) {
+                byte[] chunk = (byte[]) part.field("value");
+                out.write(chunk, 0, chunk.length);
+            }
+            value = out.toByteArray();
+        } else {
+            StringBuilder sb = new StringBuilder();
+            for (Ast part : parts) {
+                sb.append((String) part.field("value"));
+            }
+            value = sb.toString();
+        }
+        Object kind = parts.get(0).field("kind");
+        Ast constant = Ast.node("Constant", "value", value, "kind", kind);
+        return at(constant, start);
+    }
+
+    /**
+     * Appends one value to a concatenated string expression. Consecutive string constants are
+     * merged with the first one's kind and span, as {@code _build_concatenated_joined_str} does;
+     * {@code FormattedValue}/{@code Interpolation} are appended untouched.
+     */
+    private void appendConstant(List<Object> values, Ast value) {
+        if (!(value.field("value") instanceof String)) {
+            values.add(value);
+            return;
+        }
+        if (!values.isEmpty()) {
+            Ast last = (Ast) values.get(values.size() - 1);
+            if (last.kind().equals("Constant") && last.field("value") instanceof String) {
+                String merged = ((String) last.field("value")) + ((String) value.field("value"));
+                Ast constant = Ast.node("Constant", "value", merged, "kind", last.field("kind"))
+                        .at(last.lineno(), last.colOffset(), value.endLineno(),
+                                value.endColOffset());
+                values.set(values.size() - 1, constant);
+                return;
+            }
+        }
+        values.add(value);
+    }
+
+    // ------------------------------------------------------------------- numbers
+
+    static Object number(String text) {
+        String cleaned = text.replace("_", "");
+        if (cleaned.isEmpty()) {
+            return BigInteger.ZERO;
+        }
+        char last = cleaned.charAt(cleaned.length() - 1);
+        if (last == 'j' || last == 'J') {
+            double imag = Double.parseDouble(cleaned.substring(0, cleaned.length() - 1));
+            return new Ast.Complex(0.0, imag);
+        }
+        if (cleaned.indexOf('.') >= 0 || cleaned.indexOf('e') >= 0 || cleaned.indexOf('E') >= 0) {
+            return Double.parseDouble(cleaned);
+        }
+        if (cleaned.length() > 2 && cleaned.charAt(0) == '0') {
+            char base = cleaned.charAt(1);
+            if (base == 'x' || base == 'X') {
+                return new BigInteger(cleaned.substring(2), 16);
+            }
+            if (base == 'o' || base == 'O') {
+                return new BigInteger(cleaned.substring(2), 8);
+            }
+            if (base == 'b' || base == 'B') {
+                return new BigInteger(cleaned.substring(2), 2);
+            }
+        }
+        return new BigInteger(cleaned);
+    }
+
+    // ------------------------------------------------------------------- targets
+
+    protected Ast starTargets() {
+        int start = mark();
+        Ast first = starTarget();
+        if (!isOp(",")) {
+            return first;
+        }
+        List<Object> elts = new ArrayList<>();
+        elts.add(first);
+        while (eatOp(",")) {
+            if (!startsTarget()) {
+                break;
+            }
+            elts.add(starTarget());
+        }
+        return at(Ast.node("Tuple", "elts", elts, "ctx", Ast.node("Store")), start);
+    }
+
+    protected Ast starTarget() {
+        int start = mark();
+        if (isOp("*")) {
+            advance();
+            Ast inner = targetWithStarAtom();
+            return at(Ast.node("Starred", "value", setCtx(inner, "Store"),
+                    "ctx", Ast.node("Store")), start);
+        }
+        return targetWithStarAtom();
+    }
+
+    /** {@code target_with_star_atom}: attribute/subscript chain or a star atom. */
+    private Ast targetWithStarAtom() {
+        int start = mark();
+        int before = mark();
+        try {
+            Ast primary = tPrimary();
+            if (primary.kind().equals("Attribute") || primary.kind().equals("Subscript")) {
+                return setCtx(primary, "Store");
+            }
+        } catch (Fail fail) {
+            reset(before);
+        }
+        return starAtom();
+    }
+
+    private Ast starAtom() {
+        int start = mark();
+        if (isIdentifier()) {
+            String name = expectName();
+            return span(Ast.node("Name", "id", name, "ctx", Ast.node("Store")), start, start);
+        }
+        if (isOp("(")) {
+            expectOp("(");
+            if (isOp(")")) {
+                expectOp(")");
+                return at(Ast.node("Tuple", "elts", List.of(), "ctx", Ast.node("Store")),
+                        start);
+            }
+            if (isOp("*")) {
+                List<Object> elts = new ArrayList<>();
+                elts.add(starTarget());
+                while (eatOp(",")) {
+                    if (isOp(")")) {
+                        break;
+                    }
+                    elts.add(starTarget());
+                }
+                expectOp(")");
+                return at(Ast.node("Tuple", "elts", elts, "ctx", Ast.node("Store")), start);
+            }
+            Ast first = setCtx(targetWithStarAtom(), "Store");
+            if (isOp(",")) {
+                List<Object> elts = new ArrayList<>();
+                elts.add(first);
+                while (eatOp(",")) {
+                    if (isOp(")")) {
+                        break;
+                    }
+                    elts.add(starTarget());
+                }
+                expectOp(")");
+                return at(Ast.node("Tuple", "elts", elts, "ctx", Ast.node("Store")), start);
+            }
+            expectOp(")");
+            return first;
+        }
+        if (isOp("[")) {
+            expectOp("[");
+            List<Object> elts = new ArrayList<>();
+            if (!isOp("]")) {
+                elts.add(starTarget());
+                while (eatOp(",")) {
+                    if (isOp("]")) {
+                        break;
+                    }
+                    elts.add(starTarget());
+                }
+            }
+            expectOp("]");
+            return at(Ast.node("List", "elts", elts, "ctx", Ast.node("Store")), start);
+        }
+        throw Fail.INSTANCE;
+    }
+
+    protected Ast singleTarget() {
+        int start = mark();
+        int saved = mark();
+        try {
+            Ast chain = tPrimary();
+            if (chain.kind().equals("Attribute") || chain.kind().equals("Subscript")) {
+                return setCtx(chain, "Store");
+            }
+        } catch (Fail fail) {
+            reset(saved);
+        }
+        if (isIdentifier()) {
+            String name = expectName();
+            return span(Ast.node("Name", "id", name, "ctx", Ast.node("Store")), start, start);
+        }
+        if (isOp("(")) {
+            expectOp("(");
+            Ast inner = singleTarget();
+            expectOp(")");
+            return inner;
+        }
+        throw Fail.INSTANCE;
+    }
+
+    /** {@code t_primary}: an atom followed by at least one trailer, without {@code await}. */
+    protected Ast tPrimary() {
+        int start = mark();
+        Ast node = atom();
+        int trailers = 0;
+        while (true) {
+            if (isOp(".")) {
+                advance();
+                String attr = expectIdentifier();
+                node = at(Ast.node("Attribute", "value", node, "attr", attr,
+                        "ctx", Ast.node("Load")), start);
+                trailers++;
+                continue;
+            }
+            if (isOp("(")) {
+                int saved = mark();
+                Ast genexp = null;
+                try {
+                    genexp = tryGenexpCall(node, start);
+                } catch (Fail fail) {
+                    reset(saved);
+                }
+                if (genexp != null) {
+                    node = genexp;
+                    trailers++;
+                    continue;
+                }
+                reset(saved);
+                node = call(node, start);
+                trailers++;
+                continue;
+            }
+            if (isOp("[")) {
+                advance();
+                Ast slice = slices();
+                expectOp("]");
+                node = at(Ast.node("Subscript", "value", node, "slice", slice,
+                        "ctx", Ast.node("Load")), start);
+                trailers++;
+                continue;
+            }
+            break;
+        }
+        if (trailers == 0) {
+            throw Fail.INSTANCE;
+        }
+        return node;
+    }
+
+    protected List<Object> delTargets() {
+        List<Object> targets = new ArrayList<>();
+        targets.add(delTarget());
+        while (eatOp(",")) {
+            if (!startsTarget()) {
+                break;
+            }
+            targets.add(delTarget());
+        }
+        return targets;
+    }
+
+    private Ast delTarget() {
+        int start = mark();
+        if (isOp("*")) {
+            advance();
+            Ast inner = delTarget();
+            return at(Ast.node("Starred", "value", setCtx(inner, "Del"),
+                    "ctx", Ast.node("Del")), start);
+        }
+        return delTAtom();
+    }
+
+    private Ast delTAtom() {
+        int start = mark();
+        int saved = mark();
+        try {
+            Ast chain = tPrimary();
+            if (chain.kind().equals("Attribute") || chain.kind().equals("Subscript")) {
+                return setCtx(chain, "Del");
+            }
+        } catch (Fail fail) {
+            reset(saved);
+        }
+        if (isIdentifier()) {
+            String name = expectName();
+            return span(Ast.node("Name", "id", name, "ctx", Ast.node("Del")), start, start);
+        }
+        if (isOp("(")) {
+            expectOp("(");
+            Ast inner = delTarget();
+            expectOp(")");
+            return inner;
+        }
+        if (isOp("[")) {
+            expectOp("[");
+            List<Object> elts = new ArrayList<>();
+            if (!isOp("]")) {
+                elts.add(delTarget());
+                while (eatOp(",")) {
+                    if (isOp("]")) {
+                        break;
+                    }
+                    elts.add(delTarget());
+                }
+            }
+            expectOp("]");
+            return at(Ast.node("List", "elts", elts, "ctx", Ast.node("Del")), start);
+        }
+        throw Fail.INSTANCE;
+    }
+
+    /** Applies {@code _PyPegen_set_expr_context} semantics in place. */
+    protected Ast setCtx(Ast node, String ctx) {
+        switch (node.kind()) {
+            case "Tuple":
+            case "List": {
+                Object elts = node.field("elts");
+                if (elts instanceof List<?> list) {
+                    for (Object element : list) {
+                        setCtx((Ast) element, ctx);
+                    }
+                }
+                node.set("ctx", Ast.node(ctx));
+                return node;
+            }
+            case "Starred": {
+                Object value = node.field("value");
+                if (value instanceof Ast inner) {
+                    setCtx(inner, ctx);
+                }
+                node.set("ctx", Ast.node(ctx));
+                return node;
+            }
+            default:
+                node.set("ctx", Ast.node(ctx));
+                return node;
+        }
+    }
+
+    private boolean startsTarget() {
+        return isOp("*") || isOp("(") || isOp("[") || isIdentifier();
+    }
+
+    // ------------------------------------------------------------------ patterns
+
+    protected Ast patterns() {
+        int start = mark();
+        int saved = mark();
+        try {
+            Ast first = maybeStarPattern();
+            if (isOp(",")) {
+                List<Object> elts = new ArrayList<>();
+                elts.add(first);
+                while (eatOp(",")) {
+                    if (isOp(":") || isName("if")) {
+                        break;
+                    }
+                    elts.add(maybeStarPattern());
+                }
+                return at(Ast.node("MatchSequence", "patterns", elts), start);
+            }
+        } catch (Fail fail) {
+            // fall through to a full pattern
+        }
+        reset(saved);
+        return pattern();
+    }
+
+    protected Ast pattern() {
+        return (Ast) rule(R_PATTERN, () -> {
+            int start = mark();
+            Ast inner = orPattern();
+            if (isName("as")) {
+                advance();
+                String name = captureTarget();
+                return at(Ast.node("MatchAs", "pattern", inner, "name", name), start);
+            }
+            return inner;
+        });
+    }
+
+    private Ast maybeStarPattern() {
+        int start = mark();
+        if (isOp("*")) {
+            advance();
+            String name;
+            if (isIdentifier() && text().equals("_")) {
+                advance();
+                name = null;
+            } else {
+                name = captureTarget();
+            }
+            return at(Ast.node("MatchStar", "name", name), start);
+        }
+        return pattern();
+    }
+
+    private String captureTarget() {
+        if (!isIdentifier() || text().equals("_")) {
+            throw Fail.INSTANCE;
+        }
+        String name = expectName();
+        if (isOp(".") || isOp("(") || isOp("=")) {
+            throw Fail.INSTANCE;
+        }
+        return name;
+    }
+
+    private Ast orPattern() {
+        int start = mark();
+        List<Object> alternatives = new ArrayList<>();
+        alternatives.add(closedPattern());
+        while (eatOp("|")) {
+            alternatives.add(closedPattern());
+        }
+        if (alternatives.size() == 1) {
+            return (Ast) alternatives.get(0);
+        }
+        return at(Ast.node("MatchOr", "patterns", alternatives), start);
+    }
+
+    private Ast closedPattern() {
+        return (Ast) rule(R_CLOSED_PATTERN, () -> {
+            int start = mark();
+            if (isName("None")) {
+                advance();
+                return span(Ast.node("MatchSingleton", "value", null), start, start);
+            }
+            if (isName("True")) {
+                advance();
+                return span(Ast.node("MatchSingleton", "value", Boolean.TRUE), start, start);
+            }
+            if (isName("False")) {
+                advance();
+                return span(Ast.node("MatchSingleton", "value", Boolean.FALSE), start, start);
+            }
+            if (type() == Tokens.NUMBER || isOp("-")) {
+                return literalPattern();
+            }
+            if (type() == Tokens.STRING || type() == Tokens.FSTRING_START
+                    || type() == Tokens.TSTRING_START) {
+                Ast strings = strings();
+                return at(Ast.node("MatchValue", "value", strings), start);
+            }
+            if (isOp("(")) {
+                int saved = mark();
+                expectOp("(");
+                Ast inner = pattern();
+                if (eatOp(")")) {
+                    return inner;
+                }
+                reset(saved);
+                return sequencePattern('(', ')');
+            }
+            if (isOp("[")) {
+                return sequencePattern('[', ']');
+            }
+            if (isOp("{")) {
+                return mappingPattern();
+            }
+            if (isIdentifier()) {
+                if (text().equals("_")) {
+                    advance();
+                    return span(Ast.node("MatchAs"), start, start);
+                }
+                return namePattern();
+            }
+            throw Fail.INSTANCE;
+        });
+    }
+
+    private Ast literalPattern() {
+        int start = mark();
+        Ast first = signedNumber();
+        if (isOp("+") || isOp("-")) {
+            String op = isOp("-") ? "Sub" : "Add";
+            advance();
+            Ast imag = signedNumber();
+            Ast binOp = at(Ast.node("BinOp", "left", first, "op", Ast.node(op), "right", imag),
+                    start);
+            return at(Ast.node("MatchValue", "value", binOp), start);
+        }
+        return at(Ast.node("MatchValue", "value", first), start);
+    }
+
+    /** {@code signed_number}/{@code signed_real_number}: a NUMBER, optionally prefixed by '-'. */
+    private Ast signedNumber() {
+        int start = mark();
+        if (eatOp("-")) {
+            Ast number = numberConstant();
+            return at(Ast.node("UnaryOp", "op", Ast.node("USub"), "operand", number), start);
+        }
+        return numberConstant();
+    }
+
+    private Ast numberConstant() {
+        if (type() != Tokens.NUMBER) {
+            throw Fail.INSTANCE;
+        }
+        int start = mark();
+        Object value = number(tok().string());
+        advance();
+        return span(Ast.node("Constant", "value", value, "kind", null), start, start);
+    }
+
+    private Ast sequencePattern(char open, char close) {
+        int start = mark();
+        expectOp(String.valueOf(open));
+        List<Object> elements = new ArrayList<>();
+        if (!isOp(String.valueOf(close))) {
+            elements.add(maybeStarPattern());
+            while (eatOp(",")) {
+                if (isOp(String.valueOf(close))) {
+                    break;
+                }
+                elements.add(maybeStarPattern());
+            }
+        }
+        expectOp(String.valueOf(close));
+        return at(Ast.node("MatchSequence", "patterns", elements), start);
+    }
+
+    private Ast mappingPattern() {
+        int start = mark();
+        expectOp("{");
+        List<Object> keys = new ArrayList<>();
+        List<Object> values = new ArrayList<>();
+        String rest = null;
+        if (!isOp("}")) {
+            if (isOp("**")) {
+                advance();
+                rest = captureTarget();
+            } else {
+                keyValuePattern(keys, values);
+                while (eatOp(",")) {
+                    if (isOp("}")) {
+                        break;
+                    }
+                    if (isOp("**")) {
+                        advance();
+                        rest = captureTarget();
+                        break;
+                    }
+                    keyValuePattern(keys, values);
+                }
+            }
+        }
+        expectOp("}");
+        return at(Ast.node("MatchMapping", "keys", keys, "patterns", values, "rest", rest), start);
+    }
+
+    private void keyValuePattern(List<Object> keys, List<Object> values) {
+        keys.add(patternKey());
+        expectOp(":");
+        values.add(pattern());
+    }
+
+    private Ast patternKey() {
+        int start = mark();
+        if (isName("None")) {
+            advance();
+            return span(Ast.node("Constant", "value", null, "kind", null), start, start);
+        }
+        if (isName("True")) {
+            advance();
+            return span(Ast.node("Constant", "value", Boolean.TRUE, "kind", null), start, start);
+        }
+        if (isName("False")) {
+            advance();
+            return span(Ast.node("Constant", "value", Boolean.FALSE, "kind", null), start, start);
+        }
+        if (type() == Tokens.NUMBER || isOp("-")) {
+            return signedNumber();
+        }
+        if (type() == Tokens.STRING || type() == Tokens.FSTRING_START) {
+            return strings();
+        }
+        if (isIdentifier()) {
+            return dottedValue(start);
+        }
+        throw Fail.INSTANCE;
+    }
+
+    private Ast namePattern() {
+        int start = mark();
+        // capture_pattern: NAME !('.' | '(' | '=')
+        int saved = mark();
+        String name = expectName();
+        if (!isOp(".") && !isOp("(") && !isOp("=")) {
+            return at(Ast.node("MatchAs", "pattern", null, "name", name), start);
+        }
+        reset(saved);
+        Ast dotted = dottedValue(start);
+        if (dotted.kind().equals("Name")) {
+            // A bare name followed by '(' or '=' falls through to class_pattern.
+            if (isOp("(")) {
+                return classPattern(dotted, start);
+            }
+            throw Fail.INSTANCE;
+        }
+        if (isOp(".") || isOp("=") || isOp("(")) {
+            if (isOp("(")) {
+                return classPattern(dotted, start);
+            }
+            throw Fail.INSTANCE;
+        }
+        return at(Ast.node("MatchValue", "value", dotted), start);
+    }
+
+    private Ast dottedValue(int start) {
+        String name = expectIdentifier();
+        Ast node = span(Ast.node("Name", "id", name, "ctx", Ast.node("Load")), start, start);
+        while (isOp(".")) {
+            advance();
+            int atIndex = mark();
+            String attr = expectIdentifier();
+            node = span(Ast.node("Attribute", "value", node, "attr", attr,
+                    "ctx", Ast.node("Load")), start, atIndex);
+        }
+        return node;
+    }
+
+    private Ast classPattern(Ast cls, int start) {
+        expectOp("(");
+        List<Object> positional = new ArrayList<>();
+        List<Object> keywordAttrs = new ArrayList<>();
+        List<Object> keywordPatterns = new ArrayList<>();
+        boolean inKeywords = false;
+        while (!isOp(")")) {
+            if (isIdentifier() && isOpAt(1, "=")) {
+                inKeywords = true;
+                keywordAttrs.add(expectName());
+                advance();
+                keywordPatterns.add(pattern());
+            } else {
+                if (inKeywords) {
+                    throw Fail.INSTANCE;
+                }
+                positional.add(pattern());
+            }
+            if (!eatOp(",")) {
+                break;
+            }
+        }
+        expectOp(")");
+        return at(Ast.node("MatchClass", "cls", cls, "patterns", positional,
+                "kwd_attrs", keywordAttrs, "kwd_patterns", keywordPatterns), start);
+    }
+
+    // ----------------------------------------------------------- type parameters
+
+    protected List<Object> typeParams() {
+        expectOp("[");
+        List<Object> params = new ArrayList<>();
+        while (!isOp("]")) {
+            params.add(typeParam());
+            if (!eatOp(",")) {
+                break;
+            }
+        }
+        expectOp("]");
+        return params;
+    }
+
+    private Ast typeParam() {
+        int start = mark();
+        if (isOp("*")) {
+            advance();
+            String name = expectIdentifier();
+            Ast default_ = (Ast) optional(() -> {
+                expectOp("=");
+                return expression();
+            });
+            return at(Ast.node("TypeVarTuple", "name", name, "default_value", default_), start);
+        }
+        if (isOp("**")) {
+            advance();
+            String name = expectIdentifier();
+            Ast default_ = (Ast) optional(() -> {
+                expectOp("=");
+                return expression();
+            });
+            return at(Ast.node("ParamSpec", "name", name, "default_value", default_), start);
+        }
+        String name = expectIdentifier();
+        Ast bound = (Ast) optional(() -> {
+            expectOp(":");
+            return expression();
+        });
+        Ast default_ = (Ast) optional(() -> {
+            expectOp("=");
+            return expression();
+        });
+        return at(Ast.node("TypeVar", "name", name, "bound", bound, "default_value", default_),
+                start);
+    }
+
+    // ------------------------------------------------------------------ lambdas
+
+    private Ast lambdef() {
+        int start = mark();
+        expectWord("lambda");
+        Ast args;
+        int saved = mark();
+        try {
+            args = parameters(true);
+        } catch (Fail fail) {
+            reset(saved);
+            if (!isOp(":")) {
+                throw Fail.INSTANCE;
+            }
+            args = emptyArguments();
+        }
+        expectOp(":");
+        Ast body = expression();
+        return at(Ast.node("Lambda", "args", args, "body", body), start);
+    }
+
+    protected Ast emptyArguments() {
+        return Ast.node("arguments", "posonlyargs", List.of(), "args", List.of(),
+                "vararg", null, "kwonlyargs", List.of(), "kw_defaults", List.of(),
+                "kwarg", null, "defaults", List.of());
+    }
+
+    protected Ast parameters(boolean lambda) {
+        int start = mark();
+        for (int alternative = 0; alternative < 5; alternative++) {
+            reset(start);
+            try {
+                return parametersAlternative(alternative, lambda);
+            } catch (Fail fail) {
+                // try the next shape
+            }
+        }
+        reset(start);
+        throw Fail.INSTANCE;
+    }
+
+    private Ast parametersAlternative(int alternative, boolean lambda) {
+        List<Ast> posonly = new ArrayList<>();
+        List<Ast> posonlyDefaults = new ArrayList<>();
+        List<Ast> args = new ArrayList<>();
+        List<Ast> argDefaults = new ArrayList<>();
+        Ast vararg = null;
+        List<Ast> kwonly = new ArrayList<>();
+        List<Ast> kwDefaults = new ArrayList<>();
+        Ast kwarg = null;
+
+        switch (alternative) {
+            case 0 -> {
+                // slash_no_default param_no_default* param_with_default* [star_etc]
+                posonly.add(param(lambda, ParamKind.NO_DEFAULT, posonlyDefaults));
+                while (true) {
+                    int saved = mark();
+                    try {
+                        posonly.add(param(lambda, ParamKind.NO_DEFAULT, posonlyDefaults));
+                    } catch (Fail fail) {
+                        reset(saved);
+                        break;
+                    }
+                }
+                expectOp("/");
+                expectSlashFollow(lambda);
+                while (true) {
+                    int saved = mark();
+                    try {
+                        args.add(param(lambda, ParamKind.NO_DEFAULT, argDefaults));
+                    } catch (Fail fail) {
+                        reset(saved);
+                        break;
+                    }
+                }
+                while (true) {
+                    int saved = mark();
+                    try {
+                        args.add(param(lambda, ParamKind.WITH_DEFAULT, argDefaults));
+                    } catch (Fail fail) {
+                        reset(saved);
+                        break;
+                    }
+                }
+                StarEtc star = optionalStarEtc(lambda);
+                vararg = star.vararg;
+                kwonly.addAll(star.kwonly);
+                kwDefaults.addAll(star.kwDefaults);
+                kwarg = star.kwarg;
+            }
+            case 1 -> {
+                // slash_with_default param_with_default* [star_etc]
+                while (true) {
+                    int saved = mark();
+                    try {
+                        posonly.add(param(lambda, ParamKind.NO_DEFAULT, posonlyDefaults));
+                    } catch (Fail fail) {
+                        reset(saved);
+                        break;
+                    }
+                }
+                posonly.add(param(lambda, ParamKind.WITH_DEFAULT, posonlyDefaults));
+                while (true) {
+                    int saved = mark();
+                    try {
+                        posonly.add(param(lambda, ParamKind.WITH_DEFAULT, posonlyDefaults));
+                    } catch (Fail fail) {
+                        reset(saved);
+                        break;
+                    }
+                }
+                expectOp("/");
+                expectSlashFollow(lambda);
+                StarEtc star = optionalStarEtc(lambda);
+                vararg = star.vararg;
+                kwonly.addAll(star.kwonly);
+                kwDefaults.addAll(star.kwDefaults);
+                kwarg = star.kwarg;
+            }
+            case 2 -> {
+                // param_no_default+ param_with_default* [star_etc]
+                args.add(param(lambda, ParamKind.NO_DEFAULT, argDefaults));
+                while (true) {
+                    int saved = mark();
+                    try {
+                        args.add(param(lambda, ParamKind.NO_DEFAULT, argDefaults));
+                    } catch (Fail fail) {
+                        reset(saved);
+                        break;
+                    }
+                }
+                while (true) {
+                    int saved = mark();
+                    try {
+                        args.add(param(lambda, ParamKind.WITH_DEFAULT, argDefaults));
+                    } catch (Fail fail) {
+                        reset(saved);
+                        break;
+                    }
+                }
+                StarEtc star = optionalStarEtc(lambda);
+                vararg = star.vararg;
+                kwonly.addAll(star.kwonly);
+                kwDefaults.addAll(star.kwDefaults);
+                kwarg = star.kwarg;
+            }
+            case 3 -> {
+                // param_with_default+ [star_etc]
+                args.add(param(lambda, ParamKind.WITH_DEFAULT, argDefaults));
+                while (true) {
+                    int saved = mark();
+                    try {
+                        args.add(param(lambda, ParamKind.WITH_DEFAULT, argDefaults));
+                    } catch (Fail fail) {
+                        reset(saved);
+                        break;
+                    }
+                }
+                StarEtc star = optionalStarEtc(lambda);
+                vararg = star.vararg;
+                kwonly.addAll(star.kwonly);
+                kwDefaults.addAll(star.kwDefaults);
+                kwarg = star.kwarg;
+            }
+            default -> {
+                // star_etc
+                StarEtc star = optionalStarEtc(lambda);
+                vararg = star.vararg;
+                kwonly.addAll(star.kwonly);
+                kwDefaults.addAll(star.kwDefaults);
+                kwarg = star.kwarg;
+            }
+        }
+
+        List<Object> defaults = new ArrayList<>();
+        defaults.addAll(posonlyDefaults);
+        defaults.addAll(argDefaults);
+        return Ast.node("arguments",
+                "posonlyargs", new ArrayList<Object>(posonly),
+                "args", new ArrayList<Object>(args),
+                "vararg", vararg,
+                "kwonlyargs", new ArrayList<Object>(kwonly),
+                "kw_defaults", new ArrayList<Object>(kwDefaults),
+                "kwarg", kwarg,
+                "defaults", defaults);
+    }
+
+    private record StarEtc(Ast vararg, List<Ast> kwonly, List<Ast> kwDefaults, Ast kwarg) {
+    }
+
+    private StarEtc optionalStarEtc(boolean lambda) {
+        int saved = mark();
+        try {
+            return starEtc(lambda);
+        } catch (Fail fail) {
+            reset(saved);
+            return new StarEtc(null, List.of(), List.of(), null);
+        }
+    }
+
+    private StarEtc starEtc(boolean lambda) {
+        int start = mark();
+        if (isOp("*")) {
+            advance();
+            if (isOp(",")) {
+                advance();
+                List<Ast> kwonly = new ArrayList<>();
+                List<Ast> kwDefaults = new ArrayList<>();
+                kwonly.add(param(lambda, ParamKind.MAYBE_DEFAULT, kwDefaults));
+                while (true) {
+                    int saved = mark();
+                    try {
+                        kwonly.add(param(lambda, ParamKind.MAYBE_DEFAULT, kwDefaults));
+                    } catch (Fail fail) {
+                        reset(saved);
+                        break;
+                    }
+                }
+                Ast kwarg = optionalKwds(lambda);
+                return new StarEtc(null, kwonly, kwDefaults, kwarg);
+            }
+            Ast vararg = param(lambda, ParamKind.NO_DEFAULT, null);
+            List<Ast> kwonly = new ArrayList<>();
+            List<Ast> kwDefaults = new ArrayList<>();
+            while (true) {
+                int saved = mark();
+                try {
+                    kwonly.add(param(lambda, ParamKind.MAYBE_DEFAULT, kwDefaults));
+                } catch (Fail fail) {
+                    reset(saved);
+                    break;
+                }
+            }
+            Ast kwarg = optionalKwds(lambda);
+            return new StarEtc(vararg, kwonly, kwDefaults, kwarg);
+        }
+        if (isOp("**")) {
+            return new StarEtc(null, List.of(), List.of(), kwds(lambda));
+        }
+        reset(start);
+        throw Fail.INSTANCE;
+    }
+
+    private Ast optionalKwds(boolean lambda) {
+        if (isOp("**")) {
+            return kwds(lambda);
+        }
+        return null;
+    }
+
+    private Ast kwds(boolean lambda) {
+        expectOp("**");
+        return param(lambda, ParamKind.NO_DEFAULT, null);
+    }
+
+    private enum ParamKind {
+        NO_DEFAULT,
+        WITH_DEFAULT,
+        MAYBE_DEFAULT
+    }
+
+    /**
+     * Parses {@code param} with the requested default rule and records the default value (if any)
+     * into {@code defaults}.
+     */
+    private Ast param(boolean lambda, ParamKind kind, List<Ast> defaults) {
+        int start = mark();
+        String name = expectIdentifier();
+        Ast annotation = null;
+        if (!lambda && isOp(":")) {
+            advance();
+            annotation = annotationExpression();
+        }
+        Ast node = Ast.node("arg", "arg", name, "annotation", annotation, "type_comment", null);
+        node = at(node, start);
+        Ast defaultValue = null;
+        if (kind != ParamKind.NO_DEFAULT && isOp("=")) {
+            advance();
+            defaultValue = expression();
+        } else if (kind == ParamKind.WITH_DEFAULT) {
+            throw Fail.INSTANCE;
+        }
+        if (defaults != null) {
+            if (kind == ParamKind.MAYBE_DEFAULT) {
+                // kw_defaults has one entry per keyword-only argument, None when absent.
+                defaults.add(defaultValue);
+            } else if (defaultValue != null) {
+                defaults.add(defaultValue);
+            }
+        }
+        requireParamEnd(lambda);
+        return node;
+    }
+
+    /** {@code annotation}: an expression that may be a PEP 646 star annotation ({@code *Ts}). */
+    private Ast annotationExpression() {
+        int start = mark();
+        if (isOp("*")) {
+            advance();
+            Ast value = bitwiseOr();
+            return at(Ast.node("Starred", "value", value, "ctx", Ast.node("Load")), start);
+        }
+        return expression();
+    }
+
+    private void requireParamEnd(boolean lambda) {
+        if (eatOp(",")) {
+            return;
+        }
+        if (lambda) {
+            if (!isOp(":")) {
+                throw Fail.INSTANCE;
+            }
+            return;
+        }
+        if (!isOp(")") && !isOp(":")) {
+            throw Fail.INSTANCE;
+        }
+    }
+
+    private void expectSlashFollow(boolean lambda) {
+        if (eatOp(",")) {
+            return;
+        }
+        if (lambda) {
+            if (!isOp(":")) {
+                throw Fail.INSTANCE;
+            }
+            return;
+        }
+        if (!isOp(")")) {
+            throw Fail.INSTANCE;
+        }
+    }
+
+    // -------------------------------------------------------------- small helpers
+
+    private boolean startsExpression() {
+        if (isOp(")") || isOp("]") || isOp("}") || isOp(",") || isOp(":")) {
+            return false;
+        }
+        if (type() == Tokens.NEWLINE || type() == Tokens.ENDMARKER
+                || type() == Tokens.DEDENT) {
+            return false;
+        }
+        if (isName("as") || isName("if") || isName("else") || isName("for")
+                || isName("in")) {
+            return false;
+        }
+        return true;
+    }
+
+    protected void expectWord(String word) {
+        if (!eatWord(word)) {
+            throw Fail.INSTANCE;
+        }
+    }
+
+    protected boolean eatWord(String word) {
+        if (isName(word)) {
+            advance();
+            return true;
+        }
+        return false;
+    }
+
+    protected boolean isNameAt(int offset, String word) {
+        String text = text(offset);
+        return text.equals(word) && rawType(offset) == Tokens.NAME;
+    }
+
+    protected boolean isOpAt(int offset, String value) {
+        int type = type(offset);
+        return text(offset).equals(value) && type != Tokens.NAME && type != Tokens.NUMBER
+                && type != Tokens.STRING;
+    }
+
+    protected String expectIdentifier() {
+        if (!isIdentifier()) {
+            throw Fail.INSTANCE;
+        }
+        return expectName();
+    }
+}

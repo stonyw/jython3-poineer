@@ -1,0 +1,422 @@
+package org.python.front.native314;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Supplier;
+
+/**
+ * PEG runtime shared by the grammar rules.
+ *
+ * <p>Semantics follow {@code Parser/pegen.c}: ordered choice, full backtracking to the entry
+ * position of a rule on failure, and packrat memoization keyed by (rule, token index). Rules
+ * return a value and may throw {@link Fail} to signal a mismatch; {@link #rule} resets the cursor.
+ *
+ * <p>{@code python.gram}'s left-recursive rules ({@code sum}, {@code term}, {@code primary},
+ * {@code t_primary}, ...) are realized as loops, which is what CPython's pegen generator emits.
+ * The memo entry also guards against re-entering a rule at the same position (direct left
+ * recursion): re-entry fails instead of recursing forever. Indirect left recursion is not
+ * supported, and {@code python.gram} contains none.
+ *
+ * <p>Token columns are converted to UTF-8 byte offsets here because the AST reports byte
+ * columns while the tokenizer reports code-point columns.
+ */
+public abstract class Peg {
+
+    /** Backtracking signal; never carries a stack trace. */
+    protected static final class Fail extends RuntimeException {
+        static final Fail INSTANCE = new Fail();
+
+        private Fail() {
+            super(null, null, false, false);
+        }
+    }
+
+    private static final class Memo {
+        final int end;
+        final Object value;
+
+        Memo(int end, Object value) {
+            this.end = end;
+            this.value = value;
+        }
+    }
+
+    private record Key(int rule, int pos) {
+    }
+
+    /** Hard keywords get a distinct pseudo token type, as {@code initialize_token} does. */
+    private static final Map<String, Integer> HARD_KEYWORDS = keywordTable();
+
+    private static final int KEYWORD_BASE = 300;
+
+    private static Map<String, Integer> keywordTable() {
+        String[] words = {
+                "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class",
+                "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global",
+                "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise",
+                "return", "try", "while", "with", "yield",
+        };
+        Map<String, Integer> table = new HashMap<>();
+        for (int i = 0; i < words.length; i++) {
+            table.put(words[i], KEYWORD_BASE + i);
+        }
+        return table;
+    }
+
+    protected final Token[] toks;
+    protected final int[] keywordId;
+    protected final int[] startByteCol;
+    protected final int[] endByteCol;
+    /** Filtered token text per row, used for UTF-8 conversion and error text. */
+    protected final String source;
+    /** Original source split on {@code \n}; column values are code point offsets. */
+    private final String[] sourceLines;
+    protected int pos;
+    private final Map<Key, Memo> memo = new HashMap<>();
+    private final java.util.Set<Key> inProgress = new java.util.HashSet<>();
+
+    protected Peg(String source, List<Token> tokens) {
+        this.source = source;
+        List<Token> filtered = new ArrayList<>();
+        for (Token token : tokens) {
+            int type = token.type();
+            if (type == Tokens.ENCODING || type == Tokens.COMMENT || type == Tokens.NL) {
+                continue;
+            }
+            filtered.add(token);
+        }
+        this.toks = filtered.toArray(new Token[0]);
+        this.sourceLines = source.split("\n", -1);
+        this.keywordId = new int[toks.length];
+        this.startByteCol = new int[toks.length];
+        this.endByteCol = new int[toks.length];
+        for (int i = 0; i < toks.length; i++) {
+            Token token = toks[i];
+            keywordId[i] = token.type() == Tokens.NAME
+                    ? HARD_KEYWORDS.getOrDefault(token.string(), -1) : -1;
+            startByteCol[i] = byteCol(token, token.startRow(), token.startCol());
+            endByteCol[i] = byteCol(token, token.endRow(), token.endCol());
+        }
+    }
+
+    /** UTF-8 byte length of the first {@code col} code points of the requested physical line. */
+    private static int byteCol(Token token, int row, int col) {
+        String line = token.line();
+        if (line == null || line.isEmpty() || col <= 0) {
+            return 0;
+        }
+        int currentRow = token.startRow();
+        int offset = 0;
+        if (row > currentRow) {
+            for (int i = 0; i < line.length() && currentRow < row; i++) {
+                if (line.charAt(i) == '\n') {
+                    currentRow++;
+                    offset = i + 1;
+                }
+            }
+            if (currentRow != row) {
+                return 0;
+            }
+        }
+        int bytes = 0;
+        int index = offset;
+        int remaining = col;
+        while (index < line.length() && remaining > 0) {
+            int cp = line.codePointAt(index);
+            if (cp == '\n') {
+                break;
+            }
+            bytes += utf8Length(cp);
+            index += Character.charCount(cp);
+            remaining--;
+        }
+        return bytes;
+    }
+
+    private static int utf8Length(int cp) {
+        if (cp < 0x80) {
+            return 1;
+        }
+        if (cp < 0x800) {
+            return 2;
+        }
+        if (cp < 0x10000) {
+            return 3;
+        }
+        return 4;
+    }
+
+    // ------------------------------------------------------------- cursor
+
+    /** Highest token index examined so far; CPython reports generic errors at this token. */
+    protected int furthest;
+
+    private int touch(int index) {
+        int clamped = Math.min(index, toks.length - 1);
+        if (clamped > furthest) {
+            furthest = clamped;
+        }
+        return clamped;
+    }
+
+    protected Token tok() {
+        return toks[touch(Math.min(pos, toks.length - 1))];
+    }
+
+    protected Token tok(int offset) {
+        return toks[touch(Math.min(pos + offset, toks.length - 1))];
+    }
+
+    /** Token by absolute index, unlike {@link #tok(int)} which treats the argument as an offset. */
+    protected Token tokenAt(int index) {
+        return toks[touch(clamp(index))];
+    }
+
+    protected int type() {
+        int index = touch(Math.min(pos, toks.length - 1));
+        int id = keywordId[index];
+        return id >= 0 ? id : toks[index].type();
+    }
+
+    protected int type(int offset) {
+        int index = touch(Math.min(pos + offset, toks.length - 1));
+        int id = keywordId[index];
+        return id >= 0 ? id : toks[index].type();
+    }
+
+    /** Token type before keyword classification. */
+    protected int rawType() {
+        return toks[touch(Math.min(pos, toks.length - 1))].type();
+    }
+
+    protected int rawType(int offset) {
+        return toks[touch(Math.min(pos + offset, toks.length - 1))].type();
+    }
+
+    protected boolean isIdentifier() {
+        return rawType() == Tokens.NAME && keywordId[Math.min(pos, toks.length - 1)] < 0;
+    }
+
+    protected String text() {
+        return tok().string();
+    }
+
+    protected String text(int offset) {
+        return tok(offset).string();
+    }
+
+    protected boolean atEnd() {
+        return type() == Tokens.ENDMARKER;
+    }
+
+    /** Matches an operator/NEWLINE/INDENT style token by its exact text. */
+    protected boolean isOp(String value) {
+        return text().equals(value) && type() != Tokens.NAME && type() != Tokens.NUMBER
+                && type() != Tokens.STRING;
+    }
+
+    /** Matches a terminal word: a hard keyword or a soft keyword/identifier by text. */
+    protected boolean isName(String value) {
+        return text().equals(value) && (rawType() == Tokens.NAME || type() >= KEYWORD_BASE);
+    }
+
+    protected boolean eatOp(String value) {
+        if (isOp(value)) {
+            pos++;
+            return true;
+        }
+        return false;
+    }
+
+    protected void expectOp(String value) {
+        if (!eatOp(value)) {
+            throw Fail.INSTANCE;
+        }
+    }
+
+    protected String expectName() {
+        if (!isIdentifier()) {
+            throw Fail.INSTANCE;
+        }
+        return toks[pos++].string();
+    }
+
+    protected void expectType(int tokenType) {
+        if (type() != tokenType) {
+            throw Fail.INSTANCE;
+        }
+        pos++;
+    }
+
+    protected void advance() {
+        if (pos < toks.length) {
+            touch(pos);
+            pos++;
+        }
+    }
+
+    protected int mark() {
+        return pos;
+    }
+
+    protected void reset(int mark) {
+        pos = mark;
+    }
+
+    /** Ordered choice helper: tries the alternatives in order, restoring the cursor on failure. */
+    protected Object choice(Supplier<Object>... alternatives) {
+        int start = pos;
+        for (Supplier<Object> alternative : alternatives) {
+            try {
+                return alternative.get();
+            } catch (Fail fail) {
+                pos = start;
+            }
+        }
+        throw Fail.INSTANCE;
+    }
+
+    /** Optional rule: returns {@code null} on failure. */
+    protected Object optional(Supplier<Object> body) {
+        int start = pos;
+        try {
+            return body.get();
+        } catch (Fail fail) {
+            pos = start;
+            return null;
+        }
+    }
+
+    /** Negative lookahead. */
+    protected void not(Supplier<Object> body) {
+        int start = pos;
+        try {
+            body.get();
+        } catch (Fail fail) {
+            pos = start;
+            return;
+        }
+        pos = start;
+        throw Fail.INSTANCE;
+    }
+
+    /** Positive lookahead. */
+    protected void and(Supplier<Object> body) {
+        int start = pos;
+        try {
+            body.get();
+        } catch (Fail fail) {
+            pos = start;
+            throw Fail.INSTANCE;
+        }
+        pos = start;
+    }
+
+    /**
+     * Packrat entry point. {@code ruleId} must be stable per grammar rule.
+     */
+    protected Object rule(int ruleId, Supplier<Object> body) {
+        Key key = new Key(ruleId, pos);
+        Memo cached = memo.get(key);
+        if (cached != null) {
+            pos = cached.end;
+            if (cached.value == null) {
+                throw Fail.INSTANCE;
+            }
+            return cached.value;
+        }
+        if (!inProgress.add(key)) {
+            // Direct left recursion: fail this iteration; CPython's grammar has none.
+            throw Fail.INSTANCE;
+        }
+        int start = pos;
+        try {
+            Object value = body.get();
+            memo.put(key, new Memo(pos, value));
+            return value;
+        } catch (Fail fail) {
+            pos = start;
+            memo.put(key, new Memo(start, null));
+            throw Fail.INSTANCE;
+        } finally {
+            inProgress.remove(key);
+        }
+    }
+
+    // --------------------------------------------------------- positions
+
+    /** UTF-8 byte column of the start of token {@code index}. */
+    protected int startCol(int index) {
+        return startByteCol[clamp(index)];
+    }
+
+    /** UTF-8 byte column of the end of token {@code index}. */
+    protected int endCol(int index) {
+        return endByteCol[clamp(index)];
+    }
+
+    protected int startRow(int index) {
+        return toks[clamp(index)].startRow();
+    }
+
+    protected int endRow(int index) {
+        return toks[clamp(index)].endRow();
+    }
+
+    private int clamp(int index) {
+        return Math.max(0, Math.min(index, toks.length - 1));
+    }
+
+    private static boolean isWhitespace(int type) {
+        return type == Tokens.NEWLINE || type == Tokens.INDENT
+                || type == Tokens.DEDENT || type == Tokens.ENDMARKER;
+    }
+
+    /** Index of the last token at or before {@code index} that carries no whitespace. */
+    protected int lastNonWhite(int index) {
+        int i = Math.min(index, toks.length - 1);
+        while (i > 0 && isWhitespace(toks[i].type())) {
+            i--;
+        }
+        return i;
+    }
+
+    /**
+     * Source text between two code point positions. Mirrors the reference parser's use of the
+     * original UTF-8 source for f-string debug text and interpolation {@code str} fields.
+     */
+    protected String slice(int row1, int col1, int row2, int col2) {
+        if (row1 == row2) {
+            String line = lines(row1);
+            int start = Math.min(col1, line.length());
+            int end = Math.min(Math.max(col2, start), line.length());
+            return line.substring(start, end);
+        }
+        StringBuilder sb = new StringBuilder();
+        String first = lines(row1);
+        sb.append(first.substring(Math.min(col1, first.length())));
+        for (int row = row1 + 1; row < row2; row++) {
+            sb.append('\n').append(lines(row));
+        }
+        String last = lines(row2);
+        sb.append('\n').append(last, 0, Math.min(Math.max(col2, 0), last.length()));
+        return sb.toString();
+    }
+
+    private String lines(int row) {
+        return row - 1 >= 0 && row - 1 < sourceLines.length ? sourceLines[row - 1] : "";
+    }
+
+    /** Positions {@code node} from token {@code from} through the last non-whitespace token. */
+    protected Ast at(Ast node, int from) {
+        int last = lastNonWhite(pos - 1);
+        return node.at(startRow(from), startCol(from), endRow(last), endCol(last));
+    }
+
+    /** Positions a node that starts at token {@code from} and ends at token {@code last}. */
+    protected Ast span(Ast node, int from, int last) {
+        return node.at(startRow(from), startCol(from), endRow(last), endCol(last));
+    }
+}

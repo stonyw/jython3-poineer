@@ -37,6 +37,23 @@ final class Jsonl {
         return sb.toString();
     }
 
+    static String ast(Ast tree) {
+        return "{\"dump\":" + quote(tree.dump()) + "}";
+    }
+
+    static String parseError(ParseError error) {
+        StringBuilder sb = new StringBuilder(96);
+        sb.append("{\"error\":{\"type\":").append(quote(error.typeName()));
+        sb.append(",\"message\":").append(quote(error.msg()));
+        sb.append(",\"lineno\":").append(error.lineno());
+        sb.append(",\"offset\":").append(error.offset());
+        sb.append(",\"end_lineno\":").append(error.endLineno());
+        sb.append(",\"end_offset\":").append(error.endOffset());
+        sb.append(",\"text\":").append(error.text() == null ? "null" : quote(error.text()));
+        sb.append("}}");
+        return sb.toString();
+    }
+
     private static String position(int row, int col) {
         return "[" + row + "," + col + "]";
     }

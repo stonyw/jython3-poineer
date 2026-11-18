@@ -1,0 +1,1 @@
+{"error":{"type":"SyntaxError","message":"invalid syntax","lineno":1,"offset":7,"end_lineno":1,"end_offset":8,"text":"x = 1;;\n"}}
