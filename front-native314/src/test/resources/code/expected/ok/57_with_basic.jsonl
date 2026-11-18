@@ -1,0 +1,4 @@
+{"probe":"r1","repr":"'ret:a'"}
+{"probe":"r2","repr":"['enter:a', 'exit:a:True']"}
+{"probe":"r3","repr":"'caught:v'"}
+{"probe":"r4","repr":"['enter:a', 'exit:a:True', 'enter:b', 'exit:b:False']"}

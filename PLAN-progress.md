@@ -2604,3 +2604,42 @@ err 2）；基准共 **57** 份，`generate_code_expected.py --check` → **0 st
 **下一片接口**：5b-2 在 `Compiler` 的 `Try`/`With`/`Yield` 分派上补 `case`，并在
 `CodeBuilder.build` 阶段把已按 unit 记录的异常区间编码进 `co_exceptiontable`；
 `NativeCode.handlerFor` 只需改为解码该表，`PyCode` 属性面不变。
+
+## M5.1 切片 5b-2 明细：生成器、异常与 `with`（2026-11-19）
+
+**范围**（`Compiler.java`、`CodeBuilder.java`、`NativeCode.java`、差分测试与语料；未改 `runtime`）：
+
+- **生成器**：`yield`（含表达式值）、`yield from`、`GeneratorExp`、生成器内 `return value`
+  （`StopIteration.value`）。序言 `RETURN_GENERATOR; POP_TOP; RESUME`；`yield from` 的
+  `StopIteration` 用 `CALL_INTRINSIC_1(3); RERAISE 1` 包装。
+- **异常**：`try`/`except`（多分支、元组、`as` 名）/`else`/`finally`、`raise`（裸、单值、
+  `from`）、嵌套 `try`、`except` 末尾清理异常名。
+- **`with`**：单/多管理器、`as`、体内 `return`/`break`/`continue`、异常抑制；按 3.14 的
+  `LOAD_SPECIAL`（`__exit__`/`__enter__`）+ `WITH_EXCEPT_START` 序列，体基线 +2。
+- **`ClassDef` 的 `*bases` / `**kwds`**（`CALL_FUNCTION_EX`）。
+- **`assert`** 由 `LOAD_GLOBAL AssertionError; CALL` 改为 `LOAD_COMMON_CONSTANT 0`
+  （`Interpreter` 自始支持该指令；5a 文档中的相应分歧已由本次收口修正）。
+
+**异常表**：`CodeBuilder` 记录 handler 区间；`build` 阶段编码为前端自有格式——
+每行 4 个 big-endian varint（起点、长度、目标、`stackLevel<<1 | lasti`），按内层在前逆序写；
+`NativeCode.handlerFor(unitIndex)` 解码查表（本轮同时修正了原先按错误步长解码的问题）。
+
+**判据**：`env -u PYTHONPATH ./gradlew :front-native314:test --rerun-tasks` → **216** 例全绿；
+差分 **82** 例 = ok **64** + err **16** + 拒绝清单 1 + `newCode` 重建 1（本轮新增 ok 17、
+err 6）；基准共 **80** 份，`--check` → **0 stale**；测试不依赖 `python3.14`。
+
+**仍拒绝**（`CompileError` 点名切片）：`except*`/`import`/`from ... import`/注解/
+`AnnAssign`/PEP 695 类型参数与 `type` 别名 → 5b-3；`async def`/`await`/`async for`/
+`async with`/`match`/`TemplateStr` → 5b-4。
+
+**具名分歧**：
+
+- 本 `runtime` 的 `handledException` 为线程全局且帧退出不恢复，故在 `finally`/`except`/
+  `with` 退出路径显式 `POP_EXCEPT` 并调整 `RERAISE` 前栈形；语义一致，指令序列与 CPython
+  不同。
+- 不产生编译期 `SyntaxWarning`（如 `finally` 内 `return`）；归切片 7。
+- 异常表与行表为前端自有编码，`code.replace()` 仅在前端格式内往返。
+
+**下一片接口**：5b-3 在 `Compiler` 补 `Import`/`ImportFrom`/`Match`/`AnnAssign`/类型参数
+分派；`CodeBuilder` 的常量池已可承载注解函数与 `__annotate__` 所需的额外 code object，
+`NativeCode` 属性面无待改项。

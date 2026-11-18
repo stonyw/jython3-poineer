@@ -1,5 +1,6 @@
 package org.python.front.native314;
 
+import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -35,6 +36,36 @@ final class CodeBuilder {
         private int target = -1;
     }
 
+    /**
+     * One guarded instruction range: instructions {@code [start, end)} resume at {@code target} with
+     * the value stack trimmed to {@code stackLevel} values (and the raising unit pushed below the
+     * exception when {@code pushLasti} is set).
+     *
+     * <p>Ranges are recorded as instruction indices while the body is emitted, so nesting never has
+     * to be known up front, and are turned into code units after layout.
+     */
+    static final class Handler {
+        final int start;
+        int end = -1;
+        final Label target;
+        final int stackLevel;
+        final boolean pushLasti;
+
+        Handler(int start, Label target, int stackLevel, boolean pushLasti) {
+            this.start = start;
+            this.target = target;
+            this.stackLevel = stackLevel;
+            this.pushLasti = pushLasti;
+        }
+
+        int end() {
+            if (end < 0) {
+                throw new IllegalStateException("handler range was never closed");
+            }
+            return end;
+        }
+    }
+
     private static final class Instr {
         final int opcode;
         int arg;
@@ -66,6 +97,7 @@ final class CodeBuilder {
     private final LinkedHashMap<Object, Integer> constantIndex = new LinkedHashMap<>();
     private final List<PyObject> constantValues = new ArrayList<>();
     private final LinkedHashMap<String, Integer> nameIndex = new LinkedHashMap<>();
+    private final List<Handler> handlers = new ArrayList<>();
     private int line = -1;
     private int endLine = -1;
     private int column = -1;
@@ -104,6 +136,21 @@ final class CodeBuilder {
 
     void emitJump(int opcode, Label label) {
         code.add(new Instr(opcode, 0, label, line, endLine, column, endColumn));
+    }
+
+    /** Opens a handler covering the instructions emitted from now on. */
+    Handler startHandler(Label target, int stackLevel, boolean pushLasti) {
+        Handler handler = new Handler(code.size(), target, stackLevel, pushLasti);
+        handlers.add(handler);
+        return handler;
+    }
+
+    /** Closes {@code handler} at the current instruction; the handler block itself is outside. */
+    void endHandler(Handler handler) {
+        if (handler.end >= 0) {
+            throw new IllegalStateException("handler range closed twice");
+        }
+        handler.end = code.size();
     }
 
     /** The index of {@code value} in the constant pool, adding it at the end when it is new. */
@@ -186,7 +233,64 @@ final class CodeBuilder {
                 strings(freeVars),
                 bytecode,
                 lineTable.array(),
-                new byte[0]);
+                exceptionTable(units));
+    }
+
+    /**
+     * Encodes the recorded ranges as this front end's {@code co_exceptiontable}.
+     *
+     * <p>Each row is four BIG-ENDIAN varints — first unit, length in units, target unit, and a depth
+     * whose low bit is {@code pushLasti} and whose remaining bits are the stack level. Rows are
+     * written innermost first, so a linear scan of the decoded table finds the handler that covers
+     * an instruction most tightly first; the runtime reads the table back with
+     * {@link NativeCode#handlerFor}.
+     */
+    private byte[] exceptionTable(int totalUnits) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        for (int i = handlers.size() - 1; i >= 0; i--) {
+            Handler handler = handlers.get(i);
+            int start = unitOf(handler.start, totalUnits);
+            int end = unitOf(handler.end(), totalUnits);
+            int target = unitOf(handler.target.target, totalUnits);
+            int depth = (handler.stackLevel << 1) | (handler.pushLasti ? 1 : 0);
+            writeVarint(out, start, true);
+            writeVarint(out, Math.max(0, end - start), false);
+            writeVarint(out, target, false);
+            writeVarint(out, depth, false);
+        }
+        return out.toByteArray();
+    }
+
+    private int unitOf(int instructionIndex, int totalUnits) {
+        if (instructionIndex == code.size()) {
+            return totalUnits;
+        }
+        if (instructionIndex < 0 || instructionIndex > code.size()) {
+            throw new IllegalStateException("handler names an instruction that does not exist");
+        }
+        return code.get(instructionIndex).firstUnit;
+    }
+
+    private static void writeVarint(ByteArrayOutputStream out, int value, boolean start) {
+        int[] chunks = new int[5];
+        int count = 0;
+        chunks[count++] = value & 0x3f;
+        value >>>= 6;
+        while (value != 0) {
+            chunks[count++] = value & 0x3f;
+            value >>>= 6;
+        }
+        for (int i = count - 1; i >= 0; i--) {
+            int chunk = chunks[i];
+            if (i == 0) {
+                if (start) {
+                    chunk |= 0x80;
+                }
+            } else {
+                chunk |= 0x40;
+            }
+            out.write(chunk);
+        }
     }
 
     private PyTuple names() {
@@ -328,6 +432,12 @@ final class CodeBuilder {
             case Opcodes.CALL_KW -> -(arg + 2);
             case Opcodes.CALL_FUNCTION_EX -> -3;
             case Opcodes.RAISE_VARARGS -> -arg;
+            case Opcodes.LOAD_COMMON_CONSTANT, Opcodes.PUSH_EXC_INFO, Opcodes.WITH_EXCEPT_START -> 1;
+            case Opcodes.POP_EXCEPT, Opcodes.END_SEND, Opcodes.CLEANUP_THROW,
+                    Opcodes.RERAISE, Opcodes.DELETE_FAST -> -1;
+            case Opcodes.RETURN_GENERATOR, Opcodes.RESUME, Opcodes.YIELD_VALUE, Opcodes.SEND,
+                    Opcodes.GET_YIELD_FROM_ITER, Opcodes.CHECK_EXC_MATCH, Opcodes.LOAD_SPECIAL,
+                    Opcodes.TO_BOOL, Opcodes.SWAP, Opcodes.CALL_INTRINSIC_1, Opcodes.NOT_TAKEN -> 0;
             default -> 0;
         };
     }

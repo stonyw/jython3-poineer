@@ -44,16 +44,12 @@ class NativeCodeDifferentialTest {
 
     private static final Pattern PROBES = Pattern.compile("^#\\s*probes:\\s*(.*)$");
 
-    /** Constructs slice 5b-1 must still refuse with a {@link CompileError} naming a slice. */
+    /** Constructs slice 5b-2 must still refuse with a {@link CompileError} naming a later slice. */
     private static final String[] REFUSED = {
-        "r1 = (x for x in range(3))\n",
-        "def f():\n    yield 1\n",
-        "def f():\n    x = yield 1\n",
-        "def f():\n    yield from range(3)\n",
         "async def f():\n    await g()\n",
-        "with open('x') as f:\n    pass\n",
-        "try:\n    pass\nexcept Exception:\n    pass\n",
-        "raise ValueError('x')\n",
+        "async def f():\n    async with g():\n        pass\n",
+        "async def f():\n    async for x in g():\n        pass\n",
+        "try:\n    pass\nexcept* ValueError:\n    pass\n",
         "import os\n",
         "from os import path\n",
         "match 1:\n    case 1:\n        pass\n",
@@ -62,6 +58,7 @@ class NativeCodeDifferentialTest {
         "def f() -> int:\n    return 1\n",
         "def f[T](a):\n    return a\n",
         "r1: int = 1\n",
+        "r1 = t'hello'\n",
     };
 
     @TestFactory
@@ -89,7 +86,7 @@ class NativeCodeDifferentialTest {
     }
 
     @Test
-    void refusesConstructsOutsideSlice5b1() {
+    void refusesConstructsOutsideSlice5b2() {
         for (String source : REFUSED) {
             Ast module;
             try {
@@ -101,10 +98,12 @@ class NativeCodeDifferentialTest {
             }
             try {
                 Compiler.compile(module, CORPUS_NAME);
-                fail("compiled a construct that slice 5b-1 must refuse:\n" + source);
+                fail("compiled a construct that slice 5b-2 must refuse:\n" + source);
             } catch (CompileError error) {
-                if (!error.getMessage().contains("slice 5b")) {
-                    fail("refusal for\n" + source + "\ndid not name slice 5b: " + error.getMessage());
+                if (!error.getMessage().contains("slice 5b-3")
+                        && !error.getMessage().contains("slice 5b-4")) {
+                    fail("refusal for\n" + source
+                            + "\ndid not name slice 5b-3 or 5b-4: " + error.getMessage());
                 }
             }
         }

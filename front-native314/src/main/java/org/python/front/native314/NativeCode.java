@@ -22,9 +22,9 @@ import org.python.core.PyType;
  * two-byte wordcode without inline caches (D2); the line table is the front end's own per-unit
  * format, not CPython's delta encoding.
  *
- * <p>Exception handling is not compiled by slice 5a, so {@link #handlerFor} always answers null and
- * an exception table supplied through {@link #newCode} is refused with a message that names the
- * slice it belongs to.
+ * <p>Exception handling is compiled since slice 5b-2: {@link #handlerFor} answers from the front
+ * end's own exception table (four big-endian varints per row), and {@code newCode} rebuilds both
+ * the instructions and that table from the fields it is handed.
  */
 public final class NativeCode extends PyObject implements PyCode {
 
@@ -46,6 +46,7 @@ public final class NativeCode extends PyObject implements PyCode {
     private final byte[] codeArray;
     private final byte[] lineTable;
     private final byte[] exceptionTable;
+    private final int[] handlerRows;
     private final int[] locations;
     private final NativeCodeInstructions instructions;
 
@@ -86,6 +87,7 @@ public final class NativeCode extends PyObject implements PyCode {
         this.codeArray = codeArray;
         this.lineTable = lineTable;
         this.exceptionTable = exceptionTable;
+        this.handlerRows = decodeExceptionTable(exceptionTable);
         this.instructions = new NativeCodeInstructions(codeArray, lineTable, firstLine);
         this.locations =
                 lineTable.length == 0
@@ -208,11 +210,52 @@ public final class NativeCode extends PyObject implements PyCode {
     /**
      * {@inheritDoc}
      *
-     * <p>Slice 5a does not compile {@code try}/{@code with}, so no instruction has a handler.
+     * <p>The table is this front end's own: four big-endian varints per row, written innermost
+     * first, so the first row whose unit range covers the instruction is the handler that governs
+     * it. A code object from slice 5a wrote no rows and keeps answering null.
      */
     @Override
     public Handler handlerFor(int index) {
+        if (handlerRows.length == 0 || index < 0 || index >= instructions.length()) {
+            return null;
+        }
+        int unit = instructions.unitOffsetAt(index);
+        for (int i = 0; i + 3 < handlerRows.length; i += 4) {
+            int start = handlerRows[i];
+            int end = start + handlerRows[i + 1];
+            if (unit >= start && unit < end) {
+                int target = instructions.indexOfUnitAt(handlerRows[i + 2]);
+                if (target < 0) {
+                    return null;
+                }
+                int depth = handlerRows[i + 3];
+                return new Handler(target, depth >>> 1, (depth & 1) != 0);
+            }
+        }
         return null;
+    }
+
+    /** Decodes {@code co_exceptiontable} into rows of start, length, target, depth. */
+    private static int[] decodeExceptionTable(byte[] table) {
+        if (table.length == 0) {
+            return new int[0];
+        }
+        int[] rows = new int[table.length];
+        int count = 0;
+        int cursor = 0;
+        while (cursor < table.length) {
+            for (int field = 0; field < 4; field++) {
+                int value = 0;
+                int b = table[cursor++] & 0xff;
+                value = b & 0x3f;
+                while ((b & 0x40) != 0) {
+                    b = table[cursor++] & 0xff;
+                    value = (value << 6) | (b & 0x3f);
+                }
+                rows[count++] = value;
+            }
+        }
+        return java.util.Arrays.copyOf(rows, count);
     }
 
     @Override
@@ -229,11 +272,7 @@ public final class NativeCode extends PyObject implements PyCode {
         }
         if (fields.nLocals() != fields.varNames().size()) {
             throw new IllegalArgumentException(
-                    "native code: co_nlocals != len(co_varnames), which slice 5a does not support");
-        }
-        if (fields.exceptionTable().getValue().length != 0) {
-            throw new IllegalArgumentException(
-                    "native code: exception tables are not implemented until slice 5b");
+                    "native code: co_nlocals != len(co_varnames)");
         }
         return new NativeCode(
                 fields.argCount(),

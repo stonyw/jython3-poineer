@@ -1,0 +1,4 @@
+{"probe":"r1","repr":"\"key:'k'\""}
+{"probe":"r2","repr":"'ok'"}
+{"probe":"r3","repr":"'lookup'"}
+{"probe":"r4","repr":"'nested:r'"}

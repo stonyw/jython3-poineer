@@ -43,6 +43,7 @@ public final class Compiler {
     private static final int CO_VARARGS = 0x4;
     private static final int CO_VARKEYWORDS = 0x8;
     private static final int CO_NESTED = 0x10;
+    private static final int CO_GENERATOR = 0x20;
     private static final int CO_HAS_DOCSTRING = 0x4000000;
 
     private static final int SET_FUNCTION_DEFAULTS = 1;
@@ -51,6 +52,13 @@ public final class Compiler {
 
     private static final int INTRINSIC_LIST_TO_TUPLE = 6;
     private static final int INTRINSIC_UNARY_POSITIVE = 5;
+    private static final int INTRINSIC_STOPITERATION_ERROR = 3;
+
+    private static final int LOAD_SPECIAL_ENTER = 0;
+    private static final int LOAD_SPECIAL_EXIT = 1;
+
+    /** Hidden fast local that carries a {@code return} value across {@code finally}/{@code with}. */
+    private static final String RETURN_TEMP = ".native_return";
 
     /** One scope's code, its symbol entry and the slot each local gets. */
     private final class Scope {
@@ -97,6 +105,9 @@ public final class Compiler {
                 if (!cellVars.contains("__class__")) {
                     cellVars.add(0, "__class__");
                 }
+            }
+            if (entry.type == Symtable.FUNCTION_BLOCK && !varNames.contains(RETURN_TEMP)) {
+                varNames.add(RETURN_TEMP);
             }
             int next = 0;
             for (String name : varNames) {
@@ -159,10 +170,49 @@ public final class Compiler {
     private static final class Loop {
         final CodeBuilder.Label breakLabel;
         final CodeBuilder.Label continueLabel;
+        final boolean forLoop;
+        final int cleanupDepth;
 
-        Loop(CodeBuilder.Label breakLabel, CodeBuilder.Label continueLabel) {
+        Loop(
+                CodeBuilder.Label breakLabel,
+                CodeBuilder.Label continueLabel,
+                boolean forLoop,
+                int cleanupDepth) {
             this.breakLabel = breakLabel;
             this.continueLabel = continueLabel;
+            this.forLoop = forLoop;
+            this.cleanupDepth = cleanupDepth;
+        }
+    }
+
+    /** A deferred piece of stack cleanup that a {@code return}/{@code break}/{@code continue} runs. */
+    private interface Cleanup {}
+
+    /** Ends an {@code except ... as name} clause: restore the exception state, drop the name. */
+    private static final class HandlerCleanup implements Cleanup {
+        final String name;
+
+        HandlerCleanup(String name) {
+            this.name = name;
+        }
+    }
+
+    /** A {@code with} level whose {@code __exit__} has to be called before leaving. */
+    private static final class WithCleanup implements Cleanup {}
+
+    /** A {@code finally} body copied to an exit site together with its enclosing context. */
+    private static final class FinallyCleanup implements Cleanup {
+        final List<Object> body;
+        final int outerBase;
+        final List<Loop> outerLoops;
+        final List<Cleanup> outerCleanups;
+
+        FinallyCleanup(
+                List<Object> body, int outerBase, List<Loop> outerLoops, List<Cleanup> outerCleanups) {
+            this.body = body;
+            this.outerBase = outerBase;
+            this.outerLoops = outerLoops;
+            this.outerCleanups = outerCleanups;
         }
     }
 
@@ -170,6 +220,12 @@ public final class Compiler {
     private Scope scope;
     private CodeBuilder builder;
     private Deque<Loop> loops = new ArrayDeque<>();
+
+    /** Cleanups that a structured exit inside the current region must run, innermost last. */
+    private final List<Cleanup> cleanups = new ArrayList<>();
+
+    /** How many values the enclosing statement-level constructs keep on the stack. */
+    private int stackBase;
 
     /** Names bound by the inlined comprehension being compiled, which use fast slots. */
     private Set<String> fastHidden = Set.of();
@@ -247,17 +303,17 @@ public final class Compiler {
             case "If" -> ifStatement(node);
             case "While" -> whileStatement(node);
             case "For" -> forStatement(node);
-            case "Return" -> {
-                Ast value = ast(node.field("value"));
-                if (value == null) {
-                    builder.at(node);
-                    builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyNone.INSTANCE));
-                } else {
-                    expression(value);
-                }
-                builder.at(node);
-                builder.emit(Opcodes.RETURN_VALUE);
-            }
+            case "Try" -> tryStatement(node);
+            case "With" -> withStatement(node);
+            case "Raise" -> raiseStatement(node);
+            case "TryStar" -> throw refuseLater(node, "except* statements", "5b-3");
+            case "AsyncWith" -> throw refuseLater(node, "async with statements", "5b-4");
+            case "AsyncFor" -> throw refuseLater(node, "async for statements", "5b-4");
+            case "AsyncFunctionDef" -> throw refuseLater(node, "async def statements", "5b-4");
+            case "Import", "ImportFrom" -> throw refuseLater(node, "import statements", "5b-3");
+            case "Match" -> throw refuseLater(node, "match statements", "5b-4");
+            case "TypeAlias" -> throw refuseLater(node, "type alias statements", "5b-3");
+            case "Return" -> returnStatement(node);
             case "Global", "Nonlocal" -> {
                 // The symbol table already resolved every use; the declaration emits nothing.
             }
@@ -268,15 +324,23 @@ public final class Compiler {
                 if (loops.isEmpty()) {
                     throw new IllegalStateException("break outside a loop");
                 }
+                Loop loop = loops.peek();
+                emitCleanups(loop.cleanupDepth, node);
+                if (loop.forLoop) {
+                    builder.at(node);
+                    builder.emit(Opcodes.POP_TOP);
+                }
                 builder.at(node);
-                builder.emitJump(Opcodes.JUMP_FORWARD, loops.peek().breakLabel);
+                builder.emitJump(Opcodes.JUMP_FORWARD, loop.breakLabel);
             }
             case "Continue" -> {
                 if (loops.isEmpty()) {
                     throw new IllegalStateException("continue outside a loop");
                 }
+                Loop loop = loops.peek();
+                emitCleanups(loop.cleanupDepth, node);
                 builder.at(node);
-                builder.emitJump(Opcodes.JUMP_BACKWARD, loops.peek().continueLabel);
+                builder.emitJump(Opcodes.JUMP_BACKWARD, loop.continueLabel);
             }
             default -> throw refuse(node, node.kind() + " statements");
         }
@@ -405,7 +469,7 @@ public final class Compiler {
         expression(ast(node.field("test")));
         builder.at(node);
         builder.emitJump(Opcodes.POP_JUMP_IF_FALSE, otherwise);
-        loops.push(new Loop(end, loop));
+        loops.push(new Loop(end, loop, false, cleanups.size()));
         block(node.field("body"));
         loops.pop();
         builder.at(node);
@@ -424,10 +488,13 @@ public final class Compiler {
         CodeBuilder.Label end = builder.newLabel();
         builder.mark(loop);
         builder.emitJump(Opcodes.FOR_ITER, exhausted);
+        int savedBase = stackBase;
+        stackBase = savedBase + 1;
         storeTarget(ast(node.field("target")));
-        loops.push(new Loop(end, loop));
+        loops.push(new Loop(end, loop, true, cleanups.size()));
         block(node.field("body"));
         loops.pop();
+        stackBase = savedBase;
         builder.at(node);
         builder.emitJump(Opcodes.JUMP_BACKWARD, loop);
         builder.mark(exhausted);
@@ -437,33 +504,360 @@ public final class Compiler {
         builder.mark(end);
     }
 
+    private void returnStatement(Ast node) {
+        Ast value = ast(node.field("value"));
+        if (value != null) {
+            expression(value);
+        } else {
+            builder.at(node);
+            builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyNone.INSTANCE));
+        }
+        builder.at(node);
+        if (cleanups.isEmpty()) {
+            builder.emit(Opcodes.RETURN_VALUE);
+            return;
+        }
+        int slot = scope.slot(RETURN_TEMP);
+        builder.emit(Opcodes.STORE_FAST, slot);
+        emitCleanups(0, node);
+        builder.at(node);
+        builder.emit(Opcodes.LOAD_FAST, slot);
+        builder.emit(Opcodes.RETURN_VALUE);
+    }
+
+    private void raiseStatement(Ast node) {
+        Ast exc = ast(node.field("exc"));
+        Ast cause = ast(node.field("cause"));
+        builder.at(node);
+        if (exc == null) {
+            builder.emit(Opcodes.RAISE_VARARGS, 0);
+            return;
+        }
+        expression(exc);
+        if (cause == null) {
+            builder.at(node);
+            builder.emit(Opcodes.RAISE_VARARGS, 1);
+        } else {
+            expression(cause);
+            builder.at(node);
+            builder.emit(Opcodes.RAISE_VARARGS, 2);
+        }
+    }
+
+    /**
+     * Emits every cleanup from the innermost one down to (but excluding) {@code depth}: {@code with}
+     * levels call {@code __exit__}, {@code except}-clause scopes restore the exception state, and
+     * {@code finally} bodies are compiled again at this exit site.
+     */
+    private void emitCleanups(int depth, Ast site) {
+        for (int i = cleanups.size() - 1; i >= depth; i--) {
+            Cleanup cleanup = cleanups.get(i);
+            if (cleanup instanceof WithCleanup) {
+                emitWithExit(site);
+            } else if (cleanup instanceof HandlerCleanup handler) {
+                builder.at(site);
+                builder.emit(Opcodes.POP_EXCEPT);
+                if (handler.name != null) {
+                    clearExceptName(site, handler.name);
+                }
+            } else if (cleanup instanceof FinallyCleanup fin) {
+                compileFinallyBody(fin, fin.outerBase);
+            }
+        }
+    }
+
+    /** Runs a {@code finally} body with the loop/cleanup context that surrounded the try. */
+    private void compileFinallyBody(FinallyCleanup fin, int base) {
+        Deque<Loop> savedLoops = loops;
+        List<Cleanup> savedCleanups = new ArrayList<>(cleanups);
+        int savedBase = stackBase;
+        loops = new ArrayDeque<>(fin.outerLoops);
+        cleanups.clear();
+        cleanups.addAll(fin.outerCleanups);
+        stackBase = base;
+        block(fin.body);
+        stackBase = savedBase;
+        cleanups.clear();
+        cleanups.addAll(savedCleanups);
+        loops = savedLoops;
+    }
+
+    private void tryStatement(Ast node) {
+        List<Object> body = seq(node.field("body"));
+        List<Object> handlers = seq(node.field("handlers"));
+        List<Object> orelse = seq(node.field("orelse"));
+        List<Object> finalBody = seq(node.field("finalbody"));
+        boolean hasFinally = !finalBody.isEmpty();
+        int base = stackBase;
+
+        CodeBuilder.Label end = builder.newLabel();
+        CodeBuilder.Label normalFinally = hasFinally ? builder.newLabel() : null;
+        CodeBuilder.Label finallyHandler = hasFinally ? builder.newLabel() : null;
+
+        CodeBuilder.Handler finallyRange = null;
+        if (hasFinally) {
+            finallyRange = builder.startHandler(finallyHandler, base, false);
+        }
+        FinallyCleanup fin = null;
+        if (hasFinally) {
+            fin =
+                    new FinallyCleanup(
+                            finalBody,
+                            base,
+                            new ArrayList<>(loops),
+                            new ArrayList<>(cleanups));
+            cleanups.add(fin);
+        }
+
+        CodeBuilder.Handler bodyRange = null;
+        CodeBuilder.Label dispatch = builder.newLabel();
+        if (!handlers.isEmpty()) {
+            bodyRange = builder.startHandler(dispatch, base, false);
+        }
+        block(body);
+        if (bodyRange != null) {
+            builder.endHandler(bodyRange);
+        }
+        block(orelse);
+        builder.at(node);
+        builder.emitJump(Opcodes.JUMP_FORWARD, hasFinally ? normalFinally : end);
+
+        if (!handlers.isEmpty()) {
+            builder.mark(dispatch);
+            compileExceptHandlers(node, handlers, base, hasFinally ? normalFinally : end);
+        }
+
+        if (hasFinally) {
+            cleanups.remove(cleanups.size() - 1);
+            builder.endHandler(finallyRange);
+            builder.mark(normalFinally);
+            compileFinallyBody(fin, base);
+            builder.at(node);
+            builder.emitJump(Opcodes.JUMP_FORWARD, end);
+
+            builder.mark(finallyHandler);
+            builder.at(node);
+            builder.emit(Opcodes.PUSH_EXC_INFO);
+            CodeBuilder.Label guardCleanup = builder.newLabel();
+            CodeBuilder.Handler guard =
+                    builder.startHandler(guardCleanup, base + 1, true);
+            compileFinallyBody(fin, base + 2);
+            builder.endHandler(guard);
+            builder.at(node);
+            // Restore the exception that was being handled before this finally ran, then re-raise
+            // the one that entered it.
+            builder.emit(Opcodes.SWAP, 2);
+            builder.emit(Opcodes.POP_EXCEPT);
+            builder.emit(Opcodes.RERAISE, 0);
+            builder.mark(guardCleanup);
+            builder.emit(Opcodes.COPY, 3);
+            builder.emit(Opcodes.POP_EXCEPT);
+            builder.emit(Opcodes.RERAISE, 1);
+        }
+        builder.mark(end);
+    }
+
+    private void compileExceptHandlers(
+            Ast node, List<Object> handlers, int base, CodeBuilder.Label normalTarget) {
+        builder.at(node);
+        builder.emit(Opcodes.PUSH_EXC_INFO);
+        // Everything from here to the last branch — the type expressions, the matches, and the
+        // clause bodies that have no bound name — unwinds into one cleanup that puts the previous
+        // exception back before re-raising.
+        CodeBuilder.Label genericCleanup = builder.newLabel();
+        CodeBuilder.Handler genericGuard =
+                builder.startHandler(genericCleanup, base + 1, true);
+        for (Object entry : handlers) {
+            Ast handler = ast(entry);
+            Ast type = ast(handler.field("type"));
+            String name = handler.field("name") == null ? null : str(handler.field("name"));
+            CodeBuilder.Label next = null;
+            if (type != null) {
+                next = builder.newLabel();
+                expression(type);
+                builder.at(handler);
+                builder.emit(Opcodes.CHECK_EXC_MATCH);
+                builder.emitJump(Opcodes.POP_JUMP_IF_FALSE, next);
+            }
+            int savedBase = stackBase;
+            stackBase = base + 1;
+            if (name == null) {
+                builder.at(handler);
+                builder.emit(Opcodes.POP_TOP);
+            } else {
+                storeName(handler, name);
+            }
+
+            cleanups.add(new HandlerCleanup(name));
+            CodeBuilder.Label cleanup = null;
+            CodeBuilder.Handler clauseRange = null;
+            if (name != null) {
+                // A named clause clears its name on the way out, so an exception raised by the
+                // body first binds None over the name and deletes it, then re-raises.
+                cleanup = builder.newLabel();
+                clauseRange = builder.startHandler(cleanup, base + 1, true);
+            }
+            block(handler.field("body"));
+            if (clauseRange != null) {
+                builder.endHandler(clauseRange);
+            }
+            cleanups.remove(cleanups.size() - 1);
+
+            builder.at(handler);
+            builder.emit(Opcodes.POP_EXCEPT);
+            if (name != null) {
+                clearExceptName(handler, name);
+            }
+            builder.at(handler);
+            builder.emitJump(Opcodes.JUMP_FORWARD, normalTarget);
+
+            if (name != null) {
+                builder.mark(cleanup);
+                builder.at(handler);
+                clearExceptName(handler, name);
+                builder.emit(Opcodes.COPY, 3);
+                builder.emit(Opcodes.POP_EXCEPT);
+                builder.emit(Opcodes.RERAISE, 1);
+            }
+            stackBase = savedBase;
+            if (next != null) {
+                builder.mark(next);
+            }
+        }
+        // The no-match re-raise is outside the guard: it runs with only the exception left on the
+        // stack, which the guard's stack level does not describe, and must reach an enclosing handler.
+        builder.endHandler(genericGuard);
+        builder.at(node);
+        builder.emit(Opcodes.SWAP, 2);
+        builder.emit(Opcodes.POP_EXCEPT);
+        builder.emit(Opcodes.RERAISE, 0);
+
+        builder.mark(genericCleanup);
+        builder.emit(Opcodes.COPY, 3);
+        builder.emit(Opcodes.POP_EXCEPT);
+        builder.emit(Opcodes.RERAISE, 1);
+    }
+
+    /** Retires an {@code except ... as name} binding the way 3.14 does: store None, then delete. */
+    private void clearExceptName(Ast node, String name) {
+        builder.at(node);
+        builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyNone.INSTANCE));
+        storeName(node, name);
+        builder.at(node);
+        deleteName(node, name);
+    }
+
+    private void withStatement(Ast node) {
+        withItem(node, seq(node.field("items")), 0);
+    }
+
+    private void withItem(Ast node, List<Object> items, int index) {
+        Ast item = ast(items.get(index));
+        expression(ast(item.field("context_expr")));
+        builder.at(item);
+        builder.emit(Opcodes.COPY, 1);
+        builder.emit(Opcodes.LOAD_SPECIAL, LOAD_SPECIAL_EXIT);
+        builder.emit(Opcodes.SWAP, 2);
+        builder.emit(Opcodes.SWAP, 3);
+        builder.emit(Opcodes.LOAD_SPECIAL, LOAD_SPECIAL_ENTER);
+        builder.emit(Opcodes.CALL, 0);
+
+        int savedBase = stackBase;
+        stackBase = savedBase + 2;
+        CodeBuilder.Label handler = builder.newLabel();
+        CodeBuilder.Label end = builder.newLabel();
+        // The guard starts at the `as` target assignment: a failed unpack still has to reach
+        // __exit__ with the exception.
+        CodeBuilder.Handler bodyRange = builder.startHandler(handler, stackBase, true);
+        cleanups.add(new WithCleanup());
+        Ast target = ast(item.field("optional_vars"));
+        if (target != null) {
+            storeTarget(target);
+        } else {
+            builder.at(item);
+            builder.emit(Opcodes.POP_TOP);
+        }
+        if (index + 1 < items.size()) {
+            withItem(node, items, index + 1);
+        } else {
+            block(node.field("body"));
+        }
+        cleanups.remove(cleanups.size() - 1);
+        builder.endHandler(bodyRange);
+
+        emitWithExit(node);
+        builder.at(node);
+        builder.emitJump(Opcodes.JUMP_FORWARD, end);
+
+        builder.mark(handler);
+        CodeBuilder.Label cleanup = builder.newLabel();
+        CodeBuilder.Handler guard =
+                builder.startHandler(cleanup, savedBase + 4, true);
+        builder.at(node);
+        builder.emit(Opcodes.PUSH_EXC_INFO);
+        builder.emit(Opcodes.WITH_EXCEPT_START);
+        builder.emit(Opcodes.TO_BOOL);
+        CodeBuilder.Label suppressed = builder.newLabel();
+        builder.emitJump(Opcodes.POP_JUMP_IF_TRUE, suppressed);
+        // Drop the previous exception below the re-raise without losing the saved offset the
+        // RERAISE reads, so the handled exception goes back to what it was around this with.
+        builder.emit(Opcodes.COPY, 2);
+        builder.emit(Opcodes.POP_EXCEPT);
+        builder.emit(Opcodes.RERAISE, 2);
+        builder.mark(suppressed);
+        builder.emit(Opcodes.POP_TOP);
+        builder.endHandler(guard);
+        builder.emit(Opcodes.POP_EXCEPT);
+        builder.emit(Opcodes.POP_TOP);
+        builder.emit(Opcodes.POP_TOP);
+        builder.emit(Opcodes.POP_TOP);
+        builder.at(node);
+        builder.emitJump(Opcodes.JUMP_FORWARD, end);
+
+        builder.mark(cleanup);
+        builder.emit(Opcodes.COPY, 3);
+        builder.emit(Opcodes.POP_EXCEPT);
+        builder.emit(Opcodes.RERAISE, 1);
+
+        builder.mark(end);
+        stackBase = savedBase;
+    }
+
+    /** Calls the {@code __exit__} that sits under the current with body with three Nones. */
+    private void emitWithExit(Ast site) {
+        builder.at(site);
+        builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyNone.INSTANCE));
+        builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyNone.INSTANCE));
+        builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyNone.INSTANCE));
+        builder.emit(Opcodes.CALL, 3);
+        builder.emit(Opcodes.POP_TOP);
+    }
+
     private void assertStatement(Ast node) {
         expression(ast(node.field("test")));
         CodeBuilder.Label end = builder.newLabel();
         builder.at(node);
         builder.emitJump(Opcodes.POP_JUMP_IF_TRUE, end);
         builder.at(node);
-        builder.emit(
-                Opcodes.LOAD_GLOBAL, (builder.addName("AssertionError") << 1) | 1);
+        builder.emit(Opcodes.LOAD_COMMON_CONSTANT, 0);
         Ast message = ast(node.field("msg"));
         if (message == null) {
-            builder.emit(Opcodes.CALL, 0);
+            builder.emit(Opcodes.RAISE_VARARGS, 1);
         } else {
             expression(message);
             builder.at(node);
-            builder.emit(Opcodes.CALL, 1);
+            builder.emit(Opcodes.CALL, 0);
+            builder.emit(Opcodes.RAISE_VARARGS, 1);
         }
-        builder.at(node);
-        builder.emit(Opcodes.RAISE_VARARGS, 1);
         builder.mark(end);
     }
 
     private void functionDef(Ast node) {
         if (node.field("returns") != null) {
-            throw refuse(node, "function return annotations");
+            throw refuseLater(node, "function return annotations", "5b-3");
         }
         if (node.field("type_params") != null && !seq(node.field("type_params")).isEmpty()) {
-            throw refuse(node, "type parameters");
+            throw refuseLater(node, "type parameters", "5b-3");
         }
         Ast arguments = ast(node.field("args"));
         refuseAnnotations(arguments);
@@ -499,7 +893,7 @@ public final class Compiler {
 
     private void classDef(Ast node) {
         if (node.field("type_params") != null && !seq(node.field("type_params")).isEmpty()) {
-            throw refuse(node, "type parameters");
+            throw refuseLater(node, "type parameters", "5b-3");
         }
         String name = str(node.field("name"));
         List<Object> decorators = seq(node.field("decorator_list"));
@@ -533,30 +927,88 @@ public final class Compiler {
             builder.emit(Opcodes.SET_FUNCTION_ATTRIBUTE, SET_FUNCTION_CLOSURE);
         }
         builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyStr.of(name)));
+        boolean expands = false;
         for (Object base : bases) {
-            Ast value = ast(base);
-            if ("Starred".equals(value.kind())) {
-                throw refuse(value, "starred class bases");
+            if ("Starred".equals(ast(base).kind())) {
+                expands = true;
             }
-            expression(value);
         }
-        int positional = 2 + bases.size();
-        if (keywords.isEmpty()) {
-            builder.at(node);
-            builder.emit(Opcodes.CALL, positional);
-        } else {
-            List<String> names = new ArrayList<>();
-            for (Object keyword : keywords) {
-                Ast value = ast(keyword);
-                if (value.field("arg") == null) {
-                    throw refuse(value, "starred class keywords");
+        for (Object keyword : keywords) {
+            if (ast(keyword).field("arg") == null) {
+                expands = true;
+            }
+        }
+        if (!expands) {
+            for (Object base : bases) {
+                expression(ast(base));
+            }
+            int positional = 2 + bases.size();
+            if (keywords.isEmpty()) {
+                builder.at(node);
+                builder.emit(Opcodes.CALL, positional);
+            } else {
+                List<String> names = new ArrayList<>();
+                for (Object keyword : keywords) {
+                    Ast value = ast(keyword);
+                    expression(ast(value.field("value")));
+                    names.add(str(value.field("arg")));
                 }
-                expression(ast(value.field("value")));
-                names.add(str(value.field("arg")));
+                builder.at(node);
+                builder.emit(
+                        Opcodes.LOAD_CONST, builder.addConst(keywordNames(keywords)));
+                builder.emit(Opcodes.CALL_KW, positional + names.size());
+            }
+        } else {
+            // `__build_class__(func, name, *bases, **kwds)` is a star call like any other: the
+            // two fixed arguments become a list, starred bases extend it, and the keyword mapping
+            // gets the literal keys first and then every `**` mapping.
+            builder.at(node);
+            builder.emit(Opcodes.BUILD_LIST, 2);
+            for (Object base : bases) {
+                Ast value = ast(base);
+                if ("Starred".equals(value.kind())) {
+                    expression(ast(value.field("value")));
+                    builder.at(node);
+                    builder.emit(Opcodes.LIST_EXTEND, 1);
+                } else {
+                    expression(value);
+                    builder.at(node);
+                    builder.emit(Opcodes.LIST_APPEND, 1);
+                }
             }
             builder.at(node);
-            builder.emit(Opcodes.LOAD_CONST, builder.addConst(keywordNames(keywords)));
-            builder.emit(Opcodes.CALL_KW, positional + names.size());
+            builder.emit(Opcodes.CALL_INTRINSIC_1, INTRINSIC_LIST_TO_TUPLE);
+            int fixed = 0;
+            for (Object keyword : keywords) {
+                if (ast(keyword).field("arg") != null) {
+                    fixed++;
+                }
+            }
+            if (fixed > 0 || !keywords.isEmpty()) {
+                for (Object keyword : keywords) {
+                    Ast value = ast(keyword);
+                    if (value.field("arg") != null) {
+                        builder.emit(
+                                Opcodes.LOAD_CONST,
+                                builder.addConst(PyStr.of(str(value.field("arg")))));
+                        expression(ast(value.field("value")));
+                    }
+                }
+                builder.at(node);
+                builder.emit(Opcodes.BUILD_MAP, fixed);
+                for (Object keyword : keywords) {
+                    Ast value = ast(keyword);
+                    if (value.field("arg") == null) {
+                        expression(ast(value.field("value")));
+                        builder.at(node);
+                        builder.emit(Opcodes.DICT_MERGE, 1);
+                    }
+                }
+            } else {
+                builder.emit(Opcodes.PUSH_NULL);
+            }
+            builder.at(node);
+            builder.emit(Opcodes.CALL_FUNCTION_EX, keywords.isEmpty() ? 0 : 1);
         }
         // Same CALL 0 convention as a decorated function: the class sits in the self slot.
         for (int i = 0; i < decorators.size(); i++) {
@@ -576,10 +1028,14 @@ public final class Compiler {
         Scope parent = scope;
         CodeBuilder outer = builder;
         Deque<Loop> outerLoops = loops;
+        List<Cleanup> outerCleanups = new ArrayList<>(cleanups);
+        int outerBase = stackBase;
         Scope inner = new Scope(parent, entry, qualName);
         scope = inner;
         builder = inner.builder;
         loops = new ArrayDeque<>();
+        cleanups.clear();
+        stackBase = 0;
 
         String docstring = docString(body);
         builder.at(node);
@@ -634,6 +1090,9 @@ public final class Compiler {
         scope = parent;
         builder = outer;
         loops = outerLoops;
+        cleanups.clear();
+        cleanups.addAll(outerCleanups);
+        stackBase = outerBase;
         return code;
     }
 
@@ -656,10 +1115,14 @@ public final class Compiler {
         Scope parent = scope;
         CodeBuilder outer = builder;
         Deque<Loop> outerLoops = loops;
+        List<Cleanup> outerCleanups = new ArrayList<>(cleanups);
+        int outerBase = stackBase;
         Scope inner = new Scope(parent, entry, qualName);
         scope = inner;
         builder = inner.builder;
         loops = new ArrayDeque<>();
+        cleanups.clear();
+        stackBase = 0;
 
         String docstring = expressionBody == null ? docString(body) : null;
         if (docstring != null) {
@@ -675,6 +1138,10 @@ public final class Compiler {
         if (!parent.module && !parent.classBody) {
             flags |= CO_NESTED;
         }
+        boolean generator = entry.generator;
+        if (generator) {
+            flags |= CO_GENERATOR;
+        }
         if (docstring != null) {
             flags |= CO_HAS_DOCSTRING;
         }
@@ -684,6 +1151,21 @@ public final class Compiler {
         }
         for (String cell : inner.cellVars) {
             builder.emit(Opcodes.MAKE_CELL, inner.slot(cell));
+        }
+        if (generator) {
+            // A generator function hands a parked frame back before its body runs: the first
+            // instruction builds the generator, and the POP_TOP consumes the None the call was
+            // making, exactly as CPython 3.14 lays the prologue out.
+            builder.emit(Opcodes.RETURN_GENERATOR);
+            builder.emit(Opcodes.POP_TOP);
+        }
+        CodeBuilder.Handler guard = null;
+        CodeBuilder.Label guardCleanup = null;
+        if (generator) {
+            // The whole body is guarded by the StopIteration wrapper, including the implicit
+            // `return None`, so a StopIteration raised in the body becomes a RuntimeError.
+            guardCleanup = builder.newLabel();
+            guard = builder.startHandler(guardCleanup, 0, true);
         }
         builder.emit(Opcodes.RESUME, 0);
         if (expressionBody != null) {
@@ -697,6 +1179,12 @@ public final class Compiler {
             builder.at(node);
             builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyNone.INSTANCE));
             builder.emit(Opcodes.RETURN_VALUE);
+        }
+        if (guard != null) {
+            builder.endHandler(guard);
+            builder.mark(guardCleanup);
+            builder.emit(Opcodes.CALL_INTRINSIC_1, INTRINSIC_STOPITERATION_ERROR);
+            builder.emit(Opcodes.RERAISE, 1);
         }
         NativeCode code =
                 builder.build(
@@ -714,6 +1202,9 @@ public final class Compiler {
         scope = parent;
         builder = outer;
         loops = outerLoops;
+        cleanups.clear();
+        cleanups.addAll(outerCleanups);
+        stackBase = outerBase;
         return code;
     }
 
@@ -803,14 +1294,14 @@ public final class Compiler {
             for (Object parameter : seq(arguments.field(field))) {
                 Ast arg = ast(parameter);
                 if (arg.field("annotation") != null) {
-                    throw refuse(arg, "parameter annotations");
+                    throw refuseLater(arg, "parameter annotations", "5b-3");
                 }
             }
         }
         for (String field : new String[] {"vararg", "kwarg"}) {
             Ast arg = ast(arguments.field(field));
             if (arg != null && arg.field("annotation") != null) {
-                throw refuse(arg, "parameter annotations");
+                throw refuseLater(arg, "parameter annotations", "5b-3");
             }
         }
     }
@@ -1008,7 +1499,21 @@ public final class Compiler {
             case "Call" -> call(node);
             case "Lambda" -> lambdaDef(node);
             case "ListComp", "SetComp", "DictComp" -> comprehension(node);
-            case "GeneratorExp" -> throw refuseLater(node, "generator expressions", "5b-2");
+            case "GeneratorExp" -> generatorExpression(node);
+            case "Yield" -> {
+                Ast value = ast(node.field("value"));
+                if (value == null) {
+                    builder.at(node);
+                    builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyNone.INSTANCE));
+                } else {
+                    expression(value);
+                }
+                builder.at(node);
+                builder.emit(Opcodes.YIELD_VALUE, 0);
+                builder.emit(Opcodes.RESUME, 5);
+            }
+            case "YieldFrom" -> yieldFrom(node);
+            case "Await" -> throw refuseLater(node, "await expressions", "5b-4");
             case "TemplateStr", "Interpolation" ->
                     throw refuseLater(node, "template strings", "5b-4");
             case "JoinedStr" -> joinedStr(node);
@@ -1171,6 +1676,153 @@ public final class Compiler {
         builder.emit(Opcodes.POP_ITER);
     }
 
+    /** Compiles a generator expression as its own generator scope, like CPython. */
+    private void generatorExpression(Ast node) {
+        for (Object generator : seq(node.field("generators"))) {
+            if (Boolean.TRUE.equals(ast(generator).field("is_async"))) {
+                throw refuseLater(node, "asynchronous comprehensions", "5b-4");
+            }
+        }
+        Symtable.Entry entry = scope.takeFunctionEntry("genexpr", node);
+        String qualName = qualifiedName("<genexpr>");
+        NativeCode code = genexprCode(node, entry, qualName);
+        emitFunctionValue(node, Ast.node("arguments", "posonlyargs", List.of(),
+                "args", List.of(), "vararg", null, "kwonlyargs", List.of(),
+                "kw_defaults", List.of(), "kwarg", null, "defaults", List.of()), code,
+                freeVarsOf(entry));
+        expression(ast(ast(seq(node.field("generators")).get(0)).field("iter")));
+        builder.at(node);
+        builder.emit(Opcodes.GET_ITER);
+        builder.emit(Opcodes.CALL, 0);
+    }
+
+    private NativeCode genexprCode(Ast node, Symtable.Entry entry, String qualName) {
+        List<Object> generators = seq(node.field("generators"));
+        Scope parent = scope;
+        CodeBuilder outer = builder;
+        Deque<Loop> outerLoops = loops;
+        List<Cleanup> outerCleanups = new ArrayList<>(cleanups);
+        int outerBase = stackBase;
+        Scope inner = new Scope(parent, entry, qualName);
+        scope = inner;
+        builder = inner.builder;
+        loops = new ArrayDeque<>();
+        cleanups.clear();
+        stackBase = 0;
+
+        int flags = CO_OPTIMIZED | CO_NEWLOCALS | CO_GENERATOR;
+        if (!parent.module && !parent.classBody) {
+            flags |= CO_NESTED;
+        }
+        builder.at(node);
+        if (!inner.freeVars.isEmpty()) {
+            builder.emit(Opcodes.COPY_FREE_VARS, inner.freeVars.size());
+        }
+        for (String cell : inner.cellVars) {
+            builder.emit(Opcodes.MAKE_CELL, inner.slot(cell));
+        }
+        builder.emit(Opcodes.RETURN_GENERATOR);
+        builder.emit(Opcodes.POP_TOP);
+        CodeBuilder.Label guardCleanup = builder.newLabel();
+        CodeBuilder.Handler guard = builder.startHandler(guardCleanup, 0, true);
+        builder.emit(Opcodes.RESUME, 0);
+
+        // The outermost iterator arrives as the implicit `.0` argument; every nested generator
+        // builds its own iterator here.
+        builder.emit(Opcodes.LOAD_FAST, inner.slot(".0"));
+        genexprLoop(node, generators, 0);
+        builder.at(node);
+        builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyNone.INSTANCE));
+        builder.emit(Opcodes.RETURN_VALUE);
+
+        builder.endHandler(guard);
+        builder.mark(guardCleanup);
+        builder.emit(Opcodes.CALL_INTRINSIC_1, INTRINSIC_STOPITERATION_ERROR);
+        builder.emit(Opcodes.RERAISE, 1);
+
+        NativeCode code =
+                builder.build(
+                        fileName,
+                        "<genexpr>",
+                        qualName,
+                        node.lineno() < 0 ? 1 : node.lineno(),
+                        1,
+                        0,
+                        0,
+                        flags,
+                        inner.varNames,
+                        inner.cellVars,
+                        inner.freeVars);
+        scope = parent;
+        builder = outer;
+        loops = outerLoops;
+        cleanups.clear();
+        cleanups.addAll(outerCleanups);
+        stackBase = outerBase;
+        return code;
+    }
+
+    private void genexprLoop(Ast node, List<Object> generators, int index) {
+        Ast generator = ast(generators.get(index));
+        CodeBuilder.Label loop = builder.newLabel();
+        CodeBuilder.Label exhausted = builder.newLabel();
+        CodeBuilder.Label next = builder.newLabel();
+        builder.at(generator);
+        builder.mark(loop);
+        builder.emitJump(Opcodes.FOR_ITER, exhausted);
+        storeTarget(ast(generator.field("target")));
+        for (Object condition : seq(generator.field("ifs"))) {
+            expression(ast(condition));
+            builder.at(generator);
+            builder.emitJump(Opcodes.POP_JUMP_IF_FALSE, next);
+        }
+        if (index + 1 < generators.size()) {
+            Ast inner = ast(generators.get(index + 1));
+            expression(ast(inner.field("iter")));
+            builder.at(inner);
+            builder.emit(Opcodes.GET_ITER);
+            genexprLoop(node, generators, index + 1);
+        } else {
+            expression(ast(node.field("elt")));
+            builder.at(node);
+            builder.emit(Opcodes.YIELD_VALUE, 0);
+            builder.emit(Opcodes.RESUME, 5);
+            builder.emit(Opcodes.POP_TOP);
+        }
+        builder.mark(next);
+        builder.emitJump(Opcodes.JUMP_BACKWARD, loop);
+        builder.mark(exhausted);
+        builder.emit(Opcodes.END_FOR);
+        builder.emit(Opcodes.POP_ITER);
+    }
+
+    /** {@code yield from expr}: drive a sub-iterator and forward everything it yields. */
+    private void yieldFrom(Ast node) {
+        expression(ast(node.field("value")));
+        builder.at(node);
+        builder.emit(Opcodes.GET_YIELD_FROM_ITER);
+        builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyNone.INSTANCE));
+        CodeBuilder.Label send = builder.newLabel();
+        CodeBuilder.Label exhausted = builder.newLabel();
+        CodeBuilder.Label cleanup = builder.newLabel();
+        CodeBuilder.Label after = builder.newLabel();
+        builder.mark(send);
+        builder.emitJump(Opcodes.SEND, exhausted);
+        CodeBuilder.Handler handler =
+                builder.startHandler(cleanup, stackBase + 2, false);
+        builder.emit(Opcodes.YIELD_VALUE, 1);
+        builder.emit(Opcodes.RESUME, 2);
+        builder.endHandler(handler);
+        builder.emitJump(Opcodes.JUMP_BACKWARD_NO_INTERRUPT, send);
+        builder.mark(exhausted);
+        builder.emit(Opcodes.END_SEND);
+        builder.emitJump(Opcodes.JUMP_FORWARD, after);
+        builder.mark(cleanup);
+        builder.emit(Opcodes.CLEANUP_THROW);
+        builder.emitJump(Opcodes.JUMP_BACKWARD_NO_INTERRUPT, exhausted);
+        builder.mark(after);
+    }
+
     private static void collectTargetNames(Ast target, List<String> names) {
         switch (target.kind()) {
             case "Name" -> names.add(str(target.field("id")));
@@ -1184,7 +1836,6 @@ public final class Compiler {
                     "unsupported comprehension target " + target.kind());
         }
     }
-
     private void joinedStr(Ast node) {
         List<Object> values = seq(node.field("values"));
         if (values.isEmpty()) {
@@ -1335,9 +1986,6 @@ public final class Compiler {
         List<Object> keywords = seq(node.field("keywords"));
         boolean expands = false;
         for (Object arg : args) {
-            if ("GeneratorExp".equals(ast(arg).kind())) {
-                throw refuse(ast(arg), "generator expression arguments");
-            }
             if ("Starred".equals(ast(arg).kind())) {
                 expands = true;
             }

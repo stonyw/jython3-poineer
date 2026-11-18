@@ -1,0 +1,3 @@
+{"probe":"r1","repr":"['inner', 'outer:inner']"}
+{"probe":"r2","repr":"'KeyError'"}
+{"probe":"r3","repr":"'converted'"}

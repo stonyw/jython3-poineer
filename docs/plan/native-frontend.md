@@ -437,8 +437,9 @@ PEG 解析器 + 3.14 grammar + AST（手写转写，见 §4.2）。其后建议�
   `NativeCode`，并以差分测试验收。
 - **5b-1（已完成，见 §4.6）**：类定义（含 `__class__` cell / 零参 `super()`）、`lambda`、
   `list`/`set`/`dict` 推导式（PEP 709 内联）、函数与类装饰器、f-string 全形态。
-- **5b-2**：生成器（`yield`/`yield from`/`GeneratorExp`）、异常（`try`/`except`/`else`/
-  `finally`/`raise`/`with` 与 `co_exceptiontable` 真实编码）、`ClassDef` 的 `*bases`/`**kwds`。
+- **5b-2（已完成，见 §4.7）**：生成器（`yield`/`yield from`/`GeneratorExp`）、异常
+  （`try`/`except`/`else`/`finally`/`raise`/`with` 与真实 `co_exceptiontable` 编码）、
+  `ClassDef` 的 `*bases`/`**kwds`。
 - **5b-3**：`import`/`from ... import`、`match`、`AnnAssign` 与注解（3.14 `__annotate__`）、
   PEP 695 类型参数与 `type` 别名。
 - **5b-4**：`TemplateStr`（t-string）、`async def`/`await`/`async for`/`async with`。
@@ -495,14 +496,13 @@ PEG 解析器 + 3.14 grammar + AST（手写转写，见 §4.2）。其后建议�
 - **自有字节码格式**：每指令 2 字节、无 inline cache；`co_code` 与 `_co_code_adaptive` 是同一
   份字节（不会像 CPython 的 specializing interpreter 那样增长）。`code.replace()` 只在本前端
   格式内往返，不能与 CPython 的 `co_code` 互换。
-- **`co_exceptiontable` 为空、`handlerFor` 恒 `null`**：5a 不编译任何异常构造（`try`/`with`/
-  `raise` 均被拒绝），真实编码与 handler 归 5c。
+- **`co_exceptiontable` 为空、`handlerFor` 恒 `null`**：这是 5a 当时的边界（5a 不编译任何
+  异常构造）；真实编码与 handler 已在 5b-2 落地，见 §4.7。
 - **行表为自有 16 字节/unit 编码**：`positions()`/`lineRanges()` 由该表解码；`co_linetable`
   与 CPython 的 varint 格式不兼容。
-- **`runtime` 无 `RETURN_CONST`/`LOAD_COMMON_CONSTANT`**：`assert` 用
-  `LOAD_GLOBAL AssertionError` + `CALL` + `RAISE_VARARGS`；一元 `+` 用
-  `CALL_INTRINSIC_1(5)`（`INTRINSIC_UNARY_POSITIVE`）。因此 `__debug__` 为假时断言不会像
-  CPython 那样被剥离，且 `assert` 的失败路径会解析一次 `AssertionError` 名字。
+- **`runtime` 无 `RETURN_CONST`**：函数/模块结尾用 `LOAD_CONST None` + `RETURN_VALUE`。
+  `LOAD_COMMON_CONSTANT` 自 5b-2 起用于 `assert`（arg 0 = `AssertionError`，与 3.14 一致）；
+  一元 `+` 仍用 `CALL_INTRINSIC_1(5)`（`INTRINSIC_UNARY_POSITIVE`）。
 - **`CALL_FUNCTION_EX` 无关键字实参时压 `null` 而非 `None`**（解释器按 `null` 判定无 kwargs）。
 - **常量按值去重**，`co_consts` 的顺序与 CPython 不保证相同（本前端自洽，语义无差）。
 - **只接受 `Module` 输入**（exec 模式）；`eval`/`single` 与 `compile()`/`eval()`/`exec()` 面
@@ -554,6 +554,42 @@ err **2** 份；基准共 **57** 份，`generate_code_expected.py --check` → 0
 - 推导式按 PEP 709 内联后，`class` 作用域内被推导式引用的名字改走 `LOAD_GLOBAL`，与
   CPython 3.14 一致；但本前端不生成 `.0` 隐藏名，因而 `co_names`/`co_varnames` 的具体
   条目与 CPython 不同（语义一致）。
+
+### 4.7 切片 5b-2：生成器、异常与 `with`（2026-11-19，已完成）
+
+**新增能力**（`Compiler`、`CodeBuilder`、`NativeCode` 三处扩展；`runtime` 未改）：
+
+- **生成器**：`yield`（含表达式值）、`yield from`、`GeneratorExp`、生成器内 `return value`
+  （`StopIteration.value`）。生成器函数序言为 `RETURN_GENERATOR; POP_TOP; RESUME`；
+  `yield from` 的 `StopIteration` 用 `CALL_INTRINSIC_1(3); RERAISE 1` 包装。
+- **异常**：`try`/`except`（多分支、元组、`as` 名）/`else`/`finally`、`raise`（裸、单值、
+  `from`）、嵌套 `try`；`except` 结束处清理异常名。
+- **`with`**：单/多上下文管理器、`as` 目标、体内 `return`/`break`/`continue`、异常抑制；
+  按 3.14 的 `LOAD_SPECIAL`（`__enter__`/`__exit__`）+ `WITH_EXCEPT_START` 序列实现。
+- **`ClassDef` 的 `*bases` / `**kwds`**：经 `CALL_FUNCTION_EX` 解除拒绝。
+- **`assert`** 改用 `LOAD_COMMON_CONSTANT 0`（`AssertionError`），与 3.14 一致。
+
+**异常表**：`CodeBuilder` 记录 handler 区间（起点、长度、目标、`stackLevel`、`pushLasti`），
+`build` 阶段编码为前端自有格式——每行 4 个 big-endian varint，按内层在前逆序写；
+`NativeCode.handlerFor(unitIndex)` 解码查表返回 `PyCode.Handler`。该格式与 CPython 的
+`co_exceptiontable` 不兼容（具名分歧）。
+
+**判据**：`env -u PYTHONPATH ./gradlew :front-native314:test --rerun-tasks` → **216** 例全绿；
+差分 **82** 例（ok **64** + err **16** + 拒绝清单 + `newCode` 重建），本轮新增 ok 17 / err 6；
+基准共 **80** 份，`--check` → 0 stale；测试不依赖 `python3.14`。
+
+**仍拒绝**（`CompileError` 点名切片）：`except*`/`import`/`from ... import`/注解/
+`AnnAssign`/PEP 695 类型参数与 `type` 别名 → 5b-3；`async def`/`await`/`async for`/
+`async with`/`match`/`TemplateStr` → 5b-4。
+
+**具名分歧**：
+
+- **异常状态恢复方式不同**：本 `runtime` 的 `handledException` 是线程全局且在帧退出时不恢复，
+  因此编译器在 `finally`/`except`/`with` 的退出路径显式发 `POP_EXCEPT`（并相应调整
+  `RERAISE` 前栈形）。语义与 3.14 一致，但指令序列与 CPython 不完全相同。
+- **不产生编译期 `SyntaxWarning`**：例如 `finally` 中的 `return`、`assert (x, "m")` 等，
+  CPython 3.14 会在编译时告警，本前端当前静默；归切片 7（语法诊断对齐）处理。
+- **异常表/行表为前端自有编码**：`code.replace()` 只在前端格式内往返。
 
 ## 5. M5.2 标准库分发与引导
 
