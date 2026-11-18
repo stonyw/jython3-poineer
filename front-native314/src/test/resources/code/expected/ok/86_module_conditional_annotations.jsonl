@@ -1,0 +1,4 @@
+{"probe":"names","repr":"['x', 'z']"}
+{"probe":"types","repr":"['int', 'str']"}
+{"probe":"marks","repr":"[0, 2]"}
+{"probe":"zval","repr":"'hi'"}

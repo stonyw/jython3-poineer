@@ -53,10 +53,7 @@ class NativeCodeDifferentialTest {
         "async def f():\n    async with g():\n        pass\n",
         "async def f():\n    async for x in g():\n        pass\n",
         "type X = int\n",
-        "def f(a: int):\n    return a\n",
-        "def f() -> int:\n    return 1\n",
         "def f[T](a):\n    return a\n",
-        "r1: int = 1\n",
         "r1 = t'hello'\n",
     };
 

@@ -1,0 +1,4 @@
+{"probe":"inner_qual","repr":"'outer.<locals>.inner.__annotate__'"}
+{"probe":"inner_names","repr":"['b', 'return']"}
+{"probe":"caught","repr":"True"}
+{"probe":"outer_qual","repr":"'outer.__annotate__'"}

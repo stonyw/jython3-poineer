@@ -47,7 +47,9 @@ def run(path: Path, probes: list[str]) -> str:
     source = path.read_text(encoding="utf-8")
     namespace: dict[str, object] = {"__name__": "__main__"}
     try:
-        exec(compile(source, "<corpus>", "exec"), namespace)
+        # dont_inherit keeps this module's own future flags out of the corpus: with
+        # ``from __future__ import annotations`` every annotation would turn into a string.
+        exec(compile(source, "<corpus>", "exec", dont_inherit=True), namespace)
     except BaseException as exc:  # a corpus file that raises is the point of the err batch
         frames = traceback.extract_tb(exc.__traceback__)
         lineno = frames[-1].lineno if frames else -1

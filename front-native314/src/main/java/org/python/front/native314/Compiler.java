@@ -49,6 +49,7 @@ public final class Compiler {
     private static final int SET_FUNCTION_DEFAULTS = 1;
     private static final int SET_FUNCTION_KWDEFAULTS = 2;
     private static final int SET_FUNCTION_CLOSURE = 8;
+    private static final int SET_FUNCTION_ANNOTATE = 16;
 
     private static final int INTRINSIC_IMPORT_STAR = 2;
     private static final int INTRINSIC_LIST_TO_TUPLE = 6;
@@ -84,6 +85,8 @@ public final class Compiler {
         final Symtable.Entry entry;
         final boolean module;
         final boolean classBody;
+        final boolean annotationScope;
+        final boolean canSeeClassScope;
         final String qualName;
         final CodeBuilder builder = new CodeBuilder();
         final List<String> varNames = new ArrayList<>();
@@ -98,16 +101,26 @@ public final class Compiler {
             this.entry = entry;
             this.module = entry.type == Symtable.MODULE_BLOCK;
             this.classBody = entry.type == Symtable.CLASS_BLOCK;
+            this.annotationScope = entry.type == Symtable.ANNOTATION_BLOCK;
+            this.canSeeClassScope = entry.canSeeClassScope;
             this.qualName = qualName;
             collectSymbols(body);
         }
 
         private void collectSymbols(List<Object> body) {
             varNames.addAll(entry.varnames);
+            if (annotationScope) {
+                // The symbol table spells the annotate function's format parameter ".format";
+                // CPython emits it as the ordinary parameter name "format".
+                varNames.replaceAll(name -> name.equals(".format") ? "format" : name);
+            }
             for (Map.Entry<String, Integer> symbol : entry.symbols.entrySet()) {
                 String name = symbol.getKey();
                 int scope = (symbol.getValue() >> 12) & 0xF;
                 if (scope == Symtable.LOCAL) {
+                    if (annotationScope && name.equals(".format")) {
+                        continue;
+                    }
                     // Module and class scopes only reach a fast slot for inlined comprehension
                     // targets, but giving every local a slot keeps the target lookup trivial.
                     if (!varNames.contains(name)) {
@@ -123,6 +136,21 @@ public final class Compiler {
                 if (!cellVars.contains("__class__")) {
                     cellVars.add(0, "__class__");
                 }
+            }
+            if (classBody && entry.needsClassdict && !cellVars.contains("__classdict__")) {
+                cellVars.add("__classdict__");
+            }
+            if (classBody && entry.hasConditionalAnnotations
+                    && !cellVars.contains("__conditional_annotations__")) {
+                cellVars.add("__conditional_annotations__");
+            }
+            if (annotationScope && parent != null && parent.classBody
+                    && parent.entry.annotationBlock == entry
+                    && parent.entry.hasConditionalAnnotations
+                    && !freeVars.contains("__conditional_annotations__")) {
+                // The annotate function asks whether a conditional statement actually ran; the
+                // class body owns the set, so it arrives as one more free variable.
+                freeVars.add("__conditional_annotations__");
             }
             if (entry.type == Symtable.FUNCTION_BLOCK && !varNames.contains(RETURN_TEMP)) {
                 varNames.add(RETURN_TEMP);
@@ -205,6 +233,30 @@ public final class Compiler {
                     "no symbol table entry for class '" + name + "' defined at line "
                             + node.lineno());
         }
+
+        /**
+         * Returns the annotation block that belongs to {@code functionEntry}.
+         *
+         * <p>The symbol table records annotations as an {@code __annotate__} block created right
+         * before the function block, so it is the immediately preceding sibling. A class or module
+         * body shares one annotation block between all its {@code AnnAssign} statements; that block
+         * is never the predecessor of a function and is excluded explicitly.
+         */
+        Symtable.Entry takeFunctionAnnotationEntry(Symtable.Entry functionEntry) {
+            int at = entry.children.indexOf(functionEntry);
+            if (at <= 0) {
+                return null;
+            }
+            Symtable.Entry previous = entry.children.get(at - 1);
+            if (previous.type != Symtable.ANNOTATION_BLOCK
+                    || !previous.signatureAnnotations
+                    || previous == entry.annotationBlock
+                    || usedFunctions.contains(previous)) {
+                return null;
+            }
+            usedFunctions.add(previous);
+            return previous;
+        }
     }
 
     private static final class Loop {
@@ -282,6 +334,13 @@ public final class Compiler {
      */
     private boolean inExceptStar;
 
+    /** Index of each simple annotated assignment in the current module or class body. */
+    private Map<Ast, Integer> annotationIndex = new IdentityHashMap<>();
+
+    /** Annotated assignments whose statement might not run (they sit in a branch or loop). */
+    private Set<Ast> conditionalAnnotations =
+            Collections.newSetFromMap(new IdentityHashMap<>());
+
     private Compiler(String fileName) {
         this.fileName = fileName;
     }
@@ -300,9 +359,32 @@ public final class Compiler {
         scope = new Scope(null, table.top(), "<module>", body);
         builder = scope.builder;
 
+        List<Ast> annotations = scanAnnotations(body);
+        Annotation annotate =
+                annotations.isEmpty()
+                        ? null
+                        : annotationCode(
+                                module,
+                                scope.entry.annotationBlock,
+                                "__annotate__",
+                                1,
+                                null,
+                                null,
+                                annotations);
+
         String docstring = docString(body);
         builder.at(module);
         builder.emit(Opcodes.RESUME, 0);
+        if (annotate != null) {
+            emitAnnotationObject(module, annotate);
+            builder.at(module);
+            builder.emit(Opcodes.STORE_NAME, builder.addName("__annotate__"));
+        }
+        if (scope.entry.hasConditionalAnnotations) {
+            builder.at(module);
+            builder.emit(Opcodes.BUILD_SET, 0);
+            builder.emit(Opcodes.STORE_NAME, builder.addName("__conditional_annotations__"));
+        }
         int start = 0;
         if (docstring != null) {
             builder.at(module);
@@ -458,14 +540,65 @@ public final class Compiler {
     }
 
     private void annAssign(Ast node) {
-        if (node.field("annotation") != null) {
-            throw refuseLater(node, "annotated assignment", "5b-3");
+        Ast target = ast(node.field("target"));
+        Object value = node.field("value");
+        Object simpleField = node.field("simple");
+        boolean simple = simpleField instanceof Integer i
+                ? i != 0
+                : Boolean.TRUE.equals(simpleField);
+        if (simple && target.kind().equals("Name")) {
+            // The value is stored first; the conditional-annotations marker follows it so that a
+            // failing value expression leaves the annotation unmarked, like CPython.
+            if (value != null) {
+                expression(ast(value));
+                storeName(target, str(target.field("id")));
+            }
+            Integer index = annotationIndex.get(node);
+            if (index != null && marksAnnotation(node)) {
+                emitAnnotationMark(node, index);
+            }
+            return;
         }
-        if (node.field("value") == null) {
-            throw refuseLater(node, "annotated assignment without a value", "5b-3");
+        if (value != null) {
+            expression(ast(value));
+            storeTarget(target);
+            return;
         }
-        expression(ast(node.field("value")));
-        storeTarget(ast(node.field("target")));
+        // An annotation on an attribute or subscript with no value evaluates only the object the
+        // attribute or item belongs to; the annotation expression itself is never evaluated.
+        switch (target.kind()) {
+            case "Attribute", "Subscript" -> {
+                expression(ast(target.field("value")));
+                builder.at(node);
+                builder.emit(Opcodes.POP_TOP);
+            }
+            case "Name" -> {
+                // A parenthesised name target is not "simple", so it stores nothing at all.
+            }
+            default -> throw refuse(
+                    target, "annotated assignment target " + target.kind());
+        }
+    }
+
+    private boolean marksAnnotation(Ast node) {
+        if (scope.module) {
+            // Module annotations are always conditional: a later module statement can fail
+            // before the annotated one would have run.
+            return true;
+        }
+        return scope.classBody && conditionalAnnotations.contains(node);
+    }
+
+    private void emitAnnotationMark(Ast node, int index) {
+        builder.at(node);
+        if (scope.classBody) {
+            builder.emit(Opcodes.LOAD_DEREF, scope.slot("__conditional_annotations__"));
+        } else {
+            builder.emit(Opcodes.LOAD_NAME, builder.addName("__conditional_annotations__"));
+        }
+        builder.emit(Opcodes.LOAD_SMALL_INT, index);
+        builder.emit(Opcodes.SET_ADD, 1);
+        builder.emit(Opcodes.POP_TOP);
     }
 
     private void delete(Ast node) {
@@ -1610,14 +1743,11 @@ public final class Compiler {
     }
 
     private void functionDef(Ast node) {
-        if (node.field("returns") != null) {
-            throw refuseLater(node, "function return annotations", "5b-3");
-        }
         if (node.field("type_params") != null && !seq(node.field("type_params")).isEmpty()) {
             throw refuseLater(node, "type parameters", "5b-3");
         }
         Ast arguments = ast(node.field("args"));
-        refuseAnnotations(arguments);
+        Ast returns = node.field("returns") == null ? null : ast(node.field("returns"));
 
         String name = str(node.field("name"));
         List<Object> decorators = seq(node.field("decorator_list"));
@@ -1626,8 +1756,21 @@ public final class Compiler {
             expression(ast(decorator));
         }
         Symtable.Entry entry = scope.takeFunctionEntry(name, node);
+        Symtable.Entry annotationEntry = scope.takeFunctionAnnotationEntry(entry);
         String qualName = qualifiedName(name);
+        String annotationQualName = qualifiedName("__annotate__");
         int firstLine = firstLine(node);
+        Annotation annotate =
+                annotationEntry == null
+                        ? null
+                        : annotationCode(
+                                node,
+                                annotationEntry,
+                                annotationQualName,
+                                firstLine,
+                                arguments,
+                                returns,
+                                null);
         NativeCode code =
                 functionCode(
                         node,
@@ -1638,7 +1781,7 @@ public final class Compiler {
                         arguments,
                         null,
                         seq(node.field("body")));
-        emitFunctionValue(node, arguments, code, freeVarsOf(entry));
+        emitFunctionValue(node, arguments, code, freeVarsOf(entry), annotate);
         // CALL 0 takes the function below as its self slot and the decorator as its callable, so
         // the decorators are applied bottom up before the result is stored.
         for (int i = 0; i < decorators.size(); i++) {
@@ -1788,6 +1931,8 @@ public final class Compiler {
         List<Cleanup> outerCleanups = new ArrayList<>(cleanups);
         int outerBase = stackBase;
         boolean outerExceptStar = inExceptStar;
+        Map<Ast, Integer> outerAnnotationIndex = annotationIndex;
+        Set<Ast> outerConditionalAnnotations = conditionalAnnotations;
         Scope inner = new Scope(parent, entry, qualName, body);
         scope = inner;
         builder = inner.builder;
@@ -1795,6 +1940,9 @@ public final class Compiler {
         cleanups.clear();
         stackBase = 0;
         inExceptStar = false;
+        annotationIndex = new IdentityHashMap<>();
+        conditionalAnnotations = Collections.newSetFromMap(new IdentityHashMap<>());
+        List<Ast> annotations = scanAnnotations(body);
 
         String docstring = docString(body);
         builder.at(node);
@@ -1811,6 +1959,15 @@ public final class Compiler {
         builder.emit(Opcodes.STORE_NAME, builder.addName("__qualname__"));
         builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyInt.of(firstLine)));
         builder.emit(Opcodes.STORE_NAME, builder.addName("__firstlineno__"));
+        boolean hasClassdict = inner.cellVars.contains("__classdict__");
+        if (hasClassdict) {
+            builder.emit(Opcodes.LOAD_LOCALS);
+            builder.emit(Opcodes.STORE_DEREF, inner.slot("__classdict__"));
+        }
+        if (inner.cellVars.contains("__conditional_annotations__")) {
+            builder.emit(Opcodes.BUILD_SET, 0);
+            builder.emit(Opcodes.STORE_DEREF, inner.slot("__conditional_annotations__"));
+        }
         int start = 0;
         if (docstring != null) {
             builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyStr.of(docstring)));
@@ -1821,7 +1978,30 @@ public final class Compiler {
             statement(ast(body.get(i)));
         }
 
+        builder.at(node);
+        if (!annotations.isEmpty()) {
+            Annotation annotate =
+                    annotationCode(
+                            node,
+                            entry.annotationBlock,
+                            qualName + ".__annotate__",
+                            firstLine,
+                            null,
+                            null,
+                            annotations);
+            emitAnnotationObject(node, annotate);
+            builder.at(node);
+            builder.emit(Opcodes.STORE_NAME, builder.addName("__annotate_func__"));
+        }
         boolean hasClassCell = inner.cellVars.contains("__class__");
+        builder.at(node);
+        builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyTuple.of()));
+        builder.emit(Opcodes.STORE_NAME, builder.addName("__static_attributes__"));
+        if (hasClassdict) {
+            builder.at(node);
+            builder.emit(Opcodes.LOAD_FAST, inner.slot("__classdict__"));
+            builder.emit(Opcodes.STORE_NAME, builder.addName("__classdictcell__"));
+        }
         builder.at(node);
         if (hasClassCell) {
             // The class body returns its own __class__ cell so __build_class__ can fill it.
@@ -1853,7 +2033,259 @@ public final class Compiler {
         cleanups.addAll(outerCleanups);
         stackBase = outerBase;
         inExceptStar = outerExceptStar;
+        annotationIndex = outerAnnotationIndex;
+        conditionalAnnotations = outerConditionalAnnotations;
         return code;
+    }
+
+    /** An annotate function together with the free variables its closure must capture. */
+    private record Annotation(NativeCode code, List<String> freeVars) {}
+
+    /**
+     * Collects the simple annotated assignments of a module or class body, in source order.
+     *
+     * <p>Order decides the index a statement writes into {@code __conditional_annotations__}, so
+     * the walk follows CPython's statement order: branches, loop bodies, handler bodies and match
+     * cases all count, while nested functions and classes belong to their own annotation scope.
+     */
+    private List<Ast> scanAnnotations(List<Object> body) {
+        List<Ast> found = new ArrayList<>();
+        scanAnnotations(body, false, found);
+        return found;
+    }
+
+    private void scanAnnotations(List<Object> body, boolean conditional, List<Ast> found) {
+        for (Object statement : body) {
+            Ast node = ast(statement);
+            switch (node.kind()) {
+                case "AnnAssign" -> {
+                    Object simpleField = node.field("simple");
+                    boolean simple =
+                            simpleField instanceof Integer i
+                                    ? i != 0
+                                    : Boolean.TRUE.equals(simpleField);
+                    Ast target = ast(node.field("target"));
+                    if (simple && target.kind().equals("Name")) {
+                        annotationIndex.put(node, found.size());
+                        if (conditional) {
+                            conditionalAnnotations.add(node);
+                        }
+                        found.add(node);
+                    }
+                }
+                case "If" -> {
+                    scanAnnotations(seq(node.field("body")), true, found);
+                    scanAnnotations(seq(node.field("orelse")), true, found);
+                }
+                case "While" -> {
+                    scanAnnotations(seq(node.field("body")), true, found);
+                    scanAnnotations(seq(node.field("orelse")), true, found);
+                }
+                case "For" -> {
+                    scanAnnotations(seq(node.field("body")), true, found);
+                    scanAnnotations(seq(node.field("orelse")), true, found);
+                }
+                case "With" -> scanAnnotations(seq(node.field("body")), true, found);
+                case "Match" -> {
+                    for (Object rawCase : seq(node.field("cases"))) {
+                        scanAnnotations(seq(ast(rawCase).field("body")), true, found);
+                    }
+                }
+                case "Try", "TryStar" -> {
+                    scanAnnotations(seq(node.field("body")), true, found);
+                    for (Object rawHandler : seq(node.field("handlers"))) {
+                        scanAnnotations(seq(ast(rawHandler).field("body")), true, found);
+                    }
+                    scanAnnotations(seq(node.field("orelse")), true, found);
+                    scanAnnotations(seq(node.field("finalbody")), true, found);
+                }
+                default -> {
+                    // Nested functions/classes have annotation scopes of their own.
+                }
+            }
+        }
+    }
+
+    /**
+     * Builds an {@code __annotate__} code object.
+     *
+     * <p>{@code arguments} selects the two shapes CPython emits: a function's signature annotations
+     * become a literal map, while a module's or class body's annotated assignments guard each entry
+     * on {@code __conditional_annotations__} so that a statement skipped at runtime leaves no
+     * annotation behind.
+     */
+    private Annotation annotationCode(
+            Ast node,
+            Symtable.Entry annotationEntry,
+            String qualName,
+            int firstLine,
+            Ast arguments,
+            Ast returns,
+            List<Ast> annAssigns) {
+        Scope parent = scope;
+        CodeBuilder outer = builder;
+        Deque<Loop> outerLoops = loops;
+        List<Cleanup> outerCleanups = new ArrayList<>(cleanups);
+        int outerBase = stackBase;
+        boolean outerExceptStar = inExceptStar;
+        Map<Ast, Integer> outerAnnotationIndex = annotationIndex;
+        Set<Ast> outerConditionalAnnotations = conditionalAnnotations;
+
+        Scope inner = new Scope(parent, annotationEntry, qualName, null);
+        scope = inner;
+        builder = inner.builder;
+        loops = new ArrayDeque<>();
+        cleanups.clear();
+        stackBase = 0;
+        inExceptStar = false;
+        annotationIndex = new IdentityHashMap<>();
+        conditionalAnnotations = Collections.newSetFromMap(new IdentityHashMap<>());
+
+        builder.at(node);
+        if (!inner.freeVars.isEmpty()) {
+            builder.emit(Opcodes.COPY_FREE_VARS, inner.freeVars.size());
+        }
+        for (String cell : inner.cellVars) {
+            builder.emit(Opcodes.MAKE_CELL, inner.slot(cell));
+        }
+        builder.emit(Opcodes.RESUME, 0);
+
+        // if format > 2: raise NotImplementedError
+        CodeBuilder.Label supported = builder.newLabel();
+        builder.emit(Opcodes.LOAD_FAST, inner.slot("format"));
+        builder.emit(Opcodes.LOAD_SMALL_INT, 2);
+        builder.emit(Opcodes.COMPARE_OP, CompareOp.GT.ordinal() << 5);
+        builder.emitJump(Opcodes.POP_JUMP_IF_FALSE, supported);
+        builder.emit(Opcodes.LOAD_COMMON_CONSTANT, 1);
+        builder.emit(Opcodes.RAISE_VARARGS, 1);
+        builder.mark(supported);
+
+        if (arguments != null) {
+            List<String> keys = new ArrayList<>();
+            List<Ast> values = new ArrayList<>();
+            collectSignatureAnnotations(arguments, returns, keys, values);
+            for (int i = 0; i < keys.size(); i++) {
+                builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyStr.of(keys.get(i))));
+                expression(values.get(i));
+            }
+            builder.emit(Opcodes.BUILD_MAP, keys.size());
+        } else {
+            builder.emit(Opcodes.BUILD_MAP, 0);
+            for (int i = 0; i < annAssigns.size(); i++) {
+                Ast annotated = annAssigns.get(i);
+                Ast target = ast(annotated.field("target"));
+                // A module marks every simple annotated assignment when it runs, so its annotate
+                // function asks about each entry. A class only records the assignments that sit in
+                // a branch or loop, and only those need the membership test.
+                boolean guarded =
+                        parent.module || (parent.classBody
+                                && outerConditionalAnnotations.contains(annotated));
+                CodeBuilder.Label skipped = guarded ? builder.newLabel() : null;
+                builder.at(annotated);
+                if (guarded) {
+                    builder.emit(Opcodes.LOAD_SMALL_INT, i);
+                    if (inner.canSeeClassScope) {
+                        builder.emit(
+                                Opcodes.LOAD_DEREF,
+                                inner.slot("__conditional_annotations__"));
+                    } else {
+                        builder.emit(
+                                Opcodes.LOAD_GLOBAL,
+                                builder.addName("__conditional_annotations__") << 1);
+                    }
+                    builder.emit(Opcodes.CONTAINS_OP, 0);
+                    builder.emitJump(Opcodes.POP_JUMP_IF_FALSE, skipped);
+                    builder.at(annotated);
+                }
+                expression(ast(annotated.field("annotation")));
+                builder.emit(Opcodes.COPY, 2);
+                builder.emit(
+                        Opcodes.LOAD_CONST,
+                        builder.addConst(PyStr.of(str(target.field("id")))));
+                builder.emit(Opcodes.STORE_SUBSCR);
+                if (guarded) {
+                    builder.mark(skipped);
+                }
+            }
+        }
+        builder.emit(Opcodes.RETURN_VALUE);
+
+        int flags = CO_OPTIMIZED | CO_NEWLOCALS;
+        if (annotationEntry.nested) {
+            flags |= CO_NESTED;
+        }
+        NativeCode code =
+                inner.builder.build(
+                        fileName,
+                        "__annotate__",
+                        qualName,
+                        firstLine,
+                        1,
+                        1,
+                        0,
+                        flags,
+                        inner.varNames,
+                        inner.cellVars,
+                        inner.freeVars);
+        List<String> freeVars = List.copyOf(inner.freeVars);
+
+        scope = parent;
+        builder = outer;
+        loops = outerLoops;
+        cleanups.clear();
+        cleanups.addAll(outerCleanups);
+        stackBase = outerBase;
+        inExceptStar = outerExceptStar;
+        annotationIndex = outerAnnotationIndex;
+        conditionalAnnotations = outerConditionalAnnotations;
+        return new Annotation(code, freeVars);
+    }
+
+    private void collectSignatureAnnotations(
+            Ast arguments, Ast returns, List<String> keys, List<Ast> values) {
+        for (Object argument : seq(arguments.field("posonlyargs"))) {
+            addSignatureAnnotation(ast(argument), keys, values);
+        }
+        for (Object argument : seq(arguments.field("args"))) {
+            addSignatureAnnotation(ast(argument), keys, values);
+        }
+        if (arguments.field("vararg") != null) {
+            addSignatureAnnotation(ast(arguments.field("vararg")), keys, values);
+        }
+        for (Object argument : seq(arguments.field("kwonlyargs"))) {
+            addSignatureAnnotation(ast(argument), keys, values);
+        }
+        if (arguments.field("kwarg") != null) {
+            addSignatureAnnotation(ast(arguments.field("kwarg")), keys, values);
+        }
+        if (returns != null) {
+            keys.add("return");
+            values.add(returns);
+        }
+    }
+
+    private void addSignatureAnnotation(Ast argument, List<String> keys, List<Ast> values) {
+        if (argument.field("annotation") == null) {
+            return;
+        }
+        keys.add(str(argument.field("arg")));
+        values.add(ast(argument.field("annotation")));
+    }
+
+    /** Emits the annotate function object, closing over the free variables it needs. */
+    private void emitAnnotationObject(Ast node, Annotation annotate) {
+        builder.at(node);
+        if (!annotate.freeVars.isEmpty()) {
+            for (String free : annotate.freeVars) {
+                builder.emit(Opcodes.LOAD_FAST, scope.slot(free));
+            }
+            builder.emit(Opcodes.BUILD_TUPLE, annotate.freeVars.size());
+        }
+        builder.emit(Opcodes.LOAD_CONST, builder.addConst(annotate.code));
+        builder.emit(Opcodes.MAKE_FUNCTION);
+        if (!annotate.freeVars.isEmpty()) {
+            builder.emit(Opcodes.SET_FUNCTION_ATTRIBUTE, SET_FUNCTION_CLOSURE);
+        }
     }
 
     private NativeCode functionCode(
@@ -1878,6 +2310,8 @@ public final class Compiler {
         List<Cleanup> outerCleanups = new ArrayList<>(cleanups);
         int outerBase = stackBase;
         boolean outerExceptStar = inExceptStar;
+        Map<Ast, Integer> outerAnnotationIndex = annotationIndex;
+        Set<Ast> outerConditionalAnnotations = conditionalAnnotations;
         Scope inner = new Scope(parent, entry, qualName, body);
         scope = inner;
         builder = inner.builder;
@@ -1885,6 +2319,10 @@ public final class Compiler {
         cleanups.clear();
         stackBase = 0;
         inExceptStar = false;
+        // Local variable annotations never reach __annotations__, so function bodies carry no
+        // annotation indices of their own.
+        annotationIndex = new IdentityHashMap<>();
+        conditionalAnnotations = Collections.newSetFromMap(new IdentityHashMap<>());
 
         String docstring = expressionBody == null ? docString(body) : null;
         if (docstring != null) {
@@ -1968,11 +2406,17 @@ public final class Compiler {
         cleanups.addAll(outerCleanups);
         stackBase = outerBase;
         inExceptStar = outerExceptStar;
+        annotationIndex = outerAnnotationIndex;
+        conditionalAnnotations = outerConditionalAnnotations;
         return code;
     }
 
     private void emitFunctionValue(
-            Ast node, Ast arguments, NativeCode code, List<String> freeVars) {
+            Ast node,
+            Ast arguments,
+            NativeCode code,
+            List<String> freeVars,
+            Annotation annotate) {
         List<Object> kwonly = seq(arguments.field("kwonlyargs"));
         List<Object> defaults = seq(arguments.field("defaults"));
         List<Object> kwDefaults = seq(arguments.field("kw_defaults"));
@@ -2007,6 +2451,9 @@ public final class Compiler {
                 builder.emit(Opcodes.MAP_ADD, 1);
             }
         }
+        if (annotate != null) {
+            emitAnnotationObject(node, annotate);
+        }
         if (hasClosure) {
             for (String free : freeVars) {
                 builder.emit(Opcodes.LOAD_FAST, scope.slot(free));
@@ -2015,6 +2462,9 @@ public final class Compiler {
         }
         builder.emit(Opcodes.LOAD_CONST, builder.addConst(code));
         builder.emit(Opcodes.MAKE_FUNCTION);
+        if (annotate != null) {
+            builder.emit(Opcodes.SET_FUNCTION_ATTRIBUTE, SET_FUNCTION_ANNOTATE);
+        }
         if (hasClosure) {
             builder.emit(Opcodes.SET_FUNCTION_ATTRIBUTE, SET_FUNCTION_CLOSURE);
         }
@@ -2050,23 +2500,6 @@ public final class Compiler {
             }
         }
         return names;
-    }
-
-    private void refuseAnnotations(Ast arguments) {
-        for (String field : new String[] {"posonlyargs", "args", "kwonlyargs"}) {
-            for (Object parameter : seq(arguments.field(field))) {
-                Ast arg = ast(parameter);
-                if (arg.field("annotation") != null) {
-                    throw refuseLater(arg, "parameter annotations", "5b-3");
-                }
-            }
-        }
-        for (String field : new String[] {"vararg", "kwarg"}) {
-            Ast arg = ast(arguments.field(field));
-            if (arg != null && arg.field("annotation") != null) {
-                throw refuseLater(arg, "parameter annotations", "5b-3");
-            }
-        }
     }
 
     // ------------------------------------------------------------------
@@ -2141,6 +2574,39 @@ public final class Compiler {
                 builder.emit(Opcodes.LOAD_GLOBAL, builder.addName(name) << 1);
             }
             return;
+        }
+        if (scope.annotationScope) {
+            if (fastHidden(name)) {
+                loadFastName(name);
+                return;
+            }
+            if (inlinedComp > 0) {
+                if (where == Symtable.CELL || where == Symtable.FREE) {
+                    builder.emit(Opcodes.LOAD_DEREF, scope.slot(name));
+                } else {
+                    builder.emit(Opcodes.LOAD_GLOBAL, builder.addName(name) << 1);
+                }
+                return;
+            }
+            if (scope.canSeeClassScope) {
+                // Annotations attached to a class body prefer the class namespace and fall back
+                // to globals, exactly like a LOAD_FROM_DICT_OR_GLOBALS lookup.
+                switch (where) {
+                    case Symtable.LOCAL -> builder.emit(Opcodes.LOAD_FAST, scope.slot(name));
+                    case Symtable.CELL -> builder.emit(Opcodes.LOAD_DEREF, scope.slot(name));
+                    case Symtable.FREE -> {
+                        builder.emit(Opcodes.LOAD_DEREF, scope.slot("__classdict__"));
+                        builder.emit(Opcodes.LOAD_FROM_DICT_OR_DEREF, scope.slot(name));
+                    }
+                    case Symtable.GLOBAL_EXPLICIT ->
+                            builder.emit(Opcodes.LOAD_GLOBAL, builder.addName(name) << 1);
+                    default -> {
+                        builder.emit(Opcodes.LOAD_DEREF, scope.slot("__classdict__"));
+                        builder.emit(Opcodes.LOAD_FROM_DICT_OR_GLOBALS, builder.addName(name));
+                    }
+                }
+                return;
+            }
         }
         if (scope.module || scope.classBody) {
             if (fastHidden(name)) {
@@ -2327,7 +2793,6 @@ public final class Compiler {
 
     private void lambdaDef(Ast node) {
         Ast arguments = ast(node.field("args"));
-        refuseAnnotations(arguments);
         Symtable.Entry entry = scope.takeFunctionEntry("lambda", node);
         String qualName = qualifiedName("<lambda>");
         int firstLine = node.lineno() < 0 ? 1 : node.lineno();
@@ -2341,7 +2806,7 @@ public final class Compiler {
                         arguments,
                         ast(node.field("body")),
                         List.of());
-        emitFunctionValue(node, arguments, code, freeVarsOf(entry));
+        emitFunctionValue(node, arguments, code, freeVarsOf(entry), null);
     }
 
     /** Compiles a list/set/dict comprehension into an inlined loop, like CPython 3.14. */
@@ -2452,7 +2917,7 @@ public final class Compiler {
         emitFunctionValue(node, Ast.node("arguments", "posonlyargs", List.of(),
                 "args", List.of(), "vararg", null, "kwonlyargs", List.of(),
                 "kw_defaults", List.of(), "kwarg", null, "defaults", List.of()), code,
-                freeVarsOf(entry));
+                freeVarsOf(entry), null);
         expression(ast(ast(seq(node.field("generators")).get(0)).field("iter")));
         builder.at(node);
         builder.emit(Opcodes.GET_ITER);

@@ -1,0 +1,5 @@
+{"probe":"names","repr":"['x', 'y']"}
+{"probe":"types","repr":"['int', 'str']"}
+{"probe":"value","repr":"'a'"}
+{"probe":"static","repr":"()"}
+{"probe":"method_names","repr":"['p', 'return']"}

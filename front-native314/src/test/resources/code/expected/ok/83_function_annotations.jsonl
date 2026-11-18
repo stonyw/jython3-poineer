@@ -1,0 +1,5 @@
+{"probe":"names","repr":"['a', 'b', 'args', 'c', 'kw', 'return']"}
+{"probe":"types","repr":"['int', 'str', 'float', 'bytes', 'bool']"}
+{"probe":"is_int","repr":"True"}
+{"probe":"qual","repr":"'f.__annotate__'"}
+{"probe":"ret","repr":"True"}

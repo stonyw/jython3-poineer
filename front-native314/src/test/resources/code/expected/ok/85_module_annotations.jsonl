@@ -1,0 +1,5 @@
+{"probe":"names","repr":"['x', 'y', 'z']"}
+{"probe":"types","repr":"['int', 'str', 'list']"}
+{"probe":"value","repr":"'hello'"}
+{"probe":"marks","repr":"[0, 1, 2]"}
+{"probe":"unbound","repr":"False"}

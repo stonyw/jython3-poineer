@@ -441,9 +441,9 @@ PEG 解析器 + 3.14 grammar + AST（手写转写，见 §4.2）。其后建议�
   （`try`/`except`/`else`/`finally`/`raise`/`with` 与真实 `co_exceptiontable` 编码）、
   `ClassDef` 的 `*bases`/`**kwds`。
 - **5b-3**：`import`/`from ... import`、`match`、`AnnAssign` 与注解（3.14 `__annotate__`）、
-  PEP 695 类型参数与 `type` 别名。该片再次超量，拆为 **5b-3a（已完成，见 §4.8）**：`import`/
-  `from ... import`（含相对导入与 `*`）、`match` 全形态、`except*`；**5b-3b**：`AnnAssign`、
-  模块/函数/类注解与 PEP 695。
+  PEP 695 类型参数与 `type` 别名。该片两次超量，拆为 **5b-3a（已完成，见 §4.8）**：`import`/
+  `from ... import`（含相对导入与 `*`）、`match` 全形态、`except*`；**5b-3b（已完成，见 §4.9）**：
+  `AnnAssign` 与模块/函数/类注解；**5b-3c**：PEP 695 类型参数与 `type` 别名。
 - **5b-4**：`TemplateStr`（t-string）、`async def`/`await`/`async for`/`async with`。
 - **5c**：`eval`/`single` 编译模式与 `co_consts` 顺序收口。
 
@@ -632,6 +632,53 @@ err **2** 份；基准共 **57** 份，`generate_code_expected.py --check` → 0
 - **`co_consts` 顺序**：import 的 `level`/`fromlist` 常量按编译顺序入池，顺序不保证与
   CPython 相同（与 5a 已登记的按值去重一致）。
 - **`except*` 的异常状态恢复**沿用 5b-2 的显式 `POP_EXCEPT` 方式，指令序列与 CPython 不完全相同。
+
+### 4.9 切片 5b-3b：`AnnAssign` 与注解（2026-11-19，已完成）
+
+**拆分说明**：5b-3 的注解一半（PEP 649）与 PEP 695 一半互不依赖，故 5b-3b 只做注解，
+PEP 695 顺延为 5b-3c。本片未改 `runtime`。
+
+**新增能力**（`Compiler`、`Symtable`、`Parser`）：
+
+- **函数签名注解**：带注解的参数/返回值的函数生成独立 `__annotate__` code object
+  （`varnames=[format]`，序言 `format > 2` → `LOAD_COMMON_CONSTANT 1; RAISE_VARARGS`，
+  主体逐项求值后 `BUILD_MAP; RETURN_VALUE`），函数对象创建后以
+  `SET_FUNCTION_ATTRIBUTE 16` 挂接；注解在读取 `__annotations__` 时才求值
+  （`84_function_annotations_lazy` 用副作用列表证明）。`__annotate__.__qualname__`
+  由 runtime 按宿主函数改写（`f.__annotate__`、`outer.<locals>.inner.__annotate__`），
+  与 CPython 一致。
+- **模块级 `AnnAssign`**：所有简单目标的注解汇总成模块 `__annotate__`；模块起手
+  `BUILD_SET 0; STORE_NAME __conditional_annotations__`，每条真正执行到的注解语句
+  把自己的序号加入该集合，注解函数只返回集合内的成员——`if False:` 下的注解不出现，
+  而 `x: int` 本身不绑定 `x`。带值的形式先存值再打标记，值表达式失败则注解不计入。
+- **类体注解**：生成 `__annotate_func__`，经 `__classdictcell__` 接收类命名空间字典，
+  注解名按 `LOAD_FROM_DICT_OR_*` 解析；条件分支下的类体注解同理只计入执行到的成员；
+  类体总会发射 `__static_attributes__`。
+- **函数体内 `AnnAssign`**：不生成 `__annotate__`（`f.__annotate__ is None`），
+  `x: int` 不绑定局部名，带值形式等价于普通赋值。
+- **非简单目标**（`obj.attr: T`、`seq[i]: T`，含带值）：只求值目标对象本身，注解表达式
+  不在此处求值；`Parser.annAssign` 归还前导名字后走通用 target 路径（此前直接报
+  `invalid syntax`）。
+
+**判据**：`env -u PYTHONPATH ./gradlew :front-native314:test --rerun-tasks` → **250** 例全绿；
+差分 **112** 例（ok **90** + err **22**，另有拒绝清单、导入指令流与 `newCode` 重建单测，
+`NativeCodeDifferentialTest` 共 116 条）；本轮新增 ok 9（`83`–`91`）/ err 1（`22`，读取时
+才抛 `NameError`）；基准共 **112** 份，`--check` → **0 stale**；测试不依赖 `python3.14`；
+`./gradlew check` 全绿。
+
+**仍拒绝**（`CompileError` 点名切片）：PEP 695 的 `type X = int`、`def f[T]`/`class C[T]`
+→ 5b-3c；`async def`/`await`/`async for`/`async with`/`TemplateStr` → 5b-4。
+
+**具名分歧**：
+
+- **`__static_attributes__` 恒为 `()`**：CPython 会扫描方法体里的 `self.x = ...` 收集真实
+  元组，本前端未做该分析；读取该属性的代码会看到空元组。
+- **模块 `__conditional_annotations__` 的存放**：CPython 额外 `MAKE_CELL` 进 `co_cellvars`，
+  本前端只用 `LOAD_NAME`/`STORE_NAME`；语义一致，code object 元数据不同。
+- **`from __future__ import annotations`**：不按 PEP 563 把注解字符串化（Symtable 已识别该
+  future，但编译器未改变注解生成方式），目前无语料覆盖。
+- annotate 序言用 `LOAD_FAST` 而非 `LOAD_FAST_BORROW`，且不发射 `NOT_TAKEN`（沿用前端
+  无 inline cache、无跳转元数据的既有分歧）。
 
 ## 5. M5.2 标准库分发与引导
 

@@ -570,17 +570,23 @@ public final class Parser extends ParserExpr {
     private Ast annAssign() {
         int start = mark();
         if (isIdentifier()) {
+            int beforeName = mark();
             String name = expectName();
-            Ast target = nameNode(name, pos - 1, "Store");
-            expectOp(":");
-            Ast annotation = expression();
-            Ast value = null;
-            if (isOp("=")) {
+            if (isOp(":")) {
+                Ast target = nameNode(name, pos - 1, "Store");
                 advance();
-                value = annotatedRhs();
+                Ast annotation = expression();
+                Ast value = null;
+                if (isOp("=")) {
+                    advance();
+                    value = annotatedRhs();
+                }
+                return at(Ast.node("AnnAssign", "target", target, "annotation", annotation,
+                        "value", value, "simple", 1), start);
             }
-            return at(Ast.node("AnnAssign", "target", target, "annotation", annotation,
-                    "value", value, "simple", 1), start);
+            // `obj.attr: int` and `seq[i]: int` are annotated too, but first the leading name has
+            // to be given back to the general target parser.
+            reset(beforeName);
         }
         Ast target;
         if (isOp("(")) {

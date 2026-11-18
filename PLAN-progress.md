@@ -2687,3 +2687,48 @@ err 6）；基准共 **80** 份，`--check` → **0 stale**；测试不依赖 `p
 **下一片接口**：5b-3b 在 `Compiler` 补 `AnnAssign` 与 `arg.annotation`/`returns`/类与模块注解；
 按 PEP 649 生成 `__annotate__` 函数对象（`SET_FUNCTION_ATTRIBUTE` + `MAKE_CELL` 形态待定），
 `CodeBuilder` 常量池已可承载额外 code object，`NativeCode` 无待改项。
+
+## M5.1 切片 5b-3b 明细：`AnnAssign` 与注解（2026-11-19）
+
+**拆分说明**：5b-3 的注解（PEP 649）与 PEP 695 互不依赖，5b-3b 只做注解，PEP 695 顺延为
+5b-3c；拆分点登记在 `native-frontend.md` §4.5。
+
+**范围**（`Compiler.java`、`Symtable.java`、`Parser.java`、差分测试与语料；`runtime` 未改）：
+
+- **函数签名注解**：带注解的参数/返回值生成独立 `__annotate__` code object
+  （`varnames=[format]`，`format > 2` → `LOAD_COMMON_CONSTANT 1; RAISE_VARARGS`，主体
+  `BUILD_MAP; RETURN_VALUE`），函数对象创建后 `SET_FUNCTION_ATTRIBUTE 16` 挂接；注解读取时
+  才求值（`84_function_annotations_lazy` 以副作用证明）。`__annotate__.__qualname__` 由
+  runtime 按宿主函数改写。
+- **模块级 `AnnAssign`**：简单目标汇总为模块 `__annotate__`；模块起手
+  `BUILD_SET 0; STORE_NAME __conditional_annotations__`，每条真正执行到的注解语句加入自己的
+  序号，注解函数只返回集合内成员；`if False:` 下的注解不出现，`x: int` 不绑定 `x`；带值形式
+  先存值再打标记。
+- **类体注解**：`__annotate_func__` 经 `__classdictcell__` 接收类命名空间字典，注解名按
+  `LOAD_FROM_DICT_OR_*` 解析；条件注解只计入执行到的成员；类体总发射 `__static_attributes__`。
+- **函数体内 `AnnAssign`**：不生成 `__annotate__`，`x: int` 不绑定局部名。
+- **非简单目标**（`obj.attr: T`/`seq[i]: T`，含带值）：只求值目标对象，注解不在此处求值；
+  `Parser.annAssign` 归还前导名字走通用 target 路径（此前报 `invalid syntax`）。
+- **Symtable**：新增 `Entry.signatureAnnotations`，区分「CPython 总创建的注解块」与「真正
+  带签名注解、需生成 annotate 函数的块」；`generate_code_expected.py` 改用
+  `compile(..., dont_inherit=True)`，避免脚本自身的 future 影响语料。
+
+**判据**：`env -u PYTHONPATH ./gradlew :front-native314:test --rerun-tasks` → **250** 例全绿
+（`NativeCodeDifferentialTest` 116 条：差分 112 = ok 90 + err 22，另加拒绝清单/导入指令流/
+`newCode`）；本轮新增 ok 9（`83`–`91`）/ err 1（`22`）；基准共 **112** 份，`--check` →
+**0 stale**；`./gradlew check` 全绿；测试不依赖 `python3.14`。
+
+**仍拒绝**（`CompileError` 点名切片）：PEP 695（`type X = int`、`def f[T]`、`class C[T]`）→
+5b-3c；`async def`/`await`/`async for`/`async with`/`TemplateStr` → 5b-4。
+
+**具名分歧**：
+
+- `__static_attributes__` 恒为 `()`：未实现方法体内 `self.x = ...` 的静态属性扫描。
+- 模块 `__conditional_annotations__` 不入 `co_cellvars`（无 `MAKE_CELL`），语义一致、元数据不同。
+- `from __future__ import annotations` 不按 PEP 563 字符串化注解（Symtable 已识别 future）。
+- annotate 序言用 `LOAD_FAST` 而非 `LOAD_FAST_BORROW`，不发射 `NOT_TAKEN`。
+
+**下一片接口**：5b-3c 在 `Compiler` 补 `TypeAlias` 与 `type_params` 分派，走
+`CALL_INTRINSIC_1(TYPEVAR/TYPEVARTUPLE)`、`SET_FUNCTION_ATTRIBUTE 32`（type params）与
+`CALL_INTRINSIC_1(TYPEALIAS)`；`Symtable` 需识别类型参数作用域（TYPE_PARAMETERS/
+TYPE_ALIAS 块），`NativeCode` 无待改项。

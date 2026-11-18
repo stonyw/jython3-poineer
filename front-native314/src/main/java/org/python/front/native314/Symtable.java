@@ -86,6 +86,8 @@ public final class Symtable {
         boolean generator;
         boolean coroutine;
         boolean annotationsUsed;
+        /** Whether this annotation block belongs to a function whose signature has annotations. */
+        boolean signatureAnnotations;
         boolean varargs;
         boolean varkeywords;
         boolean returnsValue;
@@ -1147,9 +1149,13 @@ public final class Symtable {
     }
 
     private void visitAnnotations(Ast s, Ast args, Object returns) {
+        // CPython allocates an annotation block for every function, but only a signature with
+        // annotations makes the compiler build an annotate function; the flag says which.
+        boolean signature = hasSignatureAnnotation(args, returns);
         boolean isInClass = cur.canSeeClassScope;
         int currentType = cur.type;
         enterBlock("__annotate__", ANNOTATION_BLOCK, Loc.of(s));
+        cur.signatureAnnotations = signature;
         if (isInClass || currentType == CLASS_BLOCK) {
             cur.canSeeClassScope = true;
             addDef("__classdict__", USE, Loc.of(s));
@@ -1172,6 +1178,27 @@ public final class Symtable {
             visitExpr(ast(returns));
         }
         exitBlock();
+    }
+
+    /** Whether any parameter or the return value carries an annotation. */
+    private static boolean hasSignatureAnnotation(Ast args, Object returns) {
+        if (returns != null) {
+            return true;
+        }
+        for (String field : new String[] {"posonlyargs", "args", "kwonlyargs"}) {
+            for (Object raw : seq(args.field(field))) {
+                if (ast(raw).field("annotation") != null) {
+                    return true;
+                }
+            }
+        }
+        for (String field : new String[] {"vararg", "kwarg"}) {
+            Object raw = args.field(field);
+            if (raw != null && ast(raw).field("annotation") != null) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void visitAnnotation(Ast annotation) {
