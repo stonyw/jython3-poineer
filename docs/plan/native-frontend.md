@@ -445,8 +445,8 @@ PEG 解析器 + 3.14 grammar + AST（手写转写，见 §4.2）。其后建议�
   `from ... import`（含相对导入与 `*`）、`match` 全形态、`except*`；**5b-3b（已完成，见 §4.9）**：
   `AnnAssign` 与模块/函数/类注解；**5b-3c（已完成，见 §4.10）**：PEP 695 类型参数与 `type` 别名。
 - **5b-4**：`TemplateStr`（t-string）与 async 家族。两半互不依赖，拆为 **5b-4a（已完成，
-  见 §4.11）**：PEP 750 t-string；**5b-4b**：`async def`/`await`/`async for`/`async with`
-  与异步推导式。5c 仍为 `eval`/`single` 编译模式。
+  见 §4.11）**：PEP 750 t-string；**5b-4b（已完成，见 §4.12）**：`async def`/`await`/
+  `async for`/`async with` 与异步推导式。5c 仍为 `eval`/`single` 编译模式。
 - **5c**：`eval`/`single` 编译模式与 `co_consts` 顺序收口。
 
 **范围**（全部在 `front-native314`，`runtime`/`front-cpython314`/`embedding`/`jy3` 未改一行）：
@@ -764,6 +764,46 @@ PEP 695 顺延为 5b-3c。本片未改 `runtime`。
   `LOAD_SMALL_INT 3`（既有全局分歧，非 t-string 特有）。
 - 字符串常量元组直接以单个 `LOAD_CONST` 发射（CPython 源码逐个 `LOAD_CONST` 后由汇编器
   折叠），最终反汇编序列一致。
+
+### 4.12 切片 5b-4b：async 家族（2026-11-19，已完成）
+
+**新增能力**（`Compiler`、`CodeBuilder` 与测试；`runtime` 未改一行）：
+
+- `AsyncFunctionDef` 复用 `functionDef`：`Symtable.Entry.coroutine` 决定 `CO_COROUTINE`（0x80）
+  或 `CO_ASYNC_GENERATOR`（0x200）；协程与生成器一样走 `RETURN_GENERATOR` + `POP_TOP` 序言，
+  并整体由 `CALL_INTRINSIC_1 3`（`INTRINSIC_STOPITERATION_ERROR`）guard 包住。
+- `await`：`GET_AWAITABLE 0` 后跟统一的 `SEND` 循环（`LOAD_CONST None`、`SEND`、
+  `YIELD_VALUE 1`/`RESUME 3`、`JUMP_BACKWARD_NO_INTERRUPT`、`END_SEND`，异常路径
+  `CLEANUP_THROW`）。
+- `async for`：`GET_AITER`/`GET_ANEXT`，`StopAsyncIteration` 由异常表导向 `END_ASYNC_FOR`；
+  `break` 走同一出口，`else` 只在正常耗尽时执行。
+- `async with`：先 `LOAD_SPECIAL 3`（`__aexit__`）再 `LOAD_SPECIAL 2`（`__aenter__`），两者都用
+  `GET_AWAITABLE` + `SEND` 循环驱动；异常路径 `PUSH_EXC_INFO`/`WITH_EXCEPT_START` 的返回值也要
+  await 后再 `TO_BOOL` 判定抑制。
+- 异步推导式：3.14 的 list/set/dict 推导式已按 PEP 709 内联，只有异步生成器表达式仍是独立
+  code object；内联层级复用同一 `async for` 头部/尾部，`async def` 内的 `yield` 前补
+  `CALL_INTRINSIC_1 4`（`ASYNC_GEN_WRAP`）。
+- `CodeBuilder` 补 7 条栈效应：`GET_AITER`/`GET_ANEXT` +1、`GET_AWAITABLE`/`END_ASYNC_FOR`
+  与 `SEND`/`CLEANUP_THROW` 相关项归零或 -1。
+- 测试：`REFUSED` 清单清空（async 不再被拒绝），新增
+  `asyncFormsOutsideAsyncFunctionAreRejected` 固化「非法位置的 async 形态」判据。
+
+**判据**：`env -u PYTHONPATH ./gradlew :front-native314:test --rerun-tasks` → **275** 例全绿；
+差分 **135** 例（ok **110** + err **25**）；本轮新增 ok 8（`104`–`111`）、err 2
+（`24_async_with_unsuppressed`、`25_async_generator_error`）；基准共 **135** 份，
+`--check` → **0 stale**；测试不依赖 `python3.14`；`./gradlew check` 全绿。
+
+**具名分歧**：
+
+- 任务书原先假设「3.14 异步推导式仍是独立 code object」有误：实测 list/set/dict 异步推导式
+  已 PEP 709 内联，只有异步生成器表达式独立；本片按实测实现。
+- 非法位置的 async 形态（普通 `def` 里的 `await`/`async for`/`async with`、同步函数里的
+  异步推导式）：CPython 在语法/符号表边界报 `SyntaxError`，本前端在 `Symtable` 阶段抛
+  `ParseError`；阶段不同，已用测试固化。
+- harness 无 stdlib（无 `asyncio`），语料只能手工驱动：`coro.send(None)`、
+  `ag.__anext__().send(None)`、自定义 `__aiter__`/`__anext__`/`__aenter__`/`__aexit__`。
+- async 生成器 `yield` 后的 `POP_TOP` 由表达式语句层统一处理，与 CPython 的表达式栈规则一致，
+  不是新增特例。
 
 ## 5. M5.2 标准库分发与引导
 

@@ -1,6 +1,7 @@
 package org.python.front.native314;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.fail;
 
 import java.io.IOException;
@@ -48,12 +49,11 @@ class NativeCodeDifferentialTest {
 
     private static final Pattern PROBES = Pattern.compile("^#\\s*probes:\\s*(.*)$");
 
-    /** Constructs slice 5b-3 must still refuse with a {@link CompileError} naming a later slice. */
-    private static final String[] REFUSED = {
-        "async def f():\n    await g()\n",
-        "async def f():\n    async with g():\n        pass\n",
-        "async def f():\n    async for x in g():\n        pass\n",
-    };
+    /**
+     * Every async form now compiles, so nothing is refused on that account any more. The slices
+     * that used to be listed here (5b-3, 5b-4) are covered by the corpus instead.
+     */
+    private static final String[] REFUSED = {};
 
     @TestFactory
     Stream<DynamicTest> okCorpus() throws IOException, URISyntaxException {
@@ -100,6 +100,25 @@ class NativeCodeDifferentialTest {
                             + "\ndid not name slice 5b-3 or 5b-4: " + error.getMessage());
                 }
             }
+        }
+    }
+
+    /**
+     * {@code await}, {@code async for} and {@code async with} are only legal inside an async
+     * function. CPython reports a {@code SyntaxError} at the parser/symtable boundary; this frontend
+     * reaches the same conclusion in {@link Symtable}, which raises {@link ParseError}.
+     */
+    @Test
+    void asyncFormsOutsideAsyncFunctionAreRejected() {
+        for (String source : List.of(
+                "def f():\n    await g()\n",
+                "def f():\n    async with g():\n        pass\n",
+                "def f():\n    async for x in g():\n        pass\n",
+                "def f():\n    return [x async for x in g()]\n")) {
+            assertThatThrownBy(
+                            () -> Compiler.compile(Parser.parse(source, CORPUS_NAME), CORPUS_NAME))
+                    .as(source)
+                    .isInstanceOf(ParseError.class);
         }
     }
 

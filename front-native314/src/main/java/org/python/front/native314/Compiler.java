@@ -44,6 +44,8 @@ public final class Compiler {
     private static final int CO_VARKEYWORDS = 0x8;
     private static final int CO_NESTED = 0x10;
     private static final int CO_GENERATOR = 0x20;
+    private static final int CO_COROUTINE = 0x80;
+    private static final int CO_ASYNC_GENERATOR = 0x200;
     private static final int CO_HAS_DOCSTRING = 0x4000000;
 
     private static final int SET_FUNCTION_DEFAULTS = 1;
@@ -55,6 +57,7 @@ public final class Compiler {
     private static final int INTRINSIC_LIST_TO_TUPLE = 6;
     private static final int INTRINSIC_UNARY_POSITIVE = 5;
     private static final int INTRINSIC_STOPITERATION_ERROR = 3;
+    private static final int INTRINSIC_ASYNC_GEN_WRAP = 4;
 
     /** {@code CALL_INTRINSIC_2 1}: turns the group and the list of parts into what to reraise. */
     private static final int INTRINSIC_PREP_RERAISE_STAR = 1;
@@ -73,6 +76,8 @@ public final class Compiler {
 
     private static final int LOAD_SPECIAL_ENTER = 0;
     private static final int LOAD_SPECIAL_EXIT = 1;
+    private static final int LOAD_SPECIAL_AENTER = 2;
+    private static final int LOAD_SPECIAL_AEXIT = 3;
 
     /** Hidden fast local that carries a {@code return} value across {@code finally}/{@code with}. */
     private static final String RETURN_TEMP = ".native_return";
@@ -360,6 +365,9 @@ public final class Compiler {
     /** A {@code with} level whose {@code __exit__} has to be called before leaving. */
     private static final class WithCleanup implements Cleanup {}
 
+    /** A {@code with} level whose {@code __aexit__} has to be awaited before leaving. */
+    private static final class AsyncWithCleanup implements Cleanup {}
+
     /** A {@code finally} body copied to an exit site together with its enclosing context. */
     private static final class FinallyCleanup implements Cleanup {
         final List<Object> body;
@@ -506,9 +514,9 @@ public final class Compiler {
             case "With" -> withStatement(node);
             case "Raise" -> raiseStatement(node);
             case "TryStar" -> tryStarStatement(node);
-            case "AsyncWith" -> throw refuseLater(node, "async with statements", "5b-4");
-            case "AsyncFor" -> throw refuseLater(node, "async for statements", "5b-4");
-            case "AsyncFunctionDef" -> throw refuseLater(node, "async def statements", "5b-4");
+            case "AsyncWith" -> asyncWithStatement(node);
+            case "AsyncFor" -> asyncForStatement(node);
+            case "AsyncFunctionDef" -> functionDef(node);
             case "Import", "ImportFrom" -> importStatement(node);
             case "Match" -> matchStatement(node);
             case "TypeAlias" -> typeAliasStatement(node);
@@ -760,6 +768,61 @@ public final class Compiler {
         builder.mark(end);
     }
 
+    /**
+     * {@code async for}: the {@code SEND} loop {@code await} uses is inlined at the iteration, and
+     * the exception table routes the {@code StopAsyncIteration} the awaited {@code __anext__} raises
+     * into {@code END_ASYNC_FOR}, exactly like CPython 3.14.
+     */
+    private void asyncForStatement(Ast node) {
+        expression(ast(node.field("iter")));
+        builder.at(node);
+        builder.emit(Opcodes.GET_AITER);
+
+        int savedBase = stackBase;
+        CodeBuilder.Label loop = builder.newLabel();
+        CodeBuilder.Label endSend = builder.newLabel();
+        CodeBuilder.Label cleanup = builder.newLabel();
+        CodeBuilder.Label exhausted = builder.newLabel();
+        CodeBuilder.Label end = builder.newLabel();
+        builder.at(node);
+        builder.mark(loop);
+        CodeBuilder.Handler iterHandler =
+                builder.startHandler(exhausted, savedBase + 1, false);
+        builder.emit(Opcodes.GET_ANEXT);
+        builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyNone.INSTANCE));
+        builder.emitJump(Opcodes.SEND, endSend);
+        builder.endHandler(iterHandler);
+        CodeBuilder.Handler throwHandler =
+                builder.startHandler(cleanup, savedBase + 3, false);
+        builder.emit(Opcodes.YIELD_VALUE, 1);
+        builder.emit(Opcodes.RESUME, 3);
+        builder.endHandler(throwHandler);
+        CodeBuilder.Handler resumeHandler =
+                builder.startHandler(exhausted, savedBase + 1, false);
+        builder.emitJump(Opcodes.JUMP_BACKWARD_NO_INTERRUPT, loop);
+        builder.endHandler(resumeHandler);
+
+        builder.mark(endSend);
+        builder.emit(Opcodes.END_SEND);
+        stackBase = savedBase + 1;
+        storeTarget(ast(node.field("target")));
+        loops.push(new Loop(end, loop, true, cleanups.size()));
+        block(node.field("body"));
+        loops.pop();
+        stackBase = savedBase;
+        builder.at(node);
+        builder.emitJump(Opcodes.JUMP_BACKWARD, loop);
+
+        builder.mark(cleanup);
+        builder.emit(Opcodes.CLEANUP_THROW);
+        builder.emitJump(Opcodes.JUMP_BACKWARD_NO_INTERRUPT, endSend);
+
+        builder.mark(exhausted);
+        builder.emit(Opcodes.END_ASYNC_FOR);
+        block(node.field("orelse"));
+        builder.mark(end);
+    }
+
     private void returnStatement(Ast node) {
         if (inExceptStar) {
             throw inExceptStarExit(node);
@@ -813,6 +876,8 @@ public final class Compiler {
             Cleanup cleanup = cleanups.get(i);
             if (cleanup instanceof WithCleanup) {
                 emitWithExit(site);
+            } else if (cleanup instanceof AsyncWithCleanup) {
+                emitAsyncWithExit(site);
             } else if (cleanup instanceof HandlerCleanup handler) {
                 builder.at(site);
                 builder.emit(Opcodes.POP_EXCEPT);
@@ -1789,6 +1854,129 @@ public final class Compiler {
         builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyNone.INSTANCE));
         builder.emit(Opcodes.CALL, 3);
         builder.emit(Opcodes.POP_TOP);
+    }
+
+    private void asyncWithStatement(Ast node) {
+        asyncWithItem(node, seq(node.field("items")), 0);
+    }
+
+    /**
+     * {@code async with}: the prefix loads {@code __aexit__} before {@code __aenter__} so the value
+     * is protected the moment it exists, and both calls are awaited with the same {@code SEND} loop
+     * {@code await} uses. The exception path matches {@code with}, with {@code WITH_EXCEPT_START}'s
+     * answer awaited before it is tested for suppression.
+     */
+    private void asyncWithItem(Ast node, List<Object> items, int index) {
+        Ast item = ast(items.get(index));
+        expression(ast(item.field("context_expr")));
+        builder.at(item);
+        builder.emit(Opcodes.COPY, 1);
+        builder.emit(Opcodes.LOAD_SPECIAL, LOAD_SPECIAL_AEXIT);
+        builder.emit(Opcodes.SWAP, 2);
+        builder.emit(Opcodes.SWAP, 3);
+        builder.emit(Opcodes.LOAD_SPECIAL, LOAD_SPECIAL_AENTER);
+        builder.emit(Opcodes.CALL, 0);
+        builder.emit(Opcodes.GET_AWAITABLE, 1);
+        emitAwaitLoop(item, stackBase + 4);
+
+        int savedBase = stackBase;
+        stackBase = savedBase + 2;
+        CodeBuilder.Label handler = builder.newLabel();
+        CodeBuilder.Label end = builder.newLabel();
+        CodeBuilder.Handler bodyRange = builder.startHandler(handler, stackBase, true);
+        cleanups.add(new AsyncWithCleanup());
+        Ast target = ast(item.field("optional_vars"));
+        if (target != null) {
+            storeTarget(target);
+        } else {
+            builder.at(item);
+            builder.emit(Opcodes.POP_TOP);
+        }
+        if (index + 1 < items.size()) {
+            asyncWithItem(node, items, index + 1);
+        } else {
+            block(node.field("body"));
+        }
+        cleanups.remove(cleanups.size() - 1);
+        builder.endHandler(bodyRange);
+
+        emitAsyncWithExit(node);
+        builder.at(node);
+        builder.emitJump(Opcodes.JUMP_FORWARD, end);
+
+        builder.mark(handler);
+        CodeBuilder.Label cleanup = builder.newLabel();
+        CodeBuilder.Handler guard =
+                builder.startHandler(cleanup, savedBase + 4, true);
+        builder.at(node);
+        builder.emit(Opcodes.PUSH_EXC_INFO);
+        builder.emit(Opcodes.WITH_EXCEPT_START);
+        builder.emit(Opcodes.GET_AWAITABLE, 2);
+        emitAwaitLoop(node, stackBase + 5);
+        builder.emit(Opcodes.TO_BOOL);
+        CodeBuilder.Label suppressed = builder.newLabel();
+        builder.emitJump(Opcodes.POP_JUMP_IF_TRUE, suppressed);
+        builder.emit(Opcodes.COPY, 2);
+        builder.emit(Opcodes.POP_EXCEPT);
+        builder.emit(Opcodes.RERAISE, 2);
+        builder.mark(suppressed);
+        builder.emit(Opcodes.POP_TOP);
+        builder.endHandler(guard);
+        builder.emit(Opcodes.POP_EXCEPT);
+        builder.emit(Opcodes.POP_TOP);
+        builder.emit(Opcodes.POP_TOP);
+        builder.emit(Opcodes.POP_TOP);
+        builder.at(node);
+        builder.emitJump(Opcodes.JUMP_FORWARD, end);
+
+        builder.mark(cleanup);
+        builder.emit(Opcodes.COPY, 3);
+        builder.emit(Opcodes.POP_EXCEPT);
+        builder.emit(Opcodes.RERAISE, 1);
+
+        builder.mark(end);
+        stackBase = savedBase;
+    }
+
+    /** Calls the {@code __aexit__} that sits under the current {@code async with} body. */
+    private void emitAsyncWithExit(Ast site) {
+        builder.at(site);
+        builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyNone.INSTANCE));
+        builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyNone.INSTANCE));
+        builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyNone.INSTANCE));
+        builder.emit(Opcodes.CALL, 3);
+        builder.emit(Opcodes.GET_AWAITABLE, 2);
+        emitAwaitLoop(site, stackBase);
+        builder.emit(Opcodes.POP_TOP);
+    }
+
+    /**
+     * The {@code SEND}/{@code YIELD_VALUE}/{@code RESUME} loop with the {@code CLEANUP_THROW}
+     * handler, given the awaitable already on the stack. {@code level} is the stack depth the
+     * {@code CLEANUP_THROW} handler keeps: the awaitable and the value {@code SEND} holds at the
+     * {@code YIELD_VALUE}, plus everything already below them.
+     */
+    private void emitAwaitLoop(Ast site, int level) {
+        builder.at(site);
+        builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyNone.INSTANCE));
+        CodeBuilder.Label send = builder.newLabel();
+        CodeBuilder.Label exhausted = builder.newLabel();
+        CodeBuilder.Label cleanup = builder.newLabel();
+        CodeBuilder.Label after = builder.newLabel();
+        builder.mark(send);
+        builder.emitJump(Opcodes.SEND, exhausted);
+        CodeBuilder.Handler handler = builder.startHandler(cleanup, level, false);
+        builder.emit(Opcodes.YIELD_VALUE, 1);
+        builder.emit(Opcodes.RESUME, 3);
+        builder.endHandler(handler);
+        builder.emitJump(Opcodes.JUMP_BACKWARD_NO_INTERRUPT, send);
+        builder.mark(exhausted);
+        builder.emit(Opcodes.END_SEND);
+        builder.emitJump(Opcodes.JUMP_FORWARD, after);
+        builder.mark(cleanup);
+        builder.emit(Opcodes.CLEANUP_THROW);
+        builder.emitJump(Opcodes.JUMP_BACKWARD_NO_INTERRUPT, exhausted);
+        builder.mark(after);
     }
 
     private void assertStatement(Ast node) {
@@ -3059,9 +3247,15 @@ public final class Compiler {
             flags |= CO_NESTED;
         }
         boolean generator = entry.generator;
-        if (generator) {
+        boolean coroutine = entry.coroutine;
+        if (coroutine && generator) {
+            flags |= CO_ASYNC_GENERATOR;
+        } else if (coroutine) {
+            flags |= CO_COROUTINE;
+        } else if (generator) {
             flags |= CO_GENERATOR;
         }
+        boolean parkedBody = generator || coroutine;
         if (docstring != null) {
             flags |= CO_HAS_DOCSTRING;
         }
@@ -3072,16 +3266,16 @@ public final class Compiler {
         for (String cell : inner.cellVars) {
             builder.emit(Opcodes.MAKE_CELL, inner.slot(cell));
         }
-        if (generator) {
-            // A generator function hands a parked frame back before its body runs: the first
-            // instruction builds the generator, and the POP_TOP consumes the None the call was
-            // making, exactly as CPython 3.14 lays the prologue out.
+        if (parkedBody) {
+            // A generator or coroutine hands a parked frame back before its body runs: the first
+            // instruction builds the frame, and the POP_TOP consumes the None the call was making,
+            // exactly as CPython 3.14 lays the prologue out.
             builder.emit(Opcodes.RETURN_GENERATOR);
             builder.emit(Opcodes.POP_TOP);
         }
         CodeBuilder.Handler guard = null;
         CodeBuilder.Label guardCleanup = null;
-        if (generator) {
+        if (parkedBody) {
             // The whole body is guarded by the StopIteration wrapper, including the implicit
             // `return None`, so a StopIteration raised in the body becomes a RuntimeError.
             guardCleanup = builder.newLabel();
@@ -3478,11 +3672,14 @@ public final class Compiler {
                     expression(value);
                 }
                 builder.at(node);
+                if (inAsyncGenerator()) {
+                    builder.emit(Opcodes.CALL_INTRINSIC_1, INTRINSIC_ASYNC_GEN_WRAP);
+                }
                 builder.emit(Opcodes.YIELD_VALUE, 0);
                 builder.emit(Opcodes.RESUME, 5);
             }
             case "YieldFrom" -> yieldFrom(node);
-            case "Await" -> throw refuseLater(node, "await expressions", "5b-4");
+            case "Await" -> awaitExpression(node);
             case "TemplateStr" -> templateStr(node);
             case "JoinedStr" -> joinedStr(node);
             case "FormattedValue" -> formattedValue(node);
@@ -3551,15 +3748,10 @@ public final class Compiler {
     /** Compiles a list/set/dict comprehension into an inlined loop, like CPython 3.14. */
     private void comprehension(Ast node) {
         List<Object> generators = seq(node.field("generators"));
-        for (Object generator : generators) {
-            if (Boolean.TRUE.equals(ast(generator).field("is_async"))) {
-                throw refuse(node, "asynchronous comprehensions");
-            }
-        }
         Ast first = ast(generators.get(0));
         expression(ast(first.field("iter")));
         builder.at(node);
-        builder.emit(Opcodes.GET_ITER);
+        builder.emit(isAsync(first) ? Opcodes.GET_AITER : Opcodes.GET_ITER);
 
         List<String> targets = new ArrayList<>();
         for (Object generator : generators) {
@@ -3583,28 +3775,46 @@ public final class Compiler {
         Set<String> hidden = new HashSet<>(saved);
         hidden.addAll(targets);
         fastHidden = hidden;
+        int outerBase = stackBase;
+        int depth = targets.size() + 1;
+        int entryDepth = outerBase + depth;
         inlinedComp++;
-        comprehensionLoop(node, generators, 0, targets.size() + 1);
+        stackBase = entryDepth;
+        comprehensionLoop(node, generators, 0, depth, entryDepth);
         inlinedComp--;
         fastHidden = saved;
 
+        stackBase = entryDepth;
         builder.emit(Opcodes.SWAP, targets.size() + 1);
         for (int i = targets.size() - 1; i >= 0; i--) {
             // CPython's STORE_FAST_MAYBE_NULL is a pseudo opcode that assembles to STORE_FAST;
             // storing the null handed back by LOAD_FAST_AND_CLEAR is what clears the slot again.
             builder.emit(Opcodes.STORE_FAST, scope.slot(targets.get(i)));
         }
+        stackBase = outerBase;
     }
 
-    private void comprehensionLoop(Ast node, List<Object> generators, int index, int depth) {
+    /**
+     * One nesting level of an inlined comprehension. {@code entryDepth} is the number of values on
+     * the stack below this level's iterator; absolute depths matter because the exception table of
+     * an {@code async for} level is recorded in frame-stack terms.
+     */
+    private void comprehensionLoop(Ast node, List<Object> generators, int index, int depth,
+            int entryDepth) {
         Ast generator = ast(generators.get(index));
         CodeBuilder.Label loop = builder.newLabel();
         CodeBuilder.Label exhausted = builder.newLabel();
         CodeBuilder.Label next = builder.newLabel();
         builder.at(generator);
         builder.mark(loop);
-        builder.emitJump(Opcodes.FOR_ITER, exhausted);
+        AsyncLoop asyncLoop = null;
+        if (isAsync(generator)) {
+            asyncLoop = emitAsyncLoopHead(generator, loop, exhausted, entryDepth);
+        } else {
+            builder.emitJump(Opcodes.FOR_ITER, exhausted);
+        }
         storeTarget(ast(generator.field("target")));
+        stackBase = entryDepth + 1;
         for (Object condition : seq(generator.field("ifs"))) {
             expression(ast(condition));
             builder.at(generator);
@@ -3614,8 +3824,8 @@ public final class Compiler {
             Ast inner = ast(generators.get(index + 1));
             expression(ast(inner.field("iter")));
             builder.at(inner);
-            builder.emit(Opcodes.GET_ITER);
-            comprehensionLoop(node, generators, index + 1, depth);
+            builder.emit(isAsync(inner) ? Opcodes.GET_AITER : Opcodes.GET_ITER);
+            comprehensionLoop(node, generators, index + 1, depth, entryDepth + 1);
         } else {
             switch (node.kind()) {
                 case "ListComp" -> {
@@ -3638,18 +3848,65 @@ public final class Compiler {
         }
         builder.mark(next);
         builder.emitJump(Opcodes.JUMP_BACKWARD, loop);
+        if (isAsync(generator)) {
+            emitAsyncLoopTail(exhausted, asyncLoop);
+        } else {
+            builder.mark(exhausted);
+            builder.emit(Opcodes.END_FOR);
+            builder.emit(Opcodes.POP_ITER);
+        }
+        stackBase = entryDepth;
+    }
+
+    private boolean inAsyncGenerator() {
+        return scope.entry != null && scope.entry.coroutine && scope.entry.generator;
+    }
+
+    private static boolean isAsync(Ast generator) {
+        Object value = generator.field("is_async");
+        return value instanceof Number number && number.intValue() != 0;
+    }
+
+    private record AsyncLoop(CodeBuilder.Label endSend, CodeBuilder.Label cleanup) {}
+
+    /**
+     * The head of an inlined {@code async for}: {@code GET_ANEXT}, the {@code SEND} loop and its
+     * exception handlers. The iterator itself is already on the stack; {@code base} counts the
+     * values below it.
+     */
+    private AsyncLoop emitAsyncLoopHead(Ast site, CodeBuilder.Label loop,
+            CodeBuilder.Label exhausted, int base) {
+        builder.at(site);
+        CodeBuilder.Label endSend = builder.newLabel();
+        CodeBuilder.Label cleanup = builder.newLabel();
+        CodeBuilder.Handler iterHandler = builder.startHandler(exhausted, base + 1, false);
+        builder.emit(Opcodes.GET_ANEXT);
+        builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyNone.INSTANCE));
+        builder.emitJump(Opcodes.SEND, endSend);
+        builder.endHandler(iterHandler);
+        CodeBuilder.Handler throwHandler = builder.startHandler(cleanup, base + 3, false);
+        builder.emit(Opcodes.YIELD_VALUE, 1);
+        builder.emit(Opcodes.RESUME, 3);
+        builder.endHandler(throwHandler);
+        CodeBuilder.Handler resumeHandler = builder.startHandler(exhausted, base + 1, false);
+        builder.emitJump(Opcodes.JUMP_BACKWARD_NO_INTERRUPT, loop);
+        builder.endHandler(resumeHandler);
+        builder.mark(endSend);
+        builder.emit(Opcodes.END_SEND);
+        return new AsyncLoop(endSend, cleanup);
+    }
+
+    private void emitAsyncLoopTail(CodeBuilder.Label exhausted, AsyncLoop asyncLoop) {
+        builder.mark(asyncLoop.cleanup());
+        builder.emit(Opcodes.CLEANUP_THROW);
+        builder.emitJump(Opcodes.JUMP_BACKWARD_NO_INTERRUPT, asyncLoop.endSend());
         builder.mark(exhausted);
-        builder.emit(Opcodes.END_FOR);
-        builder.emit(Opcodes.POP_ITER);
+        builder.emit(Opcodes.END_ASYNC_FOR);
     }
 
     /** Compiles a generator expression as its own generator scope, like CPython. */
     private void generatorExpression(Ast node) {
-        for (Object generator : seq(node.field("generators"))) {
-            if (Boolean.TRUE.equals(ast(generator).field("is_async"))) {
-                throw refuseLater(node, "asynchronous comprehensions", "5b-4");
-            }
-        }
+        List<Object> generators = seq(node.field("generators"));
         Symtable.Entry entry = scope.takeFunctionEntry("genexpr", node);
         String qualName = qualifiedName("<genexpr>");
         NativeCode code = genexprCode(node, entry, qualName);
@@ -3657,9 +3914,9 @@ public final class Compiler {
                 "args", List.of(), "vararg", null, "kwonlyargs", List.of(),
                 "kw_defaults", List.of(), "kwarg", null, "defaults", List.of()), code,
                 freeVarsOf(entry), null);
-        expression(ast(ast(seq(node.field("generators")).get(0)).field("iter")));
+        expression(ast(ast(generators.get(0)).field("iter")));
         builder.at(node);
-        builder.emit(Opcodes.GET_ITER);
+        builder.emit(isAsync(ast(generators.get(0))) ? Opcodes.GET_AITER : Opcodes.GET_ITER);
         builder.emit(Opcodes.CALL, 0);
     }
 
@@ -3679,7 +3936,12 @@ public final class Compiler {
         stackBase = 0;
         inExceptStar = false;
 
-        int flags = CO_OPTIMIZED | CO_NEWLOCALS | CO_GENERATOR;
+        int flags = CO_OPTIMIZED | CO_NEWLOCALS;
+        if (entry.coroutine) {
+            flags |= CO_ASYNC_GENERATOR;
+        } else {
+            flags |= CO_GENERATOR;
+        }
         if (!parent.module && !parent.classBody) {
             flags |= CO_NESTED;
         }
@@ -3699,7 +3961,7 @@ public final class Compiler {
         // The outermost iterator arrives as the implicit `.0` argument; every nested generator
         // builds its own iterator here.
         builder.emit(Opcodes.LOAD_FAST, inner.slot(".0"));
-        genexprLoop(node, generators, 0);
+        genexprLoop(node, generators, 0, 0);
         builder.at(node);
         builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyNone.INSTANCE));
         builder.emit(Opcodes.RETURN_VALUE);
@@ -3732,15 +3994,21 @@ public final class Compiler {
         return code;
     }
 
-    private void genexprLoop(Ast node, List<Object> generators, int index) {
+    private void genexprLoop(Ast node, List<Object> generators, int index, int entryDepth) {
         Ast generator = ast(generators.get(index));
         CodeBuilder.Label loop = builder.newLabel();
         CodeBuilder.Label exhausted = builder.newLabel();
         CodeBuilder.Label next = builder.newLabel();
         builder.at(generator);
         builder.mark(loop);
-        builder.emitJump(Opcodes.FOR_ITER, exhausted);
+        AsyncLoop asyncLoop = null;
+        if (isAsync(generator)) {
+            asyncLoop = emitAsyncLoopHead(generator, loop, exhausted, entryDepth);
+        } else {
+            builder.emitJump(Opcodes.FOR_ITER, exhausted);
+        }
         storeTarget(ast(generator.field("target")));
+        stackBase = entryDepth + 1;
         for (Object condition : seq(generator.field("ifs"))) {
             expression(ast(condition));
             builder.at(generator);
@@ -3750,20 +4018,36 @@ public final class Compiler {
             Ast inner = ast(generators.get(index + 1));
             expression(ast(inner.field("iter")));
             builder.at(inner);
-            builder.emit(Opcodes.GET_ITER);
-            genexprLoop(node, generators, index + 1);
+            builder.emit(isAsync(inner) ? Opcodes.GET_AITER : Opcodes.GET_ITER);
+            genexprLoop(node, generators, index + 1, entryDepth + 1);
         } else {
             expression(ast(node.field("elt")));
             builder.at(node);
+            if (inAsyncGenerator()) {
+                builder.emit(Opcodes.CALL_INTRINSIC_1, INTRINSIC_ASYNC_GEN_WRAP);
+            }
             builder.emit(Opcodes.YIELD_VALUE, 0);
             builder.emit(Opcodes.RESUME, 5);
             builder.emit(Opcodes.POP_TOP);
         }
         builder.mark(next);
         builder.emitJump(Opcodes.JUMP_BACKWARD, loop);
-        builder.mark(exhausted);
-        builder.emit(Opcodes.END_FOR);
-        builder.emit(Opcodes.POP_ITER);
+        if (isAsync(generator)) {
+            emitAsyncLoopTail(exhausted, asyncLoop);
+        } else {
+            builder.mark(exhausted);
+            builder.emit(Opcodes.END_FOR);
+            builder.emit(Opcodes.POP_ITER);
+        }
+        stackBase = entryDepth;
+    }
+
+    /** {@code await expr}: wrap the operand in an awaitable and drive it with {@code SEND}. */
+    private void awaitExpression(Ast node) {
+        expression(ast(node.field("value")));
+        builder.at(node);
+        builder.emit(Opcodes.GET_AWAITABLE, 0);
+        emitAwaitLoop(node, stackBase + 2);
     }
 
     /** {@code yield from expr}: drive a sub-iterator and forward everything it yields. */
@@ -4244,11 +4528,6 @@ public final class Compiler {
 
     private CompileError refuse(Ast node, String construct) {
         return new CompileError(construct + " is not implemented until slice 5b", node, fileName);
-    }
-
-    private CompileError refuseLater(Ast node, String construct, String slice) {
-        return new CompileError(
-                construct + " is not implemented until slice " + slice, node, fileName);
     }
 
     private static String docString(List<Object> body) {

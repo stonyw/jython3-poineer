@@ -431,7 +431,8 @@ final class CodeBuilder {
             case Opcodes.LIST_APPEND, Opcodes.LIST_EXTEND, Opcodes.SET_ADD, Opcodes.SET_UPDATE,
                     Opcodes.DICT_UPDATE, Opcodes.DICT_MERGE, Opcodes.LOAD_ATTR -> -1;
             case Opcodes.IMPORT_FROM, Opcodes.GET_LEN, Opcodes.MATCH_MAPPING,
-                    Opcodes.MATCH_SEQUENCE, Opcodes.MATCH_KEYS -> 1;
+                    Opcodes.MATCH_SEQUENCE, Opcodes.MATCH_KEYS, Opcodes.GET_AITER,
+                    Opcodes.GET_ANEXT -> 1;
             case Opcodes.UNPACK_SEQUENCE -> arg - 1;
             case Opcodes.UNPACK_EX -> (arg & 0xff) + (arg >> 8);
             case Opcodes.CALL -> -(arg + 1);
@@ -440,11 +441,11 @@ final class CodeBuilder {
             case Opcodes.RAISE_VARARGS -> -arg;
             case Opcodes.LOAD_COMMON_CONSTANT, Opcodes.PUSH_EXC_INFO, Opcodes.WITH_EXCEPT_START -> 1;
             case Opcodes.POP_EXCEPT, Opcodes.END_SEND, Opcodes.CLEANUP_THROW,
-                    Opcodes.RERAISE, Opcodes.DELETE_FAST -> -1;
+                    Opcodes.RERAISE, Opcodes.DELETE_FAST, Opcodes.END_ASYNC_FOR -> -1;
             case Opcodes.RETURN_GENERATOR, Opcodes.RESUME, Opcodes.YIELD_VALUE, Opcodes.SEND,
                     Opcodes.GET_YIELD_FROM_ITER, Opcodes.CHECK_EXC_MATCH, Opcodes.CHECK_EG_MATCH,
                     Opcodes.LOAD_SPECIAL, Opcodes.TO_BOOL, Opcodes.SWAP,
-                    Opcodes.CALL_INTRINSIC_1, Opcodes.NOT_TAKEN -> 0;
+                    Opcodes.CALL_INTRINSIC_1, Opcodes.NOT_TAKEN, Opcodes.GET_AWAITABLE -> 0;
             default -> 0;
         };
     }

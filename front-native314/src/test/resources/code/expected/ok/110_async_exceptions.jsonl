@@ -1,0 +1,5 @@
+{"probe":"r1","repr":"'inner'"}
+{"probe":"r2","repr":"'suppressed'"}
+{"probe":"r3","repr":"'bad'"}
+{"probe":"r4","repr":"'inner'"}
+{"probe":"r5","repr":"(1, \"'late'\")"}

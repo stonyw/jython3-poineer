@@ -1,0 +1,4 @@
+{"probe":"r1","repr":"['enter', 1, 'exit', 'after']"}
+{"probe":"r2","repr":"['enter', 'enter', 3, 'exit', 'exit']"}
+{"probe":"r3","repr":"['enter', 'exit', 'ValueError', 'survived']"}
+{"probe":"r4","repr":"['enter', 'exit', 'ValueError', 'visible']"}

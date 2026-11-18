@@ -2814,3 +2814,34 @@ code object 含 `TYPEVAR` 与 `SUBSCRIPT_GENERIC`，并用 Stage A + `refs/cpyth
 异步推导；`CodeBuilder` 补 `GET_AWAITABLE`/`GET_AITER`/`GET_ANEXT`/`SEND`/`END_SEND`/
 `CLEANUP_THROW`/`END_ASYNC_FOR`/`ASYNC_GEN_WRAP`/`BEFORE_ASYNC_WITH` 的栈效应；
 `Symtable` 的 CO_COROUTINE/CO_ASYNC_GENERATOR 标志已就位。
+
+## M5.1 切片 5b-4b 明细：async 家族（2026-11-19）
+
+**范围**（`Compiler.java`、`CodeBuilder.java`、差分测试与语料；`runtime` 未改一行）：
+
+- `AsyncFunctionDef` 复用 `functionDef`，由 `Symtable.Entry.coroutine` 决定 `CO_COROUTINE`
+  （0x80）或 `CO_ASYNC_GENERATOR`（0x200）；协程与生成器同样走 `RETURN_GENERATOR` +
+  `POP_TOP` 序言，并整体被 `CALL_INTRINSIC_1 3`（`INTRINSIC_STOPITERATION_ERROR`）guard。
+- `await`：`GET_AWAITABLE 0` + 统一 `SEND` 循环（`YIELD_VALUE 1`/`RESUME 3`、
+  `JUMP_BACKWARD_NO_INTERRUPT`、`END_SEND`、`CLEANUP_THROW`）。
+- `async for`：`GET_AITER`/`GET_ANEXT`，`StopAsyncIteration` 由异常表导向 `END_ASYNC_FOR`；
+  `break`/`else` 与同步 `for` 同构。
+- `async with`：先 `LOAD_SPECIAL 3`（`__aexit__`）再 `LOAD_SPECIAL 2`（`__aenter__`），两者
+  都 await；异常路径 `PUSH_EXC_INFO`/`WITH_EXCEPT_START` 的结果也 await 后再 `TO_BOOL`。
+- 异步推导式：list/set/dict 已 PEP 709 内联，只有异步生成器表达式独立成 code object；
+  内联层级复用同一 `async for` 头/尾，`async def` 内的 `yield` 前补 `CALL_INTRINSIC_1 4`。
+- `CodeBuilder`：`GET_AITER`/`GET_ANEXT` +1、`GET_AWAITABLE` 0、`END_ASYNC_FOR` -1。
+- 测试：`REFUSED` 清空；新增 `asyncFormsOutsideAsyncFunctionAreRejected`。
+
+**判据**：`env -u PYTHONPATH ./gradlew :front-native314:test --rerun-tasks` → **275** 例全绿；
+差分 **135** 例（ok **110** + err **25**）；本轮新增 ok 8（`104`–`111`）、err 2
+（`24_async_with_unsuppressed`、`25_async_generator_error`）；基准共 **135** 份，
+`--check` → **0 stale**；`./gradlew check` 全绿；测试不依赖 `python3.14`。
+
+**具名分歧**：
+
+- 3.14 异步推导式实测已 PEP 709 内联（任务书原假设有误），只有异步生成器表达式独立。
+- 非法位置的 async 形态：CPython 报 `SyntaxError`，本前端在 `Symtable` 抛 `ParseError`。
+- harness 无 stdlib，语料以 `send(None)`/`__anext__().send(None)` 手工驱动，不引入 `asyncio`。
+
+**下一片**：5c（`eval`/`single` 编译模式与 `co_consts` 顺序收口）。

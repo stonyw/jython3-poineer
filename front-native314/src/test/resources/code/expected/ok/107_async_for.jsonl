@@ -1,0 +1,5 @@
+{"probe":"r1","repr":"[1, 2, 3]"}
+{"probe":"r2","repr":"[1]"}
+{"probe":"r3","repr":"[1, 2, 99]"}
+{"probe":"r4","repr":"[]"}
+{"probe":"r5","repr":"[1, 'boom']"}
