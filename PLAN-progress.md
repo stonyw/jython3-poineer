@@ -2780,3 +2780,37 @@ code object 含 `TYPEVAR` 与 `SUBSCRIPT_GENERIC`，并用 Stage A + `refs/cpyth
 或 3.14 的 `LOAD_SPECIAL` 形态，以 `dis` 为准）与 async 家族（`GET_AWAITABLE`/
 `SEND`/`END_SEND`/`CLEANUP_THROW`、`async with`/`async for`、`ASYNC_GEN_WRAP`），
 `CodeBuilder` 需补对应栈效应；`Symtable` 的 coroutine/async generator 标志已就位。
+
+## M5.1 切片 5b-4a 明细：PEP 750 t-string（2026-11-19）
+
+**拆分说明**：t-string 与 async 家族互不依赖，5b-4 拆为 5b-4a（本片）与 5b-4b；`runtime`
+早已实现 `BUILD_TEMPLATE`/`BUILD_INTERPOLATION` 与 `PyTemplate`/`PyInterpolation`。
+
+**范围**（`Compiler.java`、`CodeBuilder.java`、差分测试与语料）：
+
+- `TemplateStr`：字面量合并为单个常量元组（元素数 = 插值数 + 1，缺位补空串），依次编译
+  `Interpolation`，`BUILD_TUPLE n` + `BUILD_TEMPLATE`。
+- `Interpolation`：值 → `LOAD_CONST` 源码文本 → 可选 format spec（`JoinedStr`，可嵌套
+  `FormattedValue`），参数按 CPython `codegen_interpolation`：基数 2、`conversion << 2`、
+  有 spec `| 1`；`{x=}` 调试形沿用 Parser 文本常量 + conversion=114。
+- `CodeBuilder`：`BUILD_TEMPLATE -1`、`BUILD_INTERPOLATION` 按 bit0 弹 2/3 压 1。
+
+**判据**：`env -u PYTHONPATH ./gradlew :front-native314:test --rerun-tasks` → **264** 例全绿；
+差分 **125** 例（ok **102** + err **23**，另加拒绝清单/导入指令流/泛型类形状/`newCode`）；
+本轮新增 ok 5（`99`–`103`）；基准共 **125** 份，`--check` → **0 stale**；`./gradlew check`
+全绿；测试不依赖 `python3.14`。
+
+**仍拒绝**（`CompileError` 点名 5b-4b）：`async def`/`await`/`async for`/`async with`
+与异步推导式。
+
+**具名分歧**：
+
+- 无常量折叠：`{1+2}` 生成 `LOAD_CONST 1; LOAD_CONST 2; BINARY_OP ADD`，CPython 折叠为
+  `LOAD_SMALL_INT 3`（既有全局分歧）。
+- 字符串元组直接单条 `LOAD_CONST`（CPython 由汇编器折叠），最终反汇编序列一致。
+- `repr(Template)`/`repr(Interpolation)` 实测与 CPython 一致，语料同时覆盖属性与 `repr` 路径。
+
+**下一片接口**：5b-4b 在 `Compiler` 补 `AsyncFunctionDef`/`Await`/`AsyncFor`/`AsyncWith` 与
+异步推导；`CodeBuilder` 补 `GET_AWAITABLE`/`GET_AITER`/`GET_ANEXT`/`SEND`/`END_SEND`/
+`CLEANUP_THROW`/`END_ASYNC_FOR`/`ASYNC_GEN_WRAP`/`BEFORE_ASYNC_WITH` 的栈效应；
+`Symtable` 的 CO_COROUTINE/CO_ASYNC_GENERATOR 标志已就位。

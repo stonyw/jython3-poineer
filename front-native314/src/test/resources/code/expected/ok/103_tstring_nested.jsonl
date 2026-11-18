@@ -1,0 +1,5 @@
+{"probe":"r1","repr":"('', '|', '|', '|', '')"}
+{"probe":"r2","repr":"['x', 'f\"v={x}\"', 'x + 1', 't\"inner\"']"}
+{"probe":"r3","repr":"['4d', '', '', '']"}
+{"probe":"r4","repr":"[2, 'v=2', 3, Template(strings=('inner',), interpolations=())]"}
+{"probe":"r5","repr":"['int', 'str', 'int', 'Template']"}

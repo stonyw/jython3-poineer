@@ -1,0 +1,4 @@
+{"probe":"r1","repr":"'Template'"}
+{"probe":"r2","repr":"('hello ', '')"}
+{"probe":"r3","repr":"['x']"}
+{"probe":"r4","repr":"['name']"}

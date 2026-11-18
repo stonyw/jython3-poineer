@@ -444,7 +444,9 @@ PEG 解析器 + 3.14 grammar + AST（手写转写，见 §4.2）。其后建议�
   PEP 695 类型参数与 `type` 别名。该片两次超量，拆为 **5b-3a（已完成，见 §4.8）**：`import`/
   `from ... import`（含相对导入与 `*`）、`match` 全形态、`except*`；**5b-3b（已完成，见 §4.9）**：
   `AnnAssign` 与模块/函数/类注解；**5b-3c（已完成，见 §4.10）**：PEP 695 类型参数与 `type` 别名。
-- **5b-4**：`TemplateStr`（t-string）、`async def`/`await`/`async for`/`async with`。
+- **5b-4**：`TemplateStr`（t-string）与 async 家族。两半互不依赖，拆为 **5b-4a（已完成，
+  见 §4.11）**：PEP 750 t-string；**5b-4b**：`async def`/`await`/`async for`/`async with`
+  与异步推导式。5c 仍为 `eval`/`single` 编译模式。
 - **5c**：`eval`/`single` 编译模式与 `co_consts` 顺序收口。
 
 **范围**（全部在 `front-native314`，`runtime`/`front-cpython314`/`embedding`/`jy3` 未改一行）：
@@ -730,6 +732,38 @@ PEP 695 顺延为 5b-3c。本片未改 `runtime`。
   `LOAD_FAST`；不发射 `NOT_TAKEN`（沿用既有分歧）。
 - 类体里同时用 `STORE_NAME` 的名字保留快槽，使 `LOAD_FROM_DICT_OR_DEREF` 的 oparg 比
   CPython 大 1；空类体多一个 `NOP`。语义等价。
+
+### 4.11 切片 5b-4a：PEP 750 t-string（2026-11-19，已完成）
+
+**拆分说明**：t-string 与 async 家族互不依赖，5b-4 拆为 5b-4a（本片）与 5b-4b。本片未改
+`runtime`，其 `BUILD_TEMPLATE`/`BUILD_INTERPOLATION` 与 `PyTemplate`/`PyInterpolation`
+早已就位。
+
+**新增能力**（`Compiler`、`CodeBuilder`）：
+
+- `TemplateStr` 先把字面量合并成一个常量元组，元素数恒为插值数 + 1（插值前/末尾无字面量时
+  补空串），再依次编译各 `Interpolation`，`BUILD_TUPLE n` 后 `BUILD_TEMPLATE`。
+- `Interpolation` 压栈顺序为值 → 源码文本（`LOAD_CONST` 表达式原文）→ 可选 format spec
+  （`JoinedStr`，可嵌套 `FormattedValue`），参数按 CPython `codegen_interpolation` 编码：
+  基数 2，`conversion << 2`，有 spec 时 `| 1`（runtime 从高位取 conversion、忽略 bit 1）。
+- `{x=}` 调试形沿用 Parser 的文本常量 + conversion=114；`{x = !s}`、`{x=:>4}` 的
+  expression/conversion/format_spec 与参考一致。
+- `CodeBuilder` 补两条栈效应：`BUILD_TEMPLATE -1`、`BUILD_INTERPOLATION` 按 bit0 弹 2/3 压 1。
+
+**判据**：`env -u PYTHONPATH ./gradlew :front-native314:test --rerun-tasks` → **264** 例全绿；
+差分 **125** 例（ok **102** + err **23**，另加拒绝清单/导入指令流/泛型类形状/`newCode`）；
+本轮新增 ok 5（`99`–`103`）；基准共 **125** 份，`--check` → **0 stale**；测试不依赖
+`python3.14`；`./gradlew check` 全绿。
+
+**仍拒绝**（`CompileError` 点名 5b-4b）：`async def`/`await`/`async for`/`async with`
+与异步推导式。
+
+**具名分歧**：
+
+- 无常量折叠：`{1+2}` 生成 `LOAD_CONST 1; LOAD_CONST 2; BINARY_OP ADD`，CPython 折叠为
+  `LOAD_SMALL_INT 3`（既有全局分歧，非 t-string 特有）。
+- 字符串常量元组直接以单个 `LOAD_CONST` 发射（CPython 源码逐个 `LOAD_CONST` 后由汇编器
+  折叠），最终反汇编序列一致。
 
 ## 5. M5.2 标准库分发与引导
 

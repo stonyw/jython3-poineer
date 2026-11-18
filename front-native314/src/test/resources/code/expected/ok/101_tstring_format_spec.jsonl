@@ -1,0 +1,4 @@
+{"probe":"r1","repr":"('[', '][', ']')"}
+{"probe":"r2","repr":"['>6d', '03']"}
+{"probe":"r3","repr":"[3, 3]"}
+{"probe":"r4","repr":"['value', 'value']"}

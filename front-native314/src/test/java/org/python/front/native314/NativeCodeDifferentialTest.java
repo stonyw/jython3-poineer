@@ -48,12 +48,11 @@ class NativeCodeDifferentialTest {
 
     private static final Pattern PROBES = Pattern.compile("^#\\s*probes:\\s*(.*)$");
 
-    /** Constructs slice 5b-3a must still refuse with a {@link CompileError} naming a later slice. */
+    /** Constructs slice 5b-3 must still refuse with a {@link CompileError} naming a later slice. */
     private static final String[] REFUSED = {
         "async def f():\n    await g()\n",
         "async def f():\n    async with g():\n        pass\n",
         "async def f():\n    async for x in g():\n        pass\n",
-        "r1 = t'hello'\n",
     };
 
     @TestFactory

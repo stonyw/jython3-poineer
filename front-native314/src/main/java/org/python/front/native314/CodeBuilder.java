@@ -424,6 +424,8 @@ final class CodeBuilder {
                     Opcodes.POP_JUMP_IF_NOT_NONE -> -1;
             case Opcodes.BUILD_LIST, Opcodes.BUILD_TUPLE, Opcodes.BUILD_SET,
                     Opcodes.BUILD_STRING -> 1 - arg;
+            case Opcodes.BUILD_TEMPLATE -> -1;
+            case Opcodes.BUILD_INTERPOLATION -> (arg & 1) != 0 ? -2 : -1;
             case Opcodes.BUILD_MAP -> 1 - 2 * arg;
             case Opcodes.BUILD_SLICE -> 1 - arg;
             case Opcodes.LIST_APPEND, Opcodes.LIST_EXTEND, Opcodes.SET_ADD, Opcodes.SET_UPDATE,

@@ -3483,8 +3483,7 @@ public final class Compiler {
             }
             case "YieldFrom" -> yieldFrom(node);
             case "Await" -> throw refuseLater(node, "await expressions", "5b-4");
-            case "TemplateStr", "Interpolation" ->
-                    throw refuseLater(node, "template strings", "5b-4");
+            case "TemplateStr" -> templateStr(node);
             case "JoinedStr" -> joinedStr(node);
             case "FormattedValue" -> formattedValue(node);
             case "Attribute" -> {
@@ -3826,6 +3825,70 @@ public final class Compiler {
             builder.at(node);
             builder.emit(Opcodes.BUILD_STRING, values.size());
         }
+    }
+
+    /**
+     * Compiles a PEP 750 t-string: the literal texts become one constant tuple with exactly one more
+     * entry than there are interpolations (an empty string stands in wherever nothing precedes an
+     * interpolation or the literal ends on one), which {@code BUILD_TEMPLATE} pairs up with the
+     * tuple of {@code Interpolation} values pushed after it.
+     */
+    private void templateStr(Ast node) {
+        List<Object> values = seq(node.field("values"));
+        List<PyObject> strings = new ArrayList<>();
+        List<Ast> interpolations = new ArrayList<>();
+        StringBuilder text = new StringBuilder();
+        for (Object value : values) {
+            Ast part = ast(value);
+            if ("Constant".equals(part.kind())) {
+                text.append((String) part.field("value"));
+            } else {
+                strings.add(PyStr.of(text.toString()));
+                text.setLength(0);
+                interpolations.add(part);
+            }
+        }
+        strings.add(PyStr.of(text.toString()));
+        builder.at(node);
+        builder.emit(Opcodes.LOAD_CONST,
+                builder.addConst(PyTuple.of(strings.toArray(new PyObject[0]))));
+        for (Ast interpolation : interpolations) {
+            compileInterpolation(interpolation);
+        }
+        builder.at(node);
+        if (interpolations.isEmpty()) {
+            builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyTuple.of()));
+        } else {
+            builder.emit(Opcodes.BUILD_TUPLE, interpolations.size());
+        }
+        builder.emit(Opcodes.BUILD_TEMPLATE);
+    }
+
+    /**
+     * Compiles one {@code Interpolation}: the value, then the source text of the expression, then
+     * the format specification when there is one. The argument matches CPython's
+     * {@code codegen_interpolation}, which starts at 2 and adds {@code conversion << 2} and the low
+     * bit for a specification; the runtime reads the conversion from the high bits and ignores bit
+     * 1, so the encoding is the reference's even when there is no conversion.
+     */
+    private void compileInterpolation(Ast node) {
+        expression(ast(node.field("value")));
+        Object conversion = node.field("conversion");
+        int character = conversion instanceof Number number ? number.intValue() : -1;
+        builder.at(node);
+        builder.emit(Opcodes.LOAD_CONST,
+                builder.addConst(PyStr.of(str(node.field("str")))));
+        int argument = 2;
+        if (character >= 0) {
+            argument |= conversionArgument(character) << 2;
+        }
+        Ast specification = ast(node.field("format_spec"));
+        if (specification != null) {
+            joinedStr(specification);
+            builder.at(node);
+            argument |= 1;
+        }
+        builder.emit(Opcodes.BUILD_INTERPOLATION, argument);
     }
 
     private void formattedValue(Ast node) {

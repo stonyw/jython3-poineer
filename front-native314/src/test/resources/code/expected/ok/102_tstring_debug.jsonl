@@ -1,0 +1,5 @@
+{"probe":"r1","repr":"('x=', ' x = ', ' x=', '')"}
+{"probe":"r2","repr":"['x', 'x ', 'x']"}
+{"probe":"r3","repr":"['r', 's', None]"}
+{"probe":"r4","repr":"['', '', '>4']"}
+{"probe":"r5","repr":"[7, 7, 7]"}
