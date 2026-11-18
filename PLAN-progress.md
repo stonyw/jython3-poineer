@@ -2845,3 +2845,38 @@ code object 含 `TYPEVAR` 与 `SUBSCRIPT_GENERIC`，并用 Stage A + `refs/cpyth
 - harness 无 stdlib，语料以 `send(None)`/`__anext__().send(None)` 手工驱动，不引入 `asyncio`。
 
 **下一片**：5c（`eval`/`single` 编译模式与 `co_consts` 顺序收口）。
+
+## M5.1 切片 5c 明细：`eval`/`single` 编译模式与 `co_consts` 收口（2026-11-19）
+
+**范围**（`Compiler.java`、`CodeBuilder.java`、`Parser.java`、`Symtable.java`、差分测试与语料；
+`runtime` 未改一行）：
+
+- `Parser.parseInteractive`：`interactive` 规则，产出 `Interactive` 根；空输入 → `invalid
+  syntax`；第二条语句 → `multiple statements found while compiling a single statement`。
+- `Symtable.build` 增加 `Interactive` 分支：不设 docstring（single 首字符串要回显）。
+- `Compiler.compile` 按根节点分派：`Module`/`Expression`/`Interactive`；新增
+  `compileExpression` 与 `compileInteractive`，后者对 `Expr` 语句插
+  `CALL_INTRINSIC_1 1`（`INTRINSIC_PRINT`）回显。
+- `CodeBuilder.optimizeConstants()`：`0..255` 精确 `int` 的 `LOAD_CONST` 改写为
+  `LOAD_SMALL_INT`，再删除无引用常量并重映射（index 0 永久保留）。
+- 模块 `__annotate__` 的常量与名字都延迟到 body 之后入池（`AnnotationStore`），使 `co_consts`
+  与 `co_names` 中它排最后。
+- 新语料：`code/modes/{eval,single,exec}` 共 16 份；生成器
+  `tools/generate_mode_expected.py`（支持 `--check`）；测试
+  `CodeModesDifferentialTest`（eval 6 + single 6 + exec 4）。
+
+**判据**：`env -u PYTHONPATH ./gradlew :front-native314:test --rerun-tasks` → **291** 例全绿；
+编译模式 16 例，差分语料仍为 135 例（ok 110 / err 25）；`generate_mode_expected.py --check`
+→ 16 份 **0 stale**；`generate_code_expected.py --check` → 135 份 **0 stale**；
+`./gradlew check` 全绿；测试不依赖 `python3.14`。
+
+**具名分歧**：
+
+- 模块/类 `co_varnames` 非空（本前端给所有局部符号分配 fast 槽，CPython 为空）；测试在
+  exec/single 跳过该项比较。
+- `x: int`（无值）时 CPython 的 `co_consts` 首项有一个无人引用的 `0`（汇编残留），本前端不产
+  生；语料全部带值，不影响判据。
+- `multiple statements` 的错误位置：CPython 为 `lineno=1, offset=4`、`text='x=1\n'`；本前端
+  暂报第 1 行第 1 列，位置对齐留给切片 7。
+
+**下一片**：6（解释器接缝 `PyCode`）。

@@ -67,7 +67,7 @@ final class CodeBuilder {
     }
 
     private static final class Instr {
-        final int opcode;
+        int opcode;
         int arg;
         final Label label;
         final int line;
@@ -138,6 +138,22 @@ final class CodeBuilder {
         code.add(new Instr(opcode, 0, label, line, endLine, column, endColumn));
     }
 
+    /**
+     * Emits a {@code LOAD_CONST} whose index is filled in later, and returns the instruction.
+     *
+     * <p>The module's {@code __annotate__} function is stored before the body runs but its code object
+     * is the last constant the reference compiler adds (the annotation pass runs after the body), so
+     * the instruction comes first and the pool entry does not.
+     */
+    int emitConstPlaceholder() {
+        return emit(Opcodes.LOAD_CONST, 0);
+    }
+
+    /** Gives an instruction emitted earlier its final argument. */
+    void setArg(int instruction, int arg) {
+        code.get(instruction).arg = arg;
+    }
+
     /** Opens a handler covering the instructions emitted from now on. */
     Handler startHandler(Label target, int stackLevel, boolean pushLasti) {
         Handler handler = new Handler(code.size(), target, stackLevel, pushLasti);
@@ -177,6 +193,58 @@ final class CodeBuilder {
         return index;
     }
 
+    /**
+     * What the reference assembler does to the constant pool after code generation, and therefore what
+     * {@code co_consts} finally holds.
+     *
+     * <p>Every {@code LOAD_CONST} of an exact {@code int} in {@code 0..255} becomes
+     * {@code LOAD_SMALL_INT}, which carries the value in its argument and needs no pool entry. The
+     * reference then drops every constant no instruction refers to, except index 0 — that slot is
+     * kept whether used or not because it may hold a docstring. Doing both keeps the index, order and
+     * contents of {@code co_consts} identical, not just equivalent.
+     */
+    private void optimizeConstants() {
+        for (Instr instr : code) {
+            if (instr.opcode != Opcodes.LOAD_CONST) {
+                continue;
+            }
+            PyObject value = constantValues.get(instr.arg);
+            if (value instanceof PyInt integer && integer.fitsLong()) {
+                long small = integer.getValue().longValue();
+                if (0 <= small && small <= 255) {
+                    instr.opcode = Opcodes.LOAD_SMALL_INT;
+                    instr.arg = (int) small;
+                }
+            }
+        }
+        boolean[] used = new boolean[constantValues.size()];
+        if (used.length > 0) {
+            used[0] = true;
+        }
+        for (Instr instr : code) {
+            if (instr.opcode == Opcodes.LOAD_CONST) {
+                used[instr.arg] = true;
+            }
+        }
+        int[] remap = new int[used.length];
+        List<PyObject> kept = new ArrayList<>();
+        for (int i = 0; i < used.length; i++) {
+            if (used[i]) {
+                remap[i] = kept.size();
+                kept.add(constantValues.get(i));
+            } else {
+                remap[i] = -1;
+            }
+        }
+        for (Instr instr : code) {
+            if (instr.opcode == Opcodes.LOAD_CONST) {
+                instr.arg = remap[instr.arg];
+            }
+        }
+        constantValues.clear();
+        constantValues.addAll(kept);
+    }
+
     NativeCode build(
             String fileName,
             String name,
@@ -189,6 +257,7 @@ final class CodeBuilder {
             List<String> varNames,
             List<String> cellVars,
             List<String> freeVars) {
+        optimizeConstants();
         layout();
 
         int units = 0;

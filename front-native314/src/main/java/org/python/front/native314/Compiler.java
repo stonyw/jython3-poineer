@@ -53,6 +53,7 @@ public final class Compiler {
     private static final int SET_FUNCTION_CLOSURE = 8;
     private static final int SET_FUNCTION_ANNOTATE = 16;
 
+    private static final int INTRINSIC_PRINT = 1;
     private static final int INTRINSIC_IMPORT_STAR = 2;
     private static final int INTRINSIC_LIST_TO_TUPLE = 6;
     private static final int INTRINSIC_UNARY_POSITIVE = 5;
@@ -421,17 +422,26 @@ public final class Compiler {
         this.fileName = fileName;
     }
 
-    /** Compiles a parsed module into a code object. */
-    public static NativeCode compile(Ast module, String fileName) {
-        return new Compiler(fileName).compileModule(module);
+    /**
+     * Compiles one parsed root into a code object, in the mode its kind names.
+     *
+     * <p>{@code Module} is {@code exec}, {@code Expression} is {@code eval} and {@code Interactive} is
+     * {@code single}; the root is what the parser chose, so callers never pass a mode string.
+     */
+    public static NativeCode compile(Ast root, String fileName) {
+        Compiler compiler = new Compiler(fileName);
+        return switch (root.kind()) {
+            case "Module" -> compiler.compileModule(root);
+            case "Expression" -> compiler.compileExpression(root);
+            case "Interactive" -> compiler.compileInteractive(root);
+            default -> throw new IllegalArgumentException(
+                    "expected Module, Expression or Interactive, got " + root.kind());
+        };
     }
 
     private NativeCode compileModule(Ast module) {
-        if (!"Module".equals(module.kind())) {
-            throw new IllegalArgumentException("expected Module, got " + module.kind());
-        }
-        Symtable table = Symtable.build(module, fileName);
         List<Object> body = seq(module.field("body"));
+        Symtable table = Symtable.build(module, fileName);
         scope = new Scope(null, table.top(), "<module>", body);
         builder = scope.builder;
 
@@ -451,11 +461,7 @@ public final class Compiler {
         String docstring = docString(body);
         builder.at(module);
         builder.emit(Opcodes.RESUME, 0);
-        if (annotate != null) {
-            emitAnnotationObject(module, annotate);
-            builder.at(module);
-            builder.emit(Opcodes.STORE_NAME, builder.addName("__annotate__"));
-        }
+        AnnotationStore annotation = emitAnnotationPrologue(module, annotate);
         if (scope.entry.hasConditionalAnnotations) {
             builder.at(module);
             builder.emit(Opcodes.BUILD_SET, 0);
@@ -471,21 +477,133 @@ public final class Compiler {
         for (int i = start; i < body.size(); i++) {
             statement(ast(body.get(i)));
         }
-        builder.at(module);
+        return finishModule(module, annotate, annotation, scope, "<module>", 1, 0);
+    }
+
+    /** Compiles a parsed {@code eval} expression into a code object. */
+    private NativeCode compileExpression(Ast expression) {
+        Ast body = ast(expression.field("body"));
+        Symtable table = Symtable.build(expression, fileName);
+        scope = new Scope(null, table.top(), "<module>", List.of());
+        builder = scope.builder;
+
+        builder.at(expression);
+        builder.emit(Opcodes.RESUME, 0);
+        builder.at(body);
+        expression(body);
+        builder.at(expression);
+        builder.emit(Opcodes.RETURN_VALUE);
+        return build(scope, "<module>", 1, 0);
+    }
+
+    /**
+     * Compiles a parsed {@code single} statement into a code object.
+     *
+     * <p>The reference echoes expression statements through {@code CALL_INTRINSIC_1 1} instead of
+     * dropping them, and treats no leading string literal as a docstring: {@code single} input is one
+     * interactive line, not a module whose {@code __doc__} persists.
+     */
+    private NativeCode compileInteractive(Ast interactive) {
+        List<Object> body = seq(interactive.field("body"));
+        Symtable table = Symtable.build(interactive, fileName);
+        scope = new Scope(null, table.top(), "<module>", body);
+        builder = scope.builder;
+
+        List<Ast> annotations = scanAnnotations(body);
+        Annotation annotate =
+                annotations.isEmpty()
+                        ? null
+                        : annotationCode(
+                                interactive,
+                                scope.entry.annotationBlock,
+                                "__annotate__",
+                                1,
+                                null,
+                                null,
+                                annotations);
+
+        builder.at(interactive);
+        builder.emit(Opcodes.RESUME, 0);
+        AnnotationStore annotation = emitAnnotationPrologue(interactive, annotate);
+        if (scope.entry.hasConditionalAnnotations) {
+            builder.at(interactive);
+            builder.emit(Opcodes.BUILD_SET, 0);
+            builder.emit(Opcodes.STORE_NAME, builder.addName("__conditional_annotations__"));
+        }
+        for (Object statement : body) {
+            interactiveStatement(ast(statement));
+        }
+        return finishModule(interactive, annotate, annotation, scope, "<module>", 1, 0);
+    }
+
+    /** One {@code single}-mode statement: expressions are shown, everything else runs as usual. */
+    private void interactiveStatement(Ast node) {
+        if ("Expr".equals(node.kind())) {
+            expression(ast(node.field("value")));
+            builder.at(node);
+            builder.emit(Opcodes.CALL_INTRINSIC_1, INTRINSIC_PRINT);
+            builder.emit(Opcodes.POP_TOP);
+            return;
+        }
+        statement(node);
+    }
+
+    /**
+     * Emits the {@code __annotate__} store that opens a module body, returning the two slots the
+     * annotation pass fills in later.
+     *
+     * <p>The store has to come first — the body may read the name — but the reference creates both
+     * its name and its code constant only after the body, because its annotation pass runs last.
+     * Deferring both ends up with the same instruction stream and the reference's {@code co_names}
+     * and {@code co_consts} order.
+     */
+    private AnnotationStore emitAnnotationPrologue(Ast node, Annotation annotate) {
+        if (annotate == null) {
+            return null;
+        }
+        int load = emitAnnotationObjectStart(node, annotate);
+        emitAnnotationObjectEnd(annotate);
+        builder.at(node);
+        int store = builder.emit(Opcodes.STORE_NAME, 0);
+        return new AnnotationStore(load, store);
+    }
+
+    /** The instruction indices a deferred module annotation pass still has to fill in. */
+    private record AnnotationStore(int load, int store) {
+    }
+
+    /** The {@code None} return and the deferred annotation constant that close a module body. */
+    private NativeCode finishModule(
+            Ast node,
+            Annotation annotate,
+            AnnotationStore annotation,
+            Scope owner,
+            String qualName,
+            int firstLine,
+            int flags) {
+        if (annotate != null) {
+            builder.setArg(annotation.load(), builder.addConst(annotate.code));
+            builder.setArg(annotation.store(), builder.addName("__annotate__"));
+        }
+        builder.at(node);
         builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyNone.INSTANCE));
         builder.emit(Opcodes.RETURN_VALUE);
+        return build(owner, qualName, firstLine, flags);
+    }
+
+    private NativeCode build(Scope owner, String qualName, int firstLine, int flags) {
         return builder.build(
                 fileName,
                 "<module>",
-                "<module>",
-                1,
+                qualName,
+                firstLine,
                 0,
                 0,
                 0,
-                0,
-                scope.varNames,
-                scope.cellVars,
-                scope.freeVars);
+                flags,
+                owner.varNames,
+                owner.cellVars,
+                owner.freeVars);
     }
 
     // ------------------------------------------------------------------
@@ -3182,6 +3300,13 @@ public final class Compiler {
 
     /** Emits the annotate function object, closing over the free variables it needs. */
     private void emitAnnotationObject(Ast node, Annotation annotate) {
+        int slot = emitAnnotationObjectStart(node, annotate);
+        emitAnnotationObjectEnd(annotate);
+        builder.setArg(slot, builder.addConst(annotate.code));
+    }
+
+    /** Pushes the closure tuple, if any, and the placeholder load of the code object. */
+    private int emitAnnotationObjectStart(Ast node, Annotation annotate) {
         builder.at(node);
         if (!annotate.freeVars.isEmpty()) {
             for (String free : annotate.freeVars) {
@@ -3189,7 +3314,11 @@ public final class Compiler {
             }
             builder.emit(Opcodes.BUILD_TUPLE, annotate.freeVars.size());
         }
-        builder.emit(Opcodes.LOAD_CONST, builder.addConst(annotate.code));
+        return builder.emitConstPlaceholder();
+    }
+
+    /** {@code MAKE_FUNCTION}, plus the closure attribute when the annotate function has free vars. */
+    private void emitAnnotationObjectEnd(Annotation annotate) {
         builder.emit(Opcodes.MAKE_FUNCTION);
         if (!annotate.freeVars.isEmpty()) {
             builder.emit(Opcodes.SET_FUNCTION_ATTRIBUTE, SET_FUNCTION_CLOSURE);

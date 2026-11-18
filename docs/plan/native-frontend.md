@@ -447,7 +447,7 @@ PEG 解析器 + 3.14 grammar + AST（手写转写，见 §4.2）。其后建议�
 - **5b-4**：`TemplateStr`（t-string）与 async 家族。两半互不依赖，拆为 **5b-4a（已完成，
   见 §4.11）**：PEP 750 t-string；**5b-4b（已完成，见 §4.12）**：`async def`/`await`/
   `async for`/`async with` 与异步推导式。5c 仍为 `eval`/`single` 编译模式。
-- **5c**：`eval`/`single` 编译模式与 `co_consts` 顺序收口。
+- **5c（已完成，见 §4.13）**：`eval`/`single` 编译模式与 `co_consts` 顺序收口。
 
 **范围**（全部在 `front-native314`，`runtime`/`front-cpython314`/`embedding`/`jy3` 未改一行）：
 
@@ -804,6 +804,68 @@ PEP 695 顺延为 5b-3c。本片未改 `runtime`。
   `ag.__anext__().send(None)`、自定义 `__aiter__`/`__anext__`/`__aenter__`/`__aexit__`。
 - async 生成器 `yield` 后的 `POP_TOP` 由表达式语句层统一处理，与 CPython 的表达式栈规则一致，
   不是新增特例。
+
+### 4.13 切片 5c：`eval`/`single` 编译模式与 `co_consts` 收口（2026-11-19，已完成）
+
+**新增能力**（`Compiler`、`CodeBuilder`、`Parser`、`Symtable` 与测试；`runtime` 未改一行）：
+
+- `Parser.parseInteractive(source, filename)`：按 `interactive` 规则解析，产出 `Interactive` 根
+  节点。空输入按 pegen 的行为失败为 `SyntaxError: invalid syntax`；首条完整语句之后若还有
+  第二个语句（换行分隔），抛
+  `SyntaxError: multiple statements found while compiling a single statement`，与 CPython
+  的 `bad_single_statement` 同源。
+- `Symtable.build` 增加 `Interactive` 分支：按语句 `visitStmt`，**不**设 `hasDocstring`——
+  single 模式的首字符串是要回显的表达式，不是 docstring（实测 `co_flags` 无
+  `CO_HAS_DOCSTRING`）。
+- `Compiler.compile` 改为按根节点分派：`Module` → exec、`Expression` → eval、
+  `Interactive` → single；其余根节点抛 `IllegalArgumentException`。
+- exec：模块体；eval：`RESUME 0` + 表达式 + `RETURN_VALUE`，`co_name` 与 `co_qualname` 均为
+  `<module>`；single：同 exec 的语句编译，但 `Expr` 语句在 `POP_TOP` 前插
+  `CALL_INTRINSIC_1 1`（`INTRINSIC_PRINT`）回显，且模块 docstring 特例关闭。
+- `CodeBuilder.optimizeConstants()`：复刻 CPython 装配期两步收口，使 `co_consts` 的**索引、
+  顺序与内容**都一致：
+  1. 值为 `0..255` 精确 `int` 的 `LOAD_CONST` 改写为 `LOAD_SMALL_INT`，值进 oparg
+     （`flowgraph.c` 的 `maybe_instr_make_load_smallint`）；
+  2. 删除无指令引用的常量并重映射，但**永远保留 index 0**（可能是 docstring）
+     （`remove_unused_consts`）。
+- `AnnotationStore`：模块注解的 `LOAD_CONST <code __annotate__>` 与 `STORE_NAME
+  "__annotate__"` 都在开头占位、body 之后回填，因此 `co_consts` 与 `co_names` 中
+  `__annotate__` 排最后，与 CPython 的 `_PyCompile_StartAnnotationSetup`/
+  `EndAnnotationSetup` 一致。
+
+**判据**（可执行）：
+
+1. `env -u PYTHONPATH ./gradlew :front-native314:test --rerun-tasks` → **291** 例全绿
+   （tokenizer 31 + parser 28 + ast-text 11 + 接缝 7 + parser 模式 5 + symtable 52 +
+   原生代码 141 + **编译模式 16**）。
+2. 编译模式 16 例 = eval **6** + single **6** + exec **4**；逐份语料一个 `DynamicTest`，
+   `CodeModesDifferentialTest` 按模式分别解析、编译，再比对
+   `name/qualname/flags/argcount/posonlyargcount/kwonlyargcount/firstlineno/names/consts`
+   与（eval/single）`cellvars`/`freevars`；eval 另真求值比对 `result`，single 另把
+   `sys.stdout` 指向 sink 后真执行、比对回显文本。
+3. 失败信息可定位到字段，例如
+   `code/modes/exec/03_plain.py: consts expected [1, None] but was [1, 2, None]`。
+4. 基准由 `front-native314/tools/generate_mode_expected.py`（python3.14）生成，`--check` →
+   16 份 **0 stale**；`generate_code_expected.py --check` → 135 份 **0 stale**；测试运行
+   **不要求** `python3.14`。
+5. `./gradlew check` 全绿；执行链未切换（`Cpython314Compiler` 仍是唯一
+   `SourceCompiler` 实现）。
+
+**已具名分歧**（如实挂着，未改语料或放宽判据）：
+
+- **模块/类的 `co_varnames` 非空**：本前端给模块/类作用域的每个局部符号都分配 fast 槽
+  （内联推导式的目标因此可直接 `STORE_FAST`），CPython 那里 `co_varnames` 为空。测试在
+  exec/single 模式跳过 `varnames` 比较并在用例 javadoc 具名；eval 仍完整比较（空表）。
+- **无值注解的孤立 `0`**：CPython 对 `x: int`（不带值）产生
+  `co_consts == (0, <code __annotate__>, None)`，`0` 无人引用，是汇编期残留；本前端给出
+  `(<code __annotate__>, None)`。语料全部带值，未用该形态，故不影响判据，但分歧成立。
+- **`multiple statements` 错误位置**：CPython 报 `lineno=1, offset=4`、`text='x=1\n'`
+  （第一条语句行末）；本前端当前报到第 1 行第 1 列。消息文本已一致，**位置对齐留给切片 7**
+  （语法错误消息逐字节一致）。
+- 单条语句内的分号（`a = 1; b = 2`）合法并整体回显为空输出，与 CPython 一致，非分歧。
+
+**切片 6 接口**：`Compiler` 现在只认三种根节点，`NativeCode` 已完整回答 `PyCode`；切片 6
+只需把 `PyRuntime` 的 code 入口与解释器对 `NativeCode` 的用法固化为测试，不改编译侧接口。
 
 ## 5. M5.2 标准库分发与引导
 

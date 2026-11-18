@@ -49,6 +49,53 @@ public final class Parser extends ParserExpr {
         }
     }
 
+    /**
+     * Parses one interactive statement, the way {@code ast.parse(..., mode="single")} does.
+     *
+     * <p>The grammar allows a compound statement or one line of simple statements; the reference
+     * parser then refuses any remaining input with the message below rather than with a plain syntax
+     * error, and this keeps that distinction.
+     */
+    public static Ast parseInteractive(String source, String filename) {
+        Parser parser = parserFor(source, filename);
+        try {
+            List<Object> body = parser.interactive();
+            return Ast.node("Interactive", "body", body);
+        } catch (SingleStatementFail fail) {
+            throw new ParseError(
+                    "SyntaxError",
+                    "multiple statements found while compiling a single statement",
+                    1,
+                    1,
+                    1,
+                    1,
+                    ParseError.lineText(source, 1),
+                    filename);
+        } catch (Fail fail) {
+            throw parser.syntaxError();
+        }
+    }
+
+    private static final class SingleStatementFail extends RuntimeException {
+        SingleStatementFail() {
+            super(null, null, false, false);
+        }
+    }
+
+    private List<Object> interactive() {
+        if (type() == Tokens.ENDMARKER) {
+            throw Fail.INSTANCE;
+        }
+        List<Object> body = statement();
+        while (type() == Tokens.NEWLINE) {
+            advance();
+        }
+        if (type() != Tokens.ENDMARKER) {
+            throw new SingleStatementFail();
+        }
+        return body;
+    }
+
     private static Parser parserFor(String source, String filename) {
         List<Token> tokens;
         try {

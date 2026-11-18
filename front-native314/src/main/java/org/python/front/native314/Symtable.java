@@ -135,7 +135,7 @@ public final class Symtable {
         this.futureLoc = future.loc;
     }
 
-    /** Builds the symbol table for a {@code Module} or {@code Expression} root. */
+    /** Builds the symbol table for a {@code Module}, {@code Expression} or {@code Interactive} root. */
     public static Symtable build(Ast module, String filename) {
         Symtable st = new Symtable(module, filename);
         st.top = st.enterBlock("top", MODULE_BLOCK, new Loc(0, 0, 0, 0));
@@ -147,6 +147,12 @@ public final class Symtable {
                 st.cur.hasDocstring = true;
             }
             for (Object s : body) {
+                st.visitStmt(ast(s));
+            }
+        } else if (module.kind().equals("Interactive")) {
+            // `single` input is still a module scope, but its leading string is an expression to be
+            // echoed, not a docstring, so nothing is marked here.
+            for (Object s : seq(module.field("body"))) {
                 st.visitStmt(ast(s));
             }
         } else {

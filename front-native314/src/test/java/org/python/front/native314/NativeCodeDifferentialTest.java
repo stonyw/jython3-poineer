@@ -185,8 +185,10 @@ class NativeCodeDifferentialTest {
     /**
      * Relative imports cannot run in the corpus — there is no package to be relative to — so their
      * level and from-list are checked in the instruction stream the compiler emitted instead:
-     * {@code LOAD_CONST level, LOAD_CONST fromlist, IMPORT_NAME module} is the order the interpreter
-     * pops in.
+     * {@code <level>, LOAD_CONST fromlist, IMPORT_NAME module} is the order the interpreter pops in.
+     * A level in {@code 0..255} is an exact small int, so the assembler has already turned its
+     * {@code LOAD_CONST} into {@code LOAD_SMALL_INT} with the value in the argument, the same way
+     * CPython does; the from-list stays a real tuple constant.
      */
     private static void assertImport(
             String source, String module, int level, String fromList,
@@ -203,8 +205,8 @@ class NativeCodeDifferentialTest {
             }
         }
         assertThat(at).as("IMPORT_NAME in\n" + source).isGreaterThan(1);
-        assertThat(instructions.opcodeAt(at - 2)).isEqualTo(Opcodes.LOAD_CONST);
-        assertThat(Slots.repr(constants.at(instructions.argAt(at - 2)))).isEqualTo("" + level);
+        assertThat(instructions.opcodeAt(at - 2)).isEqualTo(Opcodes.LOAD_SMALL_INT);
+        assertThat(instructions.argAt(at - 2)).isEqualTo(level);
         assertThat(instructions.opcodeAt(at - 1)).isEqualTo(Opcodes.LOAD_CONST);
         assertThat(Slots.repr(constants.at(instructions.argAt(at - 1)))).isEqualTo(fromList);
         assertThat(Slots.repr(names.at(instructions.argAt(at)))).isEqualTo("'" + module + "'");
