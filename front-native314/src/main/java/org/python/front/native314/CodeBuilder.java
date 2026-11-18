@@ -304,16 +304,20 @@ final class CodeBuilder {
         return switch (opcode) {
             case Opcodes.POP_TOP, Opcodes.RETURN_VALUE, Opcodes.STORE_NAME, Opcodes.STORE_FAST,
                     Opcodes.STORE_GLOBAL, Opcodes.STORE_DEREF, Opcodes.DELETE_ATTR, Opcodes.END_FOR,
-                    Opcodes.POP_ITER, Opcodes.MAKE_FUNCTION, Opcodes.SET_FUNCTION_ATTRIBUTE -> -1;
+                    Opcodes.POP_ITER, Opcodes.MAKE_FUNCTION, Opcodes.SET_FUNCTION_ATTRIBUTE,
+                    Opcodes.STORE_FAST_MAYBE_NULL, Opcodes.FORMAT_WITH_SPEC -> -1;
             case Opcodes.LOAD_CONST, Opcodes.LOAD_NAME, Opcodes.LOAD_FAST, Opcodes.LOAD_DEREF,
-                    Opcodes.LOAD_GLOBAL, Opcodes.PUSH_NULL, Opcodes.COPY, Opcodes.FOR_ITER -> 1;
+                    Opcodes.LOAD_GLOBAL, Opcodes.PUSH_NULL, Opcodes.COPY, Opcodes.FOR_ITER,
+                    Opcodes.LOAD_BUILD_CLASS, Opcodes.LOAD_LOCALS, Opcodes.LOAD_FAST_AND_CLEAR,
+                    Opcodes.LOAD_SMALL_INT -> 1;
             case Opcodes.STORE_ATTR, Opcodes.DELETE_SUBSCR, Opcodes.BINARY_SLICE, Opcodes.MAP_ADD,
                     Opcodes.COMPARE_OP, Opcodes.BINARY_OP -> -2;
             case Opcodes.STORE_SUBSCR -> -3;
             case Opcodes.STORE_SLICE -> -4;
             case Opcodes.POP_JUMP_IF_FALSE, Opcodes.POP_JUMP_IF_TRUE, Opcodes.POP_JUMP_IF_NONE,
                     Opcodes.POP_JUMP_IF_NOT_NONE -> -1;
-            case Opcodes.BUILD_LIST, Opcodes.BUILD_TUPLE, Opcodes.BUILD_SET -> 1 - arg;
+            case Opcodes.BUILD_LIST, Opcodes.BUILD_TUPLE, Opcodes.BUILD_SET,
+                    Opcodes.BUILD_STRING -> 1 - arg;
             case Opcodes.BUILD_MAP -> 1 - 2 * arg;
             case Opcodes.BUILD_SLICE -> 1 - arg;
             case Opcodes.LIST_APPEND, Opcodes.LIST_EXTEND, Opcodes.SET_ADD, Opcodes.SET_UPDATE,

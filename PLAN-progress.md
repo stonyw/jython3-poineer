@@ -2564,3 +2564,43 @@ match、except/with、生成器、模块层 `yield`，以及 28 类静态错误�
 
 **下一片接口**：5b 只需在 `Compiler` 的语句/表达式分派里补 `case` 并发射异常表；`CodeBuilder`
 的位置记录已按 unit 保存，异常表可在 `build` 阶段追加，`NativeCode` 属性面无需改动。
+
+## M5.1 切片 5b-1 明细：类 / `lambda` / 推导式 / 装饰器 / f-string（2026-11-19）
+
+**拆分登记**：切片 5b 进一步拆为 **5b-1（本片）/ 5b-2（生成器、异常与 `with`、`*bases`/
+`**kwds`）/ 5b-3（`import`、`match`、注解与 PEP 695）/ 5b-4（`TemplateStr` 与 async）**；
+5a 记录的 `5b` 单一编号自此失效，后续文档以 5b-1…5b-4 为准。
+
+**范围**（改动仅在 `front-native314`：`Compiler.java`、`CodeBuilder.java`、
+`NativeCodeDifferentialTest.java` 与新增语料/基准）：
+
+- **类定义**：类体为独立 code object（类作用域 `LOAD_NAME`/`STORE_NAME`，`LOAD_LOCALS`
+  收尾）；单/多基类、`metaclass=` 等类关键字（`CALL_KW`）、类变量、方法、嵌套类、类
+  docstring。方法使用 `__class__` 或零参 `super()` 时，类体 `MAKE_CELL __class__` 后以
+  `LOAD_FAST; COPY 1; STORE_NAME __classcell__` 交给构建器，方法经闭包元组取得该 cell；
+  类作用域自由名走 `LOAD_LOCALS` + `LOAD_FROM_DICT_OR_DEREF`。
+- **`lambda`**：独立 code object，`co_name = "<lambda>"`、`co_qualname` 为
+  `outer.<locals>.<lambda>`；默认值、`*args`、仅关键字、`**kwargs`、自由变量。
+- **推导式**：`ListComp`/`SetComp`/`DictComp` 按 PEP 709 内联（不生成 `.0` 隐藏函数）：
+  `GET_ITER` 后用 `LOAD_FAST_AND_CLEAR` 备份目标、`SWAP` 排布、结尾 `STORE_FAST` 还原；
+  类作用域内非目标名改 `LOAD_GLOBAL`；支持多 `for`、`if`、嵌套推导式与外层捕获。
+- **装饰器**：函数与类的 `decorator_list` 自下而上应用，`CALL 0`（被装饰对象占 `self` 槽）。
+- **f-string**：`CONVERT_VALUE`（`!s`/`!r`/`!a`）、`FORMAT_SIMPLE`/`FORMAT_WITH_SPEC`
+  （含嵌套 `format_spec` 递归）与 `BUILD_STRING`。
+
+**判据**：`env -u PYTHONPATH ./gradlew :front-native314:test --rerun-tasks` → **193** 例全绿；
+差分 **59** 例 = ok **47** + err **10** + 拒绝清单 1 + `newCode` 重建 1（本轮新增 ok 20、
+err 2）；基准共 **57** 份，`generate_code_expected.py --check` → **0 stale**；测试不依赖
+机器上的 `python3.14`。
+
+**仍拒绝**（`CompileError` 点名切片）：`yield`/`yield from`/`GeneratorExp`、`try`/`except`/
+`finally`/`raise`/`with`、`import`/`from ... import`、`match`、`AnnAssign` 与注解、PEP 695
+类型参数与 `type` 别名、`TemplateStr`、`async def`/`await`/`async for`/`async with`、
+`ClassDef` 的 `*bases`/`**kwds`。
+
+**具名分歧**：类体未输出 3.14 的 `__classdict__`/`__static_attributes__`（运行时可选项）；
+推导式内联后不生成 `.0` 隐藏名，故 `co_names`/`co_varnames` 条目与 CPython 不同而语义一致。
+
+**下一片接口**：5b-2 在 `Compiler` 的 `Try`/`With`/`Yield` 分派上补 `case`，并在
+`CodeBuilder.build` 阶段把已按 unit 记录的异常区间编码进 `co_exceptiontable`；
+`NativeCode.handlerFor` 只需改为解码该表，`PyCode` 属性面不变。

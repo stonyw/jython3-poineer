@@ -1,0 +1,3 @@
+{"probe":"r1","repr":"42"}
+{"probe":"r2","repr":"42"}
+{"probe":"r3","repr":"'Outer.Inner'"}

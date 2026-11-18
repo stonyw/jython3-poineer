@@ -432,14 +432,17 @@ PEG 解析器 + 3.14 grammar + AST（手写转写，见 §4.2）。其后建议�
 **拆分说明**：切片 5（code object / `NativeCode`）的实际工作量明显超出单片范围，按用户授权拆为
 **5a / 5b / 5c**，编号在此登记：
 
-- **5a（本片）**：code object 模型、指令构建器、行表/位置表、最大栈深，以及「可执行子集」的
+- **5a（已完成）**：code object 模型、指令构建器、行表/位置表、最大栈深，以及「可执行子集」的
   AST → 字节码：表达式、赋值、控制流、普通函数与闭包。产出能被 `runtime` 解释器真正执行的
   `NativeCode`，并以差分测试验收。
-- **5b**：类、lambda、推导式/生成器表达式、f-string/`TemplateStr`、`yield`/`yield from`、
-  异常（`try`/`raise`/`with`）、`match`、`import`、装饰器、注解（含 3.14 的 `__annotate__`）、
-  PEP 695 类型参数、`AnnAssign`。5a 对这些构造一律 `CompileError` 点名拒绝。
-- **5c**：`eval`/`single` 编译模式、`co_exceptiontable` 的真实编码与解释器 handler、
-  常量/名字与 CPython 的 `co_consts` 顺序对齐收口。
+- **5b-1（已完成，见 §4.6）**：类定义（含 `__class__` cell / 零参 `super()`）、`lambda`、
+  `list`/`set`/`dict` 推导式（PEP 709 内联）、函数与类装饰器、f-string 全形态。
+- **5b-2**：生成器（`yield`/`yield from`/`GeneratorExp`）、异常（`try`/`except`/`else`/
+  `finally`/`raise`/`with` 与 `co_exceptiontable` 真实编码）、`ClassDef` 的 `*bases`/`**kwds`。
+- **5b-3**：`import`/`from ... import`、`match`、`AnnAssign` 与注解（3.14 `__annotate__`）、
+  PEP 695 类型参数与 `type` 别名。
+- **5b-4**：`TemplateStr`（t-string）、`async def`/`await`/`async for`/`async with`。
+- **5c**：`eval`/`single` 编译模式与 `co_consts` 顺序收口。
 
 **范围**（全部在 `front-native314`，`runtime`/`front-cpython314`/`embedding`/`jy3` 未改一行）：
 
@@ -508,9 +511,49 @@ PEG 解析器 + 3.14 grammar + AST（手写转写，见 §4.2）。其后建议�
   普通表达式 `STORE_NAME "__doc__"`；函数 docstring 进 `co_consts[0]` 并置
   `CO_HAS_DOCSTRING`。
 
-**下一片（5b）接口边界**：`Compiler` 已把「语句/表达式分派 + `CompileError` 拒绝」收在一处，
-5b 只需补新的 `case` 与异常表发射；`CodeBuilder` 的位置记录已按 unit 保存，异常表编码可在
-`build` 阶段追加而不改 `NativeCode` 的属性面。
+**后续切片接口边界**：`Compiler` 把「语句/表达式分派 + `CompileError` 拒绝」收在一处，
+后续切片只需补新的 `case` 与异常表发射；`CodeBuilder` 的位置记录按 unit 保存，异常表编码可在
+`build` 阶段追加而不改 `NativeCode` 的属性面。5b-1 已按此边界落地（见 §4.6）。
+
+### 4.6 切片 5b-1：类、`lambda`、推导式、装饰器与 f-string（2026-11-19，已完成）
+
+**新增能力**（均在 5a 的 `Compiler`/`CodeBuilder` 上扩展，未改 `runtime` 与默认执行链）：
+
+- **类定义**：类体编译为独立 code object（类作用域走 `LOAD_NAME`/`STORE_NAME`，
+  `LOAD_LOCALS` 收尾）；支持单/多基类、`metaclass=` 等关键字实参（`CALL_KW`）、类变量、
+  方法、嵌套类、类 docstring。方法引用 `__class__` 或调用零参 `super()` 时，类体用
+  `MAKE_CELL __class__` 建立 cell，并以 `LOAD_FAST/COPY 1/STORE_NAME __classcell__`
+  交给构建器；方法经闭包元组取得该 cell；类作用域内的自由名走
+  `LOAD_LOCALS` + `LOAD_FROM_DICT_OR_DEREF`。
+- **`lambda`**：独立 code object，`co_name = "<lambda>"`，`co_qualname` 为
+  `outer.<locals>.<lambda>`；支持默认值、`*args`、仅关键字、`**kwargs` 与自由变量。
+- **推导式**：`ListComp`/`SetComp`/`DictComp` 按 3.14 的 PEP 709 **内联**（不再生成独立
+  `.0` 函数）：`GET_ITER` 后用 `LOAD_FAST_AND_CLEAR` 备份目标、`SWAP` 排布，结束以
+  `STORE_FAST` 还原；类作用域内的非目标名改走 `LOAD_GLOBAL`。支持多 `for`、`if` 过滤、
+  嵌套推导式与外层变量捕获。`GeneratorExp` 归 5b-2。
+- **装饰器**：函数与类的 `decorator_list` 自下而上应用，`CALL 0` 时被装饰对象占 `self`
+  槽（与 3.14 的调用约定一致），支持带参数装饰器。
+- **f-string**：`FormattedValue` 的 `!s`/`!r`/`!a` 走 `CONVERT_VALUE`，无格式说明走
+  `FORMAT_SIMPLE`、有说明走 `FORMAT_WITH_SPEC`，嵌套 `format_spec` 递归编译，最后
+  `BUILD_STRING` 收口。
+
+**判据**：`env -u PYTHONPATH ./gradlew :front-native314:test --rerun-tasks` → **193** 例全绿；
+差分用例 **59** 例（ok 47 + err 10 + 拒绝清单 + `newCode` 重建），即本轮新增 ok **20** 份、
+err **2** 份；基准共 **57** 份，`generate_code_expected.py --check` → 0 stale；测试仍不依赖
+机器上的 `python3.14`。
+
+**仍拒绝**（`CompileError` 点名后续切片）：`yield`/`yield from`/`GeneratorExp`、`try`/
+`except`/`finally`/`raise`/`with`、`import`/`from ... import`、`match`、`AnnAssign` 与
+各类注解、PEP 695 类型参数与 `type` 别名、`TemplateStr`、`async def`/`await`/
+`async for`/`async with`、`ClassDef` 的 `*bases`/`**kwds`。
+
+**具名分歧**：
+
+- 类体未输出 3.14.10 的 `__classdict__` / `__static_attributes__`（运行时可选项，本片语义
+  不受影响；待 5b-2/5c 评估是否需要补齐）。
+- 推导式按 PEP 709 内联后，`class` 作用域内被推导式引用的名字改走 `LOAD_GLOBAL`，与
+  CPython 3.14 一致；但本前端不生成 `.0` 隐藏名，因而 `co_names`/`co_varnames` 的具体
+  条目与 CPython 不同（语义一致）。
 
 ## 5. M5.2 标准库分发与引导
 

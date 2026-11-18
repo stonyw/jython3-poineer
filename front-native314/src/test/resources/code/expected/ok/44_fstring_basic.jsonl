@@ -1,0 +1,4 @@
+{"probe":"r1","repr":"'hello world'"}
+{"probe":"r2","repr":"'42 items'"}
+{"probe":"r3","repr":"\"'world' has 42 and 'world'\""}
+{"probe":"r4","repr":"'plain'"}

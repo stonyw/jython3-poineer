@@ -1,0 +1,5 @@
+{"probe":"r1","repr":"[0, 1, 2]"}
+{"probe":"r2","repr":"'outer'"}
+{"probe":"r3","repr":"(100, [0, 1, 2])"}
+{"probe":"r4","repr":"[0, 4, 8]"}
+{"probe":"r5","repr":"([0, 1, 2], 5)"}

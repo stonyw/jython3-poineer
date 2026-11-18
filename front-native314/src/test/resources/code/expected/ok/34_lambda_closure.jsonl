@@ -1,0 +1,4 @@
+{"probe":"r1","repr":"15"}
+{"probe":"r2","repr":"'<lambda>'"}
+{"probe":"r3","repr":"'make_adder.<locals>.<lambda>'"}
+{"probe":"r4","repr":"(3, 4)"}

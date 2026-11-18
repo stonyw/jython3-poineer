@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -56,6 +57,7 @@ public final class Compiler {
         final Scope parent;
         final Symtable.Entry entry;
         final boolean module;
+        final boolean classBody;
         final String qualName;
         final CodeBuilder builder = new CodeBuilder();
         final List<String> varNames = new ArrayList<>();
@@ -69,19 +71,19 @@ public final class Compiler {
             this.parent = parent;
             this.entry = entry;
             this.module = entry.type == Symtable.MODULE_BLOCK;
+            this.classBody = entry.type == Symtable.CLASS_BLOCK;
             this.qualName = qualName;
             collectSymbols();
         }
 
         private void collectSymbols() {
-            if (module) {
-                return;
-            }
             varNames.addAll(entry.varnames);
             for (Map.Entry<String, Integer> symbol : entry.symbols.entrySet()) {
                 String name = symbol.getKey();
                 int scope = (symbol.getValue() >> 12) & 0xF;
                 if (scope == Symtable.LOCAL) {
+                    // Module and class scopes only reach a fast slot for inlined comprehension
+                    // targets, but giving every local a slot keeps the target lookup trivial.
                     if (!varNames.contains(name)) {
                         varNames.add(name);
                     }
@@ -89,6 +91,11 @@ public final class Compiler {
                     cellVars.add(name);
                 } else if (scope == Symtable.FREE) {
                     freeVars.add(name);
+                }
+            }
+            if (classBody && entry.needsClassClosure) {
+                if (!cellVars.contains("__class__")) {
+                    cellVars.add(0, "__class__");
                 }
             }
             int next = 0;
@@ -133,6 +140,20 @@ public final class Compiler {
                     "no symbol table entry for function '" + name + "' defined at line "
                             + node.lineno());
         }
+
+        Symtable.Entry takeClassEntry(String name, Ast node) {
+            for (Symtable.Entry child : entry.children) {
+                if (child.type == Symtable.CLASS_BLOCK
+                        && child.name.equals(name)
+                        && !usedFunctions.contains(child)) {
+                    usedFunctions.add(child);
+                    return child;
+                }
+            }
+            throw new IllegalStateException(
+                    "no symbol table entry for class '" + name + "' defined at line "
+                            + node.lineno());
+        }
     }
 
     private static final class Loop {
@@ -149,6 +170,12 @@ public final class Compiler {
     private Scope scope;
     private CodeBuilder builder;
     private Deque<Loop> loops = new ArrayDeque<>();
+
+    /** Names bound by the inlined comprehension being compiled, which use fast slots. */
+    private Set<String> fastHidden = Set.of();
+
+    /** Non-zero while compiling the element and filters of an inlined comprehension. */
+    private int inlinedComp;
 
     private Compiler(String fileName) {
         this.fileName = fileName;
@@ -236,6 +263,7 @@ public final class Compiler {
             }
             case "Assert" -> assertStatement(node);
             case "FunctionDef" -> functionDef(node);
+            case "ClassDef" -> classDef(node);
             case "Break" -> {
                 if (loops.isEmpty()) {
                     throw new IllegalStateException("break outside a loop");
@@ -312,10 +340,10 @@ public final class Compiler {
 
     private void annAssign(Ast node) {
         if (node.field("annotation") != null) {
-            throw refuse(node, "annotated assignment");
+            throw refuseLater(node, "annotated assignment", "5b-3");
         }
         if (node.field("value") == null) {
-            throw refuse(node, "annotated assignment without a value");
+            throw refuseLater(node, "annotated assignment without a value", "5b-3");
         }
         expression(ast(node.field("value")));
         storeTarget(ast(node.field("target")));
@@ -431,10 +459,6 @@ public final class Compiler {
     }
 
     private void functionDef(Ast node) {
-        if (node.field("decorator_list") != null
-                && !seq(node.field("decorator_list")).isEmpty()) {
-            throw refuse(node, "decorators");
-        }
         if (node.field("returns") != null) {
             throw refuse(node, "function return annotations");
         }
@@ -443,30 +467,201 @@ public final class Compiler {
         }
         Ast arguments = ast(node.field("args"));
         refuseAnnotations(arguments);
-        List<Object> posonly = seq(arguments.field("posonlyargs"));
-        List<Object> positional = seq(arguments.field("args"));
-        List<Object> kwonly = seq(arguments.field("kwonlyargs"));
-        Ast vararg = ast(arguments.field("vararg"));
-        Ast kwarg = ast(arguments.field("kwarg"));
-        int argCount = posonly.size() + positional.size();
-        int posOnlyCount = posonly.size();
-        int kwOnlyCount = kwonly.size();
 
         String name = str(node.field("name"));
+        List<Object> decorators = seq(node.field("decorator_list"));
+        // Decorator expressions are evaluated before the defaults, top to bottom.
+        for (Object decorator : decorators) {
+            expression(ast(decorator));
+        }
         Symtable.Entry entry = scope.takeFunctionEntry(name, node);
+        String qualName = qualifiedName(name);
+        int firstLine = firstLine(node);
+        NativeCode code =
+                functionCode(
+                        node,
+                        entry,
+                        name,
+                        qualName,
+                        firstLine,
+                        arguments,
+                        null,
+                        seq(node.field("body")));
+        emitFunctionValue(node, arguments, code, freeVarsOf(entry));
+        // CALL 0 takes the function below as its self slot and the decorator as its callable, so
+        // the decorators are applied bottom up before the result is stored.
+        for (int i = 0; i < decorators.size(); i++) {
+            builder.at(node);
+            builder.emit(Opcodes.CALL, 0);
+        }
+        storeName(node, name);
+    }
 
+    private void classDef(Ast node) {
+        if (node.field("type_params") != null && !seq(node.field("type_params")).isEmpty()) {
+            throw refuse(node, "type parameters");
+        }
+        String name = str(node.field("name"));
+        List<Object> decorators = seq(node.field("decorator_list"));
+        for (Object decorator : decorators) {
+            expression(ast(decorator));
+        }
+
+        Symtable.Entry entry = scope.takeClassEntry(name, node);
+        String qualName = qualifiedName(name);
+        int firstLine = firstLine(node);
+        NativeCode code =
+                classCode(node, entry, name, qualName, firstLine, seq(node.field("body")));
+
+        List<Object> bases = seq(node.field("bases"));
+        List<Object> keywords = seq(node.field("keywords"));
+        List<String> classFree = freeVarsOf(entry);
+        builder.at(node);
+        builder.emit(Opcodes.LOAD_BUILD_CLASS);
+        builder.emit(Opcodes.PUSH_NULL);
+        if (!classFree.isEmpty()) {
+            // A class defined inside a function closes over that function's cells, which the class
+            // body reaches through COPY_FREE_VARS.
+            for (String free : classFree) {
+                builder.emit(Opcodes.LOAD_FAST, scope.slot(free));
+            }
+            builder.emit(Opcodes.BUILD_TUPLE, classFree.size());
+        }
+        builder.emit(Opcodes.LOAD_CONST, builder.addConst(code));
+        builder.emit(Opcodes.MAKE_FUNCTION);
+        if (!classFree.isEmpty()) {
+            builder.emit(Opcodes.SET_FUNCTION_ATTRIBUTE, SET_FUNCTION_CLOSURE);
+        }
+        builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyStr.of(name)));
+        for (Object base : bases) {
+            Ast value = ast(base);
+            if ("Starred".equals(value.kind())) {
+                throw refuse(value, "starred class bases");
+            }
+            expression(value);
+        }
+        int positional = 2 + bases.size();
+        if (keywords.isEmpty()) {
+            builder.at(node);
+            builder.emit(Opcodes.CALL, positional);
+        } else {
+            List<String> names = new ArrayList<>();
+            for (Object keyword : keywords) {
+                Ast value = ast(keyword);
+                if (value.field("arg") == null) {
+                    throw refuse(value, "starred class keywords");
+                }
+                expression(ast(value.field("value")));
+                names.add(str(value.field("arg")));
+            }
+            builder.at(node);
+            builder.emit(Opcodes.LOAD_CONST, builder.addConst(keywordNames(keywords)));
+            builder.emit(Opcodes.CALL_KW, positional + names.size());
+        }
+        // Same CALL 0 convention as a decorated function: the class sits in the self slot.
+        for (int i = 0; i < decorators.size(); i++) {
+            builder.at(node);
+            builder.emit(Opcodes.CALL, 0);
+        }
+        storeName(node, name);
+    }
+
+    private NativeCode classCode(
+            Ast node,
+            Symtable.Entry entry,
+            String name,
+            String qualName,
+            int firstLine,
+            List<Object> body) {
         Scope parent = scope;
         CodeBuilder outer = builder;
         Deque<Loop> outerLoops = loops;
-        String qualName =
-                parent.module ? name : parent.qualName + ".<locals>." + name;
         Scope inner = new Scope(parent, entry, qualName);
         scope = inner;
         builder = inner.builder;
         loops = new ArrayDeque<>();
 
-        List<Object> body = seq(node.field("body"));
         String docstring = docString(body);
+        builder.at(node);
+        if (!inner.freeVars.isEmpty()) {
+            builder.emit(Opcodes.COPY_FREE_VARS, inner.freeVars.size());
+        }
+        for (String cell : inner.cellVars) {
+            builder.emit(Opcodes.MAKE_CELL, inner.slot(cell));
+        }
+        builder.emit(Opcodes.RESUME, 0);
+        builder.emit(Opcodes.LOAD_NAME, builder.addName("__name__"));
+        builder.emit(Opcodes.STORE_NAME, builder.addName("__module__"));
+        builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyStr.of(qualName)));
+        builder.emit(Opcodes.STORE_NAME, builder.addName("__qualname__"));
+        builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyInt.of(firstLine)));
+        builder.emit(Opcodes.STORE_NAME, builder.addName("__firstlineno__"));
+        int start = 0;
+        if (docstring != null) {
+            builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyStr.of(docstring)));
+            builder.emit(Opcodes.STORE_NAME, builder.addName("__doc__"));
+            start = 1;
+        }
+        for (int i = start; i < body.size(); i++) {
+            statement(ast(body.get(i)));
+        }
+
+        boolean hasClassCell = inner.cellVars.contains("__class__");
+        builder.at(node);
+        if (hasClassCell) {
+            // The class body returns its own __class__ cell so __build_class__ can fill it.
+            builder.emit(Opcodes.LOAD_FAST, inner.slot("__class__"));
+            builder.emit(Opcodes.COPY, 1);
+            builder.emit(Opcodes.STORE_NAME, builder.addName("__classcell__"));
+            builder.emit(Opcodes.RETURN_VALUE);
+        } else {
+            builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyNone.INSTANCE));
+            builder.emit(Opcodes.RETURN_VALUE);
+        }
+        NativeCode code =
+                builder.build(
+                        fileName,
+                        name,
+                        qualName,
+                        firstLine,
+                        0,
+                        0,
+                        0,
+                        0,
+                        inner.varNames,
+                        inner.cellVars,
+                        inner.freeVars);
+        scope = parent;
+        builder = outer;
+        loops = outerLoops;
+        return code;
+    }
+
+    private NativeCode functionCode(
+            Ast node,
+            Symtable.Entry entry,
+            String name,
+            String qualName,
+            int firstLine,
+            Ast arguments,
+            Ast expressionBody,
+            List<Object> body) {
+        List<Object> posonly = seq(arguments.field("posonlyargs"));
+        List<Object> positional = seq(arguments.field("args"));
+        List<Object> kwonly = seq(arguments.field("kwonlyargs"));
+        int argCount = posonly.size() + positional.size();
+        int posOnlyCount = posonly.size();
+        int kwOnlyCount = kwonly.size();
+
+        Scope parent = scope;
+        CodeBuilder outer = builder;
+        Deque<Loop> outerLoops = loops;
+        Scope inner = new Scope(parent, entry, qualName);
+        scope = inner;
+        builder = inner.builder;
+        loops = new ArrayDeque<>();
+
+        String docstring = expressionBody == null ? docString(body) : null;
         if (docstring != null) {
             builder.addConst(PyStr.of(docstring));
         }
@@ -477,13 +672,12 @@ public final class Compiler {
         if (entry.varkeywords) {
             flags |= CO_VARKEYWORDS;
         }
-        if (!parent.module) {
+        if (!parent.module && !parent.classBody) {
             flags |= CO_NESTED;
         }
         if (docstring != null) {
             flags |= CO_HAS_DOCSTRING;
         }
-        int firstLine = node.lineno() < 0 ? 1 : node.lineno();
         builder.at(node);
         if (!inner.freeVars.isEmpty()) {
             builder.emit(Opcodes.COPY_FREE_VARS, inner.freeVars.size());
@@ -492,12 +686,18 @@ public final class Compiler {
             builder.emit(Opcodes.MAKE_CELL, inner.slot(cell));
         }
         builder.emit(Opcodes.RESUME, 0);
-        for (int i = docstring != null ? 1 : 0; i < body.size(); i++) {
-            statement(ast(body.get(i)));
+        if (expressionBody != null) {
+            expression(expressionBody);
+            builder.at(node);
+            builder.emit(Opcodes.RETURN_VALUE);
+        } else {
+            for (int i = docstring != null ? 1 : 0; i < body.size(); i++) {
+                statement(ast(body.get(i)));
+            }
+            builder.at(node);
+            builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyNone.INSTANCE));
+            builder.emit(Opcodes.RETURN_VALUE);
         }
-        builder.at(node);
-        builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyNone.INSTANCE));
-        builder.emit(Opcodes.RETURN_VALUE);
         NativeCode code =
                 builder.build(
                         fileName,
@@ -511,11 +711,15 @@ public final class Compiler {
                         inner.varNames,
                         inner.cellVars,
                         inner.freeVars);
-
         scope = parent;
         builder = outer;
         loops = outerLoops;
+        return code;
+    }
 
+    private void emitFunctionValue(
+            Ast node, Ast arguments, NativeCode code, List<String> freeVars) {
+        List<Object> kwonly = seq(arguments.field("kwonlyargs"));
         List<Object> defaults = seq(arguments.field("defaults"));
         List<Object> kwDefaults = seq(arguments.field("kw_defaults"));
         boolean hasDefaults = !defaults.isEmpty();
@@ -526,7 +730,7 @@ public final class Compiler {
                 break;
             }
         }
-        boolean hasClosure = !inner.freeVars.isEmpty();
+        boolean hasClosure = !freeVars.isEmpty();
 
         builder.at(node);
         if (hasDefaults) {
@@ -550,10 +754,10 @@ public final class Compiler {
             }
         }
         if (hasClosure) {
-            for (String free : inner.freeVars) {
-                builder.emit(Opcodes.LOAD_FAST, parent.slot(free));
+            for (String free : freeVars) {
+                builder.emit(Opcodes.LOAD_FAST, scope.slot(free));
             }
-            builder.emit(Opcodes.BUILD_TUPLE, inner.freeVars.size());
+            builder.emit(Opcodes.BUILD_TUPLE, freeVars.size());
         }
         builder.emit(Opcodes.LOAD_CONST, builder.addConst(code));
         builder.emit(Opcodes.MAKE_FUNCTION);
@@ -566,7 +770,32 @@ public final class Compiler {
         if (hasDefaults) {
             builder.emit(Opcodes.SET_FUNCTION_ATTRIBUTE, SET_FUNCTION_DEFAULTS);
         }
-        storeName(node, name);
+    }
+
+    private String qualifiedName(String name) {
+        if (scope.module) {
+            return name;
+        }
+        if (scope.classBody) {
+            return scope.qualName + "." + name;
+        }
+        return scope.qualName + ".<locals>." + name;
+    }
+
+    private static int firstLine(Ast node) {
+        List<Object> decorators = seq(node.field("decorator_list"));
+        Ast first = decorators.isEmpty() ? node : ast(decorators.get(0));
+        return first.lineno() < 0 ? 1 : first.lineno();
+    }
+
+    private static List<String> freeVarsOf(Symtable.Entry entry) {
+        List<String> names = new ArrayList<>();
+        for (Map.Entry<String, Integer> symbol : entry.symbols.entrySet()) {
+            if (((symbol.getValue() >> 12) & 0xF) == Symtable.FREE) {
+                names.add(symbol.getKey());
+            }
+        }
+        return names;
     }
 
     private void refuseAnnotations(Ast arguments) {
@@ -632,13 +861,49 @@ public final class Compiler {
         }
     }
 
+    private boolean fastHidden(String name) {
+        return inlinedComp > 0 && fastHidden.contains(name);
+    }
+
+    private void loadFastName(String name) {
+        if (scope.scopeOf(name) == Symtable.CELL) {
+            builder.emit(Opcodes.LOAD_DEREF, scope.slot(name));
+        } else {
+            builder.emit(Opcodes.LOAD_FAST, scope.slot(name));
+        }
+    }
+
     private void loadName(Ast node, String name) {
         builder.at(node);
-        if (scope.module) {
-            builder.emit(Opcodes.LOAD_NAME, builder.addName(name));
+        int where = scope.scopeOf(name);
+        if (scope.classBody && inlinedComp > 0) {
+            // A class namespace is not visible inside an inlined comprehension: only the
+            // comprehension's own targets and genuine free variables stay in the frame.
+            if (fastHidden(name)) {
+                loadFastName(name);
+            } else if (where == Symtable.CELL || where == Symtable.FREE) {
+                builder.emit(Opcodes.LOAD_DEREF, scope.slot(name));
+            } else {
+                builder.emit(Opcodes.LOAD_GLOBAL, builder.addName(name) << 1);
+            }
             return;
         }
-        switch (scope.scopeOf(name)) {
+        if (scope.module || scope.classBody) {
+            if (fastHidden(name)) {
+                loadFastName(name);
+            } else if (where == Symtable.CELL) {
+                builder.emit(Opcodes.LOAD_DEREF, scope.slot(name));
+            } else if (scope.classBody && where == Symtable.FREE) {
+                builder.emit(Opcodes.LOAD_LOCALS);
+                builder.emit(Opcodes.LOAD_FROM_DICT_OR_DEREF, scope.slot(name));
+            } else if (scope.classBody && where == Symtable.GLOBAL_EXPLICIT) {
+                builder.emit(Opcodes.LOAD_GLOBAL, builder.addName(name) << 1);
+            } else {
+                builder.emit(Opcodes.LOAD_NAME, builder.addName(name));
+            }
+            return;
+        }
+        switch (where) {
             case Symtable.LOCAL -> builder.emit(Opcodes.LOAD_FAST, scope.slot(name));
             case Symtable.CELL, Symtable.FREE ->
                     builder.emit(Opcodes.LOAD_DEREF, scope.slot(name));
@@ -648,11 +913,34 @@ public final class Compiler {
 
     private void storeName(Ast node, String name) {
         builder.at(node);
-        if (scope.module) {
-            builder.emit(Opcodes.STORE_NAME, builder.addName(name));
+        int where = scope.scopeOf(name);
+        if (fastHidden(name)) {
+            if (where == Symtable.CELL) {
+                builder.emit(Opcodes.STORE_DEREF, scope.slot(name));
+            } else {
+                builder.emit(Opcodes.STORE_FAST, scope.slot(name));
+            }
             return;
         }
-        switch (scope.scopeOf(name)) {
+        if (scope.module) {
+            if (where == Symtable.CELL) {
+                builder.emit(Opcodes.STORE_DEREF, scope.slot(name));
+            } else {
+                builder.emit(Opcodes.STORE_NAME, builder.addName(name));
+            }
+            return;
+        }
+        if (scope.classBody) {
+            if (where == Symtable.CELL) {
+                builder.emit(Opcodes.STORE_DEREF, scope.slot(name));
+            } else if (where == Symtable.GLOBAL_EXPLICIT) {
+                builder.emit(Opcodes.STORE_GLOBAL, builder.addName(name));
+            } else {
+                builder.emit(Opcodes.STORE_NAME, builder.addName(name));
+            }
+            return;
+        }
+        switch (where) {
             case Symtable.LOCAL -> builder.emit(Opcodes.STORE_FAST, scope.slot(name));
             case Symtable.CELL, Symtable.FREE ->
                     builder.emit(Opcodes.STORE_DEREF, scope.slot(name));
@@ -662,11 +950,26 @@ public final class Compiler {
 
     private void deleteName(Ast node, String name) {
         builder.at(node);
+        int where = scope.scopeOf(name);
         if (scope.module) {
-            builder.emit(Opcodes.DELETE_NAME, builder.addName(name));
+            if (where == Symtable.CELL) {
+                builder.emit(Opcodes.DELETE_DEREF, scope.slot(name));
+            } else {
+                builder.emit(Opcodes.DELETE_NAME, builder.addName(name));
+            }
             return;
         }
-        switch (scope.scopeOf(name)) {
+        if (scope.classBody) {
+            if (where == Symtable.CELL) {
+                builder.emit(Opcodes.DELETE_DEREF, scope.slot(name));
+            } else if (where == Symtable.GLOBAL_EXPLICIT) {
+                builder.emit(Opcodes.DELETE_GLOBAL, builder.addName(name));
+            } else {
+                builder.emit(Opcodes.DELETE_NAME, builder.addName(name));
+            }
+            return;
+        }
+        switch (where) {
             case Symtable.LOCAL -> builder.emit(Opcodes.DELETE_FAST, scope.slot(name));
             case Symtable.CELL, Symtable.FREE ->
                     builder.emit(Opcodes.DELETE_DEREF, scope.slot(name));
@@ -703,6 +1006,13 @@ public final class Compiler {
                 storeName(target, str(target.field("id")));
             }
             case "Call" -> call(node);
+            case "Lambda" -> lambdaDef(node);
+            case "ListComp", "SetComp", "DictComp" -> comprehension(node);
+            case "GeneratorExp" -> throw refuseLater(node, "generator expressions", "5b-2");
+            case "TemplateStr", "Interpolation" ->
+                    throw refuseLater(node, "template strings", "5b-4");
+            case "JoinedStr" -> joinedStr(node);
+            case "FormattedValue" -> formattedValue(node);
             case "Attribute" -> {
                 expression(ast(node.field("value")));
                 builder.at(node);
@@ -745,6 +1055,183 @@ public final class Compiler {
         }
         builder.at(node);
         builder.emit(Opcodes.LOAD_CONST, builder.addConst(constant));
+    }
+
+    private void lambdaDef(Ast node) {
+        Ast arguments = ast(node.field("args"));
+        refuseAnnotations(arguments);
+        Symtable.Entry entry = scope.takeFunctionEntry("lambda", node);
+        String qualName = qualifiedName("<lambda>");
+        int firstLine = node.lineno() < 0 ? 1 : node.lineno();
+        NativeCode code =
+                functionCode(
+                        node,
+                        entry,
+                        "<lambda>",
+                        qualName,
+                        firstLine,
+                        arguments,
+                        ast(node.field("body")),
+                        List.of());
+        emitFunctionValue(node, arguments, code, freeVarsOf(entry));
+    }
+
+    /** Compiles a list/set/dict comprehension into an inlined loop, like CPython 3.14. */
+    private void comprehension(Ast node) {
+        List<Object> generators = seq(node.field("generators"));
+        for (Object generator : generators) {
+            if (Boolean.TRUE.equals(ast(generator).field("is_async"))) {
+                throw refuse(node, "asynchronous comprehensions");
+            }
+        }
+        Ast first = ast(generators.get(0));
+        expression(ast(first.field("iter")));
+        builder.at(node);
+        builder.emit(Opcodes.GET_ITER);
+
+        List<String> targets = new ArrayList<>();
+        for (Object generator : generators) {
+            collectTargetNames(ast(ast(generator).field("target")), targets);
+        }
+        for (String target : targets) {
+            builder.emit(Opcodes.LOAD_FAST_AND_CLEAR, scope.slot(target));
+            if (scope.scopeOf(target) == Symtable.CELL) {
+                builder.emit(Opcodes.MAKE_CELL, scope.slot(target));
+            }
+        }
+        builder.emit(Opcodes.SWAP, targets.size() + 1);
+        switch (node.kind()) {
+            case "ListComp" -> builder.emit(Opcodes.BUILD_LIST, 0);
+            case "SetComp" -> builder.emit(Opcodes.BUILD_SET, 0);
+            default -> builder.emit(Opcodes.BUILD_MAP, 0);
+        }
+        builder.emit(Opcodes.SWAP, 2);
+
+        Set<String> saved = fastHidden;
+        Set<String> hidden = new HashSet<>(saved);
+        hidden.addAll(targets);
+        fastHidden = hidden;
+        inlinedComp++;
+        comprehensionLoop(node, generators, 0, targets.size() + 1);
+        inlinedComp--;
+        fastHidden = saved;
+
+        builder.emit(Opcodes.SWAP, targets.size() + 1);
+        for (int i = targets.size() - 1; i >= 0; i--) {
+            // CPython's STORE_FAST_MAYBE_NULL is a pseudo opcode that assembles to STORE_FAST;
+            // storing the null handed back by LOAD_FAST_AND_CLEAR is what clears the slot again.
+            builder.emit(Opcodes.STORE_FAST, scope.slot(targets.get(i)));
+        }
+    }
+
+    private void comprehensionLoop(Ast node, List<Object> generators, int index, int depth) {
+        Ast generator = ast(generators.get(index));
+        CodeBuilder.Label loop = builder.newLabel();
+        CodeBuilder.Label exhausted = builder.newLabel();
+        CodeBuilder.Label next = builder.newLabel();
+        builder.at(generator);
+        builder.mark(loop);
+        builder.emitJump(Opcodes.FOR_ITER, exhausted);
+        storeTarget(ast(generator.field("target")));
+        for (Object condition : seq(generator.field("ifs"))) {
+            expression(ast(condition));
+            builder.at(generator);
+            builder.emitJump(Opcodes.POP_JUMP_IF_FALSE, next);
+        }
+        if (index + 1 < generators.size()) {
+            Ast inner = ast(generators.get(index + 1));
+            expression(ast(inner.field("iter")));
+            builder.at(inner);
+            builder.emit(Opcodes.GET_ITER);
+            comprehensionLoop(node, generators, index + 1, depth);
+        } else {
+            switch (node.kind()) {
+                case "ListComp" -> {
+                    expression(ast(node.field("elt")));
+                    builder.at(node);
+                    builder.emit(Opcodes.LIST_APPEND, depth);
+                }
+                case "SetComp" -> {
+                    expression(ast(node.field("elt")));
+                    builder.at(node);
+                    builder.emit(Opcodes.SET_ADD, depth);
+                }
+                default -> {
+                    expression(ast(node.field("key")));
+                    expression(ast(node.field("value")));
+                    builder.at(node);
+                    builder.emit(Opcodes.MAP_ADD, depth);
+                }
+            }
+        }
+        builder.mark(next);
+        builder.emitJump(Opcodes.JUMP_BACKWARD, loop);
+        builder.mark(exhausted);
+        builder.emit(Opcodes.END_FOR);
+        builder.emit(Opcodes.POP_ITER);
+    }
+
+    private static void collectTargetNames(Ast target, List<String> names) {
+        switch (target.kind()) {
+            case "Name" -> names.add(str(target.field("id")));
+            case "Tuple", "List" -> {
+                for (Object element : seq(target.field("elts"))) {
+                    collectTargetNames(ast(element), names);
+                }
+            }
+            case "Starred" -> collectTargetNames(ast(target.field("value")), names);
+            default -> throw new IllegalStateException(
+                    "unsupported comprehension target " + target.kind());
+        }
+    }
+
+    private void joinedStr(Ast node) {
+        List<Object> values = seq(node.field("values"));
+        if (values.isEmpty()) {
+            builder.at(node);
+            builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyStr.of("")));
+            return;
+        }
+        for (Object value : values) {
+            Ast part = ast(value);
+            if ("Constant".equals(part.kind())) {
+                constant(part);
+            } else {
+                formattedValue(part);
+            }
+        }
+        if (values.size() > 1) {
+            builder.at(node);
+            builder.emit(Opcodes.BUILD_STRING, values.size());
+        }
+    }
+
+    private void formattedValue(Ast node) {
+        expression(ast(node.field("value")));
+        Object conversion = node.field("conversion");
+        int character = conversion instanceof Number number ? number.intValue() : -1;
+        builder.at(node);
+        if (character >= 0) {
+            builder.emit(Opcodes.CONVERT_VALUE, conversionArgument(character));
+        }
+        Ast specification = ast(node.field("format_spec"));
+        if (specification == null) {
+            builder.emit(Opcodes.FORMAT_SIMPLE);
+        } else {
+            joinedStr(specification);
+            builder.at(node);
+            builder.emit(Opcodes.FORMAT_WITH_SPEC);
+        }
+    }
+
+    private static int conversionArgument(int conversion) {
+        return switch (conversion) {
+            case 's' -> 1;
+            case 'r' -> 2;
+            case 'a' -> 3;
+            default -> throw new IllegalStateException(
+                    "unsupported f-string conversion " + conversion);
+        };
     }
 
     private void unary(Ast node) {
@@ -1075,6 +1562,11 @@ public final class Compiler {
 
     private CompileError refuse(Ast node, String construct) {
         return new CompileError(construct + " is not implemented until slice 5b", node, fileName);
+    }
+
+    private CompileError refuseLater(Ast node, String construct, String slice) {
+        return new CompileError(
+                construct + " is not implemented until slice " + slice, node, fileName);
     }
 
     private static String docString(List<Object> body) {

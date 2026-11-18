@@ -44,15 +44,9 @@ class NativeCodeDifferentialTest {
 
     private static final Pattern PROBES = Pattern.compile("^#\\s*probes:\\s*(.*)$");
 
-    /** Constructs slice 5a must refuse with a {@link CompileError} that names slice 5b. */
+    /** Constructs slice 5b-1 must still refuse with a {@link CompileError} naming a slice. */
     private static final String[] REFUSED = {
-        "class C:\n    pass\n",
-        "f = lambda x: x\n",
-        "r1 = [x for x in range(3)]\n",
-        "r1 = {x for x in range(3)}\n",
-        "r1 = {x: x for x in range(3)}\n",
         "r1 = (x for x in range(3))\n",
-        "r1 = f\"{1}\"\n",
         "def f():\n    yield 1\n",
         "def f():\n    x = yield 1\n",
         "def f():\n    yield from range(3)\n",
@@ -64,7 +58,6 @@ class NativeCodeDifferentialTest {
         "from os import path\n",
         "match 1:\n    case 1:\n        pass\n",
         "type X = int\n",
-        "@decorated\ndef f():\n    pass\n",
         "def f(a: int):\n    return a\n",
         "def f() -> int:\n    return 1\n",
         "def f[T](a):\n    return a\n",
@@ -96,7 +89,7 @@ class NativeCodeDifferentialTest {
     }
 
     @Test
-    void refusesConstructsOutsideSlice5a() {
+    void refusesConstructsOutsideSlice5b1() {
         for (String source : REFUSED) {
             Ast module;
             try {
@@ -108,7 +101,7 @@ class NativeCodeDifferentialTest {
             }
             try {
                 Compiler.compile(module, CORPUS_NAME);
-                fail("compiled a construct that slice 5a must refuse:\n" + source);
+                fail("compiled a construct that slice 5b-1 must refuse:\n" + source);
             } catch (CompileError error) {
                 if (!error.getMessage().contains("slice 5b")) {
                     fail("refusal for\n" + source + "\ndid not name slice 5b: " + error.getMessage());
