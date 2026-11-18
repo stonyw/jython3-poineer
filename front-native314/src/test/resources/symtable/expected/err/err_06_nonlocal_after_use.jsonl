@@ -1,0 +1,1 @@
+{"error":{"type":"SyntaxError","message":"name 'y' is used prior to nonlocal declaration","lineno":6,"offset":9,"end_lineno":6,"end_offset":19,"text":null}}

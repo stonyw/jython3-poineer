@@ -1,0 +1,1 @@
+{"error":{"type":"SyntaxError","message":"assignment expression cannot be used in a comprehension iterable expression","lineno":2,"offset":25,"end_lineno":2,"end_offset":38,"text":null}}

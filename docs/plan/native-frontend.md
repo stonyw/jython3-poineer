@@ -348,6 +348,84 @@ PEG 解析器 + 3.14 grammar + AST（手写转写，见 §4.2）。其后建议�
 - 切片 4 会把 `SourceCompiler.symtable` 的文本协议（`B`/`S`/`V` 行）实现为
   `Ast → 符号表` 的纯 JVM 过程，仍不切默认执行链。
 
+### 4.4 切片 4：symtable（2026-11-19，已完成）
+
+**范围**：
+
+- `front-native314` 新增 `Symtable`，把 `Python/symtable.c` 的两遍算法完整移植为纯 JVM 过程：
+  第一遍 `symtable_visit_*` 建块与记名，第二遍 `analyze_block` 把原始位解算成作用域位。
+  输入是切片 2/3 的 `Ast`，输出是 Stage A driver 同款的 `B`/`S`/`V` 文本协议；
+  `SourceCompiler.symtable(name, source, mode)` 将来直接以 `Symtable.build(root, filename).text()` 回答。
+- 新增 `SymtableMain <exec|eval> <file.py>`（打印协议文本，或 `ParseError` 的七项字段），
+  供脚本和人工复核用；JUnit 不依赖它。
+- 本片**不切默认执行链**：`Cpython314Compiler`、`jy3`、`PythonInterpreter` 一行未改，
+  `SourceCompiler` 仍只有一个实现。
+
+**与参考对齐的关键规则**（全部来自 `_symtable` 实测，不是照注释猜的）：
+
+- 块类型 0–6、`SCOPE_OFFSET=12` / `SCOPE_MASK=0xF`、`DEF_*` 位与 `DEF_BOUND` 的组合逐位一致；
+  输出 `flags = raw | (scope << 12)`。
+- `varnames` 只收形参（`posonly`/`args`/`vararg`/`kwonly`/`kwarg`）与隐式 `.0`/`.format`，
+  顺序即遍历顺序；`nested`、`hasDocstring`、子块顺序按 C 的建块顺序复刻。
+- `__annotate__` 的 AnnotationBlock 是**外层作用域**的子节点，排在函数/类 entry 之前。
+- PEP 695 的 `TypeParametersBlock`/`TypeVariableBlock`/`TypeAliasBlock`：泛型函数恒有
+  `.defaults`（C 传 `defaults != NULL`）、泛型函数 entry 的 `nested=1`、
+  `enter_type_param_block` 只对 `ClassDef` 加 `.type_params`/`.generic_base`。
+- 类闭包（`__class__`/`__classdict__`/`__conditional_annotations__`）、私有名 mangling、
+  `import *` 的模块层限制、`__debug__` 的赋值/删除限制。
+- 推导式内联：`inline_comprehension` → `analyze_cells` → `update_symbols` 三段顺序与 C 相同；
+  被内联的推导式块不出现在输出里。
+- 错误消息与位置（UTF-8 字节列 + 1）、`text=None` 与参考一致；错误在 symtable 阶段抛出，
+  直接以 `ParseError` 七字段承载。
+
+**本片修复的对拍差异**（实现偏差，不是参考怪异）：
+
+1. **3.14.10 的 `inline_comprehension` 补丁**：本仓库 `refs/cpython` 是 3.14.8+，与本机
+   `python3.14`（3.14.10）在 `symtable.c` 上只有一处差异——当 comp 里的名字是 `FREE` 且带
+   `USE`、外层已有该名字但还没有 `USE` 时，把 `USE` 并入外层符号。首个分歧正是
+   `def g(): return [y for x in range(3) if (y := x + 1)]` 的 `g.y`（参考 4114，本地 4098）。
+   逐行 diff 后按 3.14.10 补上该分支，`inline_comprehension` 里 `scope` 变量的复用顺序
+   （类体 `__class__` 先改写为 `GLOBAL_IMPLICIT`）也一并对齐。
+2. **walrus 错误位置**：`symtable_handle_namedexpr` 在 C 里把 **target Name 节点**交给
+   `symtable_extend_namedexpr_scope`，所以 `offset/end_offset` 是名字本身（如 `y` 的 7..8），
+   不是整个 `(y := x)`；Java 侧原先把 NamedExpr 的位置传了下去，四份 err 语料的 `end_offset`
+   各差 5，已改为传 target。
+3. 其它小修：`DictComp` 的 ASDL 字段是 `key`（不是 `elt`）；参数只加 `DEF_PARAM`
+   （注解走独立 `__annotate__` 块）；`visitAnnAssign` 的错误位置用语句而非 target。
+
+**判据**（可执行）：
+
+1. `env -u PYTHONPATH ./gradlew :front-native314:test` → **134** 例全绿，其中 symtable **52** 例
+   （exec 19、eval 5、err 28），每份语料一个 `DynamicTest`。
+2. 失败信息可定位：语料文件名 + 块路径（如 `top/C/m#1`）+ `header <field>` /
+   `symbol[i] '<name>' flags` / `varname[i]` / `error field '<field>'`。
+3. 参考值由 `front-native314/tools/generate_symtable_expected.py`（python3.14）生成，
+   `--check` 复核 52 份产物未漂移；测试运行**不要求**机器上存在 `python3.14`。
+4. 开发期宽语料 11 份（模块/类/嵌套 free/类闭包/mangling/global/nonlocal/import/注解/
+   类型参数/推导式/walrus/match/except/with/async/yield/future）逐块一致；此条只作记录，
+   不替代入库语料。
+
+**已具名分歧**（如实挂着，未改语料或放宽判据）：
+
+- **纯 FREE 名字的顺序**：`update_symbols` 的第二循环通过 `set` 迭代插入 free 名字，顺序取决于
+  `PYTHONHASHSEED`，同一份源码两次运行都可能不同。规则：值恰为 `FREE << 12 = 16384` 的名字
+  在测试里按集合比较，其余名字（含 `16384 | USE` 等组合）按顺序精确比较；生成脚本把纯 16384
+  的名字排序后写盘，使参考文件自身稳定。这是参考侧不可复现，不是放宽判据。
+- **`single` 模式**：`Parser` 只有 `Module`/`Expression` 入口，没有 `Interactive`，因此本片
+  不提供 symtable 的 `single`（`SymtableMain` 只收 `exec`/`eval`）。参考行为已实测记录
+  （多语句 `x = 1\ny = 2` → `lineno=1, offset=4, end_offset=5`；`if 1:\n pass\ny=2` →
+  `invalid syntax` 第 3 行第 1 列；空源码 → `(0,0,0,0,"")`），留到切片 8 与 `compile()` 面一起补。
+- **模块层 `yield`**：`_symtable` 接受（只把块标成 generator），`compile()` 才报
+  `'yield' outside function`；本实现同样接受，已用 `exec_19_module_yield.py` 固化。
+- 切片 2/3 已具名的 `PyCF_TYPE_COMMENTS`、`optimize`、`_feature_version` 维持原状，本片不改变。
+
+**下一片（切片 5：code object / `NativeCode`）接口边界**：
+
+- `Symtable.build(root, filename).text()` 就是 `SourceCompiler.symtable` 的答案；`NativeCode`
+  实现该接口时只需 `parse → Symtable.build → text()`，不需要再加中间层。
+- 编译产物（字节码指令集、`co_*` 字段）尚未定义；`varnames` 与 scope 位是它的直接输入。
+- 执行链仍未切换：`AstParser` 接缝保持，`Cpython314Compiler` 仍是唯一的 `SourceCompiler` 实现。
+
 ## 5. M5.2 标准库分发与引导
 
 **目标**：把 CPython 3.14 `Lib/` 的纯 Python 部分（187/297）随发行版装配，按 D5 的

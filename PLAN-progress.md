@@ -2462,3 +2462,51 @@ walrus、`lambda` 全形态、`await`、`yield`/`yield from`、全部字面量�
 
 **下一片接口**：切片 4（symtable）从 `Ast` 出发，按 CPython `symtable.c` 的 `B`/`S`/`V` 行协议
 产出作用域表；本片已保证 `Ast` 的字段顺序与节点种类与参考同构，symtable 可直接遍历。
+
+## M5.1 切片 4 明细：原生 symtable（2026-11-19）
+
+**范围**：`front-native314` 新增 `Symtable`（`Python/symtable.c` 两遍算法的 Java 移植）与
+`SymtableMain`（手工对拍入口，接受 `exec`/`eval`）。输入是切片 2/3 的 `Ast`，输出是 Stage A
+driver 同款的 `B`/`S`/`V` 行协议；`SourceCompiler.symtable` 将来直接用
+`Symtable.build(root, filename).text()` 回答。默认执行链未切换：`Cpython314Compiler`、`jy3`、
+`PythonInterpreter` 一行未改。
+
+**对拍语料**：`front-native314/src/test/resources/symtable/corpus/{exec,eval,err}` 共 **52** 份
+（exec 19 / eval 5 / err 28），覆盖模块、类、嵌套自由变量、类闭包、mangling、global/nonlocal、
+import、注解与 `__annotate__` 块、PEP 695 泛型与 type alias、推导式（含异步与类体）、walrus、
+match、except/with、生成器、模块层 `yield`，以及 28 类静态错误。期望由
+`front-native314/tools/generate_symtable_expected.py`（python3.14）生成，`--check` 复核 52 份
+产物；`SymtableDifferentialTest` 逐份生成 `DynamicTest`，失败信息形如
+`exec_12_walrus.py: top/g symbol[1] 'y' flags expected 4114 but was 4098`，直接落到块路径与
+符号/字段。
+
+**本片修复的对拍差异（实现偏差，不是参考怪异）**：
+
+1. `inline_comprehension` 缺 3.14.10 的 `USE` 传播：comp 里是 `FREE` 且带 `USE`、外层已存在该
+   名字但没有 `USE` 时，要把 `USE` 并入外层符号。由 `refs/cpython`（3.14.8+）与本机 3.14.10 的
+   `symtable.c` 逐行 diff 定位（全部差异仅此一处），修后
+   `[y for x in range(3) if (y := x + 1)]` 的 `g.y` 与参考同为 4114。
+2. walrus 错误位置应取 **target Name** 节点，而非整个 `(y := x)`；四份 err 语料的 `end_offset`
+   原先各差 5。
+3. 小修：`DictComp` 用 ASDL 的 `key` 字段；形参只加 `DEF_PARAM`；泛型函数恒有 `.defaults`、
+   entry `nested=1`；`enter_type_param_block` 只对 `ClassDef` 加 `.type_params`/`.generic_base`；
+   `AnnAssign` 错误位置用语句而非 target。
+
+**判据**：`env -u PYTHONPATH ./gradlew :front-native314:test` → **134** 例全绿
+（tokenizer 31 + parser 28 + ast-text 11 + modes 5 + 接缝 7 + symtable 52）；测试运行不要求
+机器上存在 `python3.14`。开发期宽语料 11 份逐块一致，仅作记录，不替代入库语料。
+
+**具名分歧**：
+
+- 纯 `FREE << 12`（16384）名字的先后顺序由 CPython 的 `set` 迭代决定、随 `PYTHONHASHSEED` 变化：
+  测试对这类名字按集合比较，其余（含 `16384 | USE` 等组合）按顺序精确比较；生成脚本把纯
+  16384 排序后写盘，使参考文件自身稳定。不是放宽判据。
+- `single` 模式：`Parser` 无 `Interactive` 入口，本片不提供 symtable 的 `single`；参考行为已实测
+  记录（`x = 1\ny = 2` → 1:4–5；`if 1:\n pass\ny=2` → 第 3 行 `invalid syntax`；空源码 →
+  `(0,0,0,0,"")`），留切片 8。
+- 模块层 `yield`：`_symtable` 接受（只把块标成 generator），`compile()` 才报
+  `'yield' outside function`；本实现一致，已固化在 `exec_19_module_yield.py`。
+- `PyCF_TYPE_COMMENTS`、`optimize`、`_feature_version` 沿用切片 2/3 的具名分歧。
+
+**下一片接口**：切片 5（code object / `NativeCode`）只需 `parse → Symtable.build → text()`
+即可回答 `SourceCompiler.symtable`；`varnames` 与 scope 位是字节码与 `co_*` 字段的直接输入。

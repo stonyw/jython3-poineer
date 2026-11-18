@@ -1,0 +1,1 @@
+{"error":{"type":"SyntaxError","message":"asynchronous comprehension outside of an asynchronous function","lineno":2,"offset":12,"end_lineno":2,"end_offset":41,"text":null}}

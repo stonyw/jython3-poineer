@@ -1,0 +1,1 @@
+{"error":{"type":"SyntaxError","message":"yield expression cannot be used within a type alias","lineno":1,"offset":11,"end_lineno":1,"end_offset":18,"text":null}}

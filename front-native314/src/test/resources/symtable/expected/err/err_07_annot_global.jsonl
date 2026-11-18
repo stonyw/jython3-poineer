@@ -1,0 +1,1 @@
+{"error":{"type":"SyntaxError","message":"annotated name 'x' can't be global","lineno":3,"offset":5,"end_lineno":3,"end_offset":11,"text":null}}

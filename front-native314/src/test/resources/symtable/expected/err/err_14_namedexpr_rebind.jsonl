@@ -1,0 +1,1 @@
+{"error":{"type":"SyntaxError","message":"assignment expression cannot rebind comprehension iteration variable 'x'","lineno":2,"offset":14,"end_lineno":2,"end_offset":15,"text":null}}

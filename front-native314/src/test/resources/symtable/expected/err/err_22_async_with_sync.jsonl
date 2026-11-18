@@ -1,0 +1,1 @@
+{"error":{"type":"SyntaxError","message":"'async with' outside async function","lineno":2,"offset":5,"end_lineno":3,"end_offset":13,"text":null}}

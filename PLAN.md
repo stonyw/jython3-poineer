@@ -1,8 +1,8 @@
 # Jython3 — 总体计划（Python 3.14 on JVM, Java 21+）
 
 > 状态（2026-11-19）：M0–M4 已达成；M6-a 已收口（切片 1–39）；**M5.1 切片 1（Java 侧 3.14
-> tokenizer）、切片 2（PEG 解析器 + 3.14 grammar + AST）与切片 3（AST/`ast` 接缝 +
-> `SourceCompiler` 边界）已完成**，M5.1 切片 4–10、M5.2、M5.3 未开始。
+> tokenizer）、切片 2（PEG 解析器 + 3.14 grammar + AST）、切片 3（AST/`ast` 接缝 +
+> `SourceCompiler` 边界）与切片 4（原生 symtable）已完成**，M5.1 切片 5–10、M5.2、M5.3 未开始。
 > 当前唯一的编译前端是 Stage A（`python3.14` 子进程编译 + JVM 解释），它是过渡态。
 >
 > 本文件只保留主线：里程碑与**可执行验收判据**、当前状态与切片计数、硬墙/边界总清单、
@@ -57,8 +57,8 @@
 | M2 | 双向互操作 → MVP②③④ | `PyJavaType`/重载/SAM/`@Exposed`/包扫描；`PythonInterpreter`；跨边界异常 | 四条 MVP 各有可运行 demo；`import java.util.*`、`from java.awt import Point`、Java 调 py 取回 `List` | ✅ 四条达成（2026-10-19）；残差 ①数组切片 ②`@Exposed` ③`__tojava__` 另一侧 | — | [embedding-interop.md](docs/plan/embedding-interop.md) |
 | M3 | 语言面完整 | 异常/class/descriptor/生成器/内建/f-string/描述符 | 六套测试达到约定通过率，且余量只落在已具名硬墙 | ✅ 切片 1–106 达成（2026-11-12）；七套终值见 [extension-batches.md](docs/plan/extension-batches.md) §2 | 引用计数、`__del__` 时机、`getsizeof`、`gettrace` | [m0-m4-history.md](docs/plan/m0-m4-history.md) |
 | M4 | 导入系统 + 标准库装配 | `import`/包/`__main__`/`-m`/缓存/zipimport；`Lib/` 装配 | `unittest`/`json`/`logging`/`configparser`/`datetime`/`dataclasses` 可导入；`jy3 -m unittest` 可自举；N=40 个纯 Python 模块可用 | ✅ 切片 107–127 达成（2026-11-12）；六模块 2026-11-17 实测可导入；`-m` 由切片 76 补齐；模块普查以 297 名口径记账（切片 80：239 可导入 / 56 不可 / 2 跳过） | — | 同上 + [m5-legacy-slices.md](docs/plan/m5-legacy-slices.md) §4 |
-| **M5** | **原生前端（总目标）** | 用原生前端替换 Stage A；Stage A 只作过渡 | 见 §3.1「M5 总判据」 | 🟡 Stage A 过渡态；M5.1 **切片 1–3 已完成**（tokenizer、PEG 解析器 + AST、AST/`ast` 接缝）；历史切片 1–80 另行记账 | ①②③④ | [native-frontend.md](docs/plan/native-frontend.md) |
-| M5.1 | 原生编译器核心 | tokenizer + pegen4j + AST + symtable + `NativeCode` | §3.1 判据 1–7：离线 `-c`/脚本/REPL/import；语法错误逐字节一致；`compile` 面；自有缓存 | 切片 1 已完成（31 份语料 / 1558 条 JSONL 与 3.14.10 逐字节一致）；切片 2 已完成（28 份解析语料与 3.14.10 `ast.dump` 逐字节一致：ok 11 份 414 行 + err 17 份 28 行）；切片 3 已完成（`AstParser` 接缝 + 构造文本 11/11 逐字节一致 + eval 模式 5 份；82 个前端 JUnit 用例 + 2 个 runtime 接缝用例） | ① | [native-frontend.md](docs/plan/native-frontend.md) §4.1–§4.3 |
+| **M5** | **原生前端（总目标）** | 用原生前端替换 Stage A；Stage A 只作过渡 | 见 §3.1「M5 总判据」 | 🟡 Stage A 过渡态；M5.1 **切片 1–4 已完成**（tokenizer、PEG 解析器 + AST、AST/`ast` 接缝、symtable）；历史切片 1–80 另行记账 | ①②③④ | [native-frontend.md](docs/plan/native-frontend.md) |
+| M5.1 | 原生编译器核心 | tokenizer + pegen4j + AST + symtable + `NativeCode` | §3.1 判据 1–7：离线 `-c`/脚本/REPL/import；语法错误逐字节一致；`compile` 面；自有缓存 | 切片 1 已完成（31 份语料 / 1558 条 JSONL 与 3.14.10 逐字节一致）；切片 2 已完成（28 份解析语料与 3.14.10 `ast.dump` 逐字节一致：ok 11 份 414 行 + err 17 份 28 行）；切片 3 已完成（`AstParser` 接缝 + 构造文本 11/11 逐字节一致 + eval 模式 5 份）；切片 4 已完成（symtable 52 份语料：exec 19 / eval 5 / err 28；前端 JUnit 共 134 例） | ① | [native-frontend.md](docs/plan/native-frontend.md) §4.1–§4.4 |
 | M5.2 | 标准库分发与引导 | 187 个纯 Python 模块随发行版装配；`sys.prefix` 真值 | 安装产物自带 `Lib/`；清空 `PYTHONPATH` 后 `import os, json, pathlib, dataclasses, asyncio` 成功；`-S/-E/-I` 语义成立 | 未开始，切片 0（切片 1 = 安装布局） | ② | 同上 §5 |
 | M5.3 | 嵌入与 CLI 收口 | 默认装原生编译器；离线入口、`-cp` | 无 `python3.14` 时 `PythonInterpreter` 与 `jy3` 全部成立；`jy3 -cp` 可加载第三方 jar；`CompilerUnavailable` 只在显式回退时出现 | 未开始，切片 0（切片 1 = 装配点按可用性选择） | ③④ | 同上 §6 |
 | M6-a | 扩展兼容 第 1 批 | async/await（纯 Python `asyncio`）、`re`、`posix`/`socket`/`select`、压缩/哈希 | `test_asyncio` 子集；`re` 差异清单成文并有回归用例；subprocess/socket demo；七判据余量只落在已具名硬墙 | ✅ 收口 2026-11-15，切片 1–39 | — | [extension-batches.md](docs/plan/extension-batches.md) |
@@ -87,10 +87,11 @@
 ## 4. 当前状态与切片计数
 
 - **现在到哪**：Stage A 打通 M0–M4，M6-a 收口；M5.1 切片 1（Java 侧 3.14 tokenizer）、
-  切片 2（PEG 解析器 + 3.14 grammar + AST）与切片 3（AST/`ast` 接缝 + `SourceCompiler`
-  边界）已完成；`runtime` 新增窄接口 `AstParser` 与 `PyRuntime.setAstParser`，默认执行链未切换。
-- **下一步**：M5.1 切片 4（symtable）；M5.2 可并行（分发不依赖新编译器）。
-- **切片计数**：M3 1–106；M4 107–127；M6-a 1–39；M5 历史 1–80；M5.1 **3**；M5.2 / M5.3 各 0。
+  切片 2（PEG 解析器 + 3.14 grammar + AST）、切片 3（AST/`ast` 接缝 + `SourceCompiler`
+  边界）与切片 4（原生 symtable，`B`/`S`/`V` 文本协议）已完成；`runtime` 新增窄接口 `AstParser`，
+  默认执行链未切换。
+- **下一步**：M5.1 切片 5（code object / `NativeCode`）；M5.2 可并行（分发不依赖新编译器）。
+- **切片计数**：M3 1–106；M4 107–127；M6-a 1–39；M5 历史 1–80；M5.1 **4**；M5.2 / M5.3 各 0。
 - **最近实测**（2026-11-17）：
   - 无 `python3.14` 时 `jy3 -V` 正常，`jy3 -c "print(1+1)"` exit 70，
     消息 `jy3: cannot run 'python3.14' as the Stage A compiler: ...`。
@@ -104,7 +105,7 @@
 
 | # | 拦路问题 | 事实 | 归属 |
 |---|---|---|---|
-| ① | **无 Java 前端** | 3.14 tokenizer（切片 1）、PEG 解析器与 AST（切片 2）、`ast` 接缝（切片 3）已就位；仍无 symtable、无 `NativeCode`；`SourceCompiler` 只有 `Cpython314Compiler` 一个实现 | M5.1 |
+| ① | **无 Java 前端** | 3.14 tokenizer（切片 1）、PEG 解析器与 AST（切片 2）、`ast` 接缝（切片 3）、symtable（切片 4）已就位；仍无 `NativeCode`；`SourceCompiler` 只有 `Cpython314Compiler` 一个实现 | M5.1 |
 | ② | **无标准库分发** | 安装产物只有 4 个 jar；纯 Python 标准库靠外部 `PYTHONPATH` | M5.2 |
 | ③ | **嵌入层无法注入编译器** | `PythonInterpreter` 构造函数硬编码 `PyRuntime.setSourceCompiler(Cpython314Compiler.COMPILER)`；`jy3` 同样 | M5.3 |
 | ④ | **CLI 无离线/classpath 入口** | `jy3` 无 `-cp`/classpath 解析；离线没有「只读缓存」的启动路径 | M5.3 |

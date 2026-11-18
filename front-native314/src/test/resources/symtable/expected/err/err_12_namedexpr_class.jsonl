@@ -1,0 +1,1 @@
+{"error":{"type":"SyntaxError","message":"assignment expression within a comprehension cannot be used in a class body","lineno":2,"offset":7,"end_lineno":2,"end_offset":8,"text":null}}

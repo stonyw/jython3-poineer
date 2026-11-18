@@ -1,0 +1,1 @@
+{"error":{"type":"SyntaxError","message":"import * only allowed at module level","lineno":2,"offset":20,"end_lineno":2,"end_offset":21,"text":null}}

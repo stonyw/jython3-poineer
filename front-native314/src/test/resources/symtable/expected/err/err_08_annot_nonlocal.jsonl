@@ -1,0 +1,1 @@
+{"error":{"type":"SyntaxError","message":"annotated name 'y' can't be nonlocal","lineno":6,"offset":9,"end_lineno":6,"end_offset":15,"text":null}}

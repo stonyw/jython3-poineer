@@ -1,0 +1,1 @@
+{"error":{"type":"SyntaxError","message":"comprehension inner loop cannot rebind assignment expression target 'y'","lineno":2,"offset":49,"end_lineno":2,"end_offset":50,"text":null}}
