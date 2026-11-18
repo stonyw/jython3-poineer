@@ -1,0 +1,44 @@
+# 硬墙与具名偏差总清单
+
+> §1 是 `PLAN.md` §3.2.1 的原文（M6-a 汇总，12 条），编号与措辞未改。
+> 每条三问：参考怎么做／我方为什么做不到／影响哪些用例。
+
+## 1. 硬墙 12 条（§3.2.1 原文）
+
+### 3.2.1 硬墙总清单（M6-a 汇总）
+
+> 每条三问：参考怎么做／我方为什么做不到／影响哪些用例。以后问「为什么这个用例不绿」，答案应在这张表里。
+
+1. **引用计数与 `sys.getrefcount`／`gettotalrefcount`**——参考：每个对象头有 `ob_refcnt`，`Py_INCREF`／`DECREF` 在多处 +1／−1，debug build 的 `gettotalrefcount` 再加一层统计；测试据此断言「此刻有几个人持有它」。我方：JVM 托管内存，对象没有计数字段，GC 也不承诺何时回收；`sys.getrefcount` 只能给一个常量式答复，`gettotalrefcount` 在有 `sys` 模块的 debug 语义下无从实现。影响：`test_builtin.ImmortalTests`（801 条 subTest）、`test_types.UnionTests.test_or_type_operator_reference_cycle`、`test_generators.__test__.refleaks`。
+2. **`__del__` 的确定性终结**——参考：`ob_refcnt` 归零立即走 `tp_finalize`（GC 收环时也调），因此「对象在这个赋值之后、下一个语句之前消失」是可观察的。我方：没有归零时点，Java 的 `finalize`／`Cleaner` 既不合语义也不承诺时机，不伪造。影响：`test_class` 1 fail、`test_descr` 的 `test_delete_hook`／`test_remove_subclass`／`test_slots`／`test_subtype_resurrection`、`test_generators` 的 4 fail＋2 err、`test_exceptions.test_unraisable`（`__del__` 站点不运行，故 `unraisable` 钩子永远看不到东西）、`test_builtin.ShutdownTest.test_cleanup`。
+3. **`getsizeof`**——参考：`sys.getsizeof(x)` 返回 `tp_basicsize` 加变长部分与 GC 头，数值由对象头布局决定。我方：`__basicsize__` 是内联常量（切片 31），没有真实对象头，给不出同值；`sys.getsizeof` 因此缺席。影响：`test_descr` 的 `test_special_method_lookup`、`SharedKeyTests.test_subclasses`（2 err）。
+4. **`gettrace`／`settrace`**——参考：解释器逐行／逐调用／逐返回触发 Python 层钩子，`f_trace` 与 `f_trace_lines` 控制粒度，`sys.gettrace()` 交出当前钩子。我方：执行体是 Java 指令循环，没有等价钩子面，`sys.gettrace()` 恒 `None`；用 JVM 的 `Monitoring` 造假不可接受（那是另一套事件模型）。影响：`test_builtin` 早期 14 条 doctest 噪声（全部落在 `doctest.py:1552` 的 `sys.gettrace()`）与 `test_generators` 早期 9 条；七判据里这些条目已被其他断点先挡下，故终值表不再单列，但任何用 `settrace` 观察帧生命周期的用例都不可能通过。
+5. **`fork`／`exec`／`posix_spawn` 与 `subprocess` 的 spawn 路径**——参考：`fork(2)` 复制地址空间、`exec(2)` 换映像、`posix_spawn(3)` 一步起子进程，`os.fork` 在子侧返回 0。我方：一个 JVM 进程只有一个地址空间，无法复制出第二个；`subprocess` 因此走 `ProcessBuilder` 另起 JVM（`close_fds`／`pass_fds`／信号处置无对应可做之事，`fcntl` 缺失使 `_USE_POSIX_SPAWN` 恒 False，pid 是 Java 进程的 pid）。影响：`test_os` 里 `fork`／`exec`／`posix_spawn`／`spawn*` 与 `subprocess` 的子进程用例、`_posixsubprocess` 的 4／7；这类用例在 M5 里列为明确不做，理由即本条。
+6. **`chmod` 的 SUID／SGID／sticky**——参考：`chmod(2)` 能设 `0o4000`／`0o2000`／`0o1000`，`stat` 读回也在。我方：`Files.setPosixFilePermissions` 只有 rwx 九位，三组特殊位无处安放，已在 `permissions(int)` 处丢弃并注释具名。影响：`test_os`／`test_stat` 里 chmod 特殊位与 `S_ISUID` 一类断言。
+7. **`st_blksize`／`st_blocks`／`st_gen`**——参考：由 `stat(2)` 填。我方：`BasicFileAttributes` 无对应字段，`os.stat_result` 的 `n_unnamed_fields` 因此 3 vs 0（语料只打印 `n_sequence_fields`）。影响：`test_stat` 与 `test_os` 中读这些字段的用例；`os.symlink` 仍缺（`readlink` 已有），`test_broken_symlink` 一类仍 err。
+8. **`zlib` 的 windowBits**——参考：`compressobj(wbits=9..15)` 与 `zlib.decompress(wbits=…)` 由系统 zlib 支持 8–15／−15…／25–31 全套窗口。我方：JVM 的 `java.util.zip.Deflater`／`Inflater` 不暴露 windowBits，只按 15 位窗口压缩，故 `wbits` 9–14／25–30 只保证可解压、压缩字节与参考不同；`Z_RLE`／`Z_FIXED` 抛 `NotImplementedError`。影响：`test_zlib` 的窗口位与策略用例、`test_zipfile`／`test_gzip` 里依赖精确压缩字节的少数断言。
+9. **`_md5._md5.md5` 一类的独立 PyType**——参考：`_md5`／`_sha1`／`_sha2`／`_sha3`／`_blake2` 各自导出本族构造器类型（`_md5.md5`、`_sha2.SHA256Type`、`_sha3.shake_128`…），`repr` 与参数错误前缀各自带类型名。我方：统一用 `_hashlib.HASH`／`HASHXOF`，故 arity 消息前缀写作 `HASH.…` 而非参考的类型名。影响：`test_hashlib` 里断言类型身份与前缀的用例、`test_hmac` 少数 repr 断言。
+10. **`asyncio` 的 asyncgen hooks 只存不调**——参考：`loop.set_asyncgen_hooks` 之后，异步生成器首次迭代时把 `firstiter`／`finalizer` 记到生成器自己身上，终结时调用。我方：`sys.set_asyncgen_hooks`／`get_asyncgen_hooks` 已落地但只存不调（切片 15 具名）。影响：`test_asyncio` 里 asyncgen 终结相关的用例（当前多被线程池等断点先挡下，尚未咬人，仍属未验）。
+11. **没有 `_asyncio` 加速面**——参考：`asyncio` 是纯 Python 主体 + 可选 C 加速（`_CTask`／`_CFuture`）。我方：不实现 `_asyncio` 对象，`asyncio/futures.py` 与 `asyncio/tasks.py` 的 `try: import _asyncio` 落到 `_PyFuture`／`_PyTask` 纯 Python 路径；`test_asyncio` 的 C 层用例因 `hasattr(tasks, '_CTask')` 为假自动 skip。影响：`test_asyncio` 的 C 层用例（skip），以及 `sys.is_finalizing` 一类周边名。
+12. **C 扩展模块面**（兜底条）——参考以 C 实现、我方尚未实现或只有纯 Python 近似的模块：`_ssl`／`_sqlite3`／`_csv`／`_symtable`／`_statistics`／`_elementtree`／`_queue`／`_datetime` 的 C-API 胶囊、子解释器。它们不是「做不到」，而是「还没做」，故列表见 §3.3；本条只把已被测试直接撞到的两处记在终值表里：`test_types` 的 2 err 与 `test_builtin` 之外的 C 面断言。
+
+## 2. 第 12 条的后续变化（2026-11-17 补记，不改原文）
+
+> 第 1 条原文是 M6-a 收口（2026-11-15）时的快照。之后 M5 历史切片继续推进，下列项已落地，
+> 读第 12 条时以本表为准：
+
+| 项 | 结论 | 落地 |
+|---|---|---|
+| `_csv` | 已实现 | 切片 37 |
+| `_ssl` | 已实现（基础面） | 切片 47 |
+| `_sqlite3` | **不做**；改走 `zxJDBC`（JDBC 上的 DB-API 2.0） | 切片 65–67，盘点见 `docs/sqlite3-inventory.md` |
+| `_symtable` | 已实现 | 切片 72 |
+| `_statistics` | 已实现 | 切片 74 |
+| `termios`／`pty` | 已实现（平台相关项） | 切片 71 |
+| `_elementtree` | 仍未做 | — |
+| `_queue` | 仍未做 | — |
+| `_datetime` 的 C-API 胶囊 | 仍未做 | — |
+| 子解释器 | 明确不做 | — |
+
+因此 M6-b 只承接仍空的 `_elementtree`、`_queue`、`_datetime` 胶囊三项（见
+[extension-batches.md](extension-batches.md) §3）。
