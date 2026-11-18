@@ -2510,3 +2510,57 @@ match、except/with、生成器、模块层 `yield`，以及 28 类静态错误�
 
 **下一片接口**：切片 5（code object / `NativeCode`）只需 `parse → Symtable.build → text()`
 即可回答 `SourceCompiler.symtable`；`varnames` 与 scope 位是字节码与 `co_*` 字段的直接输入。
+
+## M5.1 切片 5a 明细：code object / `NativeCode`（2026-11-19）
+
+**拆分**：切片 5 的实际工作量超出单片范围，拆为 **5a（本片，code object + 可执行子集）/
+5b（类、lambda、推导式、f-string、生成器、异常、import、装饰器、注解、PEP 695）/ 5c
+（`eval`/`single` 模式、异常表真实编码、`co_consts` 顺序收口）**，拆分点已写入
+`docs/plan/native-frontend.md` §4.5。
+
+**范围**：`front-native314` 新增 `CodeBuilder`（常量/名字池、标签回填、自动 `EXTENDED_ARG`、
+逐指令位置记录、栈深跟踪）、`NativeCodeInstructions`（自有 2 字节 wordcode、无 inline cache）、
+`NativeCode extends PyObject implements PyCode`（`localNames` = varnames → 未重名 cellvars →
+未重名 freevars；`newCode` 以自有格式重建）、`Compiler`（`Symtable` 作用域位驱动的名字解析、
+模块/函数/闭包、`MAKE_FUNCTION` + `SET_FUNCTION_ATTRIBUTE`）、`CompileError`（拒绝类型，不冒充
+`SyntaxError`）。`runtime`、`front-cpython314`、`embedding`、`jy3`、构建脚本一行未改；默认执行链
+未切换，`Cpython314Compiler` 仍是唯一的 `SourceCompiler` 实现。
+
+**可执行子集**：表达式（常量、名字、二元/一元/布尔/比较链、条件表达式、walrus、调用含
+`*`/`**`、属性、下标与切片、list/tuple/set/dict 显示含解包）；语句（赋值与 tuple/list 解包、
+增强赋值、del、if/while/for 及 else、break/continue、return、global/nonlocal、assert、无注解
+函数定义）；函数仅位置参数、默认值、`*args`、仅关键字、`**kwargs`、递归、嵌套闭包。
+
+**拒绝**（`CompileError`，消息点名构造与 slice 5b）：`ClassDef`、`Lambda`、各类推导式与生成器
+表达式、f-string/`JoinedStr`/`TemplateStr`、`Yield`/`YieldFrom`、`Await`、`With`/`Try`/`Raise`、
+`Import`/`ImportFrom`、`Match`、`TypeAlias`、装饰器、参数与返回注解、类型参数、`AnnAssign`。
+
+**对拍语料**：`front-native314/src/test/resources/code/corpus/ok` **27** 份、
+`err` **8** 份；期望为 `code/expected/**/*.jsonl`（共 35 份），由
+`front-native314/tools/generate_code_expected.py`（python3.14）按语料头 `# probes:` 逐项生成，
+`--check` 复核 **0 stale**。`NativeCodeDifferentialTest` 逐份生成 `DynamicTest`，用
+`PyRuntime.namespace` + `PyRuntime.exec` **真执行**编译产物，逐 probe 比对 `repr`；失败信息形如
+`code/corpus/ok/03_assign.py: probe 'r2' expected '[2, 1]' but was '[1, 2]'`。另有拒绝清单 1 例与
+`newCode` 重建 1 例。
+
+**判据**：`env -u PYTHONPATH ./gradlew :front-native314:test --rerun-tasks` → **171** 例全绿
+（tokenizer 31 + parser 28 + ast-text 11 + modes 5 + 接缝 7 + symtable 52 + 原生代码 37）；
+测试运行不要求机器上存在 `python3.14`。
+
+**具名分歧**：
+
+- 自有字节码：每指令 2 字节、无 inline cache；`co_code` 与 `_co_code_adaptive` 同源且不增长；
+  `code.replace()` 只在本前端格式内往返。
+- `co_exceptiontable` 为空、`handlerFor` 恒 `null`（5a 不编译异常构造），真实编码归 5c。
+- 行表为自有 16 字节/unit 编码，与 CPython 的 varint `co_linetable` 不兼容。
+- `runtime` 无 `RETURN_CONST`/`LOAD_COMMON_CONSTANT`：`assert` 走
+  `LOAD_GLOBAL AssertionError` + `CALL` + `RAISE_VARARGS`，一元 `+` 走
+  `CALL_INTRINSIC_1(5)`；`__debug__` 为假时断言不被剥离，失败路径会解析一次 `AssertionError`。
+- `CALL_FUNCTION_EX` 无关键字实参时压 `null`。
+- 常量按值去重，`co_consts` 顺序不保证与 CPython 相同。
+- 只接受 `Module` 输入（exec 模式）；`eval`/`single` 与 `compile()`/`eval()`/`exec()` 面归切片 8。
+- 模块 docstring 按 3.14 实测：模块 `co_flags` 不含 `CO_HAS_DOCSTRING`，首条字符串走
+  `STORE_NAME "__doc__"`；函数 docstring 进 `co_consts[0]` 并置 `CO_HAS_DOCSTRING`。
+
+**下一片接口**：5b 只需在 `Compiler` 的语句/表达式分派里补 `case` 并发射异常表；`CodeBuilder`
+的位置记录已按 unit 保存，异常表可在 `build` 阶段追加，`NativeCode` 属性面无需改动。

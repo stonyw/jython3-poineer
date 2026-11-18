@@ -1,0 +1,7 @@
+{"probe":"r1","repr":"123456789012345678901234567890"}
+{"probe":"r2","repr":"1500.25"}
+{"probe":"r3","repr":"(3+4j)"}
+{"probe":"r4","repr":"'a\\tb'"}
+{"probe":"r5","repr":"b'bytes'"}
+{"probe":"r6","repr":"(None, True, False, Ellipsis)"}
+{"probe":"r7","repr":"[1, (2, 3), {'k': [4]}]"}

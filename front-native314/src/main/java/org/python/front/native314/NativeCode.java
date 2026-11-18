@@ -1,0 +1,383 @@
+package org.python.front.native314;
+
+import java.util.ArrayList;
+import java.util.List;
+import org.python.core.CodeInstructions;
+import org.python.core.CodeMembers;
+import org.python.core.CompareOp;
+import org.python.core.Opcodes;
+import org.python.core.PyBytes;
+import org.python.core.PyCode;
+import org.python.core.PyInt;
+import org.python.core.PyNone;
+import org.python.core.PyObject;
+import org.python.core.PyTuple;
+import org.python.core.PyType;
+
+/**
+ * A code object produced by the native front end.
+ *
+ * <p>It answers the whole {@link PyCode} surface, so the runtime's own interpreter can run it
+ * exactly as it runs a code object read from a {@code .pyc}. The bytecode is the front end's
+ * two-byte wordcode without inline caches (D2); the line table is the front end's own per-unit
+ * format, not CPython's delta encoding.
+ *
+ * <p>Exception handling is not compiled by slice 5a, so {@link #handlerFor} always answers null and
+ * an exception table supplied through {@link #newCode} is refused with a message that names the
+ * slice it belongs to.
+ */
+public final class NativeCode extends PyObject implements PyCode {
+
+    private final int argCount;
+    private final int posOnlyArgCount;
+    private final int kwOnlyArgCount;
+    private final int stackSize;
+    private final int flags;
+    private final int firstLine;
+    private final String fileName;
+    private final String name;
+    private final String qualName;
+    private final PyTuple constants;
+    private final PyTuple names;
+    private final PyTuple varNames;
+    private final PyTuple cellVars;
+    private final PyTuple freeVars;
+    private final PyTuple localNames;
+    private final byte[] codeArray;
+    private final byte[] lineTable;
+    private final byte[] exceptionTable;
+    private final int[] locations;
+    private final NativeCodeInstructions instructions;
+
+    NativeCode(
+            int argCount,
+            int posOnlyArgCount,
+            int kwOnlyArgCount,
+            int stackSize,
+            int flags,
+            String fileName,
+            String name,
+            String qualName,
+            int firstLine,
+            PyTuple constants,
+            PyTuple names,
+            PyTuple varNames,
+            PyTuple cellVars,
+            PyTuple freeVars,
+            byte[] codeArray,
+            byte[] lineTable,
+            byte[] exceptionTable) {
+        super(PyType.CODE);
+        this.argCount = argCount;
+        this.posOnlyArgCount = posOnlyArgCount;
+        this.kwOnlyArgCount = kwOnlyArgCount;
+        this.stackSize = Math.max(stackSize, 1);
+        this.flags = flags;
+        this.fileName = fileName;
+        this.name = name;
+        this.qualName = qualName;
+        this.firstLine = firstLine;
+        this.constants = constants;
+        this.names = names;
+        this.varNames = varNames;
+        this.cellVars = cellVars;
+        this.freeVars = freeVars;
+        this.localNames = buildLocalNames(varNames, cellVars, freeVars);
+        this.codeArray = codeArray;
+        this.lineTable = lineTable;
+        this.exceptionTable = exceptionTable;
+        this.instructions = new NativeCodeInstructions(codeArray, lineTable, firstLine);
+        this.locations =
+                lineTable.length == 0
+                        ? new int[instructions.units() * 4]
+                        : NativeCodeInstructions.locations(lineTable, instructions.units());
+        if (lineTable.length == 0) {
+            java.util.Arrays.fill(this.locations, -1);
+        }
+    }
+
+    /** CPython's localsplus order: locals, then cells that are not already locals, then frees. */
+    private static PyTuple buildLocalNames(PyTuple varNames, PyTuple cellVars, PyTuple freeVars) {
+        List<PyObject> local = new ArrayList<>(varNames.size());
+        for (PyObject item : varNames.getArray()) {
+            local.add(item);
+        }
+        addMissing(local, cellVars);
+        addMissing(local, freeVars);
+        return PyTuple.of(local.toArray(new PyObject[0]));
+    }
+
+    private static void addMissing(List<PyObject> local, PyTuple extras) {
+        for (PyObject item : extras.getArray()) {
+            if (!local.contains(item)) {
+                local.add(item);
+            }
+        }
+    }
+
+    @Override
+    public String fileName() {
+        return fileName;
+    }
+
+    @Override
+    public String name() {
+        return name;
+    }
+
+    @Override
+    public String qualName() {
+        return qualName;
+    }
+
+    @Override
+    public int argCount() {
+        return argCount;
+    }
+
+    @Override
+    public int posOnlyArgCount() {
+        return posOnlyArgCount;
+    }
+
+    @Override
+    public int kwOnlyArgCount() {
+        return kwOnlyArgCount;
+    }
+
+    @Override
+    public int stackSize() {
+        return stackSize;
+    }
+
+    @Override
+    public int flags() {
+        return flags;
+    }
+
+    @Override
+    public int firstLine() {
+        return firstLine;
+    }
+
+    @Override
+    public PyTuple constants() {
+        return constants;
+    }
+
+    @Override
+    public PyTuple names() {
+        return names;
+    }
+
+    @Override
+    public PyTuple varNames() {
+        return varNames;
+    }
+
+    @Override
+    public PyTuple cellVars() {
+        return cellVars;
+    }
+
+    @Override
+    public PyTuple freeVars() {
+        return freeVars;
+    }
+
+    @Override
+    public PyTuple localNames() {
+        return localNames;
+    }
+
+    @Override
+    public int localCount() {
+        return localNames.size();
+    }
+
+    @Override
+    public CodeInstructions instructions() {
+        return instructions;
+    }
+
+    @Override
+    public int unitCount() {
+        return instructions.units();
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * <p>Slice 5a does not compile {@code try}/{@code with}, so no instruction has a handler.
+     */
+    @Override
+    public Handler handlerFor(int index) {
+        return null;
+    }
+
+    @Override
+    public PyCode newCode(Fields fields) {
+        if (fields.argCount() < fields.posOnlyArgCount()) {
+            throw new IllegalArgumentException(
+                    "native code: co_argcount is smaller than co_posonlyargcount");
+        }
+        if (fields.stackSize() < 0) {
+            throw new IllegalArgumentException("native code: co_stacksize is negative");
+        }
+        if (fields.flags() < 0) {
+            throw new IllegalArgumentException("native code: co_flags is negative");
+        }
+        if (fields.nLocals() != fields.varNames().size()) {
+            throw new IllegalArgumentException(
+                    "native code: co_nlocals != len(co_varnames), which slice 5a does not support");
+        }
+        if (fields.exceptionTable().getValue().length != 0) {
+            throw new IllegalArgumentException(
+                    "native code: exception tables are not implemented until slice 5b");
+        }
+        return new NativeCode(
+                fields.argCount(),
+                fields.posOnlyArgCount(),
+                fields.kwOnlyArgCount(),
+                fields.stackSize(),
+                fields.flags(),
+                fields.fileName(),
+                fields.name(),
+                fields.qualName(),
+                fields.firstLine(),
+                fields.constants(),
+                fields.names(),
+                fields.varNames(),
+                fields.cellVars(),
+                fields.freeVars(),
+                fields.code().getValue(),
+                fields.lineTable().getValue(),
+                fields.exceptionTable().getValue());
+    }
+
+    @Override
+    public PyObject getAttr(String attribute) {
+        return switch (attribute) {
+            case "co_code", "_co_code_adaptive" -> PyBytes.wrap(codeArray);
+            case "co_linetable" -> PyBytes.wrap(lineTable);
+            case "co_exceptiontable" -> PyBytes.wrap(exceptionTable);
+            default -> CodeMembers.getAttr(this, attribute);
+        };
+    }
+
+    @Override
+    public PyObject setAttr(String attribute, PyObject value) {
+        CodeMembers.refuse(this, attribute, value);
+        return PyNone.INSTANCE;
+    }
+
+    @Override
+    public PyObject delAttr(String attribute) {
+        CodeMembers.refuse(this, attribute, null);
+        return PyNone.INSTANCE;
+    }
+
+    @Override
+    public long hash() {
+        return System.identityHashCode(this);
+    }
+
+    @Override
+    public PyObject richCompare(CompareOp cmp, PyObject other) {
+        return CodeMembers.compare(cmp, this, other);
+    }
+
+    @Override
+    public String repr() {
+        return "<code object "
+                + name
+                + " at 0x"
+                + Integer.toHexString(System.identityHashCode(this))
+                + ", file \""
+                + fileName
+                + "\", line "
+                + firstLine
+                + ">";
+    }
+
+    @Override
+    public PyTuple lineRanges() {
+        List<PyObject> runs = new ArrayList<>();
+        int[] lines = instructions.lineByUnit();
+        int start = -1;
+        int end = 0;
+        int line = 0;
+        for (int unit = 0; unit < lines.length; unit++) {
+            if (start >= 0 && lines[unit] == line) {
+                end = unit + 1;
+                continue;
+            }
+            if (start >= 0) {
+                runs.add(range(start, end, line));
+            }
+            start = unit;
+            line = lines[unit];
+            end = unit + 1;
+        }
+        if (start >= 0) {
+            runs.add(range(start, end, line));
+        }
+        return PyTuple.of(runs.toArray(new PyObject[0]));
+    }
+
+    @Override
+    public PyTuple positions() {
+        List<PyObject> items = new ArrayList<>(locations.length / 4);
+        for (int i = 0; i < locations.length; i += 4) {
+            items.add(
+                    PyTuple.of(
+                            offset(locations[i]),
+                            offset(locations[i + 1]),
+                            offset(locations[i + 2]),
+                            offset(locations[i + 3])));
+        }
+        return PyTuple.of(items.toArray(new PyObject[0]));
+    }
+
+    @Override
+    public PyTuple branches() {
+        List<PyObject> items = new ArrayList<>();
+        for (int index = 0; index < instructions.length(); index++) {
+            int opcode = instructions.opcodeAt(index);
+            if (!hasTwoWays(opcode)) {
+                continue;
+            }
+            int target = instructions.jumpTargetAt(index);
+            if (target < 0) {
+                continue;
+            }
+            items.add(
+                    PyTuple.of(
+                            PyInt.of(2L * instructions.unitOffsetAt(index)),
+                            PyInt.of(2L * (index + 1)),
+                            PyInt.of(2L * instructions.unitOffsetAt(target))));
+        }
+        return PyTuple.of(items.toArray(new PyObject[0]));
+    }
+
+    private static boolean hasTwoWays(int opcode) {
+        return opcode == Opcodes.FOR_ITER
+                || opcode == Opcodes.POP_JUMP_IF_FALSE
+                || opcode == Opcodes.POP_JUMP_IF_TRUE
+                || opcode == Opcodes.POP_JUMP_IF_NONE
+                || opcode == Opcodes.POP_JUMP_IF_NOT_NONE;
+    }
+
+    private static PyTuple range(int startUnit, int endUnit, int line) {
+        return PyTuple.of(PyInt.of(2L * startUnit), PyInt.of(2L * endUnit), offset(line));
+    }
+
+    private static PyObject offset(int value) {
+        return value < 0 ? PyNone.INSTANCE : PyInt.of(value);
+    }
+
+    /** The raw wordcode, for the summary a tool may print. */
+    byte[] codeArray() {
+        return codeArray;
+    }
+}

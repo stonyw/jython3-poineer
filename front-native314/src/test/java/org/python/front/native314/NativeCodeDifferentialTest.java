@@ -1,0 +1,275 @@
+package org.python.front.native314;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.fail;
+
+import java.io.IOException;
+import java.net.URISyntaxException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.DynamicTest;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestFactory;
+import org.python.core.PyBytes;
+import org.python.core.PyCode;
+import org.python.core.PyModule;
+import org.python.core.PyRaise;
+import org.python.core.PyRuntime;
+import org.python.core.Slots;
+
+/**
+ * Differential test of {@link Compiler} and {@link NativeCode} against CPython 3.14.
+ *
+ * <p>Every corpus file is compiled by the native front end and then really executed by the runtime
+ * interpreter. The reference records come from {@code tools/generate_code_expected.py}, which runs
+ * the same files under CPython 3.14 and writes one JSON object per line: a {@code repr} per probe,
+ * or a single {@code error} record when the program raises. The test never needs that interpreter,
+ * only the generated files.
+ *
+ * <p>A failure names the corpus file and the exact probe or error, e.g.
+ * {@code code/corpus/ok/03_assign.py: probe 'r2' expected '[2, 1]' but was '[1, 2]'}, so a red test
+ * points at one disagreement instead of only saying that the file differs.
+ */
+class NativeCodeDifferentialTest {
+
+    private static final String CORPUS_NAME = "<corpus>";
+
+    private static final Pattern PROBES = Pattern.compile("^#\\s*probes:\\s*(.*)$");
+
+    /** Constructs slice 5a must refuse with a {@link CompileError} that names slice 5b. */
+    private static final String[] REFUSED = {
+        "class C:\n    pass\n",
+        "f = lambda x: x\n",
+        "r1 = [x for x in range(3)]\n",
+        "r1 = {x for x in range(3)}\n",
+        "r1 = {x: x for x in range(3)}\n",
+        "r1 = (x for x in range(3))\n",
+        "r1 = f\"{1}\"\n",
+        "def f():\n    yield 1\n",
+        "def f():\n    x = yield 1\n",
+        "def f():\n    yield from range(3)\n",
+        "async def f():\n    await g()\n",
+        "with open('x') as f:\n    pass\n",
+        "try:\n    pass\nexcept Exception:\n    pass\n",
+        "raise ValueError('x')\n",
+        "import os\n",
+        "from os import path\n",
+        "match 1:\n    case 1:\n        pass\n",
+        "type X = int\n",
+        "@decorated\ndef f():\n    pass\n",
+        "def f(a: int):\n    return a\n",
+        "def f() -> int:\n    return 1\n",
+        "def f[T](a):\n    return a\n",
+        "r1: int = 1\n",
+    };
+
+    @TestFactory
+    Stream<DynamicTest> okCorpus() throws IOException, URISyntaxException {
+        return corpusTests("ok");
+    }
+
+    @TestFactory
+    Stream<DynamicTest> errCorpus() throws IOException, URISyntaxException {
+        return corpusTests("err");
+    }
+
+    private Stream<DynamicTest> corpusTests(String batch) throws IOException, URISyntaxException {
+        Path corpus = resourceDir("/code/corpus/" + batch);
+        Path expected = resourceDir("/code/expected/" + batch);
+        List<Path> sources = listPyFiles(corpus);
+        if (sources.isEmpty()) {
+            fail("code/corpus/%s must not be empty", batch);
+        }
+        return sources.stream()
+                .map(source -> DynamicTest.dynamicTest(
+                        batch + "/" + source.getFileName(),
+                        () -> assertMatches(
+                                batch, source, expected.resolve(stem(source) + ".jsonl"))));
+    }
+
+    @Test
+    void refusesConstructsOutsideSlice5a() {
+        for (String source : REFUSED) {
+            Ast module;
+            try {
+                module = Parser.parse(source, CORPUS_NAME);
+            } catch (ParseError error) {
+                fail("the parser rejected a construct the compiler is meant to refuse:\n"
+                        + source + "\n" + error.getMessage());
+                continue;
+            }
+            try {
+                Compiler.compile(module, CORPUS_NAME);
+                fail("compiled a construct that slice 5a must refuse:\n" + source);
+            } catch (CompileError error) {
+                if (!error.getMessage().contains("slice 5b")) {
+                    fail("refusal for\n" + source + "\ndid not name slice 5b: " + error.getMessage());
+                }
+            }
+        }
+    }
+
+    @Test
+    void codeObjectRebuildsFromItsFields() {
+        String source = "def f(n):\n    return n * 2\n\nr1 = f(21)\n";
+        NativeCode code = Compiler.compile(Parser.parse(source, "<t>"), "<t>");
+        assertThat(code.handlerFor(0)).isNull();
+        PyCode rebuilt = code.newCode(new PyCode.Fields(
+                code.argCount(),
+                code.posOnlyArgCount(),
+                code.kwOnlyArgCount(),
+                code.localCount(),
+                code.stackSize(),
+                code.flags(),
+                (PyBytes) code.getAttr("co_code"),
+                code.constants(),
+                code.names(),
+                code.varNames(),
+                code.freeVars(),
+                code.cellVars(),
+                code.fileName(),
+                code.name(),
+                code.qualName(),
+                code.firstLine(),
+                (PyBytes) code.getAttr("co_linetable"),
+                (PyBytes) code.getAttr("co_exceptiontable")));
+        PyModule module = PyRuntime.namespace(new PyModule("__main__"));
+        PyRuntime.exec(rebuilt, module, "<t>");
+        assertThat(Slots.repr(module.get("r1"))).isEqualTo("42");
+    }
+
+    // ------------------------------------------------------------------
+    // Execution and comparison
+    // ------------------------------------------------------------------
+
+    @SuppressWarnings("unchecked")
+    private static void assertMatches(String batch, Path source, Path expectedFile)
+            throws IOException {
+        String fileName = source.getFileName().toString();
+        String shown = "code/corpus/" + batch + "/" + fileName;
+        String text = Files.readString(source, StandardCharsets.UTF_8);
+        List<String> probes = probesOf(text, shown);
+        List<Map<String, Object>> records = records(expectedFile);
+
+        NativeCode code;
+        try {
+            code = Compiler.compile(Parser.parse(text, CORPUS_NAME), CORPUS_NAME);
+        } catch (ParseError | CompileError error) {
+            fail("%s: the native front end refused the corpus file: %s", shown, error.getMessage());
+            return;
+        }
+
+        PyModule module = PyRuntime.namespace(new PyModule("__main__"));
+        AtomicReference<PyRaise> raised = new AtomicReference<>();
+        try {
+            PyRuntime.exec(code, module, CORPUS_NAME);
+        } catch (PyRaise error) {
+            raised.set(error);
+        }
+
+        if (!records.isEmpty() && records.get(0).containsKey("error")) {
+            Map<String, Object> reference = (Map<String, Object>) records.get(0).get("error");
+            assertRaised(shown, reference, raised.get());
+            return;
+        }
+
+        if (raised.get() != null) {
+            PyRaise error = raised.get();
+            fail("%s: probes expected but the program raised %s: %s",
+                    shown, error.value().exceptionType().name(), error.value().str());
+            return;
+        }
+        if (records.size() != probes.size()) {
+            fail("%s: %d probes but %d reference records", shown, probes.size(), records.size());
+            return;
+        }
+        for (int i = 0; i < probes.size(); i++) {
+            String probe = probes.get(i);
+            Map<String, Object> reference = records.get(i);
+            if (!probe.equals(reference.get("probe"))) {
+                fail("%s: probe[%d] expected '%s' but the record names '%s'",
+                        shown, i, probe, reference.get("probe"));
+                return;
+            }
+            String want = (String) reference.get("repr");
+            String got = Slots.repr(module.get(probe));
+            if (!want.equals(got)) {
+                fail("%s: probe '%s' expected '%s' but was '%s'", shown, probe, want, got);
+                return;
+            }
+        }
+    }
+
+    private static void assertRaised(String shown, Map<String, Object> reference, PyRaise raised) {
+        String wantType = (String) reference.get("type");
+        String wantMessage = (String) reference.get("message");
+        if (raised == null) {
+            fail("%s: error expected %s: %s but the program finished",
+                    shown, wantType, wantMessage);
+            return;
+        }
+        String gotType = raised.value().exceptionType().name();
+        String gotMessage = raised.value().str();
+        if (!wantType.equals(gotType) || !wantMessage.equals(gotMessage)) {
+            fail("%s: error expected %s: %s but was %s: %s",
+                    shown, wantType, wantMessage, gotType, gotMessage);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Reference and corpus reading
+    // ------------------------------------------------------------------
+
+    private static List<Map<String, Object>> records(Path file) throws IOException {
+        List<Map<String, Object>> records = new ArrayList<>();
+        for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
+            if (!line.isBlank()) {
+                records.add(Json.object(line));
+            }
+        }
+        return records;
+    }
+
+    private static List<String> probesOf(String text, String shown) {
+        for (String line : text.split("\n", -1)) {
+            Matcher matcher = PROBES.matcher(line);
+            if (matcher.matches()) {
+                List<String> probes = new ArrayList<>();
+                for (String name : matcher.group(1).split(",")) {
+                    if (!name.isBlank()) {
+                        probes.add(name.strip());
+                    }
+                }
+                return probes;
+            }
+        }
+        throw new IllegalStateException(shown + " has no '# probes:' header");
+    }
+
+    // ------------------------------------------------------------------
+    // Corpus discovery
+    // ------------------------------------------------------------------
+
+    private static List<Path> listPyFiles(Path dir) throws IOException {
+        try (Stream<Path> files = Files.list(dir)) {
+            return files.filter(p -> p.getFileName().toString().endsWith(".py")).sorted().toList();
+        }
+    }
+
+    private static Path resourceDir(String name) throws URISyntaxException {
+        return Path.of(NativeCodeDifferentialTest.class.getResource(name).toURI());
+    }
+
+    private static String stem(Path path) {
+        String name = path.getFileName().toString();
+        return name.substring(0, name.length() - ".py".length());
+    }
+}

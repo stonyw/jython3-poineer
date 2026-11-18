@@ -1,0 +1,4 @@
+{"probe":"r1","repr":"3"}
+{"probe":"r2","repr":"4"}
+{"probe":"r3","repr":"{'a': 11, 'b': 2}"}
+{"probe":"r4","repr":"{'a': 11, 'b': 2}"}

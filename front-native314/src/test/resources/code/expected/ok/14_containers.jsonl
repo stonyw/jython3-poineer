@@ -1,0 +1,6 @@
+{"probe":"r1","repr":"[1, 'two', 3.0]"}
+{"probe":"r2","repr":"(1,)"}
+{"probe":"r3","repr":"{'a': 1, 'b': [2, 3]}"}
+{"probe":"r4","repr":"[0, 4, 5, 6]"}
+{"probe":"r5","repr":"3"}
+{"probe":"r6","repr":"{'a': 1, 'b': 2}"}
