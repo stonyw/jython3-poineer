@@ -2643,3 +2643,47 @@ err 6）；基准共 **80** 份，`--check` → **0 stale**；测试不依赖 `p
 **下一片接口**：5b-3 在 `Compiler` 补 `Import`/`ImportFrom`/`Match`/`AnnAssign`/类型参数
 分派；`CodeBuilder` 的常量池已可承载注解函数与 `__annotate__` 所需的额外 code object，
 `NativeCode` 属性面无待改项。
+
+## M5.1 切片 5b-3a 明细：`import`、`match` 与 `except*`（2026-11-19）
+
+**拆分说明**：5b-3 再次超量，拆为 5b-3a（本片：`import`/`match`/`except*`）与 5b-3b
+（`AnnAssign`、模块/函数/类注解与 PEP 695），拆分点登记在 `native-frontend.md` §4.5。
+
+**范围**（`Compiler.java`、`CodeBuilder.java`、差分测试与语料；`runtime`、`NativeCode` 未改）：
+
+- **`import`/`from ... import`**：`LOAD_CONST level; LOAD_CONST fromlist; IMPORT_NAME module`；
+  `import a.b` 绑定 `a`，`import a.b as c` 走 `IMPORT_FROM b; STORE_NAME c; POP_TOP`；
+  `from m import *` 用 `CALL_INTRINSIC_1(INTRINSIC_IMPORT_STAR)`；相对导入的 level/fromlist
+  原样入常量池。
+- **`match`**：值/单例/序列（含 `*rest`）/映射（含 `**rest`）/类（位置与关键字）/
+  `MatchOr`/`MatchAs`。主体只求值一次留在栈上，失败路径只丢 `COPY 1` 副本；捕获先写
+  `.native_cap.<name>` 隐藏局部，结构匹配成功后再拷到真实名字，guard 拷贝后求值（guard 为假
+  仍绑定）；`MatchClass` 直接调运行时 `MATCH_CLASS`。
+- **`except*`**：`PUSH_EXC_INFO; BUILD_LIST 0; COPY 2` 起手，每子句 `CHECK_EG_MATCH;
+  COPY 1; POP_JUMP_IF_NONE`，子句体 handler 内 `LIST_APPEND 3`，末尾
+  `CALL_INTRINSIC_2(INTRINSIC_PREP_RERAISE_STAR)`；支持 `finally` 组合与再抛。
+- **`CodeBuilder`**：补 `IS_OP`/`CONTAINS_OP`/`MATCH_CLASS`/`IMPORT_NAME`/`CALL_INTRINSIC_2`/
+  `IMPORT_FROM`/`GET_LEN`/`MATCH_MAPPING`/`MATCH_SEQUENCE`/`MATCH_KEYS`/`CHECK_EG_MATCH` 的
+  栈效应。
+
+**判据**：`env -u PYTHONPATH ./gradlew :front-native314:test --rerun-tasks` → **240** 例全绿；
+差分 **102** 例 = ok **81** + err **21**（本轮新增 ok 17：`66`–`82`；err 5：`17`–`21`），
+另有拒绝清单、导入指令流与 `newCode` 重建单测；基准共 **102** 份，`--check` → **0 stale**；
+测试不依赖 `python3.14`。
+
+**受限验证面**：测试不启动 Stage A，导入语料只用 `math`/`sys`；相对导入无包可相对，改为断言
+编译出的 level/fromlist/绑定指令序列（`relativeImportsCarryTheirLevelAndFromList`）。
+
+**仍拒绝**（`CompileError` 点名切片）：`AnnAssign`/注解/PEP 695 类型参数与 `type` 别名 →
+5b-3b；`async def`/`await`/`async for`/`async with`/`TemplateStr` → 5b-4。
+
+**具名分歧**：
+
+- `match` 的隐藏名（`.native_cap.*`、`.native_match_vals` 等）使 `co_varnames`/`co_nlocals`
+  与 CPython 不同；语义由 `82_match_capture_failure` 等语料对上。
+- import 的 level/fromlist 常量按编译顺序入池，`co_consts` 顺序不保证与 CPython 相同。
+- `except*` 的异常状态恢复沿用 5b-2 的显式 `POP_EXCEPT` 方式，指令序列与 CPython 不完全相同。
+
+**下一片接口**：5b-3b 在 `Compiler` 补 `AnnAssign` 与 `arg.annotation`/`returns`/类与模块注解；
+按 PEP 649 生成 `__annotate__` 函数对象（`SET_FUNCTION_ATTRIBUTE` + `MAKE_CELL` 形态待定），
+`CodeBuilder` 常量池已可承载额外 code object，`NativeCode` 无待改项。

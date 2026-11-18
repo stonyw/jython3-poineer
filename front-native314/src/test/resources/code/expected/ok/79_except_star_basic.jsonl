@@ -1,0 +1,3 @@
+{"probe":"r1","repr":"[('value', 'a'), ('type', 'b')]"}
+{"probe":"r2","repr":"('ExceptionGroup', 2)"}
+{"probe":"r3","repr":"['KeyError']"}

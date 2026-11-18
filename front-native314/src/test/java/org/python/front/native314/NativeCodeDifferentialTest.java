@@ -18,11 +18,14 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
+import org.python.core.CodeInstructions;
+import org.python.core.Opcodes;
 import org.python.core.PyBytes;
 import org.python.core.PyCode;
 import org.python.core.PyModule;
 import org.python.core.PyRaise;
 import org.python.core.PyRuntime;
+import org.python.core.PyTuple;
 import org.python.core.Slots;
 
 /**
@@ -44,15 +47,11 @@ class NativeCodeDifferentialTest {
 
     private static final Pattern PROBES = Pattern.compile("^#\\s*probes:\\s*(.*)$");
 
-    /** Constructs slice 5b-2 must still refuse with a {@link CompileError} naming a later slice. */
+    /** Constructs slice 5b-3a must still refuse with a {@link CompileError} naming a later slice. */
     private static final String[] REFUSED = {
         "async def f():\n    await g()\n",
         "async def f():\n    async with g():\n        pass\n",
         "async def f():\n    async for x in g():\n        pass\n",
-        "try:\n    pass\nexcept* ValueError:\n    pass\n",
-        "import os\n",
-        "from os import path\n",
-        "match 1:\n    case 1:\n        pass\n",
         "type X = int\n",
         "def f(a: int):\n    return a\n",
         "def f() -> int:\n    return 1\n",
@@ -98,7 +97,7 @@ class NativeCodeDifferentialTest {
             }
             try {
                 Compiler.compile(module, CORPUS_NAME);
-                fail("compiled a construct that slice 5b-2 must refuse:\n" + source);
+                fail("compiled a construct that slice 5b-3a must refuse:\n" + source);
             } catch (CompileError error) {
                 if (!error.getMessage().contains("slice 5b-3")
                         && !error.getMessage().contains("slice 5b-4")) {
@@ -107,6 +106,66 @@ class NativeCodeDifferentialTest {
                 }
             }
         }
+    }
+
+    @Test
+    void relativeImportsCarryTheirLevelAndFromList() {
+        assertImport("from . import x\n", "", 1, "('x',)", "x", "x");
+        assertImport("from ..pkg import y as z\n", "pkg", 2, "('y',)", "y", "z");
+    }
+
+    @Test
+    void dottedImportWithAliasBindsTheLastComponent() {
+        NativeCode code = Compiler.compile(Parser.parse("import math.sqrt as root\n", "<t>"), "<t>");
+        CodeInstructions instructions = code.instructions();
+        PyTuple names = code.names();
+        int at = -1;
+        for (int i = 0; i < instructions.length(); i++) {
+            if (instructions.opcodeAt(i) == Opcodes.IMPORT_NAME) {
+                at = i;
+                break;
+            }
+        }
+        assertThat(at).isGreaterThan(0);
+        assertThat(Slots.repr(names.at(instructions.argAt(at)))).isEqualTo("'math.sqrt'");
+        assertThat(instructions.opcodeAt(at + 1)).isEqualTo(Opcodes.IMPORT_FROM);
+        assertThat(Slots.repr(names.at(instructions.argAt(at + 1)))).isEqualTo("'sqrt'");
+        assertThat(instructions.opcodeAt(at + 2)).isEqualTo(Opcodes.STORE_NAME);
+        assertThat(Slots.repr(names.at(instructions.argAt(at + 2)))).isEqualTo("'root'");
+        assertThat(instructions.opcodeAt(at + 3)).isEqualTo(Opcodes.POP_TOP);
+    }
+
+    /**
+     * Relative imports cannot run in the corpus — there is no package to be relative to — so their
+     * level and from-list are checked in the instruction stream the compiler emitted instead:
+     * {@code LOAD_CONST level, LOAD_CONST fromlist, IMPORT_NAME module} is the order the interpreter
+     * pops in.
+     */
+    private static void assertImport(
+            String source, String module, int level, String fromList,
+            String imported, String bound) {
+        NativeCode code = Compiler.compile(Parser.parse(source, "<t>"), "<t>");
+        CodeInstructions instructions = code.instructions();
+        PyTuple constants = code.constants();
+        PyTuple names = code.names();
+        int at = -1;
+        for (int i = 0; i < instructions.length(); i++) {
+            if (instructions.opcodeAt(i) == Opcodes.IMPORT_NAME) {
+                at = i;
+                break;
+            }
+        }
+        assertThat(at).as("IMPORT_NAME in\n" + source).isGreaterThan(1);
+        assertThat(instructions.opcodeAt(at - 2)).isEqualTo(Opcodes.LOAD_CONST);
+        assertThat(Slots.repr(constants.at(instructions.argAt(at - 2)))).isEqualTo("" + level);
+        assertThat(instructions.opcodeAt(at - 1)).isEqualTo(Opcodes.LOAD_CONST);
+        assertThat(Slots.repr(constants.at(instructions.argAt(at - 1)))).isEqualTo(fromList);
+        assertThat(Slots.repr(names.at(instructions.argAt(at)))).isEqualTo("'" + module + "'");
+        assertThat(instructions.opcodeAt(at + 1)).isEqualTo(Opcodes.IMPORT_FROM);
+        assertThat(Slots.repr(names.at(instructions.argAt(at + 1))))
+                .isEqualTo("'" + imported + "'");
+        assertThat(instructions.opcodeAt(at + 2)).isEqualTo(Opcodes.STORE_NAME);
+        assertThat(Slots.repr(names.at(instructions.argAt(at + 2)))).isEqualTo("'" + bound + "'");
     }
 
     @Test

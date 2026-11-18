@@ -1,0 +1,4 @@
+{"probe":"r1","repr":"'origin'"}
+{"probe":"r2","repr":"('on y', 5)"}
+{"probe":"r3","repr":"('named', 'a', 7)"}
+{"probe":"r4","repr":"'other'"}

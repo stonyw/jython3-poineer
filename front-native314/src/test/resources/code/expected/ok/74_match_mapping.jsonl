@@ -1,0 +1,3 @@
+{"probe":"r1","repr":"(1, 2)"}
+{"probe":"r2","repr":"(1, {'b': 2, 'c': 3})"}
+{"probe":"r3","repr":"'empty'"}

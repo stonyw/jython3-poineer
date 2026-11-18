@@ -441,7 +441,9 @@ PEG 解析器 + 3.14 grammar + AST（手写转写，见 §4.2）。其后建议�
   （`try`/`except`/`else`/`finally`/`raise`/`with` 与真实 `co_exceptiontable` 编码）、
   `ClassDef` 的 `*bases`/`**kwds`。
 - **5b-3**：`import`/`from ... import`、`match`、`AnnAssign` 与注解（3.14 `__annotate__`）、
-  PEP 695 类型参数与 `type` 别名。
+  PEP 695 类型参数与 `type` 别名。该片再次超量，拆为 **5b-3a（已完成，见 §4.8）**：`import`/
+  `from ... import`（含相对导入与 `*`）、`match` 全形态、`except*`；**5b-3b**：`AnnAssign`、
+  模块/函数/类注解与 PEP 695。
 - **5b-4**：`TemplateStr`（t-string）、`async def`/`await`/`async for`/`async with`。
 - **5c**：`eval`/`single` 编译模式与 `co_consts` 顺序收口。
 
@@ -590,6 +592,46 @@ err **2** 份；基准共 **57** 份，`generate_code_expected.py --check` → 0
 - **不产生编译期 `SyntaxWarning`**：例如 `finally` 中的 `return`、`assert (x, "m")` 等，
   CPython 3.14 会在编译时告警，本前端当前静默；归切片 7（语法诊断对齐）处理。
 - **异常表/行表为前端自有编码**：`code.replace()` 只在前端格式内往返。
+
+### 4.8 切片 5b-3a：`import`、`match` 与 `except*`（2026-11-19，已完成）
+
+**拆分说明**：5b-3 的 `import`/`match`/`except*` 与注解/PEP 695 两半互不依赖，后者含
+`__annotate__` 延迟注解的独立设计问题，故拆为 5b-3a（本片）与 5b-3b。本片未改 `runtime`。
+
+**新增能力**（`Compiler`、`CodeBuilder`；`NativeCode` 未改）：
+
+- **`import`/`from ... import`**：`LOAD_CONST level; LOAD_CONST fromlist; IMPORT_NAME module`
+  是解释器弹出的栈序；`import a.b` 绑定 `a`（`STORE_NAME` 首段），`import a.b as c` 走
+  `IMPORT_FROM b; STORE_NAME c; POP_TOP`；`from m import *` 用
+  `CALL_INTRINSIC_1(INTRINSIC_IMPORT_STAR)`；相对导入的 level 与 fromlist 原样入常量池。
+- **`match`**：`MatchValue`/`MatchSingleton`/`MatchSequence`（含 `*rest` 与 `_`）/
+  `MatchMapping`（`**rest`）/`MatchClass`（位置与关键字模式）/`MatchOr`/`MatchAs`。
+  主体只求值一次并留在栈上，每个 case `COPY 1` 后在失败路径只丢副本；结构匹配成功后才把
+  捕获从隐藏局部拷到真实名字，guard 在拷贝之后求值（guard 为假仍绑定，与 CPython 一致）。
+  `MatchClass` 直接发 `MATCH_CLASS`，由运行时按 `__match_args__` 取属性。
+- **`except*`**：`PUSH_EXC_INFO; BUILD_LIST 0; COPY 2` 起手，每子句
+  `CHECK_EG_MATCH; COPY 1; POP_JUMP_IF_NONE`，子句体 handler 内 `LIST_APPEND 3`，
+  末尾 `CALL_INTRINSIC_2(INTRINSIC_PREP_RERAISE_STAR)`；可与 `finally` 组合。
+
+**判据**：`env -u PYTHONPATH ./gradlew :front-native314:test --rerun-tasks` → **240** 例全绿；
+差分 **102** 例（ok **81** + err **21**，另有拒绝清单、导入指令流与 `newCode` 重建单测），
+本轮新增 ok 17（`66`–`82`）/ err 5（`17`–`21`）；基准共 **102** 份，`--check` → **0 stale**；
+测试不依赖 `python3.14`。
+
+**受限验证面**：`front-native314` 的测试不启动 Stage A，因此导入语料只用 `math`/`sys`
+（内建扩展模块）；相对导入没有可相对之包，改为断言编译出的 level/fromlist/绑定指令序列。
+
+**仍拒绝**（`CompileError` 点名切片）：`AnnAssign`/注解/`PEP 695` 类型参数与 `type` 别名 →
+5b-3b；`async def`/`await`/`async for`/`async with`/`TemplateStr` → 5b-4。
+
+**具名分歧**：
+
+- **`match` 的隐藏名**：捕获先写 `.native_cap.<name>`、映射/类模式的临时值写
+  `.native_match_vals` 等隐藏局部，故 `co_varnames`/`co_nlocals` 与 CPython 不同；语义
+  （失败不泄漏、guard 为假仍绑定）已由 `82_match_capture_failure` 等语料对上。
+- **`co_consts` 顺序**：import 的 `level`/`fromlist` 常量按编译顺序入池，顺序不保证与
+  CPython 相同（与 5a 已登记的按值去重一致）。
+- **`except*` 的异常状态恢复**沿用 5b-2 的显式 `POP_EXCEPT` 方式，指令序列与 CPython 不完全相同。
 
 ## 5. M5.2 标准库分发与引导
 

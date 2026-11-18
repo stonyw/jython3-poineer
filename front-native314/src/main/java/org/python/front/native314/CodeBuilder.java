@@ -415,7 +415,9 @@ final class CodeBuilder {
                     Opcodes.LOAD_BUILD_CLASS, Opcodes.LOAD_LOCALS, Opcodes.LOAD_FAST_AND_CLEAR,
                     Opcodes.LOAD_SMALL_INT -> 1;
             case Opcodes.STORE_ATTR, Opcodes.DELETE_SUBSCR, Opcodes.BINARY_SLICE, Opcodes.MAP_ADD,
-                    Opcodes.COMPARE_OP, Opcodes.BINARY_OP -> -2;
+                    Opcodes.COMPARE_OP, Opcodes.BINARY_OP, Opcodes.IS_OP, Opcodes.CONTAINS_OP,
+                    Opcodes.MATCH_CLASS -> -2;
+            case Opcodes.IMPORT_NAME, Opcodes.CALL_INTRINSIC_2 -> -1;
             case Opcodes.STORE_SUBSCR -> -3;
             case Opcodes.STORE_SLICE -> -4;
             case Opcodes.POP_JUMP_IF_FALSE, Opcodes.POP_JUMP_IF_TRUE, Opcodes.POP_JUMP_IF_NONE,
@@ -426,6 +428,8 @@ final class CodeBuilder {
             case Opcodes.BUILD_SLICE -> 1 - arg;
             case Opcodes.LIST_APPEND, Opcodes.LIST_EXTEND, Opcodes.SET_ADD, Opcodes.SET_UPDATE,
                     Opcodes.DICT_UPDATE, Opcodes.DICT_MERGE, Opcodes.LOAD_ATTR -> -1;
+            case Opcodes.IMPORT_FROM, Opcodes.GET_LEN, Opcodes.MATCH_MAPPING,
+                    Opcodes.MATCH_SEQUENCE, Opcodes.MATCH_KEYS -> 1;
             case Opcodes.UNPACK_SEQUENCE -> arg - 1;
             case Opcodes.UNPACK_EX -> (arg & 0xff) + (arg >> 8);
             case Opcodes.CALL -> -(arg + 1);
@@ -436,8 +440,9 @@ final class CodeBuilder {
             case Opcodes.POP_EXCEPT, Opcodes.END_SEND, Opcodes.CLEANUP_THROW,
                     Opcodes.RERAISE, Opcodes.DELETE_FAST -> -1;
             case Opcodes.RETURN_GENERATOR, Opcodes.RESUME, Opcodes.YIELD_VALUE, Opcodes.SEND,
-                    Opcodes.GET_YIELD_FROM_ITER, Opcodes.CHECK_EXC_MATCH, Opcodes.LOAD_SPECIAL,
-                    Opcodes.TO_BOOL, Opcodes.SWAP, Opcodes.CALL_INTRINSIC_1, Opcodes.NOT_TAKEN -> 0;
+                    Opcodes.GET_YIELD_FROM_ITER, Opcodes.CHECK_EXC_MATCH, Opcodes.CHECK_EG_MATCH,
+                    Opcodes.LOAD_SPECIAL, Opcodes.TO_BOOL, Opcodes.SWAP,
+                    Opcodes.CALL_INTRINSIC_1, Opcodes.NOT_TAKEN -> 0;
             default -> 0;
         };
     }

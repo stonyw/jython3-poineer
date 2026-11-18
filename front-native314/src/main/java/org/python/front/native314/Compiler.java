@@ -50,15 +50,33 @@ public final class Compiler {
     private static final int SET_FUNCTION_KWDEFAULTS = 2;
     private static final int SET_FUNCTION_CLOSURE = 8;
 
+    private static final int INTRINSIC_IMPORT_STAR = 2;
     private static final int INTRINSIC_LIST_TO_TUPLE = 6;
     private static final int INTRINSIC_UNARY_POSITIVE = 5;
     private static final int INTRINSIC_STOPITERATION_ERROR = 3;
+
+    /** {@code CALL_INTRINSIC_2 1}: turns the group and the list of parts into what to reraise. */
+    private static final int INTRINSIC_PREP_RERAISE_STAR = 1;
+
+    /** Bit 4 of a {@code COMPARE_OP} argument: the comparison's result is replaced by its truth value. */
+    private static final int COMPARE_BOOL = 16;
 
     private static final int LOAD_SPECIAL_ENTER = 0;
     private static final int LOAD_SPECIAL_EXIT = 1;
 
     /** Hidden fast local that carries a {@code return} value across {@code finally}/{@code with}. */
     private static final String RETURN_TEMP = ".native_return";
+
+    /** Hidden fast local holding one pattern-matching capture until the whole pattern has matched. */
+    private static final String CAPTURE_TEMP = ".native_cap.";
+
+    /** Hidden fast locals a mapping pattern with {@code **rest} uses for its keys and values. */
+    private static final String MATCH_KEYS_TEMP = ".native_match_keys";
+
+    private static final String MATCH_VALS_TEMP = ".native_match_vals";
+
+    /** Hidden fast local holding the copy a mapping pattern with {@code **rest} deletes keys from. */
+    private static final String MATCH_REST_TEMP = ".native_match_rest";
 
     /** One scope's code, its symbol entry and the slot each local gets. */
     private final class Scope {
@@ -75,16 +93,16 @@ public final class Compiler {
         final Set<Symtable.Entry> usedFunctions =
                 Collections.newSetFromMap(new IdentityHashMap<>());
 
-        Scope(Scope parent, Symtable.Entry entry, String qualName) {
+        Scope(Scope parent, Symtable.Entry entry, String qualName, List<Object> body) {
             this.parent = parent;
             this.entry = entry;
             this.module = entry.type == Symtable.MODULE_BLOCK;
             this.classBody = entry.type == Symtable.CLASS_BLOCK;
             this.qualName = qualName;
-            collectSymbols();
+            collectSymbols(body);
         }
 
-        private void collectSymbols() {
+        private void collectSymbols(List<Object> body) {
             varNames.addAll(entry.varnames);
             for (Map.Entry<String, Integer> symbol : entry.symbols.entrySet()) {
                 String name = symbol.getKey();
@@ -108,6 +126,28 @@ public final class Compiler {
             }
             if (entry.type == Symtable.FUNCTION_BLOCK && !varNames.contains(RETURN_TEMP)) {
                 varNames.add(RETURN_TEMP);
+            }
+            if (body != null) {
+                // Pattern-matching captures live in hidden fast locals until the whole pattern has
+                // matched, so a structurally failed case never leaks a binding: bindings CPython
+                // really does leak (a guard that evaluates false after a structural match) are
+                // copied across before the guard is evaluated.
+                Set<String> captures = new HashSet<>();
+                boolean[] mappingRest = new boolean[1];
+                collectMatchTemps(body, captures, mappingRest);
+                for (String name : captures) {
+                    String temp = CAPTURE_TEMP + name;
+                    if (!varNames.contains(temp)) {
+                        varNames.add(temp);
+                    }
+                }
+                if (mappingRest[0]) {
+                    for (String temp : new String[] {MATCH_KEYS_TEMP, MATCH_VALS_TEMP, MATCH_REST_TEMP}) {
+                        if (!varNames.contains(temp)) {
+                            varNames.add(temp);
+                        }
+                    }
+                }
             }
             int next = 0;
             for (String name : varNames) {
@@ -233,6 +273,15 @@ public final class Compiler {
     /** Non-zero while compiling the element and filters of an inlined comprehension. */
     private int inlinedComp;
 
+    /**
+     * Whether the statement being compiled sits inside an {@code except*} body.
+     *
+     * <p>CPython refuses {@code return}, {@code break} and {@code continue} anywhere in such a body,
+     * including nested loops and {@code with} statements; the flag is cleared again for a nested
+     * function, lambda, class or comprehension body, which are separate scopes.
+     */
+    private boolean inExceptStar;
+
     private Compiler(String fileName) {
         this.fileName = fileName;
     }
@@ -247,10 +296,10 @@ public final class Compiler {
             throw new IllegalArgumentException("expected Module, got " + module.kind());
         }
         Symtable table = Symtable.build(module, fileName);
-        scope = new Scope(null, table.top(), "<module>");
+        List<Object> body = seq(module.field("body"));
+        scope = new Scope(null, table.top(), "<module>", body);
         builder = scope.builder;
 
-        List<Object> body = seq(module.field("body"));
         String docstring = docString(body);
         builder.at(module);
         builder.emit(Opcodes.RESUME, 0);
@@ -306,12 +355,12 @@ public final class Compiler {
             case "Try" -> tryStatement(node);
             case "With" -> withStatement(node);
             case "Raise" -> raiseStatement(node);
-            case "TryStar" -> throw refuseLater(node, "except* statements", "5b-3");
+            case "TryStar" -> tryStarStatement(node);
             case "AsyncWith" -> throw refuseLater(node, "async with statements", "5b-4");
             case "AsyncFor" -> throw refuseLater(node, "async for statements", "5b-4");
             case "AsyncFunctionDef" -> throw refuseLater(node, "async def statements", "5b-4");
-            case "Import", "ImportFrom" -> throw refuseLater(node, "import statements", "5b-3");
-            case "Match" -> throw refuseLater(node, "match statements", "5b-4");
+            case "Import", "ImportFrom" -> importStatement(node);
+            case "Match" -> matchStatement(node);
             case "TypeAlias" -> throw refuseLater(node, "type alias statements", "5b-3");
             case "Return" -> returnStatement(node);
             case "Global", "Nonlocal" -> {
@@ -321,6 +370,9 @@ public final class Compiler {
             case "FunctionDef" -> functionDef(node);
             case "ClassDef" -> classDef(node);
             case "Break" -> {
+                if (inExceptStar) {
+                    throw inExceptStarExit(node);
+                }
                 if (loops.isEmpty()) {
                     throw new IllegalStateException("break outside a loop");
                 }
@@ -334,6 +386,9 @@ public final class Compiler {
                 builder.emitJump(Opcodes.JUMP_FORWARD, loop.breakLabel);
             }
             case "Continue" -> {
+                if (inExceptStar) {
+                    throw inExceptStarExit(node);
+                }
                 if (loops.isEmpty()) {
                     throw new IllegalStateException("continue outside a loop");
                 }
@@ -505,6 +560,9 @@ public final class Compiler {
     }
 
     private void returnStatement(Ast node) {
+        if (inExceptStar) {
+            throw inExceptStarExit(node);
+        }
         Ast value = ast(node.field("value"));
         if (value != null) {
             expression(value);
@@ -657,6 +715,214 @@ public final class Compiler {
         builder.mark(end);
     }
 
+    /**
+     * {@code try ... except* ...} — CPython's {@code TRY_STAR} statement.
+     *
+     * <p>The body runs under the same guard an ordinary {@code try} uses, but the dispatch is the
+     * exception-group protocol: each clause splits what is left into the part it answers and the
+     * part it does not, the body runs for the matched part only, and everything left over — the
+     * unmatched remainder plus whatever a clause body raised — is handed to {@code
+     * INTRINSIC_PREP_RERAISE_STAR}. A {@code finally} wraps it exactly as it wraps a plain
+     * {@code try}; CPython rejects {@code return}/{@code break}/{@code continue} inside an
+     * {@code except*} body rather than making that combination meaningful.
+     */
+    private void tryStarStatement(Ast node) {
+        List<Object> body = seq(node.field("body"));
+        List<Object> handlers = seq(node.field("handlers"));
+        List<Object> finalBody = seq(node.field("finalbody"));
+        boolean hasFinally = !finalBody.isEmpty();
+        int base = stackBase;
+
+        CodeBuilder.Label end = builder.newLabel();
+        CodeBuilder.Label normalFinally = hasFinally ? builder.newLabel() : null;
+        CodeBuilder.Label finallyHandler = hasFinally ? builder.newLabel() : null;
+
+        CodeBuilder.Handler finallyRange = null;
+        if (hasFinally) {
+            finallyRange = builder.startHandler(finallyHandler, base, false);
+        }
+        FinallyCleanup fin = null;
+        if (hasFinally) {
+            fin =
+                    new FinallyCleanup(
+                            finalBody,
+                            base,
+                            new ArrayList<>(loops),
+                            new ArrayList<>(cleanups));
+            cleanups.add(fin);
+        }
+
+        CodeBuilder.Label dispatch = builder.newLabel();
+        CodeBuilder.Handler bodyRange = builder.startHandler(dispatch, base, false);
+        block(body);
+        builder.endHandler(bodyRange);
+        builder.at(node);
+        builder.emitJump(Opcodes.JUMP_FORWARD, hasFinally ? normalFinally : end);
+
+        builder.mark(dispatch);
+        compileExceptStarHandlers(node, handlers, base, hasFinally ? normalFinally : end);
+
+        if (hasFinally) {
+            cleanups.remove(cleanups.size() - 1);
+            builder.endHandler(finallyRange);
+            builder.mark(normalFinally);
+            compileFinallyBody(fin, base);
+            builder.at(node);
+            builder.emitJump(Opcodes.JUMP_FORWARD, end);
+
+            builder.mark(finallyHandler);
+            builder.at(node);
+            builder.emit(Opcodes.PUSH_EXC_INFO);
+            CodeBuilder.Label guardCleanup = builder.newLabel();
+            CodeBuilder.Handler guard = builder.startHandler(guardCleanup, base + 1, true);
+            compileFinallyBody(fin, base + 2);
+            builder.endHandler(guard);
+            builder.at(node);
+            builder.emit(Opcodes.SWAP, 2);
+            builder.emit(Opcodes.POP_EXCEPT);
+            builder.emit(Opcodes.RERAISE, 0);
+            builder.mark(guardCleanup);
+            builder.emit(Opcodes.COPY, 3);
+            builder.emit(Opcodes.POP_EXCEPT);
+            builder.emit(Opcodes.RERAISE, 1);
+        }
+        builder.mark(end);
+    }
+
+    /**
+     * The dispatch of {@code except*}: splitting, bodies, and the final reraise, on the stack the
+     * interpreter's exception delivery leaves.
+     *
+     * <p>From {@code PUSH_EXC_INFO} onward the stack carries four values — the exception that was
+     * being handled, the group being split, the list of parts to reraise, and the unmatched
+     * remainder — so it grows and shrinks by exactly one around each clause. The instructions
+     * mirror CPython 3.14's own sequence: {@code COPY}/{@code POP_JUMP_IF_NONE} around {@code
+     * CHECK_EG_MATCH}, {@code LIST_APPEND 3} in the body's handler (an exception raised there is
+     * appended to the reraise list, not re-raised at once), and {@code CALL_INTRINSIC_2 1}
+     * ({@code INTRINSIC_PREP_RERAISE_STAR}) at the end.
+     */
+    private void compileExceptStarHandlers(
+            Ast node, List<Object> handlers, int base, CodeBuilder.Label normalTarget) {
+        CodeBuilder.Label genericCleanup = builder.newLabel();
+        // The guard starts at PUSH_EXC_INFO, like CPython's: an error while splitting or evaluating
+        // a clause type has to put the previous exception back before it re-raises.
+        CodeBuilder.Handler genericGuard = builder.startHandler(genericCleanup, base + 1, true);
+        builder.at(node);
+        builder.emit(Opcodes.PUSH_EXC_INFO);
+        builder.emit(Opcodes.BUILD_LIST, 0);
+        builder.emit(Opcodes.COPY, 2);
+
+        int last = handlers.size() - 1;
+        CodeBuilder.Label dispatchEnd = builder.newLabel();
+        CodeBuilder.Label nextClause = builder.newLabel();
+        for (int index = 0; index <= last; index++) {
+            builder.mark(nextClause);
+            nextClause = builder.newLabel();
+            Ast handler = ast(handlers.get(index));
+            Ast type = ast(handler.field("type"));
+            String name = handler.field("name") == null ? null : str(handler.field("name"));
+
+            CodeBuilder.Label noMatch = builder.newLabel();
+            if (type == null) {
+                builder.at(handler);
+                builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyNone.INSTANCE));
+            } else {
+                expression(type);
+            }
+            builder.at(handler);
+            builder.emit(Opcodes.CHECK_EG_MATCH);
+            builder.emit(Opcodes.COPY, 1);
+            builder.emitJump(Opcodes.POP_JUMP_IF_NONE, noMatch);
+
+            int savedBase = stackBase;
+            stackBase = base + 4;
+            if (name == null) {
+                builder.at(handler);
+                builder.emit(Opcodes.POP_TOP);
+            } else {
+                storeName(handler, name);
+            }
+
+            CodeBuilder.Label clauseCleanup = builder.newLabel();
+            CodeBuilder.Handler clauseRange =
+                    builder.startHandler(clauseCleanup, base + 4, true);
+            boolean outerExceptStar = inExceptStar;
+            inExceptStar = true;
+            block(handler.field("body"));
+            inExceptStar = outerExceptStar;
+            builder.endHandler(clauseRange);
+
+            builder.at(handler);
+            if (name != null) {
+                clearExceptName(handler, name);
+            }
+            if (index == last) {
+                // Nothing after this clause will look at the remainder, so it is part of the reraise.
+                builder.emit(Opcodes.LIST_APPEND, 1);
+                builder.emitJump(Opcodes.JUMP_FORWARD, dispatchEnd);
+            } else {
+                builder.emitJump(Opcodes.JUMP_FORWARD, nextClause);
+            }
+
+            builder.mark(clauseCleanup);
+            builder.at(handler);
+            if (name != null) {
+                clearExceptName(handler, name);
+            }
+            // The exception the clause body raised joins the reraise list; the lasti the handler
+            // pushed is dropped next.
+            builder.emit(Opcodes.LIST_APPEND, 3);
+            builder.emit(Opcodes.POP_TOP);
+            if (index == last) {
+                builder.emit(Opcodes.LIST_APPEND, 1);
+                builder.emitJump(Opcodes.JUMP_FORWARD, dispatchEnd);
+            } else {
+                builder.emitJump(Opcodes.JUMP_FORWARD, nextClause);
+            }
+
+            builder.mark(noMatch);
+            builder.at(handler);
+            builder.emit(Opcodes.POP_TOP);
+            if (index == last) {
+                builder.emit(Opcodes.LIST_APPEND, 1);
+                builder.emitJump(Opcodes.JUMP_FORWARD, dispatchEnd);
+            }
+            stackBase = savedBase;
+        }
+
+        builder.mark(dispatchEnd);
+
+        // The reraise itself is outside the guard: it runs with three values, which the guard's
+        // stack level does not describe, and an error in it must reach an enclosing handler.
+        builder.endHandler(genericGuard);
+        builder.at(node);
+        builder.emit(Opcodes.CALL_INTRINSIC_2, INTRINSIC_PREP_RERAISE_STAR);
+        builder.emit(Opcodes.COPY, 1);
+        CodeBuilder.Label reraise = builder.newLabel();
+        builder.emitJump(Opcodes.POP_JUMP_IF_NOT_NONE, reraise);
+        builder.emit(Opcodes.POP_TOP);
+        builder.emit(Opcodes.POP_EXCEPT);
+        builder.emitJump(Opcodes.JUMP_FORWARD, normalTarget);
+
+        builder.mark(reraise);
+        builder.emit(Opcodes.SWAP, 2);
+        builder.emit(Opcodes.POP_EXCEPT);
+        builder.emit(Opcodes.RERAISE, 0);
+
+        builder.mark(genericCleanup);
+        builder.emit(Opcodes.COPY, 3);
+        builder.emit(Opcodes.POP_EXCEPT);
+        builder.emit(Opcodes.RERAISE, 1);
+    }
+
+    /** CPython's refusal for a jump that would leave an {@code except*} body. */
+    private CompileError inExceptStarExit(Ast node) {
+        return new CompileError(
+                "'break', 'continue' and 'return' cannot appear in an except* block",
+                node,
+                fileName);
+    }
+
     private void compileExceptHandlers(
             Ast node, List<Object> handlers, int base, CodeBuilder.Label normalTarget) {
         builder.at(node);
@@ -745,6 +1011,497 @@ public final class Compiler {
         storeName(node, name);
         builder.at(node);
         deleteName(node, name);
+    }
+
+    /**
+     * {@code import ...} and {@code from ... import ...}.
+     *
+     * <p>{@code IMPORT_NAME} pops the from-list and the level, in that stack order — level first, so
+     * {@code LOAD_CONST level; LOAD_CONST fromlist; IMPORT_NAME module}. {@code import a.b} binds
+     * the first component and keeps the module on the stack only long enough to reach the attribute
+     * {@code a.b as c} wants; a star import asks {@code CALL_INTRINSIC_1 2}
+     * ({@code INTRINSIC_IMPORT_STAR}) to copy the module's public names into the namespace.
+     *
+     * <p>A relative import is spelled the way CPython spells it: level 1 for {@code from . import x}
+     * makes the module name {@code ""}, and {@code from ..pkg import y} passes {@code pkg} with
+     * level 2. The runtime's {@code Import.importModule} does the resolution; the compiler only
+     * has to hand over both values, which is what the module-name constant and the level constant
+     * are.
+     */
+    private void importStatement(Ast node) {
+        if (node.kind().equals("Import")) {
+            for (Object entry : seq(node.field("names"))) {
+                Ast alias = ast(entry);
+                String name = str(alias.field("name"));
+                String asname = alias.field("asname") == null ? null : str(alias.field("asname"));
+                builder.at(node);
+                builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyInt.of(0)));
+                builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyNone.INSTANCE));
+                builder.emit(Opcodes.IMPORT_NAME, builder.addName(name));
+                if (asname == null) {
+                    storeName(node, name.indexOf('.') < 0 ? name : name.substring(0, name.indexOf('.')));
+                } else if (name.indexOf('.') < 0) {
+                    storeName(node, asname);
+                } else {
+                    int dot = name.lastIndexOf('.');
+                    builder.at(node);
+                    builder.emit(Opcodes.IMPORT_FROM, builder.addName(name.substring(dot + 1)));
+                    storeName(node, asname);
+                    builder.at(node);
+                    builder.emit(Opcodes.POP_TOP);
+                }
+            }
+            return;
+        }
+
+        String module = node.field("module") == null ? null : str(node.field("module"));
+        int level = ((Number) node.field("level")).intValue();
+        List<Object> aliases = seq(node.field("names"));
+        boolean star = false;
+        List<PyObject> fromList = new ArrayList<>();
+        for (Object entry : aliases) {
+            String name = str(ast(entry).field("name"));
+            fromList.add(PyStr.of(name));
+            star |= name.equals("*");
+        }
+        builder.at(node);
+        builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyInt.of(level)));
+        builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyTuple.of(fromList.toArray(new PyObject[0]))));
+        builder.emit(Opcodes.IMPORT_NAME, builder.addName(module == null ? "" : module));
+        if (star) {
+            builder.at(node);
+            builder.emit(Opcodes.CALL_INTRINSIC_1, INTRINSIC_IMPORT_STAR);
+            builder.emit(Opcodes.POP_TOP);
+            return;
+        }
+        for (Object entry : aliases) {
+            Ast alias = ast(entry);
+            String name = str(alias.field("name"));
+            String asname = alias.field("asname") == null ? null : str(alias.field("asname"));
+            builder.at(node);
+            builder.emit(Opcodes.IMPORT_FROM, builder.addName(name));
+            storeName(node, asname == null ? name : asname);
+        }
+        builder.at(node);
+        builder.emit(Opcodes.POP_TOP);
+    }
+
+    /**
+     * One {@code match} statement.
+     *
+     * <p>The subject is evaluated once and left on the stack for as long as a later case could
+     * still look at it: each refutable case copies it with {@code COPY 1} and its failure path
+     * drops only that copy. The last label drops the subject itself when no case matched, so a
+     * statement following the match starts with the stack it started with.
+     */
+    private void matchStatement(Ast node) {
+        List<Object> cases = seq(node.field("cases"));
+        CodeBuilder.Label end = builder.newLabel();
+
+        expression(ast(node.field("subject")));
+
+        CodeBuilder.Label onFailure = builder.newLabel();
+        for (Object entry : cases) {
+            Ast block = ast(entry);
+            builder.mark(onFailure);
+            onFailure = builder.newLabel();
+            builder.at(block);
+            builder.emit(Opcodes.COPY, 1);
+            Ast pattern = ast(block.field("pattern"));
+            compilePattern(pattern, onFailure);
+            // Captures are deferred to hidden locals, so copy them to their real names once the
+            // structure has matched and before the guard looks at them; a false guard leaves them
+            // bound, which is what CPython does.
+            bindCaptures(pattern, block);
+            Ast guard = ast(block.field("guard"));
+            if (guard != null) {
+                expression(guard);
+                builder.at(block);
+                builder.emitJump(Opcodes.POP_JUMP_IF_FALSE, onFailure);
+            }
+            builder.at(block);
+            builder.emit(Opcodes.POP_TOP);
+            block(block.field("body"));
+            builder.at(block);
+            builder.emitJump(Opcodes.JUMP_FORWARD, end);
+        }
+        builder.mark(onFailure);
+        builder.at(node);
+        builder.emit(Opcodes.POP_TOP);
+        builder.mark(end);
+    }
+
+    /**
+     * Compiles one pattern against the subject on top of the stack.
+     *
+     * <p>The contract both directions share is that the subject is consumed: on success there is
+     * nothing extra on the stack; on failure control reaches {@code fail} with exactly the stack
+     * the pattern started with. Composite patterns pop whatever they unpacked before jumping, so a
+     * failed case leaves nothing behind — including no capture, which is why captures are written
+     * to hidden locals and copied to their names only after the whole structure matched.
+     */
+    private void compilePattern(Ast pattern, CodeBuilder.Label fail) {
+        switch (pattern.kind()) {
+            case "MatchValue" -> matchValue(pattern, fail);
+            case "MatchSingleton" -> matchSingleton(pattern, fail);
+            case "MatchSequence" -> matchSequence(pattern, fail);
+            case "MatchMapping" -> matchMapping(pattern, fail);
+            case "MatchClass" -> matchClass(pattern, fail);
+            case "MatchOr" -> matchOr(pattern, fail);
+            case "MatchAs" -> matchAs(pattern, fail);
+            case "MatchStar" -> throw refuse(pattern, "a star pattern outside a sequence");
+            default -> throw refuse(pattern, pattern.kind() + " patterns");
+        }
+    }
+
+    /** {@code case 1:} and {@code case Color.RED:}: evaluate the value and compare with {@code ==}. */
+    private void matchValue(Ast pattern, CodeBuilder.Label fail) {
+        CodeBuilder.Label bad = builder.newLabel();
+        CodeBuilder.Label done = builder.newLabel();
+        builder.at(pattern);
+        builder.emit(Opcodes.COPY, 1);
+        expression(ast(pattern.field("value")));
+        builder.at(pattern);
+        builder.emit(Opcodes.COMPARE_OP, (CompareOp.EQ.ordinal() << 5) | COMPARE_BOOL);
+        builder.emitJump(Opcodes.POP_JUMP_IF_FALSE, bad);
+        builder.emit(Opcodes.POP_TOP);
+        builder.emitJump(Opcodes.JUMP_FORWARD, done);
+        builder.mark(bad);
+        builder.emit(Opcodes.POP_TOP);
+        builder.emitJump(Opcodes.JUMP_FORWARD, fail);
+        builder.mark(done);
+    }
+
+    /** {@code case None:}, {@code case True:} and {@code case False:}. */
+    private void matchSingleton(Ast pattern, CodeBuilder.Label fail) {
+        Object value = pattern.field("value");
+        builder.at(pattern);
+        if (value == null) {
+            // POP_JUMP_IF_NOT_NONE pops the subject itself, so both paths already consumed it.
+            builder.emitJump(Opcodes.POP_JUMP_IF_NOT_NONE, fail);
+            return;
+        }
+        CodeBuilder.Label bad = builder.newLabel();
+        CodeBuilder.Label done = builder.newLabel();
+        builder.emit(Opcodes.COPY, 1);
+        builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyBool.of(Boolean.TRUE.equals(value))));
+        builder.emit(Opcodes.IS_OP, 0);
+        builder.emitJump(Opcodes.POP_JUMP_IF_FALSE, bad);
+        builder.emit(Opcodes.POP_TOP);
+        builder.emitJump(Opcodes.JUMP_FORWARD, done);
+        builder.mark(bad);
+        builder.emit(Opcodes.POP_TOP);
+        builder.emitJump(Opcodes.JUMP_FORWARD, fail);
+        builder.mark(done);
+    }
+
+    /** A list or tuple pattern, fixed-length or with a {@code *rest}. */
+    private void matchSequence(Ast pattern, CodeBuilder.Label fail) {
+        List<Object> patterns = seq(pattern.field("patterns"));
+        int starIndex = -1;
+        for (int i = 0; i < patterns.size(); i++) {
+            if (ast(patterns.get(i)).kind().equals("MatchStar")) {
+                starIndex = i;
+            }
+        }
+        CodeBuilder.Label wrongShape = builder.newLabel();
+        CodeBuilder.Label done = builder.newLabel();
+        builder.at(pattern);
+        builder.emit(Opcodes.MATCH_SEQUENCE);
+        builder.emitJump(Opcodes.POP_JUMP_IF_FALSE, wrongShape);
+        builder.emit(Opcodes.GET_LEN);
+        if (starIndex < 0) {
+            builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyInt.of(patterns.size())));
+            builder.emit(Opcodes.COMPARE_OP, (CompareOp.EQ.ordinal() << 5) | COMPARE_BOOL);
+            builder.emitJump(Opcodes.POP_JUMP_IF_FALSE, wrongShape);
+            builder.emit(Opcodes.UNPACK_SEQUENCE, patterns.size());
+        } else {
+            int before = starIndex;
+            int after = patterns.size() - starIndex - 1;
+            builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyInt.of(before + after)));
+            builder.emit(Opcodes.COMPARE_OP, (CompareOp.GE.ordinal() << 5) | COMPARE_BOOL);
+            builder.emitJump(Opcodes.POP_JUMP_IF_FALSE, wrongShape);
+            builder.emit(Opcodes.UNPACK_EX, before | (after << 8));
+        }
+        // The unpack leaves the items in source order from the top down, so a sub-pattern that
+        // fails still has every later item on the stack and has to pop them all before failing.
+        for (int i = 0; i < patterns.size(); i++) {
+            Ast item = ast(patterns.get(i));
+            CodeBuilder.Label itemFail = builder.newLabel();
+            if (item.kind().equals("MatchStar")) {
+                Object name = item.field("name");
+                if (name == null) {
+                    builder.at(item);
+                    builder.emit(Opcodes.POP_TOP);
+                } else {
+                    storeCapture(item, str(name));
+                }
+            } else {
+                compilePattern(item, itemFail);
+            }
+            CodeBuilder.Label nextItem = builder.newLabel();
+            builder.emitJump(Opcodes.JUMP_FORWARD, nextItem);
+            builder.mark(itemFail);
+            for (int j = i + 1; j < patterns.size(); j++) {
+                builder.at(item);
+                builder.emit(Opcodes.POP_TOP);
+            }
+            builder.emitJump(Opcodes.JUMP_FORWARD, fail);
+            builder.mark(nextItem);
+        }
+        builder.emitJump(Opcodes.JUMP_FORWARD, done);
+        builder.mark(wrongShape);
+        builder.emit(Opcodes.POP_TOP);
+        builder.emitJump(Opcodes.JUMP_FORWARD, fail);
+        builder.mark(done);
+    }
+
+    /**
+     * A mapping pattern: {@code MATCH_KEYS} answers the values in key order, and an unmatched key
+     * list comes back as {@code None}/{@code None} rather than an error.
+     *
+     * <p>With {@code **rest} the remaining entries are built by copying the subject into a fresh
+     * dict and deleting the matched keys, the same thing CPython does; the keys and values the
+     * stack held are parked in hidden locals so the two can be separated.
+     */
+    private void matchMapping(Ast pattern, CodeBuilder.Label fail) {
+        List<Object> keys = seq(pattern.field("keys"));
+        List<Object> patterns = seq(pattern.field("patterns"));
+        Object restField = pattern.field("rest");
+        String rest = restField == null ? null : str(restField);
+        int count = patterns.size();
+
+        CodeBuilder.Label badShape = builder.newLabel();
+        CodeBuilder.Label badKeys = builder.newLabel();
+        builder.at(pattern);
+        builder.emit(Opcodes.MATCH_MAPPING);
+        builder.emitJump(Opcodes.POP_JUMP_IF_FALSE, badShape);
+        builder.emit(Opcodes.GET_LEN);
+        builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyInt.of(count)));
+        builder.emit(Opcodes.COMPARE_OP, (CompareOp.GE.ordinal() << 5) | COMPARE_BOOL);
+        builder.emitJump(Opcodes.POP_JUMP_IF_FALSE, badShape);
+        for (Object key : keys) {
+            expression(ast(key));
+        }
+        builder.at(pattern);
+        builder.emit(Opcodes.BUILD_TUPLE, count);
+        builder.emit(Opcodes.MATCH_KEYS);
+        builder.emit(Opcodes.COPY, 1);
+        builder.emitJump(Opcodes.POP_JUMP_IF_NONE, badKeys);
+
+        if (rest == null) {
+            builder.emit(Opcodes.UNPACK_SEQUENCE, count);
+            matchUnpacked(patterns, count, keysLeft -> {
+                builder.at(pattern);
+                builder.emit(Opcodes.POP_TOP);
+                builder.emit(Opcodes.POP_TOP);
+                builder.emitJump(Opcodes.JUMP_FORWARD, fail);
+            });
+            builder.at(pattern);
+            builder.emit(Opcodes.POP_TOP);
+            builder.emit(Opcodes.POP_TOP);
+        } else {
+            int valsSlot = scope.slot(MATCH_VALS_TEMP);
+            int keysSlot = scope.slot(MATCH_KEYS_TEMP);
+            int restSlot = scope.slot(MATCH_REST_TEMP);
+            builder.at(pattern);
+            builder.emit(Opcodes.STORE_FAST, valsSlot);
+            builder.emit(Opcodes.STORE_FAST, keysSlot);
+            // A shallow copy of the subject, kept in a local because DELETE_SUBSCR consumes the
+            // mapping as well as the key and the remaining keys still have to be read.
+            builder.emit(Opcodes.COPY, 1);
+            builder.emit(Opcodes.BUILD_MAP, 0);
+            builder.emit(Opcodes.SWAP, 2);
+            builder.emit(Opcodes.DICT_UPDATE, 1);
+            builder.emit(Opcodes.STORE_FAST, restSlot);
+            for (int i = 0; i < count; i++) {
+                builder.at(pattern);
+                builder.emit(Opcodes.LOAD_FAST, restSlot);
+                builder.emit(Opcodes.LOAD_FAST, keysSlot);
+                builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyInt.of(i)));
+                builder.emit(Opcodes.BINARY_OP, BinaryOp.SUBSCR_ARG);
+                builder.emit(Opcodes.DELETE_SUBSCR);
+            }
+            builder.emit(Opcodes.LOAD_FAST, restSlot);
+            storeCapture(pattern, rest);
+            builder.at(pattern);
+            builder.emit(Opcodes.POP_TOP);
+            builder.emit(Opcodes.LOAD_FAST, valsSlot);
+            builder.emit(Opcodes.UNPACK_SEQUENCE, count);
+            matchUnpacked(patterns, count, ignored -> builder.emitJump(Opcodes.JUMP_FORWARD, fail));
+        }
+
+        CodeBuilder.Label done = builder.newLabel();
+        builder.emitJump(Opcodes.JUMP_FORWARD, done);
+        builder.mark(badShape);
+        builder.at(pattern);
+        builder.emit(Opcodes.POP_TOP);
+        builder.emitJump(Opcodes.JUMP_FORWARD, fail);
+        builder.mark(badKeys);
+        builder.at(pattern);
+        builder.emit(Opcodes.POP_TOP);
+        builder.emit(Opcodes.POP_TOP);
+        builder.emit(Opcodes.POP_TOP);
+        builder.emitJump(Opcodes.JUMP_FORWARD, fail);
+        builder.mark(done);
+    }
+
+    /**
+     * Matches {@code patterns} against the {@code count} values an unpack left on the stack, in
+     * source order, calling {@code cleanup} to drop whatever the failed pattern still had beneath
+     * {@code fail}'s expectations.
+     */
+    private void matchUnpacked(
+            List<Object> patterns, int count, java.util.function.Consumer<Void> cleanup) {
+        for (int i = 0; i < count; i++) {
+            CodeBuilder.Label itemFail = builder.newLabel();
+            compilePattern(ast(patterns.get(i)), itemFail);
+            CodeBuilder.Label nextItem = builder.newLabel();
+            builder.emitJump(Opcodes.JUMP_FORWARD, nextItem);
+            builder.mark(itemFail);
+            for (int j = i + 1; j < count; j++) {
+                builder.emit(Opcodes.POP_TOP);
+            }
+            cleanup.accept(null);
+            builder.mark(nextItem);
+        }
+    }
+
+    /** {@code case C(a, b, k=c):}: {@code MATCH_CLASS} answers the attributes it read. */
+    private void matchClass(Ast pattern, CodeBuilder.Label fail) {
+        List<Object> patterns = seq(pattern.field("patterns"));
+        List<Object> attributes = seq(pattern.field("kwd_attrs"));
+        List<Object> keywordPatterns = seq(pattern.field("kwd_patterns"));
+        int positional = patterns.size();
+        List<PyObject> names = new ArrayList<>();
+        for (Object attribute : attributes) {
+            names.add(PyStr.of(str(attribute)));
+        }
+        CodeBuilder.Label bad = builder.newLabel();
+        CodeBuilder.Label done = builder.newLabel();
+        builder.at(pattern);
+        expression(ast(pattern.field("cls")));
+        builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyTuple.of(names.toArray(new PyObject[0]))));
+        builder.emit(Opcodes.MATCH_CLASS, positional);
+        builder.emit(Opcodes.COPY, 1);
+        builder.emitJump(Opcodes.POP_JUMP_IF_NONE, bad);
+        int total = positional + keywordPatterns.size();
+        builder.emit(Opcodes.UNPACK_SEQUENCE, total);
+        List<Object> all = new ArrayList<>(patterns);
+        all.addAll(keywordPatterns);
+        matchUnpacked(all, total, ignored -> builder.emitJump(Opcodes.JUMP_FORWARD, fail));
+        builder.emitJump(Opcodes.JUMP_FORWARD, done);
+        builder.mark(bad);
+        builder.at(pattern);
+        builder.emit(Opcodes.POP_TOP);
+        builder.emitJump(Opcodes.JUMP_FORWARD, fail);
+        builder.mark(done);
+    }
+
+    /** {@code case 1 | 2:}: one copy of the subject per alternative, all succeeding at one label. */
+    private void matchOr(Ast pattern, CodeBuilder.Label fail) {
+        List<Object> alternatives = seq(pattern.field("patterns"));
+        CodeBuilder.Label done = builder.newLabel();
+        for (Object alternative : alternatives) {
+            CodeBuilder.Label altFail = builder.newLabel();
+            builder.at(pattern);
+            builder.emit(Opcodes.COPY, 1);
+            compilePattern(ast(alternative), altFail);
+            builder.emitJump(Opcodes.JUMP_FORWARD, done);
+            builder.mark(altFail);
+        }
+        builder.emit(Opcodes.POP_TOP);
+        builder.emitJump(Opcodes.JUMP_FORWARD, fail);
+        builder.mark(done);
+        builder.emit(Opcodes.POP_TOP);
+    }
+
+    /** A capture ({@code case x:}), a wildcard ({@code case _:}), or {@code P as name}. */
+    private void matchAs(Ast pattern, CodeBuilder.Label fail) {
+        Object nameField = pattern.field("name");
+        String name = nameField == null ? null : str(nameField);
+        Ast inner = ast(pattern.field("pattern"));
+        if (inner == null) {
+            builder.at(pattern);
+            if (name == null) {
+                builder.emit(Opcodes.POP_TOP);
+            } else {
+                storeCapture(pattern, name);
+            }
+            return;
+        }
+        if (name == null) {
+            compilePattern(inner, fail);
+            return;
+        }
+        CodeBuilder.Label innerFail = builder.newLabel();
+        CodeBuilder.Label done = builder.newLabel();
+        builder.at(pattern);
+        builder.emit(Opcodes.COPY, 1);
+        compilePattern(inner, innerFail);
+        storeCapture(pattern, name);
+        builder.emitJump(Opcodes.JUMP_FORWARD, done);
+        builder.mark(innerFail);
+        builder.emit(Opcodes.POP_TOP);
+        builder.emitJump(Opcodes.JUMP_FORWARD, fail);
+        builder.mark(done);
+    }
+
+    /** Writes one pattern capture into its hidden local, consuming the value on top of the stack. */
+    private void storeCapture(Ast node, String name) {
+        builder.at(node);
+        builder.emit(Opcodes.STORE_FAST, scope.slot(CAPTURE_TEMP + name));
+    }
+
+    /** Copies every deferred capture of a matched pattern from its hidden local to its real name. */
+    private void bindCaptures(Ast pattern, Ast node) {
+        switch (pattern.kind()) {
+            case "MatchAs" -> {
+                Ast inner = ast(pattern.field("pattern"));
+                if (inner != null) {
+                    bindCaptures(inner, node);
+                }
+                Object name = pattern.field("name");
+                if (name != null) {
+                    bindCapture(node, str(name));
+                }
+            }
+            case "MatchStar" -> {
+                Object name = pattern.field("name");
+                if (name != null) {
+                    bindCapture(node, str(name));
+                }
+            }
+            case "MatchMapping" -> {
+                for (Object inner : seq(pattern.field("patterns"))) {
+                    bindCaptures(ast(inner), node);
+                }
+                Object rest = pattern.field("rest");
+                if (rest != null) {
+                    bindCapture(node, str(rest));
+                }
+            }
+            case "MatchSequence", "MatchOr" -> {
+                for (Object inner : seq(pattern.field("patterns"))) {
+                    bindCaptures(ast(inner), node);
+                }
+            }
+            case "MatchClass" -> {
+                for (Object inner : seq(pattern.field("patterns"))) {
+                    bindCaptures(ast(inner), node);
+                }
+                for (Object inner : seq(pattern.field("kwd_patterns"))) {
+                    bindCaptures(ast(inner), node);
+                }
+            }
+            default -> {}
+        }
+    }
+
+    private void bindCapture(Ast node, String name) {
+        builder.at(node);
+        builder.emit(Opcodes.LOAD_FAST, scope.slot(CAPTURE_TEMP + name));
+        storeName(node, name);
     }
 
     private void withStatement(Ast node) {
@@ -1030,12 +1787,14 @@ public final class Compiler {
         Deque<Loop> outerLoops = loops;
         List<Cleanup> outerCleanups = new ArrayList<>(cleanups);
         int outerBase = stackBase;
-        Scope inner = new Scope(parent, entry, qualName);
+        boolean outerExceptStar = inExceptStar;
+        Scope inner = new Scope(parent, entry, qualName, body);
         scope = inner;
         builder = inner.builder;
         loops = new ArrayDeque<>();
         cleanups.clear();
         stackBase = 0;
+        inExceptStar = false;
 
         String docstring = docString(body);
         builder.at(node);
@@ -1093,6 +1852,7 @@ public final class Compiler {
         cleanups.clear();
         cleanups.addAll(outerCleanups);
         stackBase = outerBase;
+        inExceptStar = outerExceptStar;
         return code;
     }
 
@@ -1117,12 +1877,14 @@ public final class Compiler {
         Deque<Loop> outerLoops = loops;
         List<Cleanup> outerCleanups = new ArrayList<>(cleanups);
         int outerBase = stackBase;
-        Scope inner = new Scope(parent, entry, qualName);
+        boolean outerExceptStar = inExceptStar;
+        Scope inner = new Scope(parent, entry, qualName, body);
         scope = inner;
         builder = inner.builder;
         loops = new ArrayDeque<>();
         cleanups.clear();
         stackBase = 0;
+        inExceptStar = false;
 
         String docstring = expressionBody == null ? docString(body) : null;
         if (docstring != null) {
@@ -1205,6 +1967,7 @@ public final class Compiler {
         cleanups.clear();
         cleanups.addAll(outerCleanups);
         stackBase = outerBase;
+        inExceptStar = outerExceptStar;
         return code;
     }
 
@@ -1703,12 +2466,14 @@ public final class Compiler {
         Deque<Loop> outerLoops = loops;
         List<Cleanup> outerCleanups = new ArrayList<>(cleanups);
         int outerBase = stackBase;
-        Scope inner = new Scope(parent, entry, qualName);
+        boolean outerExceptStar = inExceptStar;
+        Scope inner = new Scope(parent, entry, qualName, null);
         scope = inner;
         builder = inner.builder;
         loops = new ArrayDeque<>();
         cleanups.clear();
         stackBase = 0;
+        inExceptStar = false;
 
         int flags = CO_OPTIMIZED | CO_NEWLOCALS | CO_GENERATOR;
         if (!parent.module && !parent.classBody) {
@@ -1759,6 +2524,7 @@ public final class Compiler {
         cleanups.clear();
         cleanups.addAll(outerCleanups);
         stackBase = outerBase;
+        inExceptStar = outerExceptStar;
         return code;
     }
 
@@ -2244,5 +3010,98 @@ public final class Compiler {
 
     private static String str(Object value) {
         return (String) value;
+    }
+
+    // ------------------------------------------------------------------
+    // Pattern-matching capture discovery
+    // ------------------------------------------------------------------
+
+    /**
+     * Collects every capture name a match statement in {@code body} binds, so {@link Scope} can give
+     * each one a hidden fast local before it hands out slots.
+     *
+     * <p>A nested function, lambda, class or comprehension body is a separate scope and is skipped:
+     * it gets its own slots, and a match inside it is found when that body is walked.
+     */
+    private static void collectMatchTemps(
+            List<Object> body, Set<String> captures, boolean[] mappingRest) {
+        for (Object item : body) {
+            Ast statement = ast(item);
+            switch (statement.kind()) {
+                case "FunctionDef", "AsyncFunctionDef", "ClassDef" -> {}
+                case "If" -> {
+                    collectMatchTemps(seq(statement.field("body")), captures, mappingRest);
+                    collectMatchTemps(seq(statement.field("orelse")), captures, mappingRest);
+                }
+                case "While", "For", "AsyncFor" -> {
+                    collectMatchTemps(seq(statement.field("body")), captures, mappingRest);
+                    collectMatchTemps(seq(statement.field("orelse")), captures, mappingRest);
+                }
+                case "Try", "TryStar" -> {
+                    collectMatchTemps(seq(statement.field("body")), captures, mappingRest);
+                    collectMatchTemps(seq(statement.field("orelse")), captures, mappingRest);
+                    collectMatchTemps(seq(statement.field("finalbody")), captures, mappingRest);
+                    for (Object handler : seq(statement.field("handlers"))) {
+                        collectMatchTemps(seq(ast(handler).field("body")), captures, mappingRest);
+                    }
+                }
+                case "With", "AsyncWith" ->
+                        collectMatchTemps(seq(statement.field("body")), captures, mappingRest);
+                case "Match" -> {
+                    for (Object entry : seq(statement.field("cases"))) {
+                        Ast block = ast(entry);
+                        collectPatternTemps(ast(block.field("pattern")), captures, mappingRest);
+                        collectMatchTemps(seq(block.field("body")), captures, mappingRest);
+                    }
+                }
+                default -> {}
+            }
+        }
+    }
+
+    private static void collectPatternTemps(
+            Ast pattern, Set<String> captures, boolean[] mappingRest) {
+        switch (pattern.kind()) {
+            case "MatchAs" -> {
+                Object name = pattern.field("name");
+                if (name != null) {
+                    captures.add(str(name));
+                }
+                Ast inner = ast(pattern.field("pattern"));
+                if (inner != null) {
+                    collectPatternTemps(inner, captures, mappingRest);
+                }
+            }
+            case "MatchStar" -> {
+                Object name = pattern.field("name");
+                if (name != null) {
+                    captures.add(str(name));
+                }
+            }
+            case "MatchMapping" -> {
+                Object rest = pattern.field("rest");
+                if (rest != null) {
+                    captures.add(str(rest));
+                    mappingRest[0] = true;
+                }
+                for (Object inner : seq(pattern.field("patterns"))) {
+                    collectPatternTemps(ast(inner), captures, mappingRest);
+                }
+            }
+            case "MatchSequence", "MatchOr" -> {
+                for (Object inner : seq(pattern.field("patterns"))) {
+                    collectPatternTemps(ast(inner), captures, mappingRest);
+                }
+            }
+            case "MatchClass" -> {
+                for (Object inner : seq(pattern.field("patterns"))) {
+                    collectPatternTemps(ast(inner), captures, mappingRest);
+                }
+                for (Object inner : seq(pattern.field("kwd_patterns"))) {
+                    collectPatternTemps(ast(inner), captures, mappingRest);
+                }
+            }
+            default -> {}
+        }
     }
 }
