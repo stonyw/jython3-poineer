@@ -12,6 +12,7 @@ dependencyResolutionManagement {
  */
 include("runtime")            // org.python.core — Python 3 object model, slots, frames, exceptions
 include("front-cpython314")   // Stage A: marshal v5 reader + CPython wordcode interpreter
+include("front-native314")    // Stage B: native CPython 3.14 front-end (tokenizer, pegen); no :runtime dependency
 include("javainterop")        // PyJavaType / ReflectedArgs / PyArray / package scanning
 include("embedding")          // PythonInterpreter, jy3 CLI, registry
 include("stdlib")             // CPythonLib.includes assembly + *_jy.py overrides

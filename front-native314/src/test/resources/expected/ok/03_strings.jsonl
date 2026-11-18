@@ -1,0 +1,79 @@
+{"type":"ENCODING","string":"utf-8","start":[0,0],"end":[0,0],"line":""}
+{"type":"NAME","string":"plain","start":[1,0],"end":[1,5],"line":"plain = \"double\"\n"}
+{"type":"OP","string":"=","start":[1,6],"end":[1,7],"line":"plain = \"double\"\n"}
+{"type":"STRING","string":"\"double\"","start":[1,8],"end":[1,16],"line":"plain = \"double\"\n"}
+{"type":"NEWLINE","string":"\n","start":[1,16],"end":[1,17],"line":"plain = \"double\"\n"}
+{"type":"NAME","string":"single","start":[2,0],"end":[2,6],"line":"single = 'single'\n"}
+{"type":"OP","string":"=","start":[2,7],"end":[2,8],"line":"single = 'single'\n"}
+{"type":"STRING","string":"'single'","start":[2,9],"end":[2,17],"line":"single = 'single'\n"}
+{"type":"NEWLINE","string":"\n","start":[2,17],"end":[2,18],"line":"single = 'single'\n"}
+{"type":"NAME","string":"escaped","start":[3,0],"end":[3,7],"line":"escaped = \"quote \\\" and \\\\ and \\n and \\t and \\x41 and \\101\"\n"}
+{"type":"OP","string":"=","start":[3,8],"end":[3,9],"line":"escaped = \"quote \\\" and \\\\ and \\n and \\t and \\x41 and \\101\"\n"}
+{"type":"STRING","string":"\"quote \\\" and \\\\ and \\n and \\t and \\x41 and \\101\"","start":[3,10],"end":[3,59],"line":"escaped = \"quote \\\" and \\\\ and \\n and \\t and \\x41 and \\101\"\n"}
+{"type":"NEWLINE","string":"\n","start":[3,59],"end":[3,60],"line":"escaped = \"quote \\\" and \\\\ and \\n and \\t and \\x41 and \\101\"\n"}
+{"type":"NAME","string":"raw","start":[4,0],"end":[4,3],"line":"raw = r\"raw \\n \\\" still one backslash\"\n"}
+{"type":"OP","string":"=","start":[4,4],"end":[4,5],"line":"raw = r\"raw \\n \\\" still one backslash\"\n"}
+{"type":"STRING","string":"r\"raw \\n \\\" still one backslash\"","start":[4,6],"end":[4,38],"line":"raw = r\"raw \\n \\\" still one backslash\"\n"}
+{"type":"NEWLINE","string":"\n","start":[4,38],"end":[4,39],"line":"raw = r\"raw \\n \\\" still one backslash\"\n"}
+{"type":"NAME","string":"raw_single","start":[5,0],"end":[5,10],"line":"raw_single = r'\\''\n"}
+{"type":"OP","string":"=","start":[5,11],"end":[5,12],"line":"raw_single = r'\\''\n"}
+{"type":"STRING","string":"r'\\''","start":[5,13],"end":[5,18],"line":"raw_single = r'\\''\n"}
+{"type":"NEWLINE","string":"\n","start":[5,18],"end":[5,19],"line":"raw_single = r'\\''\n"}
+{"type":"NAME","string":"byte","start":[6,0],"end":[6,4],"line":"byte = b\"bytes\\x00\"\n"}
+{"type":"OP","string":"=","start":[6,5],"end":[6,6],"line":"byte = b\"bytes\\x00\"\n"}
+{"type":"STRING","string":"b\"bytes\\x00\"","start":[6,7],"end":[6,19],"line":"byte = b\"bytes\\x00\"\n"}
+{"type":"NEWLINE","string":"\n","start":[6,19],"end":[6,20],"line":"byte = b\"bytes\\x00\"\n"}
+{"type":"NAME","string":"raw_byte","start":[7,0],"end":[7,8],"line":"raw_byte = rb\"raw bytes \\x00\"\n"}
+{"type":"OP","string":"=","start":[7,9],"end":[7,10],"line":"raw_byte = rb\"raw bytes \\x00\"\n"}
+{"type":"STRING","string":"rb\"raw bytes \\x00\"","start":[7,11],"end":[7,29],"line":"raw_byte = rb\"raw bytes \\x00\"\n"}
+{"type":"NEWLINE","string":"\n","start":[7,29],"end":[7,30],"line":"raw_byte = rb\"raw bytes \\x00\"\n"}
+{"type":"NAME","string":"raw_byte_caps","start":[8,0],"end":[8,13],"line":"raw_byte_caps = BR'upper prefixes'\n"}
+{"type":"OP","string":"=","start":[8,14],"end":[8,15],"line":"raw_byte_caps = BR'upper prefixes'\n"}
+{"type":"STRING","string":"BR'upper prefixes'","start":[8,16],"end":[8,34],"line":"raw_byte_caps = BR'upper prefixes'\n"}
+{"type":"NEWLINE","string":"\n","start":[8,34],"end":[8,35],"line":"raw_byte_caps = BR'upper prefixes'\n"}
+{"type":"NAME","string":"unicode_pfx","start":[9,0],"end":[9,11],"line":"unicode_pfx = u\"legacy prefix\"\n"}
+{"type":"OP","string":"=","start":[9,12],"end":[9,13],"line":"unicode_pfx = u\"legacy prefix\"\n"}
+{"type":"STRING","string":"u\"legacy prefix\"","start":[9,14],"end":[9,30],"line":"unicode_pfx = u\"legacy prefix\"\n"}
+{"type":"NEWLINE","string":"\n","start":[9,30],"end":[9,31],"line":"unicode_pfx = u\"legacy prefix\"\n"}
+{"type":"NAME","string":"adjacent","start":[10,0],"end":[10,8],"line":"adjacent = \"a\" \"b\" 'c' r\"d\" b\"e\"\n"}
+{"type":"OP","string":"=","start":[10,9],"end":[10,10],"line":"adjacent = \"a\" \"b\" 'c' r\"d\" b\"e\"\n"}
+{"type":"STRING","string":"\"a\"","start":[10,11],"end":[10,14],"line":"adjacent = \"a\" \"b\" 'c' r\"d\" b\"e\"\n"}
+{"type":"STRING","string":"\"b\"","start":[10,15],"end":[10,18],"line":"adjacent = \"a\" \"b\" 'c' r\"d\" b\"e\"\n"}
+{"type":"STRING","string":"'c'","start":[10,19],"end":[10,22],"line":"adjacent = \"a\" \"b\" 'c' r\"d\" b\"e\"\n"}
+{"type":"STRING","string":"r\"d\"","start":[10,23],"end":[10,27],"line":"adjacent = \"a\" \"b\" 'c' r\"d\" b\"e\"\n"}
+{"type":"STRING","string":"b\"e\"","start":[10,28],"end":[10,32],"line":"adjacent = \"a\" \"b\" 'c' r\"d\" b\"e\"\n"}
+{"type":"NEWLINE","string":"\n","start":[10,32],"end":[10,33],"line":"adjacent = \"a\" \"b\" 'c' r\"d\" b\"e\"\n"}
+{"type":"NAME","string":"triple","start":[11,0],"end":[11,6],"line":"triple = \"\"\"line1\n"}
+{"type":"OP","string":"=","start":[11,7],"end":[11,8],"line":"triple = \"\"\"line1\n"}
+{"type":"STRING","string":"\"\"\"line1\nline2\"\"\"","start":[11,9],"end":[12,8],"line":"triple = \"\"\"line1\nline2\"\"\"\n"}
+{"type":"NEWLINE","string":"\n","start":[12,8],"end":[12,9],"line":"line2\"\"\"\n"}
+{"type":"NAME","string":"triple_single","start":[13,0],"end":[13,13],"line":"triple_single = '''it's\n"}
+{"type":"OP","string":"=","start":[13,14],"end":[13,15],"line":"triple_single = '''it's\n"}
+{"type":"STRING","string":"'''it's\nfine'''","start":[13,16],"end":[14,7],"line":"triple_single = '''it's\nfine'''\n"}
+{"type":"NEWLINE","string":"\n","start":[14,7],"end":[14,8],"line":"fine'''\n"}
+{"type":"NAME","string":"triple_empty","start":[15,0],"end":[15,12],"line":"triple_empty = \"\"\"\"\"\"\n"}
+{"type":"OP","string":"=","start":[15,13],"end":[15,14],"line":"triple_empty = \"\"\"\"\"\"\n"}
+{"type":"STRING","string":"\"\"\"\"\"\"","start":[15,15],"end":[15,21],"line":"triple_empty = \"\"\"\"\"\"\n"}
+{"type":"NEWLINE","string":"\n","start":[15,21],"end":[15,22],"line":"triple_empty = \"\"\"\"\"\"\n"}
+{"type":"NAME","string":"triple_escape","start":[16,0],"end":[16,13],"line":"triple_escape = \"\"\"ends with \\\"\"\"\"\n"}
+{"type":"OP","string":"=","start":[16,14],"end":[16,15],"line":"triple_escape = \"\"\"ends with \\\"\"\"\"\n"}
+{"type":"STRING","string":"\"\"\"ends with \\\"\"\"\"","start":[16,16],"end":[16,34],"line":"triple_escape = \"\"\"ends with \\\"\"\"\"\n"}
+{"type":"NEWLINE","string":"\n","start":[16,34],"end":[16,35],"line":"triple_escape = \"\"\"ends with \\\"\"\"\"\n"}
+{"type":"NAME","string":"triple_quotes","start":[17,0],"end":[17,13],"line":"triple_quotes = \"\"\"contains \"\" inside\"\"\"\n"}
+{"type":"OP","string":"=","start":[17,14],"end":[17,15],"line":"triple_quotes = \"\"\"contains \"\" inside\"\"\"\n"}
+{"type":"STRING","string":"\"\"\"contains \"\" inside\"\"\"","start":[17,16],"end":[17,40],"line":"triple_quotes = \"\"\"contains \"\" inside\"\"\"\n"}
+{"type":"NEWLINE","string":"\n","start":[17,40],"end":[17,41],"line":"triple_quotes = \"\"\"contains \"\" inside\"\"\"\n"}
+{"type":"NAME","string":"concat_triple","start":[18,0],"end":[18,13],"line":"concat_triple = \"\"\"a\"\"\" \"\"\"b\"\"\"\n"}
+{"type":"OP","string":"=","start":[18,14],"end":[18,15],"line":"concat_triple = \"\"\"a\"\"\" \"\"\"b\"\"\"\n"}
+{"type":"STRING","string":"\"\"\"a\"\"\"","start":[18,16],"end":[18,23],"line":"concat_triple = \"\"\"a\"\"\" \"\"\"b\"\"\"\n"}
+{"type":"STRING","string":"\"\"\"b\"\"\"","start":[18,24],"end":[18,31],"line":"concat_triple = \"\"\"a\"\"\" \"\"\"b\"\"\"\n"}
+{"type":"NEWLINE","string":"\n","start":[18,31],"end":[18,32],"line":"concat_triple = \"\"\"a\"\"\" \"\"\"b\"\"\"\n"}
+{"type":"NAME","string":"nonascii","start":[19,0],"end":[19,8],"line":"nonascii = \"caf\\u00e9 \\N{BULLET}\"\n"}
+{"type":"OP","string":"=","start":[19,9],"end":[19,10],"line":"nonascii = \"caf\\u00e9 \\N{BULLET}\"\n"}
+{"type":"STRING","string":"\"caf\\u00e9 \\N{BULLET}\"","start":[19,11],"end":[19,33],"line":"nonascii = \"caf\\u00e9 \\N{BULLET}\"\n"}
+{"type":"NEWLINE","string":"\n","start":[19,33],"end":[19,34],"line":"nonascii = \"caf\\u00e9 \\N{BULLET}\"\n"}
+{"type":"NAME","string":"empty","start":[20,0],"end":[20,5],"line":"empty = \"\"\n"}
+{"type":"OP","string":"=","start":[20,6],"end":[20,7],"line":"empty = \"\"\n"}
+{"type":"STRING","string":"\"\"","start":[20,8],"end":[20,10],"line":"empty = \"\"\n"}
+{"type":"NEWLINE","string":"\n","start":[20,10],"end":[20,11],"line":"empty = \"\"\n"}
+{"type":"ENDMARKER","string":"","start":[21,0],"end":[21,0],"line":""}

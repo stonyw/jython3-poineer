@@ -1,0 +1,46 @@
+{"type":"ENCODING","string":"utf-8","start":[0,0],"end":[0,0],"line":""}
+{"type":"NAME","string":"x","start":[1,0],"end":[1,1],"line":"x = 1 + \\\n"}
+{"type":"OP","string":"=","start":[1,2],"end":[1,3],"line":"x = 1 + \\\n"}
+{"type":"NUMBER","string":"1","start":[1,4],"end":[1,5],"line":"x = 1 + \\\n"}
+{"type":"OP","string":"+","start":[1,6],"end":[1,7],"line":"x = 1 + \\\n"}
+{"type":"NUMBER","string":"2","start":[2,4],"end":[2,5],"line":"    2 + \\\n"}
+{"type":"OP","string":"+","start":[2,6],"end":[2,7],"line":"    2 + \\\n"}
+{"type":"NUMBER","string":"3","start":[3,4],"end":[3,5],"line":"    3\n"}
+{"type":"NEWLINE","string":"\n","start":[3,5],"end":[3,6],"line":"    3\n"}
+{"type":"NAME","string":"y","start":[4,0],"end":[4,1],"line":"y = (1 +\n"}
+{"type":"OP","string":"=","start":[4,2],"end":[4,3],"line":"y = (1 +\n"}
+{"type":"OP","string":"(","start":[4,4],"end":[4,5],"line":"y = (1 +\n"}
+{"type":"NUMBER","string":"1","start":[4,5],"end":[4,6],"line":"y = (1 +\n"}
+{"type":"OP","string":"+","start":[4,7],"end":[4,8],"line":"y = (1 +\n"}
+{"type":"NL","string":"\n","start":[4,8],"end":[4,9],"line":"y = (1 +\n"}
+{"type":"NUMBER","string":"2","start":[5,5],"end":[5,6],"line":"     2)\n"}
+{"type":"OP","string":")","start":[5,6],"end":[5,7],"line":"     2)\n"}
+{"type":"NEWLINE","string":"\n","start":[5,7],"end":[5,8],"line":"     2)\n"}
+{"type":"NAME","string":"s","start":[6,0],"end":[6,1],"line":"s = \"a\\\n"}
+{"type":"OP","string":"=","start":[6,2],"end":[6,3],"line":"s = \"a\\\n"}
+{"type":"STRING","string":"\"a\\\nb\"","start":[6,4],"end":[7,2],"line":"s = \"a\\\nb\"\n"}
+{"type":"NEWLINE","string":"\n","start":[7,2],"end":[7,3],"line":"b\"\n"}
+{"type":"NAME","string":"if","start":[8,0],"end":[8,2],"line":"if x: \\\n"}
+{"type":"NAME","string":"x","start":[8,3],"end":[8,4],"line":"if x: \\\n"}
+{"type":"OP","string":":","start":[8,4],"end":[8,5],"line":"if x: \\\n"}
+{"type":"NAME","string":"pass","start":[9,4],"end":[9,8],"line":"    pass\n"}
+{"type":"NEWLINE","string":"\n","start":[9,8],"end":[9,9],"line":"    pass\n"}
+{"type":"NAME","string":"z","start":[10,0],"end":[10,1],"line":"z = (1,  # comment inside brackets\n"}
+{"type":"OP","string":"=","start":[10,2],"end":[10,3],"line":"z = (1,  # comment inside brackets\n"}
+{"type":"OP","string":"(","start":[10,4],"end":[10,5],"line":"z = (1,  # comment inside brackets\n"}
+{"type":"NUMBER","string":"1","start":[10,5],"end":[10,6],"line":"z = (1,  # comment inside brackets\n"}
+{"type":"OP","string":",","start":[10,6],"end":[10,7],"line":"z = (1,  # comment inside brackets\n"}
+{"type":"COMMENT","string":"# comment inside brackets","start":[10,9],"end":[10,34],"line":"z = (1,  # comment inside brackets\n"}
+{"type":"NL","string":"\n","start":[10,34],"end":[10,35],"line":"z = (1,  # comment inside brackets\n"}
+{"type":"NUMBER","string":"2","start":[11,5],"end":[11,6],"line":"     2,\n"}
+{"type":"OP","string":",","start":[11,6],"end":[11,7],"line":"     2,\n"}
+{"type":"NL","string":"\n","start":[11,7],"end":[11,8],"line":"     2,\n"}
+{"type":"OP","string":")","start":[12,5],"end":[12,6],"line":"     )\n"}
+{"type":"NEWLINE","string":"\n","start":[12,6],"end":[12,7],"line":"     )\n"}
+{"type":"NAME","string":"w","start":[13,0],"end":[13,1],"line":"w = [\n"}
+{"type":"OP","string":"=","start":[13,2],"end":[13,3],"line":"w = [\n"}
+{"type":"OP","string":"[","start":[13,4],"end":[13,5],"line":"w = [\n"}
+{"type":"NL","string":"\n","start":[13,5],"end":[13,6],"line":"w = [\n"}
+{"type":"OP","string":"]","start":[14,0],"end":[14,1],"line":"]\n"}
+{"type":"NEWLINE","string":"\n","start":[14,1],"end":[14,2],"line":"]\n"}
+{"type":"ENDMARKER","string":"","start":[15,0],"end":[15,0],"line":""}

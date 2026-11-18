@@ -61,10 +61,76 @@
 6. **`compile` 面**：`compile()`／`eval()`／`exec()`／`-m` 在无 `python3.14` 时同样成立。
 7. **缓存**：自有 `JY3C` 格式由 M5.1 自己产出并可读回；运行时不保留任何 `marshal` 读取路径。
 
-**切片起点**：M5.1 切片 1 = tokenizer 移植（3.12+）。其后建议顺序：
+**切片起点**：M5.1 切片 1 = tokenizer 移植（按 3.14 词法规则，已落地，见 §4.1）。其后建议顺序：
 切片 2 pegen 生成器读 `Grammar/python.gram` 产出 Java 解析器；切片 3 AST 与 `ast` 模块接缝；
 切片 4 symtable；切片 5 code object / `NativeCode`；切片 6 解释器接缝（`PyCode` 接口）；
 切片 7 语法错误消息对齐；切片 8 `compile()`/`eval()`/`exec()`；切片 9 缓存格式；切片 10 `-m`/REPL 收口。
+
+### 4.1 切片 1：Java 侧 Python 3.14 tokenizer（2026-11-18，已完成）
+
+**范围**：新模块 `front-native314`（`java-library`，Java 21；不依赖 `:runtime`，也不依赖
+`:front-cpython314`），包 `org.python.front.native314`。独立入口
+`TokenizerMain <file.py>` 打印 JSON Lines token 流；**不接管默认执行路径**——Stage A 与
+`jy3` 默认编译链未改一行，`runtime` 对 `front` 的 D2 约束不变。
+
+**判据**（可执行）：
+
+1. `front-native314` 进入 Gradle 构建，`./gradlew check` 会运行其
+   `TokenizerDifferentialTest`（31 个动态用例，按语料文件分组）。2026-11-18 实测：
+   `env -u PYTHONPATH ./gradlew check --no-watch-fs -Dorg.gradle.vfs.watch=false` →
+   `BUILD SUCCESSFUL`（30 actionable tasks），`TokenizerDifferentialTest` 31/31 通过。
+2. 对拍语料 **31 份**（ok 14 / err 17；共 232 行源码、1558 条 JSONL 记录），与 `python3.14`
+   3.14.10 的 `tokenize.tokenize` 输出逐字节相同：token 类型名、原文、`start`/`end` 行列、
+   `line`；错误批还比异常类型、消息、`row`/`offset`/`text`。
+3. 覆盖范围：编码声明与 BOM、CRLF、无尾换行、Tab/form feed 缩进、行连接、全部字符串前缀与
+   引号形式、raw、f-string/t-string 的 `FSTRING_START`/`MIDDLE`/`END`（PEP 701 嵌套、同引号
+   复用、跨行表达式、表达式内注释、debug `=`、嵌套 format spec）、各进制整数与下划线、
+   浮点/虚数、全部运算符（含 `@`、`:=`、`->`、`**=`、`//=`、`@=`、`<>` 拆分）、注释与
+   `NL`/`NEWLINE` 区分、软关键字（token 层为 NAME）、`ENCODING` 首行。错误批覆盖：未终止
+   单/三引号、缩进不匹配、Tab/空格混用、过深缩进、多行语句 EOF、行连接非法、非可打印字符、
+   f-string 单 `}`/缺 `}`/未终止/括号不匹配、未知编码、BOM 与编码冲突、非法 UTF-8、NUL、
+   超深括号。
+
+**语料位置**：`front-native314/src/test/resources/corpus/{ok,err}/*.py`；参考输出在
+`expected/{ok,err}/*.jsonl`，由 `front-native314/tools/generate_expected.py`（python3.14，
+`tokenize.tokenize`；extra_tokens=True、report_warnings=1、type_comments=0）生成，
+`--check` 可验证未漂移。
+
+**已具名分歧**（均不在上述语料内，属边界）：
+
+- **字符集名解析**：`SourceEncoding.charsetFor` 是「常见别名表 + `Charset.forName` 兜底」，
+  不是 CPython 的完整 `codecs` 注册表。Java 会接受 Python 不认的名字（如 `x-IBM934`，
+  只要 JDK 有），也会拒绝 Python 认、JDK 无的名字（如 `cp65001`、`mbcs`）。对拍语料只用了
+  utf-8（含 BOM）与 latin-1。
+- **解码粒度**：Java 整块缓冲一次解码（`errors=replace`），CPython 的 readline 路径逐行解码；
+  对无状态编码等价，对有状态编码（如 utf-16）可能不同。
+- **可打印判定**：`isPrintable` 用 JDK 的 `Character.getType`，其 Unicode 版本与 CPython 3.14
+  内嵌版本可能不同，极少数码点的判定会分叉。
+- **入口差异**：`tokenize(String)`（对应 `generate_tokens`）与 `tokenize(byte[])` 对 NUL 的
+  错误类型/位置本就不同，Java 两条入口保留该差异；对拍只覆盖字节入口（`tokenize()` 对应面）。
+- **`SyntaxWarning`**：不建模（如无效转义）。它不影响 token 流，参考侧由 `warnings` 发出。
+
+**按参考实际输出对齐的 3.14.10 怪异行为**（已记录，不视为分歧）：
+
+- extra_tokens 模式下非法字符（`$`、`` ` ``、`?`）不报错而是按 OP 输出；`verify_identifier`
+  被跳过，非 ASCII 一律按标识符字符处理（`é`、`¾`、emoji 都是 NAME）。
+- `<>` 因 `barry_as_bdfl=False` 拆成 `<` 与 `>` 两个 OP。
+- plain `SyntaxError` 在 `tokenize()` 里转成 `TokenError`，只保留 `(lineno, offset)`，`text`
+  为 None；三引号未终止的消息被 `_transform_msg` **整体**替换为 `EOF in multi-line string`
+  （丢掉 `(detected at line N)`）。
+- f-string 表达式内与起始 `{` 不匹配的闭括号（`f"{)}"`、`f"{(})"`）在 extra_tokens 下仍报
+  `<prefix>-string: unmatched ')'`：`refs` 的源码里该检查带 `!tok_extra_tokens` 守卫，但
+  3.14.10 实测会触发，按实测对齐。
+
+**下一片（pegen）接口边界**：
+
+- `Token(type, string, startRow, startCol, endRow, endCol, line)` 是 record；`type` 用
+  `Tokens` 的 CPython 编号，`OP` 已归一（7..54 → OP），`FSTRING_*`/`TSTRING_*` 保持独立，
+  `SOFT_KEYWORD` 不产出（软关键字仍是 NAME，与 pegen 的 `_PyPegen_soft_keyword_type` 对齐）。
+- 字节入口返回含 `ENCODING` 首 token 的完整列表；失败时 `TokenizerException.tokens()` 给出
+  已产出的前缀，`kind()`/`row()`/`offset()`/`text()` 保留 Python 侧可见信息。
+- pegen 可直接按 `type` 分派、按 `string` 取原文、按位置建 AST，不需要再碰缓冲、缩进或
+  f-string 模式栈；`Tokenizer` 无全局状态，可并发调用。
 
 ## 5. M5.2 标准库分发与引导
 

@@ -1,0 +1,1300 @@
+package org.python.front.native314;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Port of CPython 3.14's lexer as observed through {@code tokenize.tokenize()}.
+ *
+ * <p>The reference implementation is split between {@code Parser/lexer/lexer.c} (the scanner) and
+ * {@code Python/Python-tokenize.c} (the iterator that re-derives {@code (row, column)} pairs and
+ * rewrites token types). This class merges both layers: it scans one token at a time exactly like
+ * {@code tok_get_normal_mode}/{@code tok_get_fstring_mode}, then emits a {@link Token} with the
+ * positions the iterator would have reported.
+ *
+ * <p>CPython's {@code buf/cur/inp/line_start} pointers are modelled as indices into an {@code int[]}
+ * of code points. Since the reference converts UTF-8 byte offsets to character offsets for every
+ * externally visible column, using code points directly yields the same numbers while removing the
+ * whole byte/character conversion layer.
+ *
+ * <p>The instance is configured like {@code _tokenize.TokenizerIter} in extra-token mode:
+ * {@code tok_extra_tokens=1} (so all operator tokens are reported, never {@code ERRORTOKEN} for
+ * unbalanced brackets), {@code report_warnings=1} (warnings are not part of the token stream and are
+ * not reproduced), {@code type_comments=0}.
+ */
+public final class Tokenizer {
+
+    private static final int EOF = -1;
+    /** Sentinel for a null {@code const char*} in the C code. */
+    private static final int NULL_POS = Integer.MIN_VALUE;
+
+    /* errcode.h, only the values reachable from the tokenizer are named. */
+    private static final int E_OK = 0;
+    private static final int E_EOF = 1;
+    private static final int E_DEDENT = 3;
+    private static final int E_TOODEEP = 4;
+    private static final int E_TABSPACE = 5;
+    private static final int E_LINECONT = 6;
+
+    private static final int MAXINDENT = 100;
+    private static final int MAXLEVEL = 200;
+    private static final int MAXFSTRINGLEVEL = 150;
+    private static final int MAX_EXPR_NESTING = 3;
+    private static final int TABSIZE = 8;
+    private static final int ALTTABSIZE = 1;
+
+    private static final int TOK_REGULAR_MODE = 0;
+    private static final int TOK_FSTRING_MODE = 1;
+    private static final int FSTRING = 0;
+    private static final int TSTRING = 1;
+
+    /** {@code tokenizer_mode} from {@code Parser/lexer/state.h}. */
+    private static final class Mode {
+        int kind = TOK_REGULAR_MODE;
+        int curlyBracketDepth;
+        int curlyBracketExprStartDepth = -1;
+        int quote;
+        int quoteSize;
+        boolean raw;
+        int start = NULL_POS;
+        int multiLineStart = NULL_POS;
+        int firstLine;
+        int lastExprStart = NULL_POS;
+        boolean inDebug;
+        boolean inFormatSpec;
+        int stringKind = FSTRING;
+
+        void reset() {
+            kind = TOK_REGULAR_MODE;
+            curlyBracketDepth = 0;
+            curlyBracketExprStartDepth = -1;
+            quote = 0;
+            quoteSize = 0;
+            raw = false;
+            start = NULL_POS;
+            multiLineStart = NULL_POS;
+            firstLine = 0;
+            lastExprStart = NULL_POS;
+            inDebug = false;
+            inFormatSpec = false;
+            stringKind = FSTRING;
+        }
+    }
+
+    /* ---- input ---- */
+    private final List<int[]> lines;
+    private int lineIndex;
+    private int[] buf = new int[256];
+    private int len;
+    private int bufStart;
+
+    /* ---- cursor state (tok_state) ---- */
+    private int cur;
+    private int inp;
+    private int lineStart;
+    private int multiLineStart;
+    private int start = NULL_POS;
+    private int lineno;
+    private int firstLineno;
+    private boolean atbol = true;
+    private int indent;
+    private final int[] indstack = new int[MAXINDENT];
+    private final int[] altindstack = new int[MAXINDENT];
+    private int pendin;
+    private int level;
+    private final char[] parenstack = new char[MAXLEVEL];
+    private final int[] parenlinenostack = new int[MAXLEVEL];
+    private final int[] parencolstack = new int[MAXLEVEL];
+    private int done = E_OK;
+    private boolean contLine;
+    private boolean implicitNewline;
+    private boolean commentNewline;
+
+    /* ---- f-string mode stack ---- */
+    private final Mode[] modes = new Mode[MAXFSTRINGLEVEL];
+    private int modeIndex;
+
+    /* ---- output ---- */
+    private final List<Token> out = new ArrayList<>();
+
+    /* ---- current token span (p_start/p_end locals in the C code) ---- */
+    private int pStart = NULL_POS;
+    private int pEnd = NULL_POS;
+
+    private Tokenizer(String source) {
+        this.lines = splitLines(source);
+        modes[0] = new Mode();
+    }
+
+    /** Tokenizes decoded text, i.e. what {@code tokenize.generate_tokens} yields. */
+    public static List<Token> tokenize(String source) {
+        Tokenizer tokenizer = new Tokenizer(source);
+        tokenizer.run();
+        return tokenizer.out;
+    }
+
+    /**
+     * Tokenizes bytes the way {@code tokenize.tokenize} does: detects the encoding, decodes with
+     * replacement, and prepends an {@code ENCODING} token.
+     */
+    public static List<Token> tokenize(byte[] source) {
+        SourceEncoding.Detection detection = SourceEncoding.detect(source);
+        Tokenizer tokenizer = new Tokenizer(SourceEncoding.decode(detection.data(), detection.encoding()));
+        tokenizer.out.add(new Token(Tokens.ENCODING, detection.encoding(), 0, 0, 0, 0, ""));
+        tokenizer.run();
+        return tokenizer.out;
+    }
+
+    private void run() {
+        while (true) {
+            int type = tokGet();
+            if (type == Tokens.ENDMARKER) {
+                return;
+            }
+        }
+    }
+
+    /* ############################ input ############################ */
+
+    private static List<int[]> splitLines(String text) {
+        List<int[]> result = new ArrayList<>();
+        int n = text.length();
+        int i = 0;
+        while (i < n) {
+            int nl = text.indexOf('\n', i);
+            int end = nl < 0 ? n : nl + 1;
+            result.add(text.substring(i, end).codePoints().toArray());
+            i = end;
+        }
+        return result;
+    }
+
+    private void ensureCapacity(int needed) {
+        if (needed <= buf.length) {
+            return;
+        }
+        int capacity = Math.max(needed, buf.length * 2);
+        int[] grown = new int[capacity];
+        System.arraycopy(buf, 0, grown, 0, len);
+        buf = grown;
+    }
+
+    /** {@code tok_nextc}: returns a code point or {@link #EOF}. */
+    private int nextc() {
+        for (;;) {
+            if (cur != inp) {
+                return buf[cur++];
+            }
+            if (done != E_OK) {
+                return EOF;
+            }
+            if (!underflow()) {
+                cur = inp;
+                return EOF;
+            }
+            lineStart = cur;
+            for (int i = lineStart; i < inp; i++) {
+                if (buf[i] == 0) {
+                    throw syntaxError("source code cannot contain null bytes");
+                }
+            }
+        }
+    }
+
+    /** {@code tok->underflow} for the readline tokenizer. */
+    private boolean underflow() {
+        // CPython restarts from the beginning of the buffer; we drop the consumed prefix instead.
+        // This is only legal when no in-progress token can refer to earlier positions.
+        if (start == NULL_POS && modeIndex == 0) {
+            len = 0;
+            bufStart = 0;
+            cur = 0;
+            inp = 0;
+        }
+        if (lineIndex >= lines.size()) {
+            done = E_EOF;
+            return false;
+        }
+        int[] line = lines.get(lineIndex++);
+        if (line.length == 0) {
+            done = E_EOF;
+            return false;
+        }
+        ensureCapacity(len + line.length + 1);
+        System.arraycopy(line, 0, buf, len, line.length);
+        len += line.length;
+        inp = len;
+        implicitNewline = false;
+        if (buf[inp - 1] != '\n') {
+            buf[len++] = '\n';
+            inp = len;
+            implicitNewline = true;
+        }
+        lineno++;
+        lineStart = cur;
+        return true;
+    }
+
+    private void backup(int c) {
+        if (c != EOF) {
+            cur--;
+        }
+    }
+
+    /** {@code tok_continuation_line}. */
+    private int tokContinuationLine() {
+        int c = nextc();
+        if (c == '\r') {
+            c = nextc();
+        }
+        if (c != '\n') {
+            done = E_LINECONT;
+            throw tokenizerError();
+        }
+        c = nextc();
+        if (c == EOF) {
+            cur = inp;
+            done = E_EOF;
+            throw tokenizerError();
+        }
+        backup(c);
+        return c;
+    }
+
+    /** {@code tok_decimal_tail}. */
+    private int decimalTail() {
+        for (;;) {
+            int c;
+            do {
+                c = nextc();
+            } while (isDigit(c));
+            if (c != '_') {
+                return c;
+            }
+            c = nextc();
+            if (!isDigit(c)) {
+                backup(c);
+                throw syntaxError("invalid decimal literal");
+            }
+        }
+    }
+
+    /* ############################ dispatch ############################ */
+
+    private int tokGet() {
+        Mode current = modes[modeIndex];
+        if (current.kind == TOK_REGULAR_MODE) {
+            return tokGetNormalMode(current);
+        }
+        return tokGetFStringMode(current);
+    }
+
+    private int tokGetNormalMode(Mode current) {
+        pStart = NULL_POS;
+        pEnd = NULL_POS;
+        int c;
+        boolean blankline;
+
+        while (true) {
+            start = NULL_POS;
+            blankline = false;
+
+            if (atbol) {
+                int col = 0;
+                int altcol = 0;
+                atbol = false;
+                int contLineCol = 0;
+                for (;;) {
+                    c = nextc();
+                    if (c == ' ') {
+                        col++;
+                        altcol++;
+                    } else if (c == '\t') {
+                        col = (col / TABSIZE + 1) * TABSIZE;
+                        altcol = (altcol / ALTTABSIZE + 1) * ALTTABSIZE;
+                    } else if (c == '\014') {
+                        col = 0;
+                        altcol = 0;
+                    } else if (c == '\\') {
+                        contLineCol = contLineCol != 0 ? contLineCol : col;
+                        c = tokContinuationLine();
+                    } else {
+                        break;
+                    }
+                }
+                backup(c);
+
+                if (c == '#' || c == '\n' || c == '\r') {
+                    blankline = true;
+                }
+
+                if (!blankline && level == 0) {
+                    int colToUse = contLineCol != 0 ? contLineCol : col;
+                    int altcolToUse = contLineCol != 0 ? contLineCol : altcol;
+                    if (colToUse == indstack[indent]) {
+                        if (altcolToUse != altindstack[indent]) {
+                            throw indentError();
+                        }
+                    } else if (colToUse > indstack[indent]) {
+                        if (indent + 1 >= MAXINDENT) {
+                            done = E_TOODEEP;
+                            cur = inp;
+                            throw tokenizerError();
+                        }
+                        if (altcolToUse <= altindstack[indent]) {
+                            throw indentError();
+                        }
+                        pendin++;
+                        indstack[++indent] = colToUse;
+                        altindstack[indent] = altcolToUse;
+                    } else {
+                        while (indent > 0 && colToUse < indstack[indent]) {
+                            pendin--;
+                            indent--;
+                        }
+                        if (colToUse != indstack[indent]) {
+                            done = E_DEDENT;
+                            cur = inp;
+                            throw tokenizerError();
+                        }
+                        if (altcolToUse != altindstack[indent]) {
+                            throw indentError();
+                        }
+                    }
+                }
+            }
+
+            start = cur;
+
+            if (pendin != 0) {
+                if (pendin < 0) {
+                    pStart = cur;
+                    pEnd = cur;
+                    pendin++;
+                    return makeToken(Tokens.DEDENT);
+                }
+                pStart = bufStart;
+                pEnd = cur;
+                pendin--;
+                return makeToken(Tokens.INDENT);
+            }
+
+            c = nextc();
+            backup(c);
+
+            again:
+            while (true) {
+                start = NULL_POS;
+                do {
+                    c = nextc();
+                } while (c == ' ' || c == '\t' || c == '\014');
+                start = cur - 1;
+
+                if (c == '#') {
+                    while (c != EOF && c != '\n' && c != '\r') {
+                        c = nextc();
+                    }
+                    backup(c);
+                    pStart = start;
+                    pEnd = cur;
+                    commentNewline = blankline;
+                    return makeToken(Tokens.COMMENT);
+                }
+
+                if (c == EOF) {
+                    if (level != 0) {
+                        done = E_EOF;
+                        throw tokenizerError();
+                    }
+                    return makeToken(Tokens.ENDMARKER);
+                }
+
+                if (isPotentialIdentifierStart(c)) {
+                    int sawB = 0;
+                    int sawR = 0;
+                    int sawU = 0;
+                    int sawF = 0;
+                    int sawT = 0;
+                    for (;;) {
+                        if (sawB == 0 && (c == 'b' || c == 'B')) {
+                            sawB = 1;
+                        } else if (sawU == 0 && (c == 'u' || c == 'U')) {
+                            sawU = 1;
+                        } else if (sawR == 0 && (c == 'r' || c == 'R')) {
+                            sawR = 1;
+                        } else if (sawF == 0 && (c == 'f' || c == 'F')) {
+                            sawF = 1;
+                        } else if (sawT == 0 && (c == 't' || c == 'T')) {
+                            sawT = 1;
+                        } else {
+                            break;
+                        }
+                        c = nextc();
+                        if (c == '"' || c == '\'') {
+                            maybeRaisePrefixError(sawB, sawR, sawU, sawF, sawT);
+                            if (sawF != 0 || sawT != 0) {
+                                return enterFString(c);
+                            }
+                            return scanPlainString(c);
+                        }
+                    }
+                    while (isPotentialIdentifierChar(c)) {
+                        c = nextc();
+                    }
+                    backup(c);
+                    pStart = start;
+                    pEnd = cur;
+                    return makeToken(Tokens.NAME);
+                }
+
+                if (c == '\r') {
+                    c = nextc();
+                }
+                if (c == '\n') {
+                    atbol = true;
+                    if (blankline || level > 0) {
+                        if (commentNewline) {
+                            commentNewline = false;
+                        }
+                        pStart = start;
+                        pEnd = cur;
+                        return makeToken(Tokens.NL);
+                    }
+                    if (commentNewline) {
+                        commentNewline = false;
+                        pStart = start;
+                        pEnd = cur;
+                        return makeToken(Tokens.NL);
+                    }
+                    pStart = start;
+                    pEnd = cur - 1;
+                    contLine = false;
+                    return makeToken(Tokens.NEWLINE);
+                }
+
+                if (c == '.') {
+                    c = nextc();
+                    if (isDigit(c)) {
+                        return fractionExponentImaginary(c);
+                    }
+                    if (c == '.') {
+                        c = nextc();
+                        if (c == '.') {
+                            pStart = start;
+                            pEnd = cur;
+                            return makeToken(Tokens.ELLIPSIS);
+                        }
+                        backup(c);
+                        backup('.');
+                    } else {
+                        backup(c);
+                    }
+                    pStart = start;
+                    pEnd = cur;
+                    return makeToken(Tokens.DOT);
+                }
+
+                if (isDigit(c)) {
+                    return scanNumber(c);
+                }
+
+                if (c == '\'' || c == '"') {
+                    return scanPlainString(c);
+                }
+
+                if (c == '\\') {
+                    c = tokContinuationLine();
+                    contLine = true;
+                    continue again;
+                }
+
+                /* Punctuation, including the f-string format-spec switch. */
+                boolean isPunctuation = c == ':' || c == '}' || c == '!' || c == '{';
+                if (isPunctuation && modeIndex != 0 && current.curlyBracketExprStartDepth >= 0) {
+                    int cursor = current.curlyBracketDepth - (c != '{' ? 1 : 0);
+                    boolean inFormatSpec = current.inFormatSpec
+                            && current.curlyBracketExprStartDepth >= 0;
+                    boolean cursorInFormatWithDebug = cursor == 1 && (current.inDebug || inFormatSpec);
+                    boolean cursorValid = cursor == 0 || cursorInFormatWithDebug;
+                    // set_ftstring_expr() at this point only records token metadata; it never
+                    // changes the token stream, so it is not modelled.
+                    if (cursorValid && c == ':' && cursor == current.curlyBracketExprStartDepth) {
+                        current.kind = TOK_FSTRING_MODE;
+                        current.inFormatSpec = true;
+                        pStart = start;
+                        pEnd = cur;
+                        return makeToken(Tokens.oneChar(c));
+                    }
+                }
+
+                int c2 = nextc();
+                int tokenType = Tokens.twoChars(c, c2);
+                if (c == '<' && c2 == '>') {
+                    // barry_as_bdfl is off, so '<>' is two separate operators.
+                    tokenType = Tokens.OP;
+                }
+                if (tokenType != Tokens.OP) {
+                    int c3 = nextc();
+                    int three = Tokens.threeChars(c, c2, c3);
+                    if (three != Tokens.OP) {
+                        tokenType = three;
+                    } else {
+                        backup(c3);
+                    }
+                    pStart = start;
+                    pEnd = cur;
+                    return makeToken(tokenType);
+                }
+                backup(c2);
+
+                switch (c) {
+                    case '(':
+                    case '[':
+                    case '{':
+                        if (level >= MAXLEVEL) {
+                            throw syntaxError("too many nested parentheses");
+                        }
+                        parenstack[level] = (char) c;
+                        parenlinenostack[level] = lineno;
+                        parencolstack[level] = start - lineStart;
+                        level++;
+                        if (modeIndex != 0) {
+                            current.curlyBracketDepth++;
+                        }
+                        break;
+                    case ')':
+                    case ']':
+                    case '}':
+                        if (modeIndex != 0 && current.curlyBracketDepth == 0 && c == '}') {
+                            throw syntaxError(String.format("%c-string: single '}' is not allowed",
+                                    stringPrefix(current)));
+                        }
+                        if (level > 0) {
+                            char opening = parenstack[--level];
+                            // The closing bracket matched the '{' that opened the f-string
+                            // expression: CPython reports this even in extra-token mode.
+                            if (modeIndex != 0 && opening == '{' && c != '}'
+                                    && current.curlyBracketDepth - 1
+                                    == current.curlyBracketExprStartDepth) {
+                                throw syntaxError(String.format("%c-string: unmatched '%c'",
+                                        stringPrefix(current), c));
+                            }
+                        }
+                        if (modeIndex != 0) {
+                            current.curlyBracketDepth--;
+                            if (current.curlyBracketDepth < 0) {
+                                throw syntaxError(String.format("%c-string: unmatched '%c'",
+                                        stringPrefix(current), c));
+                            }
+                            if (c == '}' && current.curlyBracketDepth
+                                    == current.curlyBracketExprStartDepth) {
+                                current.curlyBracketExprStartDepth--;
+                                current.kind = TOK_FSTRING_MODE;
+                                current.inFormatSpec = false;
+                                current.inDebug = false;
+                            }
+                        }
+                        break;
+                    default:
+                        break;
+                }
+
+                if (!isPrintable(c)) {
+                    throw syntaxError(String.format("invalid non-printable character U+%04X", c));
+                }
+
+                if (c == '=' && modeIndex != 0
+                        && current.curlyBracketDepth - current.curlyBracketExprStartDepth == 1) {
+                    current.inDebug = true;
+                }
+
+                pStart = start;
+                pEnd = cur;
+                return makeToken(Tokens.oneChar(c));
+            }
+        }
+    }
+
+    /* ############################ numbers ############################ */
+
+    private int scanNumber(int c) {
+        if (c == '0') {
+            c = nextc();
+            if (c == 'x' || c == 'X') {
+                c = nextc();
+                do {
+                    if (c == '_') {
+                        c = nextc();
+                    }
+                    if (!isHexDigit(c)) {
+                        backup(c);
+                        throw syntaxError("invalid hexadecimal literal");
+                    }
+                    do {
+                        c = nextc();
+                    } while (isHexDigit(c));
+                } while (c == '_');
+            } else if (c == 'o' || c == 'O') {
+                c = nextc();
+                do {
+                    if (c == '_') {
+                        c = nextc();
+                    }
+                    if (c < '0' || c >= '8') {
+                        if (isDigit(c)) {
+                            throw syntaxError(String.format("invalid digit '%c' in octal literal", c));
+                        }
+                        backup(c);
+                        throw syntaxError("invalid octal literal");
+                    }
+                    do {
+                        c = nextc();
+                    } while (c >= '0' && c < '8');
+                } while (c == '_');
+                if (isDigit(c)) {
+                    throw syntaxError(String.format("invalid digit '%c' in octal literal", c));
+                }
+            } else if (c == 'b' || c == 'B') {
+                c = nextc();
+                do {
+                    if (c == '_') {
+                        c = nextc();
+                    }
+                    if (c != '0' && c != '1') {
+                        if (isDigit(c)) {
+                            throw syntaxError(String.format("invalid digit '%c' in binary literal", c));
+                        }
+                        backup(c);
+                        throw syntaxError("invalid binary literal");
+                    }
+                    do {
+                        c = nextc();
+                    } while (c == '0' || c == '1');
+                } while (c == '_');
+                if (isDigit(c)) {
+                    throw syntaxError(String.format("invalid digit '%c' in binary literal", c));
+                }
+            } else {
+                // Maybe old-style octal; extra-token mode accepts leading zeros without a warning.
+                for (;;) {
+                    if (c == '_') {
+                        c = nextc();
+                        if (!isDigit(c)) {
+                            backup(c);
+                            throw syntaxError("invalid decimal literal");
+                        }
+                    }
+                    if (c != '0') {
+                        break;
+                    }
+                    c = nextc();
+                }
+                if (isDigit(c)) {
+                    c = decimalTail();
+                }
+                if (c == '.') {
+                    c = nextc();
+                    return fractionExponentImaginary(c);
+                }
+                if (c == 'e' || c == 'E') {
+                    return exponentImaginary(c);
+                }
+                if (c == 'j' || c == 'J') {
+                    return imaginary(c);
+                }
+            }
+            backup(c);
+            pStart = start;
+            pEnd = cur;
+            return makeToken(Tokens.NUMBER);
+        }
+
+        c = decimalTail();
+        if (c == '.') {
+            c = nextc();
+            return fractionExponentImaginary(c);
+        }
+        if (c == 'e' || c == 'E') {
+            return exponentImaginary(c);
+        }
+        if (c == 'j' || c == 'J') {
+            return imaginary(c);
+        }
+        backup(c);
+        pStart = start;
+        pEnd = cur;
+        return makeToken(Tokens.NUMBER);
+    }
+
+    /** {@code fraction:} with the dot already consumed. */
+    private int fractionExponentImaginary(int c) {
+        if (isDigit(c)) {
+            c = decimalTail();
+        }
+        if (c == 'e' || c == 'E') {
+            return exponentImaginary(c);
+        }
+        return imaginary(c);
+    }
+
+    /** {@code exponent:} plus the shared imaginary/backup tail. */
+    private int exponentImaginary(int c) {
+        int e = c;
+        c = nextc();
+        if (c == '+' || c == '-') {
+            c = nextc();
+            if (!isDigit(c)) {
+                backup(c);
+                throw syntaxError("invalid decimal literal");
+            }
+        } else if (!isDigit(c)) {
+            backup(c);
+            backup(e);
+            pStart = start;
+            pEnd = cur;
+            return makeToken(Tokens.NUMBER);
+        }
+        c = decimalTail();
+        return imaginary(c);
+    }
+
+    /** {@code imaginary:} plus the final {@code tok_backup}. */
+    private int imaginary(int c) {
+        if (c == 'j' || c == 'J') {
+            c = nextc();
+        }
+        backup(c);
+        pStart = start;
+        pEnd = cur;
+        return makeToken(Tokens.NUMBER);
+    }
+
+    /* ############################ strings ############################ */
+
+    private void maybeRaisePrefixError(int sawB, int sawR, int sawU, int sawF, int sawT) {
+        String reason = null;
+        if (sawB != 0 && sawU != 0) {
+            reason = "'u' and 'b' prefixes are incompatible";
+        } else if (sawB != 0 && sawF != 0) {
+            reason = "cannot combine a 'b' prefix with an 'f' prefix";
+        } else if (sawF != 0 && sawU != 0) {
+            reason = "cannot combine a 'u' prefix with an 'f' prefix";
+        } else if (sawF != 0 && sawT != 0) {
+            reason = "'f' and 't' prefixes are incompatible";
+        } else if (sawT != 0 && sawB != 0) {
+            reason = "cannot combine a 'b' prefix with a 't' prefix";
+        } else if (sawT != 0 && sawU != 0) {
+            reason = "cannot combine a 'u' prefix with a 't' prefix";
+        }
+        if (reason != null) {
+            throw knownRangeSyntaxError(start + 1 - lineStart, reason);
+        }
+    }
+
+    /** {@code letter_quote}: the rest of a plain (possibly triple-quoted) string. */
+    private int scanPlainString(int c) {
+        int quote = c;
+        int quoteSize = 1;
+        int endQuoteSize = 0;
+        boolean hasEscapedQuote = false;
+
+        firstLineno = lineno;
+        multiLineStart = lineStart;
+
+        c = nextc();
+        if (c == quote) {
+            c = nextc();
+            if (c == quote) {
+                quoteSize = 3;
+            } else {
+                endQuoteSize = 1;
+            }
+        }
+        if (c != quote) {
+            backup(c);
+        }
+
+        while (endQuoteSize != quoteSize) {
+            c = nextc();
+            if (c == EOF || (quoteSize == 1 && c == '\n')) {
+                cur = start + 1;
+                lineStart = multiLineStart;
+                int detectedLine = lineno;
+                lineno = firstLineno;
+
+                if (modeIndex != 0) {
+                    Mode inner = modes[modeIndex];
+                    if (inner.quote == quote && inner.quoteSize == quoteSize) {
+                        throw syntaxError(String.format("%c-string: expecting '}'",
+                                stringPrefix(inner)));
+                    }
+                }
+
+                if (quoteSize == 3) {
+                    throw syntaxError("unterminated triple-quoted string literal (detected at line "
+                            + detectedLine + ")");
+                } else if (hasEscapedQuote) {
+                    throw syntaxError("unterminated string literal (detected at line "
+                            + detectedLine + "); perhaps you escaped the end quote?");
+                } else {
+                    throw syntaxError("unterminated string literal (detected at line "
+                            + detectedLine + ")");
+                }
+            }
+            if (c == quote) {
+                endQuoteSize++;
+            } else {
+                endQuoteSize = 0;
+                if (c == '\\') {
+                    c = nextc();
+                    if (c == quote) {
+                        hasEscapedQuote = true;
+                    }
+                    if (c == '\r') {
+                        c = nextc();
+                    }
+                }
+            }
+        }
+
+        pStart = start;
+        pEnd = cur;
+        return makeToken(Tokens.STRING);
+    }
+
+    /** The {@code f_string_quote} block: pushes a mode and emits FSTRING_START/TSTRING_START. */
+    private int enterFString(int c) {
+        int quote = c;
+        int quoteSize = 1;
+
+        firstLineno = lineno;
+        multiLineStart = lineStart;
+
+        int afterQuote = nextc();
+        if (afterQuote == quote) {
+            int afterAfterQuote = nextc();
+            if (afterAfterQuote == quote) {
+                quoteSize = 3;
+            } else {
+                backup(afterAfterQuote);
+                backup(afterQuote);
+            }
+        }
+        if (afterQuote != quote) {
+            backup(afterQuote);
+        }
+
+        pStart = start;
+        pEnd = cur;
+        if (modeIndex + 1 >= MAXFSTRINGLEVEL) {
+            throw syntaxError("too many nested f-strings or t-strings");
+        }
+
+        modeIndex++;
+        Mode mode = modes[modeIndex];
+        if (mode == null) {
+            mode = new Mode();
+            modes[modeIndex] = mode;
+        }
+        mode.reset();
+        mode.kind = TOK_FSTRING_MODE;
+        mode.quote = quote;
+        mode.quoteSize = quoteSize;
+        mode.start = start;
+        mode.multiLineStart = lineStart;
+        mode.firstLine = lineno;
+        mode.lastExprStart = NULL_POS;
+        mode.inFormatSpec = false;
+        mode.inDebug = false;
+
+        int first = buf[start];
+        int second = start + 1 < len ? buf[start + 1] : EOF;
+        int stringKind = FSTRING;
+        switch (first) {
+            case 'T':
+            case 't':
+                mode.raw = lower(second) == 'r';
+                stringKind = TSTRING;
+                break;
+            case 'F':
+            case 'f':
+                mode.raw = lower(second) == 'r';
+                break;
+            case 'R':
+            case 'r':
+                mode.raw = true;
+                if (lower(second) == 't') {
+                    stringKind = TSTRING;
+                }
+                break;
+            default:
+                throw new IllegalStateException("f-string prefix is not f/r/t");
+        }
+        mode.stringKind = stringKind;
+        mode.curlyBracketDepth = 0;
+        mode.curlyBracketExprStartDepth = -1;
+        return makeToken(stringKind == TSTRING ? Tokens.TSTRING_START : Tokens.FSTRING_START);
+    }
+
+    private int tokGetFStringMode(Mode current) {
+        pStart = NULL_POS;
+        pEnd = NULL_POS;
+        boolean unicodeEscape = false;
+        int endQuoteSize = 0;
+
+        start = cur;
+        firstLineno = lineno;
+        int startChar = nextc();
+        if (startChar == '{') {
+            int peek1 = nextc();
+            backup(peek1);
+            if (peek1 != '{') {
+                current.lastExprStart = cur;
+            }
+            backup(startChar);
+            if (peek1 != '{') {
+                current.curlyBracketExprStartDepth++;
+                if (current.curlyBracketExprStartDepth >= MAX_EXPR_NESTING) {
+                    throw syntaxError(String.format("%c-string: expressions nested too deeply",
+                            stringPrefix(current)));
+                }
+                modes[modeIndex].kind = TOK_REGULAR_MODE;
+                return tokGetNormalMode(current);
+            }
+        } else {
+            backup(startChar);
+        }
+
+        for (int i = 0; i < current.quoteSize; i++) {
+            int quote = nextc();
+            if (quote != current.quote) {
+                backup(quote);
+                return fStringMiddle(current, unicodeEscape, endQuoteSize);
+            }
+        }
+
+        pStart = start;
+        pEnd = cur;
+        modeIndex--;
+        return makeToken(current.stringKind == TSTRING ? Tokens.TSTRING_END : Tokens.FSTRING_END);
+    }
+
+    private int fStringMiddle(Mode current, boolean unicodeEscape, int endQuoteSize) {
+        // tok->multi_line_start = tok->line_start
+        multiLineStart = lineStart;
+        while (endQuoteSize != current.quoteSize) {
+            int c = nextc();
+            boolean inFormatSpec = current.inFormatSpec
+                    && current.curlyBracketExprStartDepth >= 0;
+
+            if (c == EOF || (current.quoteSize == 1 && c == '\n')) {
+                if (inFormatSpec && c == '\n') {
+                    if (current.quoteSize == 1) {
+                        throw syntaxError(String.format(
+                                "%c-string: newlines are not allowed in format specifiers for "
+                                        + "single quoted %c-strings",
+                                stringPrefix(current), stringPrefix(current)));
+                    }
+                    backup(c);
+                    modes[modeIndex].kind = TOK_REGULAR_MODE;
+                    current.inFormatSpec = false;
+                    pStart = start;
+                    pEnd = cur;
+                    return makeToken(middleType(current));
+                }
+
+                cur = current.start + 1;
+                lineStart = current.multiLineStart;
+                int detectedLine = lineno;
+                lineno = current.firstLine;
+
+                if (current.quoteSize == 3) {
+                    throw syntaxError(String.format(
+                            "unterminated triple-quoted %c-string literal (detected at line %d)",
+                            stringPrefix(current), detectedLine));
+                }
+                throw syntaxError(String.format(
+                        "unterminated %c-string literal (detected at line %d)",
+                        stringPrefix(current), detectedLine));
+            }
+
+            if (c == current.quote) {
+                endQuoteSize++;
+                continue;
+            }
+            endQuoteSize = 0;
+
+            if (c == '{') {
+                int peek = nextc();
+                if (peek != '{' || inFormatSpec) {
+                    backup(peek);
+                    current.lastExprStart = cur;
+                    backup(c);
+                    current.curlyBracketExprStartDepth++;
+                    if (current.curlyBracketExprStartDepth >= MAX_EXPR_NESTING) {
+                        throw syntaxError(String.format("%c-string: expressions nested too deeply",
+                                stringPrefix(current)));
+                    }
+                    modes[modeIndex].kind = TOK_REGULAR_MODE;
+                    current.inFormatSpec = false;
+                    pStart = start;
+                    pEnd = cur;
+                } else {
+                    pStart = start;
+                    pEnd = cur - 1;
+                }
+                return makeToken(middleType(current));
+            } else if (c == '}') {
+                if (unicodeEscape) {
+                    pStart = start;
+                    pEnd = cur;
+                    return makeToken(middleType(current));
+                }
+                int peek = nextc();
+                int cursor = current.curlyBracketDepth;
+                if (peek == '}' && !inFormatSpec && cursor == 0) {
+                    pStart = start;
+                    pEnd = cur - 1;
+                } else {
+                    backup(peek);
+                    backup(c);
+                    modes[modeIndex].kind = TOK_REGULAR_MODE;
+                    current.inFormatSpec = false;
+                    pStart = start;
+                    pEnd = cur;
+                }
+                return makeToken(middleType(current));
+            } else if (c == '\\') {
+                int peek = nextc();
+                if (peek == '\r') {
+                    peek = nextc();
+                }
+                if (peek == '{' || peek == '}') {
+                    // An invalid escape inside an f-string only warns; warnings are not modelled.
+                    backup(peek);
+                    continue;
+                }
+                if (!current.raw) {
+                    if (peek == 'N') {
+                        peek = nextc();
+                        if (peek == '{') {
+                            unicodeEscape = true;
+                        } else {
+                            backup(peek);
+                        }
+                    }
+                }
+            }
+        }
+
+        for (int i = 0; i < current.quoteSize; i++) {
+            backup(current.quote);
+        }
+        pStart = start;
+        pEnd = cur;
+        return makeToken(middleType(current));
+    }
+
+    private static int middleType(Mode mode) {
+        return mode.stringKind == TSTRING ? Tokens.TSTRING_MIDDLE : Tokens.FSTRING_MIDDLE;
+    }
+
+    private static char stringPrefix(Mode mode) {
+        return mode.stringKind == TSTRING ? 't' : 'f';
+    }
+
+    /* ############################ token assembly ############################ */
+
+    /**
+     * {@code _PyLexer_token_setup} plus the {@code tokenizeriter_next} post-processing for extra
+     * tokens.
+     */
+    private int makeToken(int type) {
+        int startRow = Tokens.isStringLiteral(type) ? firstLineno : lineno;
+        int endRow = lineno;
+        int lineStartParam = Tokens.isStringLiteral(type) ? multiLineStart : lineStart;
+
+        String string;
+        if (pStart == NULL_POS || pEnd == NULL_POS) {
+            string = "";
+        } else {
+            string = slice(pStart, pEnd);
+        }
+
+        boolean trailing = type == Tokens.ENDMARKER
+                || (type == Tokens.DEDENT && done == E_EOF);
+
+        String line;
+        if (trailing) {
+            line = "";
+        } else {
+            int size = inp - lineStartParam;
+            if (size >= 1 && implicitNewline) {
+                size -= 1;
+            }
+            line = slice(lineStartParam, lineStartParam + size);
+        }
+
+        int col = -1;
+        int endCol = -1;
+        if (pStart != NULL_POS && pStart >= lineStartParam) {
+            col = pStart - lineStartParam;
+        }
+        if (pEnd != NULL_POS && pEnd >= lineStart) {
+            endCol = startRow == endRow ? pEnd - lineStartParam : pEnd - lineStart;
+        }
+
+        int row = startRow;
+        int endRowOut = endRow;
+        if (trailing) {
+            row++;
+            endRowOut++;
+            col = 0;
+            endCol = 0;
+        }
+
+        if (type > Tokens.DEDENT && type < Tokens.OP) {
+            type = Tokens.OP;
+        } else if (type == Tokens.NEWLINE) {
+            if (!implicitNewline) {
+                string = start != NULL_POS && start >= 0 && buf[start] == '\r' ? "\r\n" : "\n";
+            }
+            endCol++;
+        } else if (type == Tokens.NL) {
+            if (implicitNewline) {
+                string = "";
+            }
+        }
+
+        out.add(new Token(type, string, row, col, endRowOut, endCol, line));
+        return type;
+    }
+
+    private String slice(int from, int to) {
+        return new String(buf, from, to - from);
+    }
+
+    /* ############################ errors ############################ */
+
+    private TokenizerException syntaxError(String message) {
+        int offset = cur - lineStart;
+        // TokenError drops the third SyntaxError argument, so no text is exposed.
+        return new TokenizerException(TokenizerException.Kind.TOKEN_ERROR, transform(message),
+                lineno, offset, null, out);
+    }
+
+    private TokenizerException knownRangeSyntaxError(int colOffset, String message) {
+        return new TokenizerException(TokenizerException.Kind.TOKEN_ERROR, transform(message),
+                lineno, colOffset, null, out);
+    }
+
+    /** {@code _PyTokenizer_indenterror}: done=E_TABSPACE, cur=inp. */
+    private TokenizerException indentError() {
+        done = E_TABSPACE;
+        cur = inp;
+        return tokenizerError();
+    }
+
+    /** {@code _tokenizer_error} for the {@code E_*} codes set by the scanner. */
+    private TokenizerException tokenizerError() {
+        String message;
+        TokenizerException.Kind kind;
+        switch (done) {
+            case E_EOF:
+                message = "unexpected EOF in multi-line statement";
+                kind = TokenizerException.Kind.TOKEN_ERROR;
+                return new TokenizerException(kind, message, lineno, inp - bufStart, null, out);
+            case E_DEDENT:
+                message = "unindent does not match any outer indentation level";
+                kind = TokenizerException.Kind.INDENTATION_ERROR;
+                break;
+            case E_TABSPACE:
+                message = "inconsistent use of tabs and spaces in indentation";
+                kind = TokenizerException.Kind.TAB_ERROR;
+                break;
+            case E_TOODEEP:
+                message = "too many levels of indentation";
+                kind = TokenizerException.Kind.INDENTATION_ERROR;
+                break;
+            case E_LINECONT:
+                message = "unexpected character after line continuation character";
+                kind = TokenizerException.Kind.TOKEN_ERROR;
+                break;
+            default:
+                message = "unknown tokenization error";
+                kind = TokenizerException.Kind.TOKEN_ERROR;
+                break;
+        }
+        // Plain SyntaxErrors become TokenError, which only keeps (lineno, offset).
+        String text = kind == TokenizerException.Kind.TOKEN_ERROR ? null : bufferText();
+        return new TokenizerException(kind, message, lineno, inp - bufStart, text, out);
+    }
+
+    /** {@code tok->buf .. tok->inp}, minus the trailing newline {@code _tokenizer_error} strips. */
+    private String bufferText() {
+        int end = inp;
+        if (end > bufStart && buf[end - 1] == '\n') {
+            end--;
+        }
+        return slice(bufStart, end);
+    }
+
+    /** The physical line starting at {@code from}, without its newline. */
+    private String physicalLine(int from) {
+        int end = from;
+        while (end < len && buf[end] != '\n') {
+            end++;
+        }
+        return slice(from, end);
+    }
+
+    /** {@code tokenize._transform_msg}. */
+    private static String transform(String message) {
+        if (!message.contains("unterminated triple-quoted string literal")) {
+            return message;
+        }
+        // _transform_msg replaces the whole message, dropping "(detected at line N)".
+        return "EOF in multi-line string";
+    }
+
+    /* ############################ characters ############################ */
+
+    private static boolean isDigit(int c) {
+        return c >= '0' && c <= '9';
+    }
+
+    private static boolean isHexDigit(int c) {
+        return isDigit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    }
+
+    private static boolean isPotentialIdentifierStart(int c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c >= 128;
+    }
+
+    private static boolean isPotentialIdentifierChar(int c) {
+        return isPotentialIdentifierStart(c) || isDigit(c);
+    }
+
+    private static int lower(int c) {
+        return (c >= 'A' && c <= 'Z') ? c + ('a' - 'A') : c;
+    }
+
+    /**
+     * {@code Py_UNICODE_ISPRINTABLE}. Java and CPython track slightly different Unicode versions;
+     * characters whose category changed between them are the only possible divergence.
+     */
+    private static boolean isPrintable(int c) {
+        if (c == ' ') {
+            return true;
+        }
+        int type = Character.getType(c);
+        return type != Character.CONTROL
+                && type != Character.FORMAT
+                && type != Character.SURROGATE
+                && type != Character.PRIVATE_USE
+                && type != Character.UNASSIGNED
+                && type != Character.LINE_SEPARATOR
+                && type != Character.PARAGRAPH_SEPARATOR
+                && type != Character.SPACE_SEPARATOR;
+    }
+}
