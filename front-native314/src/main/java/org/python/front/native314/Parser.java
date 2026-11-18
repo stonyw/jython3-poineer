@@ -12,23 +12,60 @@ import java.util.List;
  */
 public final class Parser extends ParserExpr {
 
-    private Parser(String source, List<Token> tokens) {
+    /** The name a refusal reports when the caller has none, as {@code ast.parse}'s default. */
+    static final String DEFAULT_FILENAME = "<unknown>";
+
+    private final String filename;
+
+    private Parser(String source, List<Token> tokens, String filename) {
         super(source, tokens);
+        this.filename = filename;
     }
 
     /** Parses a module; throws {@link ParseError} for anything CPython rejects. */
     public static Ast parse(String source) {
-        List<Token> tokens;
-        try {
-            tokens = Tokenizer.tokenize(source);
-        } catch (TokenizerException e) {
-            throw ParseError.fromTokenizer(e, source);
-        }
-        Parser parser = new Parser(source, tokens);
+        return parse(source, DEFAULT_FILENAME);
+    }
+
+    /** Parses a module, reporting refusals against {@code filename}. */
+    public static Ast parse(String source, String filename) {
+        Parser parser = parserFor(source, filename);
         try {
             return parser.module();
         } catch (Fail fail) {
             throw parser.syntaxError();
+        }
+    }
+
+    /** Parses one expression, the way {@code ast.parse(..., mode="eval")} does. */
+    public static Ast parseExpression(String source, String filename) {
+        Parser parser = parserFor(source, filename);
+        try {
+            Ast body = parser.expressions();
+            parser.expectEndOfInput();
+            return Ast.node("Expression", "body", body);
+        } catch (Fail fail) {
+            throw parser.syntaxError();
+        }
+    }
+
+    private static Parser parserFor(String source, String filename) {
+        List<Token> tokens;
+        try {
+            tokens = Tokenizer.tokenize(source);
+        } catch (TokenizerException e) {
+            throw ParseError.fromTokenizer(e, source, filename);
+        }
+        return new Parser(source, tokens, filename);
+    }
+
+    /** {@code NEWLINE* ENDMARKER}: the tail shared by every parse mode. */
+    private void expectEndOfInput() {
+        while (type() == Tokens.NEWLINE) {
+            advance();
+        }
+        if (type() != Tokens.ENDMARKER) {
+            throw Fail.INSTANCE;
         }
     }
 
@@ -749,15 +786,15 @@ public final class Parser extends ParserExpr {
         if (type == Tokens.INDENT) {
             return new ParseError("IndentationError", "unexpected indent", token.startRow(),
                     token.endCol(), token.endRow(), -1,
-                    ParseError.lineText(source, token.startRow()), "<unknown>");
+                    ParseError.lineText(source, token.startRow()), filename);
         }
         if (type == Tokens.DEDENT) {
             return new ParseError("IndentationError", "unexpected unindent", token.startRow(),
                     0, token.endRow(), -1,
-                    ParseError.lineText(source, token.startRow()), "<unknown>");
+                    ParseError.lineText(source, token.startRow()), filename);
         }
         return new ParseError("SyntaxError", "invalid syntax", token.startRow(),
                 token.startCol() + 1, token.endRow(), token.endCol() + 1,
-                ParseError.lineText(source, token.startRow()), "<unknown>");
+                ParseError.lineText(source, token.startRow()), filename);
     }
 }

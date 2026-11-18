@@ -69,6 +69,10 @@ public final class ParseError extends RuntimeException {
      * keep their own classes; tokenizer {@code TokenError}s surface as {@code SyntaxError}.
      */
     static ParseError fromTokenizer(TokenizerException e, String source) {
+        return fromTokenizer(e, source, "<unknown>");
+    }
+
+    static ParseError fromTokenizer(TokenizerException e, String source, String filename) {
         String type = e.typeName();
         int lineno = e.row();
         int offset = e.offset();
@@ -90,7 +94,7 @@ public final class ParseError extends RuntimeException {
             text = lineText(source, lineno);
         }
         return new ParseError(type, message, lineno, offset, endLineno, endOffset, text,
-                "<unknown>");
+                filename);
     }
 
     /** Physical line {@code lineno} (1-based) with a trailing newline, or {@code null}. */

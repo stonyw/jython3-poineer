@@ -266,6 +266,88 @@ PEG 解析器 + 3.14 grammar + AST（手写转写，见 §4.2）。其后建议�
   `SyntaxError`（含 `filename`、`text`），不需要重新解析消息字符串。
 - 由于本切片不接管执行链，`front-cpython314` 与 Stage A 的行为完全未变。
 
+### 4.3 切片 3：AST 与 `ast` 模块的接缝、`SourceCompiler` 边界（2026-11-19，已完成）
+
+**范围**：
+
+- `runtime` 新增窄接口 `org.python.core.AstParser`（只有 `parseAst`／`parseAstBytes`）与
+  `PyRuntime.setAstParser`；`parseAst` 在它非空时向它要树，仍由已装的 `SourceCompiler`
+  把构造文本在 `_ast` 命名空间里求值。`SourceCompiler` 的十个方法**一行未改**。
+- `front-native314` 增加 `api(project(":runtime"))`（只为这一条接缝；tokenizer/parser 仍不引用
+  `org.python.core`）。新增 `Ast.constructorText()`、`Parser.parse(String, String)`
+  （文件名进入 `ParseError`）与 `Parser.parseExpression`（`eval`），以及
+  `Native314AstParser implements AstParser`。
+- **不接管默认执行链**：`jy3`、`PythonInterpreter`、Stage A 的装配代码未改；只有显式调用
+  `setAstParser` 的进程才会走原生解析器。
+
+**接缝形态（定稿）**：
+
+- 树仍以「构造文本」过缝：`Module(body=[...], type_ignores=[])`，
+  `Name(id='x', ctx=Load(), lineno=1, col_offset=0, end_lineno=1, end_col_offset=1)`。
+  文本携带**每个** `_fields`（含解析器置为 `None` 的可选项）与节点真正拥有的 `_attributes`，
+  因为 `ast.dump` 会隐藏 `None`/空表，而重建的节点不能缺字段。位置只在
+  `_attributes` 非空的节点上写出（`withitem`/`arguments`/`comprehension`/`match_case`
+  等没有属性）。
+- 值按参考驱动的 `write()`：`None`/`True`/`False`/`Ellipsis`；字符串与 bytes 用 `repr`；
+  浮点无字面量时写算术式（`1e999`、`-1e999`、`(1e999-1e999)`）；复数按 `repr`。
+- 失败映射为 `SourceRefused(report, type, msg, filename, lineno, offset, text,
+  end_lineno, end_offset)`；`filename` 来自 `ast.parse(filename=...)`，不再是切片 2 的
+  `"<unknown>"` 常量。`report` 的 caret 精确定位仍属切片 7。
+- 字节入口先按 PEP 263 解码（`SourceEncoding.detect`/`decode`），再把同一份文本交给字符串
+  入口；编码错误按 `TokenizerException` 的形状映射。
+- 切片 5 的 `NativeCode` 实现 `SourceCompiler` 后，`AstParser` 可退化为
+  `SourceCompiler.parseAst` 的单方法实现，届时删除 `setAstParser` 这一个过渡钩子。
+
+**判据**（可执行）：
+
+1. `env -u PYTHONPATH ./gradlew check --no-watch-fs -Dorg.gradle.vfs.watch=false` →
+   `BUILD SUCCESSFUL`。`front-native314` 的 82 个动态用例（tokenizer 31、parser 28、
+   构造文本 11、modes 5、接缝契约 7）与 `runtime` 的 `AstParserSeamTest` 2 例全部通过。
+2. **判据落成 JUnit**：每份语料一个 `DynamicTest`，失败信息给出语料文件名，并指出
+   token 记录序号（tokenizer）、AST 字段路径（如 `Module.body[1].value.left.id`）或
+   `SyntaxError` 的具体字段名；期望值由脚本生成，测试运行**不依赖** `python3.14`。
+3. **构造文本对拍 11/11 逐字节相同**（`parser/expected_ast/ok/*.txt`，由
+   `tools/generate_parser_expected.py` 用参考编译器的 `write()` 生成）。
+4. **`eval` 模式 5 份**（4 正 + 1 错）与 `ast.parse(..., mode='eval')` 逐项相同；语料在
+   `parser/corpus/modes/`，文件名首段即模式。
+5. `--check` 复核 44 个参考文件（ok 11×2 + err 17 + modes 5）无漂移。
+6. **端到端实测**（本机 python3.14 在场，手工执行一次并记录）：同时装
+   `Cpython314Compiler.COMPILER` 与 `Native314AstParser.INSTANCE` 后，
+   `PyRuntime.parseAst` 对 6 份源码（赋值、`with`、带 `/`/`*`/`**`/注解的函数、
+   `match` 全模式、PEP 695 类型别名、`except*`）全部返回 `_ast` 节点；
+   `Cpython314Compiler.compileUnit` 仍返回 `Cpython314Code`，Stage A 未被替换。
+
+**本片修复的对拍差异**：
+
+1. `MatchAs` 的通配符形态只写了位置、没有 `pattern`/`name` 字段，构造文本因此缺
+   `pattern=None, name=None`；dump 看不出来，接缝文本暴露后补齐。
+2. 构造文本一度按内部 `hasPosition` 写属性，给 `withitem`/`match_case` 这些
+   `_attributes` 为空的节点多写了 `lineno` 等；改为与 `dump` 共用
+   `includeAttributes()` 判定。
+
+**已具名分歧**（如实挂着，未改语料、未造假值）：
+
+- **`eval` 空输入的报错位置**：`''`、`'\n'`、`'# c\n'` 在参考里是
+  `(lineno 0/1, offset 0, end_offset 0)`（`<unknown>` 文件名，`text` 为首行），
+  本实现落在 `ENDMARKER` 上，报 `(2, 1, 2, 1)`。这类输入未进入 modes 语料，
+  待切片 7 把 EOF 与错误恢复的定位规则一起收敛。
+- **`single`/`func_type` 模式**：仍拒绝（`ValueError`，消息具名），不产出近似的树；
+  `single` 的「multiple statements found」诊断一并留到切片 8。
+- **`_feature_version`**：拒绝（`ValueError`），不静默按 3.14 grammar 接受旧版本语法。
+- **`PyCF_TYPE_COMMENTS`**：忽略（沿用切片 2 的 `type_comment` 分歧）；无 `# type:` 注释时
+  树相同。
+- **`optimize > 0`**：忽略，`__debug__` 不折叠；切片 5/8 接管该开关。
+- 切片 2 已具名的错误第二遍、期望缩进块、未闭合括号、`SyntaxWarning`、静态校验类错误不变。
+
+**下一片（切片 4：symtable）接口边界**：
+
+- `Native314AstParser` 只覆盖 `ast.parse` 面；`symtable`/`symtableBytes` 仍由
+  `SourceCompiler` 回答，本片不碰。
+- `Ast` 的字段与位置足以走一遍符号表遍历；`Parser.parse` 已接受文件名，
+  `ParseError` 也携带文件名，symtable 阶段不需要再拼接错误文本。
+- 切片 4 会把 `SourceCompiler.symtable` 的文本协议（`B`/`S`/`V` 行）实现为
+  `Ast → 符号表` 的纯 JVM 过程，仍不切默认执行链。
+
 ## 5. M5.2 标准库分发与引导
 
 **目标**：把 CPython 3.14 `Lib/` 的纯 Python 部分（187/297）随发行版装配，按 D5 的

@@ -8,7 +8,10 @@ import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.TestFactory;
@@ -18,7 +21,9 @@ import org.junit.jupiter.api.TestFactory;
  *
  * <p>The single-line JSON contract is produced by {@code tools/generate_parser_expected.py}:
  * passing files compare {@code ast.dump(tree, include_attributes=True)} byte for byte, failing
- * ones compare the {@code SyntaxError}/{@code IndentationError}/{@code TabError} fields.
+ * ones compare the {@code SyntaxError}/{@code IndentationError}/{@code TabError} fields. A mismatch
+ * names the corpus file and either the first differing AST field or the exception field, so a red
+ * test says where to look rather than only that something differs.
  */
 class ParserDifferentialTest {
 
@@ -42,22 +47,62 @@ class ParserDifferentialTest {
                 () -> assertMatches(source, expected.resolve(stem(source) + ".jsonl"))));
     }
 
+    @SuppressWarnings("unchecked")
     private static void assertMatches(Path source, Path expectedFile) throws IOException {
-        String expected = Files.readString(expectedFile, StandardCharsets.UTF_8).stripTrailing();
-        String actual = render(source);
-        if (!expected.equals(actual)) {
-            fail(String.format("%s differs%n expected: %s%n   actual: %s",
-                    source.getFileName(), expected, actual));
+        Map<String, Object> record =
+                Json.object(Files.readString(expectedFile, StandardCharsets.UTF_8));
+        String text = Files.readString(source, StandardCharsets.UTF_8);
+        if (record.containsKey("error")) {
+            assertRefused(source, (Map<String, Object>) record.get("error"), text);
+        } else {
+            assertTree(source, (String) record.get("dump"), text);
         }
     }
 
-    private static String render(Path source) throws IOException {
-        String text = Files.readString(source, StandardCharsets.UTF_8);
+    private static void assertTree(Path source, String expected, String text) {
+        Ast tree;
         try {
-            return Jsonl.ast(Parser.parse(text));
+            tree = Parser.parse(text);
         } catch (ParseError error) {
-            return Jsonl.parseError(error);
+            fail(String.format("%s: reference produced a tree, the parser refused it with %s: %s",
+                    source.getFileName(), error.typeName(), error.msg()));
+            return;
         }
+        String actual = tree.dump();
+        if (!expected.equals(actual)) {
+            fail(String.format("%s differs at %s%n expected: %s%n   actual: %s",
+                    source.getFileName(), DumpDiff.describe(expected, actual), expected, actual));
+        }
+    }
+
+    private static void assertRefused(
+            Path source, Map<String, Object> expected, String text) {
+        Map<String, Object> actual = new LinkedHashMap<>();
+        try {
+            Parser.parse(text);
+            fail(String.format("%s: expected %s, the parser accepted the file",
+                    source.getFileName(), expected.get("type")));
+            return;
+        } catch (ParseError error) {
+            actual.put("type", error.typeName());
+            actual.put("message", error.msg());
+            actual.put("lineno", new Json.Num(String.valueOf(error.lineno())));
+            actual.put("offset", new Json.Num(String.valueOf(error.offset())));
+            actual.put("end_lineno", new Json.Num(String.valueOf(error.endLineno())));
+            actual.put("end_offset", new Json.Num(String.valueOf(error.endOffset())));
+            actual.put("text", error.text());
+        }
+        for (String field : expected.keySet()) {
+            if (!Objects.equals(expected.get(field), actual.get(field))) {
+                fail(String.format("%s: error field '%s' expected %s but was %s",
+                        source.getFileName(), field,
+                        display(expected.get(field)), display(actual.get(field))));
+            }
+        }
+    }
+
+    private static String display(Object value) {
+        return value instanceof String string ? "'" + string + "'" : String.valueOf(value);
     }
 
     private static List<Path> listPyFiles(Path dir) throws IOException {

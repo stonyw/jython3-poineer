@@ -186,6 +186,17 @@ public final class PyRuntime {
     private static SourceCompiler sourceCompiler;
 
     /**
+     * A parser handed in on its own, for {@code ast.parse} while the installed compiler cannot yet
+     * answer a tree.
+     *
+     * <p>The native front end grows from a tokenizer to a parser before it can produce code, and
+     * {@code ast.parse} only ever wants the tree. Installing one narrow object therefore lets the
+     * AST seam be exercised without pretending a compiler exists; when a compiler is installed it
+     * is still the one that evaluates the constructor text against {@code _ast}.
+     */
+    private static AstParser astParser;
+
+    /**
      * The format the installed front end writes its code objects as, for the caches {@code py_compile}
      * and {@code compileall} write and {@code SourcelessFileLoader} reads.
      *
@@ -1495,6 +1506,17 @@ public final class PyRuntime {
     }
 
     /**
+     * Install a parser that answers trees without answering code.
+     *
+     * <p>When both are installed, {@code ast.parse} asks this one and the compiler is used only to
+     * evaluate the constructor text it answers; {@code compile()} and {@code import} keep asking the
+     * compiler. Passing {@code null} restores the compiler as the parser too.
+     */
+    public static void setAstParser(AstParser parser) {
+        astParser = parser;
+    }
+
+    /**
      * The bytes this runtime writes into a {@code .pyc} file, and the code objects they carry.
      *
      * <p>It is installed the same way and for the same reason the compiler is: the format of a code
@@ -1559,10 +1581,16 @@ public final class PyRuntime {
             int optimize,
             int featureVersion) {
         requireCompiler("ast needs a compiler (setSourceCompiler)");
+        AstParser parser = astParser;
         try {
-            return evaluateAst(sourceCompiler.parseAst(
-                    source, fileName, mode, flags,
-                    optimize == -1 ? optimizeLevel() : optimize, featureVersion));
+            String tree = parser == null
+                    ? sourceCompiler.parseAst(
+                            source, fileName, mode, flags,
+                            optimize == -1 ? optimizeLevel() : optimize, featureVersion)
+                    : parser.parseAst(
+                            source, fileName, mode, flags,
+                            optimize == -1 ? optimizeLevel() : optimize, featureVersion);
+            return evaluateAst(tree);
         } catch (SourceRefused refused) {
             throw refused.python();
         }
@@ -1577,10 +1605,16 @@ public final class PyRuntime {
             int optimize,
             int featureVersion) {
         requireCompiler("ast needs a compiler (setSourceCompiler)");
+        AstParser parser = astParser;
         try {
-            return evaluateAst(sourceCompiler.parseAstBytes(
-                    source, fileName, mode, flags,
-                    optimize == -1 ? optimizeLevel() : optimize, featureVersion));
+            String tree = parser == null
+                    ? sourceCompiler.parseAstBytes(
+                            source, fileName, mode, flags,
+                            optimize == -1 ? optimizeLevel() : optimize, featureVersion)
+                    : parser.parseAstBytes(
+                            source, fileName, mode, flags,
+                            optimize == -1 ? optimizeLevel() : optimize, featureVersion);
+            return evaluateAst(tree);
         } catch (SourceRefused refused) {
             throw refused.python();
         }

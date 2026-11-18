@@ -95,6 +95,29 @@ abstract class ParserExpr extends Peg {
         });
     }
 
+    /**
+     * {@code expressions}: what {@code eval} accepts, and the one place {@code *x} is rejected.
+     *
+     * <p>Unlike {@link #starExpressions()} — the assignment right-hand side — the eval grammar has no
+     * star entry, so {@code a, b, *rest} fails here exactly as CPython fails it.
+     */
+    protected Ast expressions() {
+        int start = mark();
+        Ast first = expression();
+        if (!isOp(",")) {
+            return first;
+        }
+        List<Object> elts = new ArrayList<>();
+        elts.add(first);
+        while (eatOp(",")) {
+            if (!startsExpression()) {
+                break;
+            }
+            elts.add(expression());
+        }
+        return at(Ast.node("Tuple", "elts", elts, "ctx", Ast.node("Load")), start);
+    }
+
     protected Ast starExpression() {
         return (Ast) rule(R_STAR_EXPRESSION, () -> {
             int start = mark();
@@ -1525,7 +1548,7 @@ abstract class ParserExpr extends Peg {
             if (isIdentifier()) {
                 if (text().equals("_")) {
                     advance();
-                    return span(Ast.node("MatchAs"), start, start);
+                    return span(Ast.node("MatchAs", "pattern", null, "name", null), start, start);
                 }
                 return namePattern();
             }

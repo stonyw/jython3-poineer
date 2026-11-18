@@ -147,6 +147,94 @@ public final class Ast {
         return sb.toString();
     }
 
+    /**
+     * The node as the constructor expression that rebuilds it in {@code _ast}.
+     *
+     * <p>{@link #dump()} omits the optional fields the parser set to {@code None} and the lists it
+     * set empty, because that is what {@code ast.dump(show_empty=False)} prints. A rebuilt node
+     * would then lack those fields rather than hold {@code None}, so the seam's text carries every
+     * field of the node, in ASDL order, followed by the attributes:
+     * {@code Constant(value=1, kind=None, lineno=1, col_offset=0, end_lineno=1, end_col_offset=1)}.
+     *
+     * <p>The rendering follows {@code Cpython314Compiler}'s driver: a float that has no literal is
+     * written as the arithmetic that produces it — {@code 1e999} for infinity and
+     * {@code (1e999-1e999)} for NaN — and every other value uses Python's {@code repr}.
+     */
+    public String constructorText() {
+        StringBuilder sb = new StringBuilder();
+        constructorText(sb);
+        return sb.toString();
+    }
+
+    private void constructorText(StringBuilder sb) {
+        sb.append(kind).append('(');
+        for (int i = 0; i < names.length; i++) {
+            if (i > 0) {
+                sb.append(", ");
+            }
+            sb.append(names[i]).append('=');
+            constructorValue(sb, values[i]);
+        }
+        if (includeAttributes() && hasPosition) {
+            if (names.length > 0) {
+                sb.append(", ");
+            }
+            sb.append("lineno=").append(lineno)
+                    .append(", col_offset=").append(colOffset)
+                    .append(", end_lineno=").append(endLineno)
+                    .append(", end_col_offset=").append(endColOffset);
+        }
+        sb.append(')');
+    }
+
+    private static void constructorValue(StringBuilder sb, Object value) {
+        if (value == null) {
+            sb.append("None");
+        } else if (value instanceof Ast ast) {
+            ast.constructorText(sb);
+        } else if (value instanceof List<?> list) {
+            sb.append('[');
+            for (int i = 0; i < list.size(); i++) {
+                if (i > 0) {
+                    sb.append(", ");
+                }
+                constructorValue(sb, list.get(i));
+            }
+            sb.append(']');
+        } else if (value instanceof String s) {
+            sb.append(strRepr(s));
+        } else if (value instanceof byte[] bytes) {
+            sb.append(bytesRepr(bytes));
+        } else if (value instanceof Double d) {
+            sb.append(constructorFloat(d));
+        } else if (value instanceof BigInteger big) {
+            sb.append(big.toString());
+        } else if (value instanceof Integer || value instanceof Long) {
+            sb.append(value);
+        } else if (value instanceof Boolean b) {
+            sb.append(b ? "True" : "False");
+        } else if (value instanceof Complex c) {
+            sb.append(complexRepr(c));
+        } else if (value == ELLIPSIS) {
+            sb.append("Ellipsis");
+        } else {
+            throw new IllegalStateException("cannot write " + value.getClass());
+        }
+    }
+
+    private static String constructorFloat(double value) {
+        if (Double.isNaN(value)) {
+            return "(1e999-1e999)";
+        }
+        if (value == Double.POSITIVE_INFINITY) {
+            return "1e999";
+        }
+        if (value == Double.NEGATIVE_INFINITY) {
+            return "-1e999";
+        }
+        return floatRepr(value);
+    }
+
     /** Fields whose type is required-but-nullable, so {@code None} is a value, not "absent". */
     private static boolean alwaysShown(String kind, String field) {
         return (kind.equals("Constant") || kind.equals("MatchSingleton")) && field.equals("value");

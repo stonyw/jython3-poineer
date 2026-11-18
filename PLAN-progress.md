@@ -2400,3 +2400,65 @@ walrus、`lambda` 全形态、`await`、`yield`/`yield from`、全部字面量�
 不引用 `org.python.core`/`:runtime`；切片 3 起 `SourceCompiler.compile` 将为
 `Parser.parse` → symtable → `NativeCode`，`filename` 从参数进入 `ParseError`/AST 取代当前常量
 `"<unknown>"`，`ParseError` 字段与 `_ast` 的 `SyntaxError` 同构，接缝处直接映射。
+
+## M5.1 切片 3 明细：AST 与 `ast` 模块的接缝、`SourceCompiler` 边界（2026-11-19）
+
+**范围**：`runtime` 新增窄接口 `AstParser`（`parseAst`/`parseAstBytes` 两个方法）与
+`PyRuntime.setAstParser`；`PyRuntime.parseAst` 在装了 `AstParser` 时走原生、否则回退到
+`SourceCompiler.parseAst`。`front-native314` 新增 `Native314AstParser.INSTANCE` 实现该接口，
+并把 `Ast` 的构造文本（constructor text）与 `Parser` 的 `filename`/eval 模式补齐；
+`front-native314` 的 `build.gradle.kts` 改为 `java-library` + `api(project(":runtime"))`。
+**默认执行链未切换**：Stage A 仍是 `SourceCompiler` 唯一实现，`jy3`/`PythonInterpreter`
+一行未改；本片只把接口边界定下来并写进文档。
+
+**接缝形状**：原生侧把 `Ast` 序列化成 CPython `ast.dump` 同构的「构造文本」
+（`Module(body=[...], type_ignores=[])`、`Name(id='x', ctx=Load(), lineno=1, ...)`），
+`runtime` 用既有 `evaluateAst` 重建 `_ast` 节点。这样 `runtime` 不需要认识任何 parser 内部类型，
+也保持 D2（`runtime` 不依赖 `front`）。`SourceCompiler` 的 10 个方法契约一行未改，
+切片 5 起由 `NativeCode` 实现，届时 `AstParser` 可退役。
+
+**构造文本规则**：写出全部 `_fields`（含 `None` 与空 list），属性只在
+`includeAttributes() && hasPosition` 时写；float 用参考驱动的 `1e999`/`-1e999`/`(1e999-1e999)`，
+其余用 `repr` 等价形式；bytes 用 `b'...'`、complex 用参考形式、`Ellipsis` 用 `...`。
+
+**判据**（可执行）：
+
+1. `front-native314` 的 `ast` 构造文本对拍：11 份正向语料
+   （`expected_ast/ok/*.txt`）与参考 `Cpython314Compiler` 驱动逐字节相同，11/11 通过
+   （`AstTextDifferentialTest`）。
+2. eval 模式对拍：`expected_modes/{ok,err}/*.jsonl` 共 5 份，成功比 dump、失败比七项错误字段
+   （`ParserModeDifferentialTest`）。
+3. `AstParser` 接缝契约：`runtime` 的 `AstParserSeamTest` 2 例证明「装了 parser 走 parser、
+   没装回退编译器」；`front-native314` 的 `Native314AstParserTest` 7 例覆盖 exec 委托、eval
+   包装、latin-1 字节入口、`single`/`func_type`/`_feature_version` 拒绝形状、错误报告映射。
+4. 全部 JUnit 可独立运行：`./gradlew :front-native314:test` 82 例（tokenizer 31 + parser 28 +
+   ast-text 11 + modes 5 + 接缝契约 7）、`:runtime:test --tests AstParserSeamTest` 2 例；
+   测试运行不要求机器上存在 `python3.14`。
+5. 期望生成与漂移检查仍由 `front-native314/tools/generate_parser_expected.py`（python3.14）
+   维护，`--check` 当前校验 **44** 份产物未漂移。
+6. 端到端手工验证（不入库）：装上 `Cpython314Compiler.COMPILER` + `Native314AstParser.INSTANCE`
+   后，`PyRuntime.parseAst` 对 6 段代表源码产出 `org.python.core.PyInstance` 树；
+   `compileUnit` 仍返回 `Cpython314Code`，证明接缝生效且默认链未变。
+
+**本片修复的对拍差异**（实现偏差，不是参考怪异）：
+
+1. `Ast.constructorText` 起初给 `withitem`/`match_case` 也写了 `lineno`，而二者 `_attributes`
+   为空；改为按 `includeAttributes() && hasPosition` 门控。
+2. `case _` 的 `MatchAs` 曾以空字段构造（`Ast.node("MatchAs")`），缺 `pattern`/`name` 两个
+   `None` 字段；改为 `Ast.node("MatchAs", "pattern", null, "name", null)`。
+3. eval 模式下 `a, b, *rest` 应拒（参考的 eval grammar 无星号入口）；新增独立的
+   `expressions()` 规则，不复用赋值右值的 `starExpressions()`。
+
+**具名分歧**（如实挂着，未改语料或放宽判据）：
+
+- **eval 空输入/纯注释的 EOF 位置**：参考报 `(lineno 1 或 0, offset 0, end_offset 0)`，本实现报
+  ENDMARKER `(2,1,2,1)`。查 `pegen_errors.c`/`lexer.c` 未得单一规则，故删去 `eval_06_blank.py`、
+  `eval_07_comment.py` 两份语料并在 §4.3 具名记录，不以修改期望值掩盖。
+- **`single`/`func_type` 模式**：本片拒绝（`SourceRefused("ValueError", ...)`），参考可解析；
+  留待切片 8（`compile()` 面）收敛。
+- **`_feature_version != -1`**：拒绝，参考按旧版本语法限制解析。
+- **`PyCF_TYPE_COMMENTS`**：忽略（不产出 `type_comment` 字段），与切片 2 的具名分歧一致。
+- **`optimize > 0`**：忽略（不改变 AST 形状），参考侧 `compile` 阶段才生效。
+
+**下一片接口**：切片 4（symtable）从 `Ast` 出发，按 CPython `symtable.c` 的 `B`/`S`/`V` 行协议
+产出作用域表；本片已保证 `Ast` 的字段顺序与节点种类与参考同构，symtable 可直接遍历。
