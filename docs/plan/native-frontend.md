@@ -332,8 +332,9 @@ PEG 解析器 + 3.14 grammar + AST（手写转写，见 §4.2）。其后建议�
   `(lineno 0/1, offset 0, end_offset 0)`（`<unknown>` 文件名，`text` 为首行），
   本实现落在 `ENDMARKER` 上，报 `(2, 1, 2, 1)`。这类输入未进入 modes 语料，
   待切片 7 把 EOF 与错误恢复的定位规则一起收敛。
-- **`single`/`func_type` 模式**：仍拒绝（`ValueError`，消息具名），不产出近似的树；
-  `single` 的「multiple statements found」诊断一并留到切片 8。
+- **`single`/`func_type` 模式**：当时都拒绝（`ValueError`，消息具名），不产出近似的树。
+  **`single` 已在切片 5c 实现**（`Parser.parseInteractive`，含「multiple statements found while
+  compiling a single statement」，见 §4.13）；`func_type` 仍拒绝。
 - **`_feature_version`**：拒绝（`ValueError`），不静默按 3.14 grammar 接受旧版本语法。
 - **`PyCF_TYPE_COMMENTS`**：忽略（沿用切片 2 的 `type_comment` 分歧）；无 `# type:` 注释时
   树相同。
@@ -864,8 +865,55 @@ PEP 695 顺延为 5b-3c。本片未改 `runtime`。
   （语法错误消息逐字节一致）。
 - 单条语句内的分号（`a = 1; b = 2`）合法并整体回显为空输出，与 CPython 一致，非分歧。
 
-**切片 6 接口**：`Compiler` 现在只认三种根节点，`NativeCode` 已完整回答 `PyCode`；切片 6
-只需把 `PyRuntime` 的 code 入口与解释器对 `NativeCode` 的用法固化为测试，不改编译侧接口。
+**切片 6 接口**：`Compiler` 只认三种根节点，`NativeCode` 已完整回答 `PyCode`；切片 6
+把 `PyRuntime` 的 code 入口与解释器对 `NativeCode` 的用法固化为测试（§4.14），编译侧接口未变，
+只修正了 `co_stacksize` 未计入异常展开的缺陷。
+
+### 4.14 切片 6：解释器接缝 `PyCode`（2026-11-19，已完成）
+
+**这一片没有新语法**：它把「`NativeCode` 只靠 `PyCode` 的答案就能被这台 VM 执行」从约定变成
+可执行的判据，并顺手修掉一处被该判据照出来的汇编缺陷。
+
+**接缝的三层**（`NativeCodeSeamTest`）：
+
+1. **答案自洽**：对整份语料（ok 110 + err 25 + modes 16，共 151 份）解析、编译，再递归到每个
+   嵌套 code 对象，逐条检查 frame 真正依赖的假设：
+   - `localCount() == localNames().size()`，槽名不重复，且 ≥ 形参数；
+   - 每条 `hasLocal`/`hasFree` 指令的槽号、`hasConst` 的常量号、`hasName` 的名字号都在池内；
+   - 每条 `hasJump` 指令的落点都是真实指令；
+   - 每个 handler 的 `targetIndex` 是指令号、`stackLevel` 与展开后的 `stackLevel + 1（异常）
+     + 1（`pushLasti` 时保存的偏移）` 都不超过 `stackSize()`；
+   - 三种「第几条指令」的视图一致：`lastiAt(i) == 2 * unitOffsetAt(i)`，且
+     `unitOffsetAt` 严格递增、`co_lines` 覆盖的区间与 `lineAtLasti` 对每个 unit 给出同一行；
+     `positions()` 每个 unit 一条。
+   一条失败会指名语料与嵌套路径，例如
+   `corpus/ok/58_with_multi.py consts[2] (failing): handler at instruction 15 unwinds to 7 of 4 values`。
+   逐份语料一个 `DynamicTest`（151 例）。
+2. **运行时入口**：`PyRuntime.execMain` 把原生 code 当作 `__main__` 运行，`__name__`、
+   `__file__`、`__cached__`、`__spec__` 与启动器一致（stdout 仍是可替换的 sink）。
+3. **属性协议**：`co_name`/`co_filename`/`co_consts`/`co_names`/`co_varnames`/`co_nlocals`/
+   `co_stacksize` 经 `CodeMembers` 按同一路径作答，`__sizeof__` 与 `replace` 经 `Members` 绑定；
+   `replace` 返回新的 `NativeCode` 且不改原对象。
+
+**顺带修掉的缺陷**：`CodeBuilder.stackSize()` 原来只走线性指令流，没算异常展开。嵌套 `with`
+的 guard handler 需要 6 个值而 `co_stacksize` 报了 4；frame 的栈按需扩容，所以语料从未因此出错，
+但 `co_stacksize` 的承诺（任何可达时刻都装得下）不成立。现在每个 handler 另计入
+`stackLevel + 1 + (pushLasti ? 1 : 0)`。
+
+**判据**：`env -u PYTHONPATH ./gradlew :front-native314:test --rerun-tasks` → **444** 例全绿
+（tokenizer 31 + parser 28 + ast-text 11 + 接缝 `AstParser` 7 + parser 模式 5 + symtable 52 +
+原生代码 141 + 编译模式 16 + **解释器接缝 153 = 151 份语料 + 2 个入口/属性用例**）；
+`generate_code_expected.py --check` 135 份 0 stale、`generate_mode_expected.py --check` 16 份
+0 stale；`./gradlew check` 全绿；执行链未切换。
+
+**已具名分歧**：
+
+- **`co_stacksize` 的数值与 CPython 不同**：CPython 用 CFG 数据流算出精确值（单个 `with` 模块
+  是 7），本前端是「线性走一遍 + 每个 handler 的展开深度」的保守上界，只保证覆盖、不保证相等。
+  差分基准不记录 `co_stacksize`，判据不受影响；若将来要与参考逐字节对齐，需要引入同等的
+  栈深分析（切片 9 的缓存格式若要存该字段，必须先把这一点定下来）。
+- 切片 5c 具名的三项分歧不变（模块/类 `co_varnames`、无值注解的孤立 `0`、`multiple statements`
+  的报错位置）。
 
 ## 5. M5.2 标准库分发与引导
 

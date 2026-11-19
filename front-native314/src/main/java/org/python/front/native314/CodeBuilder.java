@@ -453,11 +453,17 @@ final class CodeBuilder {
     }
 
     /**
-     * The largest stack depth the linear instruction stream reaches.
+     * The largest stack depth any reachable moment needs.
      *
      * <p>Every construct this front end emits is structured, so a single walk over the stream sees
      * both arms of a branch and every loop body at least once; it can overcount at a join but never
-     * undercounts, which is what {@code co_stacksize} promises.
+     * undercounts.
+     *
+     * <p>Unwinding is the other half: when an instruction raises, the frame drops back to the
+     * handler's level, then pushes the exception — and, for a guard that must re-raise, the saved
+     * instruction offset below it. Those values have to fit as well, so each handler entry
+     * contributes its own depth; a linear walk never sees them because the handler block starts at
+     * the jump target rather than falling through.
      */
     private int stackSize() {
         int depth = 0;
@@ -469,6 +475,9 @@ final class CodeBuilder {
                 depth = 0;
             }
             max = Math.max(max, depth);
+        }
+        for (Handler handler : handlers) {
+            max = Math.max(max, handler.stackLevel + 1 + (handler.pushLasti ? 1 : 0));
         }
         return Math.max(1, max);
     }

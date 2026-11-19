@@ -2879,4 +2879,32 @@ code object 含 `TYPEVAR` 与 `SUBSCRIPT_GENERIC`，并用 Stage A + `refs/cpyth
 - `multiple statements` 的错误位置：CPython 为 `lineno=1, offset=4`、`text='x=1\n'`；本前端
   暂报第 1 行第 1 列，位置对齐留给切片 7。
 
-**下一片**：6（解释器接缝 `PyCode`）。
+**下一片**：6（解释器接缝 `PyCode`），见下。
+
+## M5.1 切片 6 明细：解释器接缝 `PyCode`（2026-11-19）
+
+**范围**（新增 `NativeCodeSeamTest`；`CodeBuilder.stackSize()` 一处修正；不动编译侧接口，
+不切执行链）：
+
+- 接缝三层判据，逐份语料一个 `DynamicTest`（151 份：ok 110 + err 25 + modes 16），递归到每个
+  嵌套 code 对象：
+  1. 答案自洽：`localCount == localNames.size`、槽名唯一、槽号/常量号/名字号在池内、跳转落点是
+     真实指令、handler 的 `targetIndex` 与展开深度（`stackLevel + 1 + pushLasti`）不超过
+     `stackSize`、`lastiAt == 2 * unitOffsetAt` 且 `unitOffsetAt` 严格递增、`co_lines` 与
+     `lineAtLasti` 逐 unit 一致、`positions()` 每 unit 一条；
+  2. `PyRuntime.execMain` 把原生 code 当作 `__main__` 运行（`__name__`/`__file__`/`__cached__`/
+     `__spec__` 与启动器一致）；
+  3. 属性协议：`co_*` 经 `CodeMembers`、`__sizeof__`/`replace` 经 `Members` 作答，
+     `replace` 返回新 `NativeCode` 且不改原对象。
+- **修正**：`stackSize()` 原只走线性指令流，未计异常展开；嵌套 `with` 的 guard 需要 6 个值而
+  `co_stacksize` 报 4（frame 按需扩容，故语料未暴露）。现每个 handler 计入
+  `stackLevel + 1 + (pushLasti ? 1 : 0)`。
+
+**判据**：`env -u PYTHONPATH ./gradlew :front-native314:test --rerun-tasks` → **444** 例全绿
+（新增解释器接缝 153 = 151 份语料 + 2 个入口/属性用例）；`generate_code_expected.py --check`
+135 份 0 stale、`generate_mode_expected.py --check` 16 份 0 stale；`./gradlew check` 全绿。
+
+**具名分歧**：`co_stacksize` 是保守上界（线性 + handler 展开），不是 CPython 的 CFG 精确值，
+数值不同；差分基准不记录该字段，判据不受影响。切片 5c 的三项分歧不变。
+
+**下一片**：7（语法错误消息与位置逐字节对齐，含 `SyntaxWarning`）。
