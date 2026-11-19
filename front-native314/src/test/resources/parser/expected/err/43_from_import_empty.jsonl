@@ -1,0 +1,1 @@
+{"error":{"type":"SyntaxError","message":"Expected one or more names after 'import'","lineno":1,"offset":14,"end_lineno":1,"end_offset":14,"text":"from x import\n"}}

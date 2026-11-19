@@ -1,0 +1,1 @@
+{"error":{"type":"SyntaxError","message":"cannot assign to dict literal here. Maybe you meant '==' instead of '='?","lineno":1,"offset":1,"end_lineno":1,"end_offset":7,"text":"{x: 1} = 2\n"}}

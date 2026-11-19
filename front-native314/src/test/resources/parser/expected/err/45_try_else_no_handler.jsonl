@@ -1,0 +1,1 @@
+{"error":{"type":"SyntaxError","message":"expected 'except' or 'finally' block","lineno":3,"offset":1,"end_lineno":3,"end_offset":5,"text":"else:\n"}}

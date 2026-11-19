@@ -974,6 +974,70 @@ symtable 52 + 原生代码 141 + 编译模式 16 + 解释器接缝 153）；`./g
 - 5c/6 具名的分歧不变（模块/类 `co_varnames`、无值注解的孤立 `0`、`multiple statements`
   位置、`co_stacksize` 保守上界）。
 
+### 4.16 切片 7b：文法消息与位置（2026-11-20，已完成）
+
+**两遍解析**：CPython 3.14 先跑普通文法；失败后只带 `invalid_*` 规则重跑第二遍，具名消息由
+第二条产生。两遍都没给出具名错误时，`_Pypegen_set_syntax_error` 用**第一遍最后一个 token**
+（`p->tokens[p->fill-1]`）报 `invalid syntax`，不是「最远 token」语义。本前端把具名消息直接在
+规则里抛 `ParseError`（等价于第二遍），泛型错误仍按 `furthest` 取位置——这是本片保留的唯一
+位置偏差，见下方具名分歧。
+
+**错误优先级（7a 挂下）**：真 tokenizer 错误（坏字符、未终止字符串、过深括号、缩进/TabError、
+f-string 形状）在参考实现里**无条件胜出**，即使解析器已经产生更早的错误；只有「未闭合括号 /
+多行语句 EOF」这类 end-of-input 拒绝才依赖解析器读到哪。实现：
+`Loaded.throwLexicalFailure()` 在 module/eval 解析前直接抛真词法错误；`choose` 仍按
+`current_err_line > error_lineno` 处理 end-of-input 拒绝。提前抛同时避免截断 token 流上的深层
+前缀递归（201 层括号）。
+
+**截断流**：`Peg.text()/type()/rawType()` 在 `pos >= toks.length` 时返回 `""`/`ENDMARKER`，
+不再是「夹紧到最后一个 token」。否则 `(` 在词法失败后被反复当作操作符消费，`parenAtom`
+无限递归；`27_too_many_parens` 与新增的 `65_paren_line_wins` 都由这一条修掉。
+
+**按 3.14.10 实测对齐的消息与位置**（新语料逐份锁定）：
+
+- `expected ':'`：各 header（`if`/`elif`/`else`/`while`/`for`/`def`/`class`/`with`/`try`）
+  与 `except`；位置是行尾 NEWLINE token 的 `start/end + 1`（如 `if x\n` → 1:5-6）。
+- 缩进块：`expected an indented block after '<...>' statement on line N`，`if` 用
+  `'if' statement`、`def` 用 `function definition`、`class` 用 `class definition`，
+  位置在第一个 body token；EOF 用 ENDMARKER 末端语义（`errorAtEnd`：最后一行行尾、
+  `end_offset = -1`），DEDENT 用前一个 token。
+- `try` 无 handler：`expected 'except' or 'finally' block`。EOF 在 ENDMARKER 末端；否则指向
+  紧跟 body 的 token（带 `end_offset`，如 `try:\n    pass\nx = 1` → 3:1-2）。
+- `import` / `from ... import` 空名字：`Expected one or more names after 'import'`，零宽，
+  列为 NEWLINE 起点 + 1（`import\n` → 1:7，`from x import\n` → 1:14）。
+- 赋值目标：`cannot assign to <expr name>[ here]. Maybe you meant '==' instead of '='?`。
+  `here` 只在左侧**逐个元素**命中 `invalid_named_expression`
+  （`a=bitwise_or '=' bitwise_or !('='|':=')`）时出现（`x, 1 = 2` → 指向 `1`）；
+  `RAISE_SYNTAX_ERROR_INVALID_TARGET` 取首个非法叶子、无 `here`（`[1] = 2` → `literal`；
+  `f() = 2` → `function call`；`lambda: 1 = 2` → `lambda`；genexp → `generator expression`）。
+- 注解目标：未加括号的 tuple 取第一个元素、`(x, y)` 取整体报
+  `only single target (not tuple) can be annotated`；`[x]` 报 `(not list)`；
+  `f(): int` 报 `illegal target for annotation`。
+- f-string 转换字符：`f-string: invalid conversion character '<name>': expected 's', 'r',
+  or 'a'`（非标识符时省略名字）与 `f-string: missing conversion character`；位置在记号本身。
+- forgot-a-comma：`invalid syntax. Perhaps you forgot a comma?` 仅当后一个表达式的最后一个
+  token 括号层级 ≠ 0；范围为前者（`disjunction`）起点到后者（`expression`）终点；
+  `def` 形参、`NAME STRING` 相邻、软关键字（`match`/`case`/`type`/`_`）除外。
+
+**语料**：`parser/corpus/err/32..70` 新增 39 份，错误语料 31 → **70** 份；ok 11 份不变。
+基准仍由 `tools/generate_parser_expected.py`（`ast.parse`）生成。
+
+**判据**：`env -u PYTHONPATH ./gradlew :front-native314:test --rerun-tasks` → **497** 例全绿
+（tokenizer 31 + parser **81 = ok 11 + err 70** + ast-text 11 + `AstParser` 7 + parser 模式 5 +
+symtable 52 + 原生代码 141 + 编译模式 16 + 解释器接缝 153）；`./gradlew check` 全绿；
+`generate_parser_expected.py --check` 97 份（11 + 70 + 16）、`generate_code_expected.py --check`
+135 份、`generate_mode_expected.py --check` 16 份 0 stale；执行链未切换。
+
+**已具名分歧**：
+
+- **泛型 `invalid syntax` 的位置**：本前端取 `furthest`，CPython 取第一遍最后填过的 token。
+  两者在多数输入相同，但对 `*x: int` 一类「第二遍才具名、第一遍停在更后」的输入会不同。
+  本片不对齐，新语料避开该类输入；若将来逐字节对齐，需要模拟 `p->tokens[p->fill-1]`。
+- **`single` 模式**：首行之后的真词法错误仍报 `multiple statements found while compiling a
+  single statement`（与 CPython 一致，因为它在首行 NEWLINE 处就停止，不再 tokenize）。
+- 5c/6 具名的分歧不变（模块/类 `co_varnames`、无值注解的孤立 `0`、`multiple statements`
+  位置、`co_stacksize` 保守上界）。
+
 ## 5. M5.2 标准库分发与引导
 
 **目标**：把 CPython 3.14 `Lib/` 的纯 Python 部分（187/297）随发行版装配，按 D5 的

@@ -1,0 +1,1 @@
+{"error":{"type":"SyntaxError","message":"invalid syntax. Perhaps you forgot a comma?","lineno":1,"offset":9,"end_lineno":1,"end_offset":12,"text":"class C(a b):\n"}}

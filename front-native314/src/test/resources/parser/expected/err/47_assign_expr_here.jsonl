@@ -1,0 +1,1 @@
+{"error":{"type":"SyntaxError","message":"cannot assign to expression here. Maybe you meant '==' instead of '='?","lineno":1,"offset":1,"end_lineno":1,"end_offset":6,"text":"x + y = 1\n"}}

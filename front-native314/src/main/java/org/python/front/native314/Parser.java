@@ -15,8 +15,6 @@ public final class Parser extends ParserExpr {
     /** The name a refusal reports when the caller has none, as {@code ast.parse}'s default. */
     static final String DEFAULT_FILENAME = "<unknown>";
 
-    private final String filename;
-
     private Parser(String source, List<Token> tokens, String filename) {
         super(source, tokens);
         this.filename = filename;
@@ -29,23 +27,31 @@ public final class Parser extends ParserExpr {
 
     /** Parses a module, reporting refusals against {@code filename}. */
     public static Ast parse(String source, String filename) {
-        Parser parser = parserFor(source, filename);
+        Loaded loaded = load(source, filename);
+        loaded.throwLexicalFailure();
+        Parser parser = loaded.parser();
         try {
             return parser.module();
         } catch (Fail fail) {
-            throw parser.syntaxError();
+            throw loaded.choose(parser.syntaxError());
+        } catch (ParseError error) {
+            throw loaded.choose(error);
         }
     }
 
     /** Parses one expression, the way {@code ast.parse(..., mode="eval")} does. */
     public static Ast parseExpression(String source, String filename) {
-        Parser parser = parserFor(source, filename);
+        Loaded loaded = load(source, filename);
+        loaded.throwLexicalFailure();
+        Parser parser = loaded.parser();
         try {
             Ast body = parser.expressions();
             parser.expectEndOfInput();
             return Ast.node("Expression", "body", body);
         } catch (Fail fail) {
-            throw parser.syntaxError();
+            throw loaded.choose(parser.syntaxError());
+        } catch (ParseError error) {
+            throw loaded.choose(error);
         }
     }
 
@@ -57,7 +63,8 @@ public final class Parser extends ParserExpr {
      * error, and this keeps that distinction.
      */
     public static Ast parseInteractive(String source, String filename) {
-        Parser parser = parserFor(source, filename);
+        Loaded loaded = load(source, filename);
+        Parser parser = loaded.parser();
         try {
             List<Object> body = parser.interactive();
             return Ast.node("Interactive", "body", body);
@@ -72,7 +79,9 @@ public final class Parser extends ParserExpr {
                     ParseError.lineText(source, 1),
                     filename);
         } catch (Fail fail) {
-            throw parser.syntaxError();
+            throw loaded.choose(parser.syntaxError());
+        } catch (ParseError error) {
+            throw loaded.choose(error);
         }
     }
 
@@ -96,14 +105,66 @@ public final class Parser extends ParserExpr {
         return body;
     }
 
-    private static Parser parserFor(String source, String filename) {
-        List<Token> tokens;
-        try {
-            tokens = Tokenizer.tokenize(source);
-        } catch (TokenizerException e) {
-            throw ParseError.fromTokenizer(e, source, filename);
+    /**
+     * The token stream plus, when the tokenizer refused, the prefix it produced.
+     *
+     * <p>CPython parses and only then re-tokenizes the whole source to look for lexical errors, so
+     * a tokenizer refusal does not always win: see {@link #choose}.
+     */
+    private record Loaded(Parser parser, TokenizerException failure) {
+
+        /**
+         * Raises a lexical refusal that no parse result can outbid.
+         *
+         * <p>The reference parser tokenizes lazily, so a bad character, unterminated string or
+         * bracket-nesting overflow aborts the parse as soon as it is reached, and the error is then
+         * reported even though the parser had its own one. Reproducing that ordering up front also
+         * keeps deeply nested prefixes from exhausting the Java stack. End-of-input refusals are
+         * excluded: those depend on how far the parser had read, so {@link #choose} decides them.
+         */
+        void throwLexicalFailure() {
+            if (failure == null) {
+                return;
+            }
+            ParseError error = ParseError.fromTokenizer(failure, parser.source, parser.filename);
+            if (!isEndOfInputRefusal(error)) {
+                throw error;
+            }
         }
-        return new Parser(source, tokens, filename);
+
+        ParseError choose(ParseError parserError) {
+            if (failure == null) {
+                return parserError;
+            }
+            ParseError tokenizerError = ParseError.fromTokenizer(failure, parser.source,
+                    parser.filename);
+            if (!isEndOfInputRefusal(tokenizerError)) {
+                // A real lexical error (bad string, bad character, bad indentation, ...) wins
+                // unconditionally, as _PyPegen_tokenize_full_source_to_check_for_errors does.
+                return tokenizerError;
+            }
+            int currentLine = parserError.lineno();
+            if (parser.toks.length > 0 && parser.furthest >= parser.toks.length - 1) {
+                // The reference parser had already read ENDMARKER, whose line is one past the
+                // last physical line.
+                currentLine = Math.max(currentLine, tokenizerError.lineno() + 1);
+            }
+            return currentLine > tokenizerError.lineno() ? tokenizerError : parserError;
+        }
+
+        private static boolean isEndOfInputRefusal(ParseError error) {
+            String message = error.msg();
+            return message.endsWith("was never closed")
+                    || message.equals("unexpected EOF while parsing");
+        }
+    }
+
+    private static Loaded load(String source, String filename) {
+        try {
+            return new Loaded(new Parser(source, Tokenizer.tokenize(source), filename), null);
+        } catch (TokenizerException e) {
+            return new Loaded(new Parser(source, e.tokens(), filename), e);
+        }
     }
 
     /** {@code NEWLINE* ENDMARKER}: the tail shared by every parse mode. */
@@ -148,6 +209,15 @@ public final class Parser extends ParserExpr {
                 return List.of(matchStmt());
             } catch (Fail fail) {
                 reset(saved);
+            } catch (ParseError error) {
+                // Soft keyword: `match(case, type, _)` is a call. Only when no simple
+                // statement parses either does the match-specific refusal stand.
+                reset(saved);
+                try {
+                    return simpleStmts();
+                } catch (Fail fail) {
+                    throw error;
+                }
             }
         }
         return simpleStmts();
@@ -223,9 +293,10 @@ public final class Parser extends ParserExpr {
 
     // ------------------------------------------------------------- blocks
 
-    private List<Object> block() {
+    private List<Object> block(String after, int headerLine) {
         if (type() == Tokens.NEWLINE) {
             advance();
+            expectIndentedBlock(after, headerLine);
             expectType(Tokens.INDENT);
             List<Object> body = new ArrayList<>();
             while (type() != Tokens.DEDENT) {
@@ -245,11 +316,46 @@ public final class Parser extends ParserExpr {
         return simpleStmts();
     }
 
+    /**
+     * {@code NEWLINE !INDENT} in {@code python.gram}: the header ended but no indented block
+     * followed. The reference reports the token after the newline (or, at end of input, the
+     * header's newline with an unset end position).
+     */
+    private void expectIndentedBlock(String after, int headerLine) {
+        if (type() == Tokens.INDENT) {
+            return;
+        }
+        String message = "expected an indented block after " + after + " on line " + headerLine;
+        if (type() == Tokens.ENDMARKER) {
+            throw errorAtEnd("IndentationError", message);
+        }
+        if (type() == Tokens.DEDENT) {
+            throw errorWithoutEnd("IndentationError", message, toks[Math.max(0, pos - 1)]);
+        }
+        throw error("IndentationError", message, tok());
+    }
+
     private void expectNewline() {
         if (type() != Tokens.NEWLINE) {
             throw Fail.INSTANCE;
         }
         advance();
+    }
+
+    /**
+     * {@code ':'} in a compound header. {@code python.gram}'s invalid rules give the missing colon
+     * its own message and point at the newline that ended the header.
+     */
+    private void expectColon() {
+        if (eatOp(":")) {
+            return;
+        }
+        if (type() == Tokens.NEWLINE) {
+            Token newline = tok();
+            advance();
+            throw error("SyntaxError", "expected ':'", newline);
+        }
+        throw Fail.INSTANCE;
     }
 
     // ------------------------------------------------------ compound stmts
@@ -262,15 +368,16 @@ public final class Parser extends ParserExpr {
         int start = mark();
         expectWord(word);
         Ast test = namedExpression();
-        expectOp(":");
-        List<Object> body = block();
+        expectColon();
+        List<Object> body = block("'" + word + "' statement", startRow(start));
         List<Object> orelse = new ArrayList<>();
         if (isName("elif")) {
             orelse.add(ifStmt("elif"));
         } else if (isName("else")) {
+            int elseToken = mark();
             advance();
-            expectOp(":");
-            orelse.addAll(block());
+            expectColon();
+            orelse.addAll(block("'else' statement", startRow(elseToken)));
         }
         return at(Ast.node("If", "test", test, "body", body, "orelse", orelse), start);
     }
@@ -279,35 +386,39 @@ public final class Parser extends ParserExpr {
         int start = mark();
         expectWord("while");
         Ast test = namedExpression();
-        expectOp(":");
-        List<Object> body = block();
+        expectColon();
+        List<Object> body = block("'while' statement", startRow(start));
         List<Object> orelse = new ArrayList<>();
         if (isName("else")) {
+            int elseToken = mark();
             advance();
-            expectOp(":");
-            orelse.addAll(block());
+            expectColon();
+            orelse.addAll(block("'else' statement", startRow(elseToken)));
         }
         return at(Ast.node("While", "test", test, "body", body, "orelse", orelse), start);
     }
 
     private Ast forStmt(boolean async, int start) {
+        int forToken = mark();
         expectWord("for");
         Ast target = starTargets();
         expectWord("in");
         Ast iter = starExpressions();
-        expectOp(":");
-        List<Object> body = block();
+        expectColon();
+        List<Object> body = block("'for' statement", startRow(forToken));
         List<Object> orelse = new ArrayList<>();
         if (isName("else")) {
+            int elseToken = mark();
             advance();
-            expectOp(":");
-            orelse.addAll(block());
+            expectColon();
+            orelse.addAll(block("'else' statement", startRow(elseToken)));
         }
         return at(Ast.node(async ? "AsyncFor" : "For", "target", target, "iter", iter,
                 "body", body, "orelse", orelse, "type_comment", null), start);
     }
 
     private Ast withStmt(boolean async, int start) {
+        int withToken = mark();
         expectWord("with");
         List<Object> items = new ArrayList<>();
         boolean parenthesized = false;
@@ -335,8 +446,8 @@ public final class Parser extends ParserExpr {
         if (parenthesized) {
             expectOp(")");
         }
-        expectOp(":");
-        List<Object> body = block();
+        expectColon();
+        List<Object> body = block("'with' statement", startRow(withToken));
         return at(Ast.node(async ? "AsyncWith" : "With", "items", items, "body", body,
                 "type_comment", null), start);
     }
@@ -344,8 +455,11 @@ public final class Parser extends ParserExpr {
     private Ast tryStmt() {
         int start = mark();
         expectWord("try");
-        expectOp(":");
-        List<Object> body = block();
+        expectColon();
+        List<Object> body = block("'try' statement", startRow(start));
+        if (!isName("except") && !isName("finally")) {
+            throw expectedExceptOrFinally();
+        }
         List<Object> handlers = new ArrayList<>();
         boolean star = false;
         if (isName("except")) {
@@ -359,21 +473,35 @@ public final class Parser extends ParserExpr {
         }
         List<Object> orelse = new ArrayList<>();
         if (!star && isName("else")) {
+            int elseToken = mark();
             advance();
-            expectOp(":");
-            orelse.addAll(block());
+            expectColon();
+            orelse.addAll(block("'else' statement", startRow(elseToken)));
         }
         List<Object> finalbody = new ArrayList<>();
         if (isName("finally")) {
+            int finallyToken = mark();
             advance();
-            expectOp(":");
-            finalbody.addAll(block());
-        }
-        if (handlers.isEmpty() && finalbody.isEmpty()) {
-            throw Fail.INSTANCE;
+            expectColon();
+            finalbody.addAll(block("'finally' statement", startRow(finallyToken)));
         }
         return at(Ast.node(star ? "TryStar" : "Try", "body", body, "handlers", handlers,
                 "orelse", orelse, "finalbody", finalbody), start);
+    }
+
+    /**
+     * {@code 'try' ':' block !('except' | 'finally')}: the reference names the missing handler and
+     * points at the token that followed the body (or at the body's last newline at end of input).
+     */
+    private ParseError expectedExceptOrFinally() {
+        String message = "expected 'except' or 'finally' block";
+        if (type() == Tokens.ENDMARKER) {
+            return errorAtEnd("SyntaxError", message);
+        }
+        if (type() == Tokens.DEDENT) {
+            return errorWithoutEnd("SyntaxError", message, toks[Math.max(0, pos - 1)]);
+        }
+        return error("SyntaxError", message, tok());
     }
 
     private Ast exceptBlock(boolean star) {
@@ -385,18 +513,23 @@ public final class Parser extends ParserExpr {
         Ast type = null;
         String name = null;
         if (!isOp(":")) {
+            if (type() == Tokens.NEWLINE) {
+                throw error("SyntaxError", "expected ':'", tok());
+            }
             type = expression();
             if (isName("as")) {
                 advance();
                 name = expectName();
             }
         }
-        expectOp(":");
-        List<Object> body = block();
+        expectColon();
+        List<Object> body = block(star ? "'except*' statement" : "'except' statement",
+                startRow(start));
         return at(Ast.node("ExceptHandler", "type", type, "name", name, "body", body), start);
     }
 
     private Ast functionDef(boolean async, List<Object> decorators, int start) {
+        int defToken = mark();
         expectWord("def");
         String name = expectIdentifier();
         List<Object> typeParams = isOp("[") ? typeParams() : List.of();
@@ -411,8 +544,8 @@ public final class Parser extends ParserExpr {
             advance();
             returns = expression();
         }
-        expectOp(":");
-        List<Object> body = block();
+        expectColon();
+        List<Object> body = block("function definition", startRow(defToken));
         return at(Ast.node(async ? "AsyncFunctionDef" : "FunctionDef",
                 "name", name,
                 "args", args,
@@ -424,6 +557,7 @@ public final class Parser extends ParserExpr {
     }
 
     private Ast classDef(List<Object> decorators, int start) {
+        int classToken = mark();
         expectWord("class");
         String name = expectIdentifier();
         List<Object> typeParams = isOp("[") ? typeParams() : List.of();
@@ -436,8 +570,8 @@ public final class Parser extends ParserExpr {
             }
             expectOp(")");
         }
-        expectOp(":");
-        List<Object> body = block();
+        expectColon();
+        List<Object> body = block("class definition", startRow(classToken));
         return at(Ast.node("ClassDef",
                 "name", name,
                 "bases", bases,
@@ -451,8 +585,9 @@ public final class Parser extends ParserExpr {
         int start = mark();
         expectWord("match");
         Ast subject = subjectExpr();
-        expectOp(":");
+        expectColon();
         expectNewline();
+        expectIndentedBlock("'match' statement", startRow(start));
         expectType(Tokens.INDENT);
         List<Object> cases = new ArrayList<>();
         while (type() != Tokens.DEDENT) {
@@ -487,6 +622,7 @@ public final class Parser extends ParserExpr {
     }
 
     private Ast caseBlock() {
+        int caseToken = mark();
         expectWord("case");
         Ast pattern = patterns();
         Ast guard = null;
@@ -494,8 +630,8 @@ public final class Parser extends ParserExpr {
             advance();
             guard = namedExpression();
         }
-        expectOp(":");
-        List<Object> body = block();
+        expectColon();
+        List<Object> body = block("'case' statement", startRow(caseToken));
         return Ast.node("match_case", "pattern", pattern, "guard", guard, "body", body);
     }
 
@@ -606,6 +742,26 @@ public final class Parser extends ParserExpr {
             }
         }
         if (targets.isEmpty()) {
+            ParseError hint = invalidAssignmentHint();
+            if (hint != null) {
+                throw hint;
+            }
+            int probe = mark();
+            Ast invalid;
+            try {
+                invalid = starExpressions();
+            } catch (Fail fail) {
+                reset(saved);
+                throw Fail.INSTANCE;
+            }
+            boolean assigned = isOp("=");
+            reset(probe);
+            if (assigned) {
+                Ast leaf = invalidTarget(invalid);
+                if (leaf != null) {
+                    throw cannotAssignError(exprName(leaf), leaf);
+                }
+            }
             reset(saved);
             throw Fail.INSTANCE;
         }
@@ -634,6 +790,38 @@ public final class Parser extends ParserExpr {
             // `obj.attr: int` and `seq[i]: int` are annotated too, but first the leading name has
             // to be given back to the general target parser.
             reset(beforeName);
+        }
+        // `x, y: int`, `[x]: int` and `(x, y): int` cannot be annotated. python.gram's
+        // invalid_assignment names the shape; an unparenthesized tuple points at its first element.
+        int targetProbe = mark();
+        Ast annotatedShape = null;
+        try {
+            annotatedShape = starExpressions();
+        } catch (Fail fail) {
+            reset(targetProbe);
+        }
+        if (annotatedShape != null) {
+            boolean parenthesized = toks[targetProbe].string().equals("(");
+            boolean annotated = isOp(":");
+            reset(targetProbe);
+            if (annotated) {
+                if (annotatedShape.kind().equals("List")) {
+                    throw annotatedTargetError("list", annotatedShape);
+                }
+                if (annotatedShape.kind().equals("Tuple")) {
+                    if (parenthesized) {
+                        throw annotatedTargetError("tuple", annotatedShape);
+                    }
+                    List<?> elts = (List<?>) annotatedShape.field("elts");
+                    throw annotatedTargetError("tuple", (Ast) elts.get(0));
+                }
+                // `f(): int` and friends reach `a=expression ':' expression`; a starred
+                // expression does not, and stays a plain syntax error.
+                if (!isSimpleTarget(annotatedShape)
+                        && !annotatedShape.kind().equals("Starred")) {
+                    throw illegalTargetError(annotatedShape);
+                }
+            }
         }
         Ast target;
         if (isOp("(")) {
@@ -716,12 +904,26 @@ public final class Parser extends ParserExpr {
     private Ast importStmt() {
         int start = mark();
         expectWord("import");
+        if (type() == Tokens.NEWLINE) {
+            throw importNamesError(tok());
+        }
         List<Object> names = new ArrayList<>();
         names.add(alias());
         while (eatOp(",")) {
             names.add(alias());
         }
         return at(Ast.node("Import", "names", names), start);
+    }
+
+    /**
+     * {@code 'import' NEWLINE} / {@code 'from' ... 'import' NEWLINE}: the reference reports a
+     * zero-width span at the newline.
+     */
+    private ParseError importNamesError(Token newline) {
+        return new ParseError("SyntaxError", "Expected one or more names after 'import'",
+                newline.startRow(), newline.startCol() + 1,
+                newline.startRow(), newline.startCol() + 1,
+                ParseError.lineText(source, newline.startRow()), filename);
     }
 
     private Ast alias() {
@@ -764,6 +966,9 @@ public final class Parser extends ParserExpr {
             module = dottedName();
         }
         expectWord("import");
+        if (type() == Tokens.NEWLINE) {
+            throw importNamesError(tok());
+        }
         List<Object> names;
         if (isOp("*")) {
             int star = mark();
@@ -832,6 +1037,322 @@ public final class Parser extends ParserExpr {
                 .at(startRow(token), startCol(token), endRow(token), endCol(token));
     }
 
+    private static boolean isSimpleTarget(Ast shape) {
+        return switch (shape.kind()) {
+            case "Name", "Attribute", "Subscript" -> true;
+            default -> false;
+        };
+    }
+
+    /** {@code _PyPegen_get_invalid_target} for a star-target list: its first non-target leaf. */
+    private static Ast invalidTarget(Ast expression) {
+        switch (expression.kind()) {
+            case "Name", "Attribute", "Subscript" -> {
+                return null;
+            }
+            case "Starred" -> {
+                return invalidTarget((Ast) expression.field("value"));
+            }
+            case "List", "Tuple" -> {
+                if (expression.field("elts") instanceof List<?> elts) {
+                    for (Object element : elts) {
+                        Ast invalid = invalidTarget((Ast) element);
+                        if (invalid != null) {
+                            return invalid;
+                        }
+                    }
+                }
+                return null;
+            }
+            default -> {
+                return expression;
+            }
+        }
+    }
+
+    /** {@code _PyPegen_get_expr_name}: the noun CPython puts in "cannot assign to ...". */
+    private static String exprName(Ast expression) {
+        switch (expression.kind()) {
+            case "Attribute":
+                return "attribute";
+            case "Subscript":
+                return "subscript";
+            case "Starred":
+                return "starred";
+            case "Name":
+                return "name";
+            case "List":
+                return "list";
+            case "Tuple":
+                return "tuple";
+            case "Lambda":
+                return "lambda";
+            case "Call":
+                return "function call";
+            case "BoolOp", "BinOp", "UnaryOp":
+                return "expression";
+            case "GeneratorExp":
+                return "generator expression";
+            case "Yield", "YieldFrom":
+                return "yield expression";
+            case "Await":
+                return "await expression";
+            case "ListComp":
+                return "list comprehension";
+            case "SetComp":
+                return "set comprehension";
+            case "DictComp":
+                return "dict comprehension";
+            case "Dict":
+                return "dict literal";
+            case "Set":
+                return "set display";
+            case "JoinedStr", "FormattedValue":
+                return "f-string expression";
+            case "TemplateStr", "Interpolation":
+                return "t-string expression";
+            case "Constant": {
+                Object value = expression.field("value");
+                if (value == null) {
+                    return "None";
+                }
+                if (Boolean.TRUE.equals(value)) {
+                    return "True";
+                }
+                if (Boolean.FALSE.equals(value)) {
+                    return "False";
+                }
+                if (value == Ast.ELLIPSIS) {
+                    return "ellipsis";
+                }
+                return "literal";
+            }
+            case "Compare":
+                return "comparison";
+            case "IfExp":
+                return "conditional expression";
+            case "NamedExpr":
+                return "named expression";
+            default:
+                return "expression";
+        }
+    }
+
+    /** Builds a refusal from an AST node, converting its byte columns to character columns. */
+    private ParseError locatedError(String typeName, String message, Ast node) {
+        return new ParseError(typeName, message,
+                node.lineno(), charCol(node.lineno(), node.colOffset()) + 1,
+                node.endLineno(), charCol(node.endLineno(), node.endColOffset()) + 1,
+                ParseError.lineText(source, node.lineno()), filename);
+    }
+
+    private ParseError cannotAssignError(String name, Ast target) {
+        return locatedError("SyntaxError", "cannot assign to " + name, target);
+    }
+
+    private ParseError cannotAssignHereError(String name, Ast target) {
+        return locatedError("SyntaxError",
+                "cannot assign to " + name + " here. Maybe you meant '==' instead of '='?",
+                target);
+    }
+
+    private ParseError annotatedTargetError(String shape, Ast target) {
+        return locatedError("SyntaxError",
+                "only single target (not " + shape + ") can be annotated", target);
+    }
+
+    private ParseError illegalTargetError(Ast target) {
+        return locatedError("SyntaxError", "illegal target for annotation", target);
+    }
+
+    /**
+     * The {@code a=bitwise_or b='=' bitwise_or !('='|':=')} alternative of
+     * {@code invalid_named_expression}, which the second pass tries on every element of the
+     * left-hand side. It fires before {@code invalid_assignment}, so e.g. {@code x + y = 1}
+     * reports the "maybe you meant '=='" wording while {@code [1] = 2} does not.
+     */
+    private ParseError invalidAssignmentHint() {
+        int saved = mark();
+        try {
+            while (true) {
+                int element = mark();
+                if (isOp("*")) {
+                    advance();
+                    try {
+                        bitwiseOr();
+                    } catch (Fail fail) {
+                        return null;
+                    }
+                } else if (startsExcludedTarget()) {
+                    try {
+                        starExpression();
+                    } catch (Fail fail) {
+                        return null;
+                    }
+                } else {
+                    Ast first = null;
+                    try {
+                        first = bitwiseOr();
+                    } catch (Fail fail) {
+                        // A lambda or comparison: this alternative never applies to it.
+                    }
+                    if (first != null && isOp("=")) {
+                        int equals = mark();
+                        advance();
+                        boolean right = false;
+                        try {
+                            bitwiseOr();
+                            right = !isOp("=") && !isOp(":=");
+                        } catch (Fail fail) {
+                            right = false;
+                        }
+                        reset(equals);
+                        if (right) {
+                            return cannotAssignHereError(exprName(first), first);
+                        }
+                    }
+                    reset(element);
+                    try {
+                        starExpression();
+                    } catch (Fail fail) {
+                        return null;
+                    }
+                }
+                if (!isOp(",")) {
+                    return null;
+                }
+                advance();
+                if (!startsExpression()) {
+                    return null;
+                }
+            }
+        } finally {
+            reset(saved);
+        }
+    }
+
+    /** {@code python.gram}'s {@code !(list|tuple|genexp|'True'|'None'|'False')} lookahead. */
+    private boolean startsExcludedTarget() {
+        String text = text();
+        if (text.equals("True") || text.equals("None") || text.equals("False")
+                || text.equals("[")) {
+            return true;
+        }
+        if (!text.equals("(")) {
+            return false;
+        }
+        int depth = 0;
+        for (int i = pos; i < toks.length; i++) {
+            String token = toks[i].string();
+            if (isOpener(token)) {
+                depth++;
+            } else if (isCloser(token)) {
+                depth--;
+                if (depth == 0) {
+                    return false;
+                }
+            } else if (depth == 1 && (token.equals(",") || token.equals("for"))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The {@code b} of {@code invalid_expression}: a disjunction followed by an expression. */
+    private ParseError commaHint() {
+        int index = Math.min(furthest, toks.length - 1);
+        int[] levels = bracketLevels();
+        if (levels[index] == 0 || insideParameterList(index, levels)) {
+            return null;
+        }
+        int saved = mark();
+        try {
+            for (int start = Math.min(index, toks.length - 2); start > 0; start--) {
+                if (levels[start] != levels[index]
+                        || !isElementBoundary(toks[start - 1].string())) {
+                    continue;
+                }
+                Token first = toks[start];
+                if (isSoftKeyword(first.string()) || isSoftKeyword(toks[start + 1].string())) {
+                    continue;
+                }
+                if (first.type() == Tokens.NAME && toks[start + 1].type() == Tokens.STRING) {
+                    continue;
+                }
+                reset(start);
+                Ast left;
+                try {
+                    left = disjunction();
+                } catch (Fail fail) {
+                    continue;
+                }
+                Ast right;
+                try {
+                    right = expression();
+                } catch (Fail fail) {
+                    continue;
+                }
+                if (levels[mark() - 1] == 0) {
+                    continue;
+                }
+                return new ParseError("SyntaxError",
+                        "invalid syntax. Perhaps you forgot a comma?",
+                        left.lineno(), charCol(left.lineno(), left.colOffset()) + 1,
+                        right.endLineno(), charCol(right.endLineno(), right.endColOffset()) + 1,
+                        ParseError.lineText(source, left.lineno()), filename);
+            }
+            return null;
+        } finally {
+            reset(saved);
+        }
+    }
+
+    private int[] bracketLevels() {
+        int[] levels = new int[toks.length];
+        int depth = 0;
+        for (int i = 0; i < toks.length; i++) {
+            levels[i] = depth;
+            String text = toks[i].string();
+            if (isOpener(text)) {
+                depth++;
+            } else if (isCloser(text) && depth > 0) {
+                depth--;
+            }
+        }
+        return levels;
+    }
+
+    /** {@code def NAME '('} starts a parameter list, where two names are not a comma hint. */
+    private boolean insideParameterList(int index, int[] levels) {
+        int depth = levels[index];
+        for (int i = index; i >= 0; i--) {
+            if (levels[i] == depth - 1 && isOpener(toks[i].string())) {
+                return toks[i].string().equals("(") && i >= 2
+                        && toks[i - 2].string().equals("def")
+                        && toks[i - 1].type() == Tokens.NAME;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isElementBoundary(String text) {
+        return text.equals("(") || text.equals("[") || text.equals("{")
+                || text.equals(",") || text.equals(":");
+    }
+
+    private static boolean isSoftKeyword(String text) {
+        return text.equals("match") || text.equals("case") || text.equals("type")
+                || text.equals("_");
+    }
+
+    private static boolean isOpener(String text) {
+        return text.equals("(") || text.equals("[") || text.equals("{");
+    }
+
+    private static boolean isCloser(String text) {
+        return text.equals(")") || text.equals("]") || text.equals("}");
+    }
+
     private ParseError syntaxError() {
         int index = Math.min(furthest, toks.length - 1);
         Token token = toks[index];
@@ -845,6 +1366,10 @@ public final class Parser extends ParserExpr {
             return new ParseError("IndentationError", "unexpected unindent", token.startRow(),
                     0, token.endRow(), -1,
                     ParseError.lineText(source, token.startRow()), filename);
+        }
+        ParseError hint = commaHint();
+        if (hint != null) {
+            return hint;
         }
         return new ParseError("SyntaxError", "invalid syntax", token.startRow(),
                 token.startCol() + 1, token.endRow(), token.endCol() + 1,

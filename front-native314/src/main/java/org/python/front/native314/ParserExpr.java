@@ -175,7 +175,7 @@ abstract class ParserExpr extends Peg {
         return expression();
     }
 
-    private Ast disjunction() {
+    protected Ast disjunction() {
         return (Ast) rule(R_DISJUNCTION, () -> {
             int start = mark();
             Ast first = conjunction();
@@ -287,7 +287,7 @@ abstract class ParserExpr extends Peg {
         return null;
     }
 
-    private Ast bitwiseOr() {
+    protected Ast bitwiseOr() {
         return (Ast) rule(R_BITWISE_OR, () -> binaryLevel("|", "BitOr", this::bitwiseXor));
     }
 
@@ -905,7 +905,19 @@ abstract class ParserExpr extends Peg {
         if (isOp("!")) {
             delimiter = mark();
             advance();
-            String name = expectIdentifier();
+            if (!isIdentifier()) {
+                // invalid_fstring_conversion_character: a missing conversion is reported on the
+                // following token, which is the one the lookahead filled.
+                String prefix = template ? "t" : "f";
+                if (isOp(":") || isOp("}")) {
+                    throw error("SyntaxError",
+                            prefix + "-string: missing conversion character", tok());
+                }
+                throw error("SyntaxError",
+                        prefix + "-string: invalid conversion character", tok());
+            }
+            int conversionToken = mark();
+            String name = expectName();
             conversion = switch (name) {
                 case "s" -> 115;
                 case "r" -> 114;
@@ -913,7 +925,10 @@ abstract class ParserExpr extends Peg {
                 default -> -1;
             };
             if (conversion < 0) {
-                throw Fail.INSTANCE;
+                throw error("SyntaxError",
+                        (template ? "t" : "f") + "-string: invalid conversion character '"
+                                + name + "': expected 's', 'r', or 'a'",
+                        tokenAt(conversionToken));
             }
         }
         Ast format = null;
@@ -2119,7 +2134,7 @@ abstract class ParserExpr extends Peg {
 
     // -------------------------------------------------------------- small helpers
 
-    private boolean startsExpression() {
+    protected boolean startsExpression() {
         if (isOp(")") || isOp("]") || isOp("}") || isOp(",") || isOp(":")) {
             return false;
         }

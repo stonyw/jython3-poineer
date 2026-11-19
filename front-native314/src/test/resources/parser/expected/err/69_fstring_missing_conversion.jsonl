@@ -1,0 +1,1 @@
+{"error":{"type":"SyntaxError","message":"f-string: missing conversion character","lineno":1,"offset":6,"end_lineno":1,"end_offset":7,"text":"f\"{x!}\"\n"}}

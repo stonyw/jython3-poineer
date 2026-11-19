@@ -1,0 +1,1 @@
+{"error":{"type":"SyntaxError","message":"expected ':'","lineno":1,"offset":8,"end_lineno":1,"end_offset":9,"text":"class C\n"}}

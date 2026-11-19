@@ -73,6 +73,8 @@ public abstract class Peg {
     protected final String source;
     /** Original source split on {@code \n}; column values are code point offsets. */
     private final String[] sourceLines;
+    /** Name reported in syntax errors; {@code <unknown>} is {@code ast.parse}'s default. */
+    protected String filename = "<unknown>";
     protected int pos;
     private final Map<Key, Memo> memo = new HashMap<>();
     private final java.util.Set<Key> inProgress = new java.util.HashSet<>();
@@ -148,6 +150,64 @@ public abstract class Peg {
         return 4;
     }
 
+    /**
+     * The code point column that a UTF-8 byte column on {@code row} refers to.
+     *
+     * <p>AST positions are byte offsets while {@code SyntaxError} offsets count characters, and
+     * CPython converts between them with {@code _PyPegen_byte_offset_to_character_offset}.
+     */
+    protected int charCol(int row, int byteCol) {
+        if (row < 1 || row > sourceLines.length || byteCol <= 0) {
+            return 0;
+        }
+        String line = sourceLines[row - 1];
+        int bytes = 0;
+        int index = 0;
+        int chars = 0;
+        while (index < line.length() && bytes < byteCol) {
+            bytes += utf8Length(line.codePointAt(index));
+            index += Character.charCount(line.codePointAt(index));
+            chars++;
+        }
+        return chars;
+    }
+
+    // ------------------------------------------------------------- errors
+
+    /**
+     * Builds a refusal located at {@code token}, with 1-based character columns and a closing
+     * position. Mirrors {@code RAISE_SYNTAX_ERROR}.
+     */
+    protected ParseError error(String typeName, String message, Token token) {
+        return new ParseError(typeName, message, token.startRow(), token.startCol() + 1,
+                token.endRow(), token.endCol() + 1,
+                ParseError.lineText(source, token.startRow()), filename);
+    }
+
+    /**
+     * Builds a refusal whose end position CPython leaves unset ({@code end_offset == -1}), which is
+     * what an indentation error or a missing handler reports.
+     */
+    protected ParseError errorWithoutEnd(String typeName, String message, Token token) {
+        return new ParseError(typeName, message, token.startRow(), token.startCol() + 1,
+                token.startRow(), -1, ParseError.lineText(source, token.startRow()), filename);
+    }
+
+    /**
+     * Builds a refusal at end of input, which is where CPython's ENDMARKER sits: the close of the
+     * last line, with an unset end column. One trailing newline does not open a new line.
+     */
+    protected ParseError errorAtEnd(String typeName, String message) {
+        int index = sourceLines.length - 1;
+        if (index > 0 && source.endsWith("\n") && sourceLines[index].isEmpty()) {
+            index--;
+        }
+        String line = sourceLines[index];
+        int col = line.codePointCount(0, line.length());
+        return new ParseError(typeName, message, index + 1, col + 1, index + 1, -1,
+                ParseError.lineText(source, index + 1), filename);
+    }
+
     // ------------------------------------------------------------- cursor
 
     /** Highest token index examined so far; CPython reports generic errors at this token. */
@@ -175,36 +235,47 @@ public abstract class Peg {
     }
 
     protected int type() {
-        int index = touch(Math.min(pos, toks.length - 1));
+        if (pos >= toks.length) {
+            // The tokenizer refused and supplied only a prefix (no ENDMARKER); report the end
+            // rather than re-reading the last token forever.
+            return Tokens.ENDMARKER;
+        }
+        int index = touch(pos);
         int id = keywordId[index];
         return id >= 0 ? id : toks[index].type();
     }
 
     protected int type(int offset) {
-        int index = touch(Math.min(pos + offset, toks.length - 1));
+        int index = pos + offset;
+        if (index >= toks.length) {
+            return Tokens.ENDMARKER;
+        }
+        touch(index);
         int id = keywordId[index];
         return id >= 0 ? id : toks[index].type();
     }
 
     /** Token type before keyword classification. */
     protected int rawType() {
-        return toks[touch(Math.min(pos, toks.length - 1))].type();
+        return pos >= toks.length ? Tokens.ENDMARKER : toks[touch(pos)].type();
     }
 
     protected int rawType(int offset) {
-        return toks[touch(Math.min(pos + offset, toks.length - 1))].type();
+        int index = pos + offset;
+        return index >= toks.length ? Tokens.ENDMARKER : toks[touch(index)].type();
     }
 
     protected boolean isIdentifier() {
-        return rawType() == Tokens.NAME && keywordId[Math.min(pos, toks.length - 1)] < 0;
+        return pos < toks.length && rawType() == Tokens.NAME && keywordId[pos] < 0;
     }
 
     protected String text() {
-        return tok().string();
+        return pos >= toks.length ? "" : toks[touch(pos)].string();
     }
 
     protected String text(int offset) {
-        return tok(offset).string();
+        int index = pos + offset;
+        return index >= toks.length ? "" : toks[touch(index)].string();
     }
 
     protected boolean atEnd() {

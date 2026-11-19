@@ -2939,3 +2939,35 @@ code object 含 `TYPEVAR` 与 `SUBSCRIPT_GENERIC`，并用 Stage A + `refs/cpyth
 更早）；7b/7c 的消息清理尚未进行；5c/6 的分歧不变。
 
 **下一片**：7b（文法消息与位置）。
+
+## M5.1 切片 7b 明细：文法消息与位置（2026-11-20）
+
+**范围**（不改执行链、不改 `tokenize` 面）：
+
+- 错误优先级：真 tokenizer 错误（坏字符/未终止字符串/过深括号/缩进/TabError/f-string）
+  无条件胜出；`Loaded.throwLexicalFailure()` 在 module/eval 解析前直接抛，避免截断流深层
+  前缀递归（201 层括号）。end-of-input 拒绝（未闭合括号/多行语句 EOF）仍由 `choose` 按
+  `current_err_line > error_lineno` 比较。`single` 模式不早抛（CPython 在首行 NEWLINE 停止）。
+- `Peg.text()/type()/rawType()` 在 `pos >= toks.length` 时返回 `""`/`ENDMARKER`（原先夹紧到
+  最后一个 token，导致 `(` 被反复消费、`parenAtom` 递归爆栈）。
+- `Peg.errorAtEnd`：ENDMARKER 末端语义（最后一行行尾、`end_offset = -1`）；用于缩进块 EOF、
+  `try` 无 handler EOF。
+- `Parser`：`expected ':'` 覆盖各 header 与 `except`；`except` 后直接 NEWLINE 报 `expected ':'`；
+  缩进块消息（`'if' statement`/`function definition`/`class definition`）；`import` 空名字；
+  赋值目标逐元素 `here` 语义与 `RAISE_SYNTAX_ERROR_INVALID_TARGET` 首非法叶子；注解 target
+  （tuple/list/illegal）；f-string 转换字符；forgot-a-comma（括号层级、`def` 形参/NAME STRING/
+  软关键字排除）。
+
+**语料**：`parser/corpus/err/32..70` 新增 39 份（missing colon 7、缩进 3、import 2、
+try 3、赋值目标 7、注解 4、comma 6、优先级 3、f-string 4），错误语料 31 → **70** 份。
+
+**判据**：`env -u PYTHONPATH ./gradlew :front-native314:test --rerun-tasks` → **497** 例全绿
+（parser 81 = ok 11 + err 70）；`./gradlew check` 全绿；
+`generate_parser_expected.py --check` 97 份 0 stale；测试不依赖 `python3.14`。
+
+**具名分歧**：泛型 `invalid syntax` 位置取 `furthest`，CPython 取第一遍最后填过的 token；
+`*x: int` 一类输入会不同，本片不对齐并避开该类语料；`single` 模式首行后真词法错误仍报
+`multiple statements`（与 CPython 一致）；5c/6 分歧不变。
+
+**下一片**：7c（symtable/compile 级错误 + `SyntaxWarning`）。
+
