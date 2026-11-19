@@ -1184,6 +1184,44 @@ multiple-statements 消息；两条路径现在都按参考分流。
   增加按模式的尾换行开关（会牵动 `tokenize` 表面），本轮不动。
 - `compile(ast_object)` / `ast.fix_missing_locations` 的树面留 8b。
 
+### 4.20 切片 8b：树面 `compileAst`/`rebuildAst`（2026-11-20，已完成）
+
+**范围**：`Native314SourceCompiler` 的 `compileAst`/`rebuildAst` 不再是 `NotImplementedError`。
+新增 `TreeSource`：把运行时写出的构造文本用本前端自己的 parser 读成值模型，再按 CPython 3.14
+生成代码的两段语义走一遍——先逐字段 `obj2ast_*`（缺失、`None`、类型错误的消息与检查顺序照抄），
+整棵树转换完后跑 `_PyAST_Validate`（`VALIDATE_POSITIONS`、上下文传播、常量合法性、赋值目标、
+match/type_param/comprehension/arguments 等规则）。`compileAst` 把结果交给既有 `Compiler` 生成
+`NativeCode`；`rebuildAst` 把规范化后的树写回构造文本（`Ast.constructorText`）：字段按 ASDL 顺序
+全写、属性全写、float 用 `1e999`/`(1e999-1e999)`、tuple/frozenset 常量分别带单项逗号与
+`frozenset({...})`。`SourceRefused.python()` 增加 `OverflowError`。
+
+**默认值**：`obj2ast_*` 读不到实例属性时落到类属性，而运行时写出的文本只含实例属性，所以读取
+端自己补：列表字段 `[]`、可选字段 `None`、`int?`（仅 `ImportFrom.level`）`0`、stmt/expr/
+excepthandler/arg/keyword/alias 的 end 缺省取 start；pattern/type_param 的 end 必填。
+`Name`/`Attribute`/`Subscript`/`Starred`/`List`/`Tuple` 的 `ctx` 在 CPython 里是构造器补
+`Load()`（不是类属性），文本缺 `ctx` 时按 `required field "ctx" missing from Name` 报错。
+
+**语料与判据**：
+
+- 新增 `compile/corpus/ok/07_tree_compile.py`（probes r1–r9）：Module/Expression/Interactive
+  三种根往返后执行；end 缺省归一化；可选与列表字段归一化；tuple/`inf`/bytes/complex 常量跨接缝；
+  `ImportFrom.level` 缺失归一化为 0、相对导入保持 1；重建后的 Expression 仍可求值。
+- 新增 err 10 份（02–11）：根类型不匹配（Module/Expression、stmt/Module）、空 body、空 targets、
+  `lineno=None`、identifier 为 `None`、Store ctx 用在 Load、Compare ops 数量不符、行范围非法、
+  `id="None"`；类型与消息与 3.14 一致。
+- 语料只经 `compile(src, ..., 1024)` 取树再回灌：运行时没有公开的 `ast` 模块，手搓节点不可用。
+- 门禁：`:front-native314:test --rerun-tasks` **554** 例全绿（8a 为 543）；`./gradlew check`
+  全绿；七个 `--check` 生成器全部 0 stale（compile 基准 18 份 = ok 7 + err 11）。
+
+**仍具名分歧**：
+
+- `func_type` 树（`ast.FunctionType`）仍拒绝，与 parser 不接受 func_type 源文本同口径。
+- `_feature_version != -1` 仍 `ValueError`（树面参考实际忽略它）。
+- `PyCF_TYPE_COMMENTS`、`optimize > 0` 忽略，与 `Native314AstParser` 同口径。
+- 运行时 `_ast` 构造器不补 CPython 3.14 的默认值（最明显的是 `Name` 等六个节点的 `ctx=Load()`），
+  所以从 `ast.Name(id="x")` 这类「构造后不再补字段」的对象出发会在本侧报
+  `required field "ctx" missing from Name`。建树与写文本都在运行时，属 `_ast` 缺口，不在 8b。
+
 ## 5. M5.2 标准库分发与引导
 
 **目标**：把 CPython 3.14 `Lib/` 的纯 Python 部分（187/297）随发行版装配，按 D5 的

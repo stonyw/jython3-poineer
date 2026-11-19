@@ -29,6 +29,14 @@ public final class Ast {
     public record Complex(double real, double imag) {
     }
 
+    /** A tuple constant; only {@code Constant.value} holds one, and its items are constants. */
+    public record TupleConstant(List<Object> items) {
+    }
+
+    /** A frozenset constant; only {@code Constant.value} holds one, and its items are constants. */
+    public record FrozenSetConstant(List<Object> items) {
+    }
+
     private static final Set<String> STMT_KINDS = Set.of(
             "FunctionDef", "AsyncFunctionDef", "ClassDef", "Return", "Delete", "Assign", "TypeAlias",
             "AugAssign", "AnnAssign", "For", "AsyncFor", "While", "If", "With", "AsyncWith", "Match",
@@ -215,11 +223,32 @@ public final class Ast {
             sb.append(b ? "True" : "False");
         } else if (value instanceof Complex c) {
             sb.append(complexRepr(c));
+        } else if (value instanceof TupleConstant tuple) {
+            constructorSequence(sb, tuple.items(), '(', ')');
+        } else if (value instanceof FrozenSetConstant set) {
+            sb.append("frozenset(");
+            constructorSequence(sb, set.items(), '{', '}');
+            sb.append(')');
         } else if (value == ELLIPSIS) {
             sb.append("Ellipsis");
         } else {
             throw new IllegalStateException("cannot write " + value.getClass());
         }
+    }
+
+    /** A tuple or frozenset body: comma separated, with the one-item tuple's trailing comma. */
+    private static void constructorSequence(StringBuilder sb, List<Object> items, char open, char close) {
+        sb.append(open);
+        for (int i = 0; i < items.size(); i++) {
+            if (i > 0) {
+                sb.append(", ");
+            }
+            constructorValue(sb, items.get(i));
+        }
+        if (open == '(' && items.size() == 1) {
+            sb.append(',');
+        }
+        sb.append(close);
     }
 
     private static String constructorFloat(double value) {
@@ -307,11 +336,31 @@ public final class Ast {
             sb.append(b ? "True" : "False");
         } else if (value instanceof Complex c) {
             sb.append(complexRepr(c));
+        } else if (value instanceof TupleConstant tuple) {
+            dumpSequence(sb, tuple.items(), '(', ')');
+        } else if (value instanceof FrozenSetConstant set) {
+            sb.append("frozenset(");
+            dumpSequence(sb, set.items(), '{', '}');
+            sb.append(')');
         } else if (value == ELLIPSIS) {
             sb.append("Ellipsis");
         } else {
             throw new IllegalStateException("cannot dump " + value.getClass());
         }
+    }
+
+    private static void dumpSequence(StringBuilder sb, List<Object> items, char open, char close) {
+        sb.append(open);
+        for (int i = 0; i < items.size(); i++) {
+            if (i > 0) {
+                sb.append(", ");
+            }
+            dumpValue(sb, items.get(i));
+        }
+        if (open == '(' && items.size() == 1) {
+            sb.append(',');
+        }
+        sb.append(close);
     }
 
     // ---------------------------------------------------------------- repr()
@@ -451,7 +500,7 @@ public final class Ast {
         return sb.toString();
     }
 
-    private static String complexRepr(Complex value) {
+    static String complexRepr(Complex value) {
         StringBuilder sb = new StringBuilder();
         if (value.real() == 0.0 && Math.copySign(1.0, value.real()) > 0) {
             sb.append(imagRepr(value.imag()));

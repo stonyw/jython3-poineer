@@ -3077,3 +3077,28 @@ diagnostics 31、parser 97、symtable 57、compile 7）。测试不依赖 `pytho
 `IndentationError offset 2 / end_offset -1`；需 tokenizer 的模式化尾换行开关才能收敛，本片不做。
 
 **下一片**：8b（`compileAst`/`rebuildAst` 树面 + ASDL 必填字段表）。
+
+## M5.1 切片 8b 明细：树面 `compileAst`/`rebuildAst`（2026-11-20）
+
+**接缝**：`Native314SourceCompiler.compileAst`/`rebuildAst` 改为委托新增的 `TreeSource`——
+用本前端 parser 读构造文本，先按 `obj2ast_*` 逐字段转换（错误消息、检查顺序照抄），再跑
+`_PyAST_Validate`（位置、上下文、常量、赋值目标、match/type_param/comprehension/arguments）。
+`compileAst` 交给既有 `Compiler`；`rebuildAst` 用 `Ast.constructorText` 把规范化后的树写回文本。
+
+**补默认值**：列表 `[]`、可选 `None`、`ImportFrom.level` 缺省 `0`、end 缺省取 start
+（pattern/type_param 必填）；缺 `ctx` 按 required-field 报错。`Ast` 增加 tuple/frozenset 常量
+表示与渲染，`Compiler` 会生成对应的 `PyTuple`/`PyFrozenSet`；`SourceRefused` 增加 `OverflowError`。
+
+**语料**：`compile/corpus/ok/07_tree_compile.py`（r1–r9，三种根往返执行、默认值归一化、常量跨
+接缝、`ImportFrom.level` 0/1）；err 新增 10 份（根类型、空 body/targets、`lineno=None`、
+identifier None、ctx 不符、Compare ops、行范围、`id="None"`）。语料经 `compile(..., 1024)` 取树
+回灌，因为运行时没有公开 `ast` 模块。
+
+**判据**：`env -u PYTHONPATH ./gradlew :front-native314:test --rerun-tasks` → **554** 例全绿
+（8a 为 543）；`./gradlew check` 全绿；七个 `--check` 生成器全部 0 stale（compile 基准 18 份）。
+
+**仍具名分歧**：`func_type` 树仍拒绝；`_feature_version != -1` 仍 `ValueError`；
+`PyCF_TYPE_COMMENTS`/`optimize > 0` 忽略；运行时 `_ast` 构造器不补 `ctx=Load()` 等 CPython 默认值
+（`_ast` 缺口，不在前端范围）。
+
+**下一片**：9（自有 `JY3C` 缓存），随后 10（`-m`/REPL 收口）。

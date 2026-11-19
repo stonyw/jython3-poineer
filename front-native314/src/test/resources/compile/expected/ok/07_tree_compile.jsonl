@@ -1,0 +1,9 @@
+{"probe":"r1","repr":"5"}
+{"probe":"r2","repr":"42"}
+{"probe":"r3","repr":"5"}
+{"probe":"r4","repr":"('Assign', 1, 0, 1, 5)"}
+{"probe":"r5","repr":"(None, None, [], [], None, None, 2)"}
+{"probe":"r6","repr":"(1, 2, True, b'hi', 2j)"}
+{"probe":"r7","repr":"0"}
+{"probe":"r8","repr":"1"}
+{"probe":"r9","repr":"3"}

@@ -19,6 +19,7 @@ import org.python.core.PyBytes;
 import org.python.core.PyComplex;
 import org.python.core.PyEllipsis;
 import org.python.core.PyFloat;
+import org.python.core.PyFrozenSet;
 import org.python.core.PyInt;
 import org.python.core.PyNone;
 import org.python.core.PyObject;
@@ -4027,29 +4028,43 @@ public final class Compiler {
     }
 
     private void constant(Ast node) {
-        Object value = node.field("value");
-        PyObject constant;
-        if (value == null) {
-            constant = PyNone.INSTANCE;
-        } else if (value instanceof Boolean bool) {
-            constant = PyBool.of(bool);
-        } else if (value instanceof BigInteger integer) {
-            constant = PyInt.of(integer);
-        } else if (value instanceof Double floating) {
-            constant = PyFloat.of(floating);
-        } else if (value instanceof String text) {
-            constant = PyStr.of(text);
-        } else if (value instanceof byte[] bytes) {
-            constant = PyBytes.of(bytes);
-        } else if (value instanceof Ast.Complex complex) {
-            constant = PyComplex.of(complex.real(), complex.imag());
-        } else if (value == Ast.ELLIPSIS) {
-            constant = PyEllipsis.INSTANCE;
-        } else {
-            throw new IllegalStateException("unsupported constant " + value);
-        }
+        PyObject constant = constantValue(node.field("value"));
         builder.at(node);
         builder.emit(Opcodes.LOAD_CONST, builder.addConst(constant));
+    }
+
+    /** One constant value; tuple and frozenset constants nest, so recursion goes through here. */
+    private static PyObject constantValue(Object value) {
+        if (value == null) {
+            return PyNone.INSTANCE;
+        } else if (value instanceof Boolean bool) {
+            return PyBool.of(bool);
+        } else if (value instanceof BigInteger integer) {
+            return PyInt.of(integer);
+        } else if (value instanceof Double floating) {
+            return PyFloat.of(floating);
+        } else if (value instanceof String text) {
+            return PyStr.of(text);
+        } else if (value instanceof byte[] bytes) {
+            return PyBytes.of(bytes);
+        } else if (value instanceof Ast.Complex complex) {
+            return PyComplex.of(complex.real(), complex.imag());
+        } else if (value instanceof Ast.TupleConstant tuple) {
+            return PyTuple.of(constants(tuple.items()));
+        } else if (value instanceof Ast.FrozenSetConstant set) {
+            return PyFrozenSet.of(constants(set.items()));
+        } else if (value == Ast.ELLIPSIS) {
+            return PyEllipsis.INSTANCE;
+        }
+        throw new IllegalStateException("unsupported constant " + value);
+    }
+
+    private static PyObject[] constants(List<Object> items) {
+        PyObject[] out = new PyObject[items.size()];
+        for (int i = 0; i < items.size(); i++) {
+            out[i] = constantValue(items.get(i));
+        }
+        return out;
     }
 
     private void lambdaDef(Ast node) {

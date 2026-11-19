@@ -12,14 +12,14 @@ import org.python.core.SourceRefused;
  * mode, as a {@link NativeCode}, a constructor-text tree, or a symbol table. No CPython process is
  * involved.
  *
+ * <p>A tree handed back for compilation ({@link #compileAst}) or normalization ({@link #rebuildAst})
+ * arrives as the constructor text the runtime writes; {@link TreeSource} reads it, runs the field
+ * checks CPython's generated {@code obj2ast_*} functions run and then the structural checks
+ * {@code _PyAST_Validate} runs, in that order, with CPython 3.14's sentences.
+ *
  * <p>What it does not do is recorded rather than approximated:
  *
  * <ul>
- *   <li>A tree handed back for compilation ({@link #compileAst}) or normalization
- *       ({@link #rebuildAst}) is refused for now. Trees cross the seam as constructor text, and
- *       turning that text back into a native tree needs the required-field table CPython's compiler
- *       validates against; until that lands, {@code compile(ast_object)} raises
- *       {@code NotImplementedError} while {@code compile(source)} and every other entry point work.
  *   <li>{@code func_type} is refused: the grammar has no entry for it.
  *   <li>{@code _feature_version} is refused: the grammar is 3.14's.
  *   <li>{@code PyCF_TYPE_COMMENTS} is ignored, as in {@link Native314AstParser}: comments are not
@@ -112,7 +112,9 @@ public final class Native314SourceCompiler implements SourceCompiler {
             int flags,
             int optimize,
             int featureVersion) {
-        throw unsupported("compile() of a tree", fileName);
+        checkMode(mode, fileName);
+        checkFeatureVersion(featureVersion, fileName);
+        return codeOf(TreeSource.compile(tree, fileName, mode), fileName);
     }
 
     @Override
@@ -123,7 +125,9 @@ public final class Native314SourceCompiler implements SourceCompiler {
             int flags,
             int optimize,
             int featureVersion) {
-        throw unsupported("reserializing a tree", fileName);
+        checkMode(mode, fileName);
+        checkFeatureVersion(featureVersion, fileName);
+        return TreeSource.rebuild(tree, fileName, mode);
     }
 
     @Override
@@ -210,18 +214,5 @@ public final class Native314SourceCompiler implements SourceCompiler {
                     SourceRefused.ABSENT,
                     SourceRefused.ABSENT);
         }
-    }
-
-    private static SourceRefused unsupported(String what, String fileName) {
-        return new SourceRefused(
-                "NotImplementedError: " + what + " is not supported by the native compiler yet",
-                "NotImplementedError",
-                what + " is not supported by the native compiler yet",
-                fileName,
-                SourceRefused.ABSENT,
-                SourceRefused.ABSENT,
-                null,
-                SourceRefused.ABSENT,
-                SourceRefused.ABSENT);
     }
 }
