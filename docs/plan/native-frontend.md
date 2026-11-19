@@ -1243,6 +1243,51 @@ None/True/False/Ellipsis/int（`BigInteger` 变长）/float/complex/str/bytes/tu
 
 **不在本片**：缓存格式的安装点仍在 `embedding`，按可用性选择是 M5.3 切片 1；本片不切换默认链。
 
+### 4.22 切片 10：`-m` 与 REPL 收口（2026-11-20，已完成）
+
+**范围**：`jy3` 的六处编译调用（`-c`、stdin 两处、脚本、harness、缓存格式）原先硬编码
+`Cpython314Compiler.compileUnit/compileFile`，使 `-m`/REPL 无法在原生前端下验证。本片把启动器
+全部编译点接到运行时接缝：`PyRuntime` 新增公共 `compileLauncherUnit(String,String,String,int)` /
+`compileLauncherBytes(byte[],String,String,int)`（无 flags/featureVersion，optimize 透传），
+`start()` 改用已安装的 `SourceCompiler` 与 `CodeCacheFormat`。
+
+**前端选择**：新增 `-Djy3.compiler=stage-a|native`（环境变量 `JY3_COMPILER` 次之），默认
+`stage-a`；`native` 用反射取 `Native314SourceCompiler.INSTANCE` 与 `NativeCodeCache.FORMAT`，
+因此 `embedding` 编译期仍不依赖 `front-native314`。未知名字写
+`unknown compiler '<name>'; expected stage-a or native`，类不在 classpath 写
+`the native front end is not on this classpath...`，两者都退出 2。`embedding` 测试作用域新增
+`testImplementation(project(":front-native314"))`（默认装配的 `implementation` 依赖留给 M5.3 切片 1）。
+
+**REPL**：`interact` 不再对终端直接返回，统一读同一输入流：空行结束一个块；已完整但末行缩进且
+缓冲中存在以 `:` 结尾的行时继续等待空行（`single` 语义下 `def f():` + 体在空行前已可编译）；
+`PyRaise` 的消息命中 `expected an indented block after`、`expected 'except' or 'finally' block`、
+`was never closed`、`unexpected EOF while parsing`、`unexpected EOF in multi-line statement`、
+`unterminated triple-quoted` 之一时视为待续；EOF 冲刷未完成块；`SystemExit` 照常结束进程，
+其余错误打印 traceback 后继续。无参数且有终端时进入同一循环（原先走 `notImplemented`）。
+
+**顺带修掉的两个真缺陷**：
+- `Parser.parseInteractive` 漏调 `throwLexicalFailure()`，`compile("'''abc","<triple>","single")`
+  在空 token 流上访问 `toks[-1]` 抛 `ArrayIndexOutOfBoundsException`；修复后错误的七个字段与参考
+  逐项一致。
+- `Compiler.comprehension` 把 `targets.size()+1` 当作 `LIST_APPEND`/`SET_ADD`/`MAP_ADD` 的深度，
+  而 `{x for x, y in pairs}` 保存两个名字、只有一个迭代器，导致 append 越到未绑定槽位；
+  append 深度改为 `generators.size()+1`，`SWAP` 仍用 `targets.size()+1`。
+
+**判据**：新增 `NativeFrontEndLaunchTest`（3 例，均以 `-Djy3.compiler=native` 起子进程）：
+REPL 会话（表达式、类 + `with`、生成器、`1 / 0`、`'still here'`、`try/except`、`match`）与参考
+逐字节比 stdout 与退出码；`-m nativemod`（`__name__`/`__spec__.name`/`__file__`/`sys.argv[1:]`）
+与 `-m pkg`（包 `__main__`）比 exit/stdout/stderr；未知编译器名退出 2 且 stderr 含提示。
+新语料 ok/08（未闭合三引号与 f-string 的 SyntaxError 七元组）、ok/09（tuple target 的 set/list/dict
+推导式与双 `for`）。门禁：`:front-native314:test --rerun-tasks` **561** 例全绿；`./gradlew check`
+全绿；七个 `--check` 生成器 0 stale。
+
+**具名偏差**：
+- 不打印 `>>> `/`... ` 提示符（参考写 stderr 且由行编辑器重绘），REPL 差分只比 stdout 与退出码。
+- 未完成输入靠参考自己的句子匹配；`@dec` 单独一行时原生报 `invalid syntax` 而参考等待，本片
+  不区分，留作后续。
+
+**不在本片**：默认编译器与缓存的按可用性装配（M5.3 切片 1）；REPL 的行编辑与历史。
+
 ## 5. M5.2 标准库分发与引导
 
 **目标**：把 CPython 3.14 `Lib/` 的纯 Python 部分（187/297）随发行版装配，按 D5 的

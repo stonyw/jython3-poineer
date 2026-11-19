@@ -3115,3 +3115,29 @@ NaN/-0.0）；解码重建 `NativeCode`，负计数/超长字段/未知 tag 均�
 全绿；七个生成器 `--check` 0 stale。
 
 **下一片**：10（`-m`/REPL 收口），随后 M5.2。
+
+## M5.1 切片 10 明细：`-m` 与 REPL 收口（2026-11-20）
+
+**实现**：`jy3` 的全部编译点（`-c`、stdin 两处、脚本、harness）改走新的
+`PyRuntime.compileLauncherUnit/compileLauncherBytes`，`start()` 安装 `selected` 的
+`SourceCompiler` 与 `CodeCacheFormat`。前端由 `-Djy3.compiler=stage-a|native`（环境变量
+`JY3_COMPILER` 次之，默认 `stage-a`）选择；`native` 反射取 `Native314SourceCompiler.INSTANCE`
+与 `NativeCodeCache.FORMAT`，未知名字/缺类均退出 2。脚本改为按字节读取（编码声明由编译器读）。
+
+**REPL**：空行收块；末行缩进且有以 `:` 结尾的行时继续等空行；参考的「未完成」句子
+（缩进块、`except/finally`、未闭合括号、EOF、三引号）视为待续；EOF 冲刷；`SystemExit` 退出，
+其余错误打印后继续；无参数终端进入同一循环。
+
+**顺带修复**：`Parser.parseInteractive` 补 `throwLexicalFailure()`（未闭合三引号不再 AIOOBE）；
+`Compiler.comprehension` 的 append 深度改用 `generators.size()+1`（`{x for x, y in pairs}` 不再
+越界 `SET_ADD`）。
+
+**判据**：`NativeFrontEndLaunchTest` 3 例（REPL 会话、`-m` 模块与包、未知编译器名）以
+`-Djy3.compiler=native` 子进程对拍参考；新语料 ok/08 未闭合三引号、ok/09 tuple target 推导式。
+`:front-native314:test --rerun-tasks` 561 例全绿；`./gradlew check` 全绿；七个生成器 `--check`
+0 stale。
+
+**具名偏差**：不打印提示符（REPL 只比 stdout/退出码）；`@dec` 单独一行仍报 `invalid syntax`，
+未按参考等待。
+
+**下一片**：M5.2 切片 1（安装布局与 `sys.prefix`/`sys.path` 真值）。

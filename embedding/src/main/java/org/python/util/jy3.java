@@ -10,6 +10,7 @@ import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import org.python.core.CodeCacheFormat;
 import org.python.core.ExceptionTypes;
 import org.python.core.Interpreter;
 import org.python.core.PyBaseException;
@@ -22,6 +23,7 @@ import org.python.core.PyRaise;
 import org.python.core.PyRuntime;
 import org.python.core.PyStr;
 import org.python.core.Slots;
+import org.python.core.SourceCompiler;
 import org.python.core.TracebackReport;
 import org.python.javaclass.JavaInterop;
 import org.python.front.cpython314.CodeCacheStream;
@@ -34,12 +36,11 @@ import org.python.front.cpython314.Cpython314Compiler;
  * interpreter executes, {@code sys.argv} is what the script sees. M2 put the JVM on the other side of
  * that same script, so {@code import java.util} is an ordinary import now, and changed nothing about the
  * options below. {@code -m} runs through the library's own {@code runpy}, so a module and a package's
- * {@code __main__} are entered the way the reference enters them. The option surface is still small,
- * and every omission is reported rather than quietly ignored: {@code -O} needs {@code __debug__} to
- * mean something to the code object, {@code -b} needs a {@code BytesWarning} at the comparison site,
- * and the interactive prompt needs a terminal, a line editor and a read-eval-print loop, which the
- * native frontend milestone owns. Those exit 3, which the harness records as
- * {@code NOT_IMPLEMENTED}.
+ * {@code __main__} are entered the way the reference enters them. {@code -i} and a bare invocation on
+ * a terminal read statements from the same stream the reference prompts on. The option surface is
+ * still small, and every omission is reported rather than quietly ignored: {@code -O} needs
+ * {@code __debug__} to mean something to the code object and {@code -b} needs a {@code BytesWarning}
+ * at the comparison site. Those exit 3, which the harness records as {@code NOT_IMPLEMENTED}.
  *
  * <p>Two options carry a payload. {@code -W} is stored verbatim in {@code sys.warnoptions}, because the
  * argument's syntax — {@code action[:category[:message[:module[:lineno]]]]}, with the abbreviations
@@ -97,6 +98,29 @@ public final class jy3 {
     private static final String PROGRAM = "jy3";
     private static final String PROGRAM_VERSION = "0.1.0-M4";
 
+    /**
+     * Which front end to run on: {@code stage-a} (the default) or {@code native}.
+     *
+     * <p>The reference compiler is the default until the native one is assembled into the launcher;
+     * {@code -Djy3.compiler=native} or {@code JY3_COMPILER=native} asks for the other so that the
+     * same launcher can be measured both ways. The native classes are looked up by name because this
+     * module does not depend on {@code front-native314} — the milestone that switches the default is
+     * also the one that adds the dependency and chooses by availability.
+     */
+    private static final String COMPILER_PROPERTY = "jy3.compiler";
+
+    private static final String COMPILER_ENVIRONMENT = "JY3_COMPILER";
+
+    private static final String NATIVE_COMPILER =
+            "org.python.front.native314.Native314SourceCompiler";
+
+    private static final String NATIVE_CACHE = "org.python.front.native314.NativeCodeCache";
+
+    /** The compiler this process installed, and the cache form that pairs with it. */
+    private static SourceCompiler sourceCompiler = Cpython314Compiler.COMPILER;
+
+    private static CodeCacheFormat codeCacheFormat = CodeCacheStream.FORMAT;
+
     private static final String USAGE =
             "usage: " + PROGRAM + " [option] ... [-c cmd | -m mod | file | -] [arg] ...\n"
                     + "Try `" + PROGRAM + " -h' for more information.\n";
@@ -114,8 +138,7 @@ public final class jy3 {
                     + "\n"
                     + "Accepted: -B -E -I -S -s -q -u -W arg -X utf8 -X dev -X faulthandler\n"
                     + "Not implemented yet: -b and -bb (BytesWarning); -O and -OO"
-                    + " (`__debug__` in the code object); -X keys other than the three above;"
-                    + " the interactive prompt (M5)\n";
+                    + " (`__debug__` in the code object); -X keys other than the three above\n";
 
     public static void main(String[] args) {
         int status;
@@ -189,6 +212,9 @@ public final class jy3 {
 
     /** Parse the command line, compile whatever it names, run it. Returns the exit status. */
     private static int run(String[] args) {
+        if (!selectCompiler()) {
+            return USAGE_ERROR;
+        }
         String command = null;
         String module = null;
         boolean stdin = false;
@@ -424,7 +450,7 @@ public final class jy3 {
         if (command != null) {
             start(importPath("", isolated));
             PyRuntime.setArgv("-c", operands);
-            PyCode compiled = Cpython314Compiler.compileUnit(command, "<string>", "exec", 0, optimize, -1);
+            PyCode compiled = PyRuntime.compileLauncherUnit(command, "<string>", "exec", optimize);
             // The command is the only copy of this source there is: a report of a failure in it has
             // to quote it, because no file named <string> exists to read. CPython registers the same
             // text in linecache, for the same reason.
@@ -435,16 +461,18 @@ public final class jy3 {
         if (stdin) {
             start(importPath("", isolated));
             PyRuntime.setArgv("-", operands);
-            int status = execute(Cpython314Compiler.compileUnit(
-                    readStdin(), "<stdin>", "exec", 0, optimize, -1), "<stdin>");
+            int status = execute(PyRuntime.compileLauncherUnit(
+                    readStdin(), "<stdin>", "exec", optimize), "<stdin>");
             return interactive ? interact(optimize, status) : status;
         }
         if (operands.isEmpty()) {
             if (System.console() != null) {
-                return notImplemented(
-                        "the interactive prompt",
-                        "a terminal, a line editor and a read-eval-print loop belong to the native"
-                                + " frontend milestone. Pass a file, -c cmd, or - for stdin");
+                // A terminal with no program: the reference's `_pymain_run_repl` runs startup, prints
+                // no banner unless `site` did, and then reads the same stream a script would have
+                // come from. `sys.argv` is the one empty element `config_update_argv` left behind.
+                start(importPath("", isolated));
+                PyRuntime.setArgv("", operands);
+                return interact(optimize, PASSED);
             }
             // No program named and no terminal on standard input: the reference's `pymain_run_stdin`
             // finds `isatty(stdin)` false, `_pymain_run_repl` therefore falls straight through to
@@ -453,8 +481,8 @@ public final class jy3 {
             // argument at all and left the one empty element.
             start(importPath("", isolated));
             PyRuntime.setArgv("", operands);
-            int status = execute(Cpython314Compiler.compileUnit(
-                    readStdin(), "<stdin>", "exec", 0, optimize, -1), "<stdin>");
+            int status = execute(PyRuntime.compileLauncherUnit(
+                    readStdin(), "<stdin>", "exec", optimize), "<stdin>");
             return interactive ? interact(optimize, status) : status;
         }
 
@@ -485,26 +513,55 @@ public final class jy3 {
         // derived from the search path.
         start(importPath(scriptDirectory(script), isolated));
         PyRuntime.setArgv(operands.get(0), operands.subList(1, operands.size()));
-        Cpython314Compiler.Compiled compiled = Cpython314Compiler.compileFile(script, optimize);
-        int status = execute(compiled.code(), compiled.fileName());
+        String resolved = Cpython314Compiler.absolutePath(script);
+        byte[] source = readScript(script);
+        if (source == null) {
+            write(PROGRAM + ": can't open file '" + resolved
+                    + "': [Errno 2] No such file or directory\n");
+            return USAGE_ERROR;
+        }
+        int status = execute(
+                PyRuntime.compileLauncherBytes(source, resolved, "exec", optimize), resolved);
         return interactive ? interact(optimize, status) : status;
     }
 
     /**
-     * {@code -i}: after the program, run what is left on standard input a line at a time.
+     * The script's bytes, or {@code null} when it cannot be read after all.
      *
-     * <p>A terminal would want the reference's prompt, line editor and multiline blocks; that front
-     * end belongs to a later milestone and is left alone. A pipe is honoured: each remaining line is
-     * compiled in {@code single} mode, which prints an expression's value through
-     * {@code sys.displayhook} exactly as the prompt would, and an error is reported where it happened
-     * and the loop goes on — the difference between running a program and being in one.
+     * <p>Bytes rather than text: the encoding declaration inside the file is what decodes it, and
+     * only the compiler's byte entry reads that declaration. A file that vanished between the
+     * readability check and here gets the reference's complaint about it.
+     */
+    private static byte[] readScript(Path script) {
+        try {
+            return Files.readAllBytes(script);
+        } catch (IOException unreadable) {
+            return null;
+        }
+    }
+
+    /**
+     * The interactive loop: read a statement, run it in {@code __main__}, print what it evaluates to.
+     *
+     * <p>This is the reference's {@code _PyRun_InteractiveLoopObject} minus the terminal's editing:
+     * the same loop serves a pipe and a console, and it is entered by {@code -i} after a program or
+     * by a bare invocation with a terminal. A line that opens a block keeps reading until the blank
+     * line that closes it, because that is what {@code single} input means — the blank line is the
+     * dedent the parser would otherwise have to imagine. An end of input closes a block the same
+     * way, which is what the reference does when its last line is not followed by a newline.
+     *
+     * <p>An error is reported where it happened and the loop goes on — the difference between
+     * running a program and being in one. {@code SystemExit} is the exception: it ends the process
+     * with the status its argument named, exactly as it would outside the loop.
+     *
+     * <p>No prompt is written. The reference's {@code >>> } goes to stderr and is redrawn by its
+     * line editor, neither of which this runtime has; a program that compares what a session
+     * produced sees only the values it asked for. That omission is named in the milestone notes.
      */
     private static int interact(int optimize, int status) {
-        if (System.console() != null) {
-            return status;
-        }
         BufferedReader reader =
                 new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+        StringBuilder pending = new StringBuilder();
         while (true) {
             String line;
             try {
@@ -513,19 +570,146 @@ public final class jy3 {
                 return status;
             }
             if (line == null) {
+                // End of input: whatever is pending is the last statement, flushed the way a blank
+                // line would have ended it.
+                if (pending.length() > 0) {
+                    runPrompt(pending + "\n", optimize);
+                }
                 return status;
             }
+            if (pending.length() == 0) {
+                if (line.isBlank()) {
+                    continue;
+                }
+                pending.append(line);
+            } else {
+                pending.append('\n').append(line);
+            }
             if (line.isBlank()) {
+                runPrompt(pending.toString(), optimize);
+                pending.setLength(0);
                 continue;
             }
+            String source = pending.toString();
             try {
-                PyCode code = Cpython314Compiler.compileUnit(
-                        line + "\n", "<stdin>", "single", 0, optimize, -1);
+                PyCode code = PyRuntime.compileLauncherUnit(source, "<stdin>", "single", optimize);
+                if (waitsForBlankLine(source)) {
+                    continue;
+                }
                 PyRuntime.execMain(code, "<stdin>");
+                pending.setLength(0);
             } catch (PyRaise raised) {
-                TracebackReport.print(raised.value());
+                if (unfinished(raised)) {
+                    continue;
+                }
+                reportPromptError(raised);
+                pending.setLength(0);
             }
         }
+    }
+
+    /** Compile and run one completed unit, reporting an error the way the prompt does. */
+    private static void runPrompt(String source, int optimize) {
+        try {
+            PyCode code = PyRuntime.compileLauncherUnit(source, "<stdin>", "single", optimize);
+            PyRuntime.execMain(code, "<stdin>");
+        } catch (PyRaise raised) {
+            reportPromptError(raised);
+        }
+    }
+
+    private static void reportPromptError(PyRaise raised) {
+        if (raised.value().exceptionType().matches(ExceptionTypes.SYSTEM_EXIT)) {
+            throw raised;
+        }
+        TracebackReport.print(raised.value());
+    }
+
+    /**
+     * Whether the parser stopped because the input ran out rather than because it was wrong.
+     *
+     * <p>CPython asks the same question with {@code PyCF_ALLOW_INCOMPLETE_INPUT}, which makes the
+     * parser raise {@code _IncompleteInputError}; both front ends here speak the reference's own
+     * sentences instead, so the sentences are what this reads. Every phrase below is one the
+     * reference also produces for input that still has a block or a bracket open.
+     */
+    private static boolean unfinished(PyRaise raised) {
+        String message = raised.value().str();
+        for (String phrase : UNFINISHED_MESSAGES) {
+            if (message.contains(phrase)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static final List<String> UNFINISHED_MESSAGES = List.of(
+            "expected an indented block after",
+            "expected 'except' or 'finally' block",
+            "was never closed",
+            "unexpected EOF while parsing",
+            "unexpected EOF in multi-line statement",
+            "unterminated triple-quoted");
+
+    /**
+     * Whether a complete block is nonetheless waiting for the blank line that closes it.
+     *
+     * <p>{@code single} input implies the dedent at its end, so {@code def f():} plus its body
+     * compiles before the blank line is typed; the reference's prompt still shows {@code ...}
+     * because the blank line is part of the statement's end. A line that merely continues an
+     * expression inside brackets is indented too, which is why an indented last line only counts
+     * when some line above it opened a block with a colon.
+     */
+    private static boolean waitsForBlankLine(String source) {
+        String[] lines = source.split("\n", -1);
+        String last = lines[lines.length - 1];
+        if (last.isEmpty() || !Character.isWhitespace(last.charAt(0))) {
+            return false;
+        }
+        for (String line : lines) {
+            if (line.stripTrailing().endsWith(":")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Read {@link #COMPILER_PROPERTY} / {@link #COMPILER_ENVIRONMENT} and install the front end it
+     * names, answering {@code false} after explaining a name this build cannot honour.
+     *
+     * <p>The native compiler is reached reflectively; that is the price of keeping the launcher's
+     * compile-time dependencies at the reference front end until the assembly milestone. A class
+     * path without {@code front-native314} therefore fails here with one line rather than with a
+     * {@code NoClassDefFoundError} out of the first compile.
+     */
+    private static boolean selectCompiler() {
+        String choice = System.getProperty(COMPILER_PROPERTY);
+        if (choice == null) {
+            choice = System.getenv(COMPILER_ENVIRONMENT);
+        }
+        if (choice == null || choice.isEmpty() || choice.equals("stage-a")) {
+            return true;
+        }
+        if (!choice.equals("native")) {
+            write(PROGRAM + ": unknown compiler '" + choice + "'; expected stage-a or native\n");
+            return false;
+        }
+        try {
+            sourceCompiler = (SourceCompiler) nativeMember(NATIVE_COMPILER, "INSTANCE");
+            codeCacheFormat = (CodeCacheFormat) nativeMember(NATIVE_CACHE, "FORMAT");
+            return true;
+        } catch (ReflectiveOperationException | LinkageError absent) {
+            write(PROGRAM + ": the native front end is not on this classpath: "
+                    + "front-native314 is missing, and `" + COMPILER_PROPERTY
+                    + "=native` needs it\n");
+            return false;
+        }
+    }
+
+    private static Object nativeMember(String className, String field)
+            throws ReflectiveOperationException {
+        return Class.forName(className).getField(field).get(null);
     }
 
     /** Bring the runtime up with this process's import path, and install the compiler it needs. */
@@ -534,10 +718,10 @@ public final class jy3 {
         PyRuntime.startup();
         // After startup, because the finders it installs go into the module table startup builds.
         JavaInterop.install();
-        PyRuntime.setSourceCompiler(Cpython314Compiler.COMPILER);
+        PyRuntime.setSourceCompiler(sourceCompiler);
         // The cache form a `py_compile` file carries, from the same front end that built the code
         // object. Without it the writers refuse rather than emit CPython marshal bytes.
-        PyRuntime.setCodeCacheFormat(CodeCacheStream.FORMAT);
+        PyRuntime.setCodeCacheFormat(codeCacheFormat);
         // `-W` and `PYTHONWARNINGS` are replayed by `warnings` itself when it is imported, so the
         // reference imports it during startup whenever it has options; doing the same is what puts
         // the module in `sys.modules` before the script runs and what reports a malformed option.
@@ -645,9 +829,15 @@ public final class jy3 {
         }
         start(importPath("", isolated));
         PyRuntime.setArgv(test.toString(), List.of());
-        Cpython314Compiler.Compiled compiled =
-                Cpython314Compiler.compileFile(test, PyRuntime.optimizeLevel());
-        return execute(compiled.code(), compiled.fileName());
+        String resolved = Cpython314Compiler.absolutePath(test);
+        byte[] source = readScript(test);
+        if (source == null) {
+            return notImplemented(
+                    "the regrtest target " + target,
+                    "test/" + target + ".py became unreadable");
+        }
+        return execute(PyRuntime.compileLauncherBytes(
+                source, resolved, "exec", PyRuntime.optimizeLevel()), resolved);
     }
 
     /**

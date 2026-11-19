@@ -1,0 +1,2 @@
+{"probe":"r1","repr":"('SyntaxError', 'unterminated triple-quoted string literal (detected at line 1)', '<triple>', 1, 1, 1, 1, \"'''abc\")"}
+{"probe":"r2","repr":"('SyntaxError', 'unterminated triple-quoted f-string literal (detected at line 1)', '<ftriple>', 1, 1, 1, 1, 'f\"\"\"{1}')"}

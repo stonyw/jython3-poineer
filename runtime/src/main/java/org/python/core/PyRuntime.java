@@ -1681,6 +1681,25 @@ public final class PyRuntime {
     }
 
     /**
+     * Compile one unit for the launcher: {@code -c}, a script read from stdin, or a prompt line.
+     *
+     * <p>The launcher names no front end of its own. Every program form it runs arrives here, so the
+     * unit is compiled by whichever compiler the embedding layer installed — the same one that serves
+     * {@code import} and {@code compile()}. {@code optimize} is passed through as the command line
+     * read it, {@code -1} meaning "the interpreter's own level".
+     */
+    public static PyCode compileLauncherUnit(
+            String source, String fileName, String mode, int optimize) {
+        return compileUnit(source, fileName, mode, 0, optimize, -1);
+    }
+
+    /** The same for bytes, so that a script's encoding declaration decodes itself. */
+    public static PyCode compileLauncherBytes(
+            byte[] source, String fileName, String mode, int optimize) {
+        return compileBytesUnit(source, fileName, mode, 0, optimize, -1);
+    }
+
+    /**
      * Compile one unit with the options {@code compile()} takes: the mode, the checked
      * {@code PyCF_*} bits, an optimization level ({@code -1} meaning
      * {@link #optimizeLevel()}), and {@code _feature_version}.

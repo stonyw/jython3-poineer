@@ -4116,11 +4116,16 @@ public final class Compiler {
         hidden.addAll(targets);
         fastHidden = hidden;
         int outerBase = stackBase;
-        int depth = targets.size() + 1;
-        int entryDepth = outerBase + depth;
+        int savedDepth = targets.size() + 1;
+        int entryDepth = outerBase + savedDepth;
         inlinedComp++;
         stackBase = entryDepth;
-        comprehensionLoop(node, generators, 0, depth, entryDepth);
+        // The accumulator sits above the saved names and just below this level's iterators, so the
+        // depth the append opcodes name is the number of iterators still on the stack plus the
+        // element itself. Counting the saved names there instead is right only while there are as
+        // many targets as iterators: `{x for x, y in pairs}` saves two names for one iterator, and
+        // the extra name has already been swapped below the accumulator.
+        comprehensionLoop(node, generators, 0, generators.size() + 1, entryDepth);
         inlinedComp--;
         fastHidden = saved;
 
@@ -4137,9 +4142,10 @@ public final class Compiler {
     /**
      * One nesting level of an inlined comprehension. {@code entryDepth} is the number of values on
      * the stack below this level's iterator; absolute depths matter because the exception table of
-     * an {@code async for} level is recorded in frame-stack terms.
+     * an {@code async for} level is recorded in frame-stack terms. {@code appendDepth} is what the
+     * innermost level names for its {@code LIST_APPEND}/{@code SET_ADD}/{@code MAP_ADD}.
      */
-    private void comprehensionLoop(Ast node, List<Object> generators, int index, int depth,
+    private void comprehensionLoop(Ast node, List<Object> generators, int index, int appendDepth,
             int entryDepth) {
         Ast generator = ast(generators.get(index));
         CodeBuilder.Label loop = builder.newLabel();
@@ -4165,24 +4171,24 @@ public final class Compiler {
             expression(ast(inner.field("iter")));
             builder.at(inner);
             builder.emit(isAsync(inner) ? Opcodes.GET_AITER : Opcodes.GET_ITER);
-            comprehensionLoop(node, generators, index + 1, depth, entryDepth + 1);
+            comprehensionLoop(node, generators, index + 1, appendDepth, entryDepth + 1);
         } else {
             switch (node.kind()) {
                 case "ListComp" -> {
                     expression(ast(node.field("elt")));
                     builder.at(node);
-                    builder.emit(Opcodes.LIST_APPEND, depth);
+                    builder.emit(Opcodes.LIST_APPEND, appendDepth);
                 }
                 case "SetComp" -> {
                     expression(ast(node.field("elt")));
                     builder.at(node);
-                    builder.emit(Opcodes.SET_ADD, depth);
+                    builder.emit(Opcodes.SET_ADD, appendDepth);
                 }
                 default -> {
                     expression(ast(node.field("key")));
                     expression(ast(node.field("value")));
                     builder.at(node);
-                    builder.emit(Opcodes.MAP_ADD, depth);
+                    builder.emit(Opcodes.MAP_ADD, appendDepth);
                 }
             }
         }

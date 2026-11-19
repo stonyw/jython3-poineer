@@ -7,6 +7,11 @@ dependencies {
     api(project(":runtime"))
     implementation(project(":front-cpython314"))
     implementation(project(":javainterop"))
+    // Only the tests name a front end other than the reference one: the launcher reaches the native
+    // compiler reflectively, and the tests put it on the class path so that `-Djy3.compiler=native`
+    // can be exercised end to end. The dependency moves into `implementation` when the launcher's
+    // default becomes native.
+    testImplementation(project(":front-native314"))
 }
 
 application {

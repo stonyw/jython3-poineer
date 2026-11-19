@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -34,6 +35,20 @@ public final class Jy3Process {
 
     /** The launcher, in this same JVM's classpath, as a process rather than as a method call. */
     public static List<String> jy3Command() {
+        return jy3Command(null);
+    }
+
+    /**
+     * The same launcher with the native front end selected, which the tests' class path supplies.
+     *
+     * <p>The switch is the launcher's own: {@code -Djy3.compiler=native} is what a user of this build
+     * would type too, so a test that passes it is measuring the product, not a test-only entry point.
+     */
+    public static List<String> jy3CommandNative() {
+        return jy3Command("-Djy3.compiler=native");
+    }
+
+    private static List<String> jy3Command(String property) {
         String classpath = System.getProperty("java.class.path");
         if (classpath == null || classpath.isEmpty()) {
             throw new IllegalStateException(
@@ -47,6 +62,9 @@ public final class Jy3Process {
         if (!launcher.isEmpty() && Files.isExecutable(Path.of(launcher))) {
             command.add("-Djy3.executable=" + launcher);
         }
+        if (property != null) {
+            command.add(property);
+        }
         command.add("-cp");
         command.add(classpath);
         command.add("org.python.util.jy3");
@@ -55,8 +73,24 @@ public final class Jy3Process {
 
     public static Result run(
             Path work, List<String> command, List<String> arguments, String input) throws Exception {
+        return run(work, command, arguments, input, null);
+    }
+
+    /**
+     * The same, with variables the child sees set (or, for a null value, removed).
+     *
+     * <p>{@code -m} needs one: the module it names is found through a path, and the path is part of
+     * what the reference and this runtime are compared on rather than something either invents.
+     */
+    public static Result run(
+            Path work, List<String> command, List<String> arguments, String input,
+            Map<String, String> environment) throws Exception {
         return runWithOctets(
-                work, command, arguments, input == null ? null : input.getBytes(StandardCharsets.UTF_8));
+                work,
+                command,
+                arguments,
+                input == null ? null : input.getBytes(StandardCharsets.UTF_8),
+                environment);
     }
 
     /**
@@ -68,10 +102,26 @@ public final class Jy3Process {
      */
     public static Result runWithOctets(
             Path work, List<String> command, List<String> arguments, byte[] input) throws Exception {
+        return runWithOctets(work, command, arguments, input, null);
+    }
+
+    public static Result runWithOctets(
+            Path work, List<String> command, List<String> arguments, byte[] input,
+            Map<String, String> environment) throws Exception {
         List<String> line = new ArrayList<>(command);
         line.addAll(arguments);
-        Process process =
-                new ProcessBuilder(line).directory(work.toFile()).redirectErrorStream(false).start();
+        ProcessBuilder builder =
+                new ProcessBuilder(line).directory(work.toFile()).redirectErrorStream(false);
+        if (environment != null) {
+            for (Map.Entry<String, String> variable : environment.entrySet()) {
+                if (variable.getValue() == null) {
+                    builder.environment().remove(variable.getKey());
+                } else {
+                    builder.environment().put(variable.getKey(), variable.getValue());
+                }
+            }
+        }
+        Process process = builder.start();
         if (input != null) {
             process.getOutputStream().write(input);
         }

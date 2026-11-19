@@ -64,6 +64,7 @@ public final class Parser extends ParserExpr {
      */
     public static Ast parseInteractive(String source, String filename) {
         Loaded loaded = load(source, filename);
+        loaded.throwLexicalFailure();
         Parser parser = loaded.parser();
         try {
             List<Object> body = parser.interactive();
