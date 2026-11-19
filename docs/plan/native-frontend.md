@@ -1091,11 +1091,45 @@ symtable 52 + 原生代码 141 + 编译模式 16 + 解释器接缝 153）；`./g
   （正常路径与异常路径），而函数/类符号在第一次生成时已被 `takeFunctionEntry`/
   `takeClassEntry` 消费，第二份报 `IllegalStateException`。这是 5b 以来的既有限制，不是 7c
   引入；因此「嵌套函数内的 `return` 不告警」只能由预扫描逻辑保证，无法用可编译语料锁定
-  （warn 语料里删除了这一例，保留循环抑制 `16_finally_nested_loop`）。
+  （warn 语料里删除了这一例，保留循环抑制 `16_finally_nested_loop`）。**切片 7d 已修复**，
+  该语料以 `19_finally_nested_function` 恢复，见 §4.18。
 - **默认参数与函数体的告警顺序**：本前端先编译函数体、再编译默认参数，两者都告警时顺序与
   CPython（默认参数在函数体之前）相反；消息与行号相同，语料不含该类混合顺序。
 - `except*` 内 `return`/`break`/`continue` 仍以既有 `CompileError` 拒绝（消息/列不是
   CPython 的 `SyntaxError` 形状），未纳入本片。
+
+### 4.18 切片 7d：`finally` 体内的定义复用（2026-11-20，已完成）
+
+**缺陷**：finally 体按退出路径生成多份（正常路径、异常路径，以及 `return`/`break`/`continue`
+从 try 块离开时的 cleanup 站点），每份都会重新访问同一棵 AST 子树；而 `Scope` 用
+`usedFunctions` 把 `takeFunctionEntry`/`takeClassEntry` 取到的条目标记为已消费，第二份再取
+就抛 `IllegalStateException`，导致 `finally:` 里直接写 `def`/`class` 无法编译（7c 记录）。
+
+**修法**（只改 `Compiler`，`runtime` 与默认执行链未动）：
+
+- `Scope` 增加按 **AST 节点身份** 的绑定表：`entryByNode`（函数/类/类型参数/类型别名/类型变量
+  共用）、`annotationByNode` + `annotationResolved`。同一节点第二次访问直接拿回第一次绑定的
+  `Symtable.Entry`；同一作用域里的同名多次定义仍是不同节点，各绑各的条目，重定义语义不变。
+- `Compiler` 增加 `codeByEntry` 与 `annotationByEntry`：`functionCode`、`classCode`、
+  `annotationCode` 以条目为键缓存产物。CPython 每个 STE 只产出一个 code object，两份 finally
+  代码引用同一个 `LOAD_CONST` 槽；不缓存会得到两个相等但不同的 code object（`co_consts` 重复），
+  且第二份还要重新消费子条目。
+- 默认参数、装饰器、闭包元组仍在两份代码中各自重新发射——与参考一致（3.14 实测：`deco` 与
+  `LOAD_DEREF`/defaults 在两份里都出现，`<lambda>`/`g`/`C` 的 code object 只出现一次）。
+
+**语料与判据**：
+
+- 新增 `code/corpus/ok/112_finally_nested_def.py`（probes `r1`–`r4`）：finally 内带注解与默认值的
+  `def helper(...)`、`class Box`，以及异常路径上的 `def nested()` + `global`；正常与异常两条
+  退出路径都被运行时探针覆盖。基准由 `generate_code_expected.py` 生成。
+- 恢复 7c 删掉的「嵌套函数内 `return` 不告警」：`code/diagnostics/corpus/warn/
+  19_finally_nested_function.py`（必须编译成功且 warn 列表为空）；诊断语料 30 → **31**。
+- `env -u PYTHONPATH ./gradlew :front-native314:test --rerun-tasks` → **530** 例全绿（原生代码
+  142 + 解释器接缝 154 + 诊断 **31**）；`./gradlew check` 全绿；六个 `--check` 生成器全部
+  0 stale（code **136** 份、diagnostics **31** 份）。
+
+**仍具名分歧**：PEP 695 generic 定义若出现在 finally 体内，其辅助 code 走 `buildAuxCode`
+而不是条目缓存，可能产生相等的重复 code object（只能靠自省 `co_consts` 观察）；本片未加语料。
 
 ## 5. M5.2 标准库分发与引导
 

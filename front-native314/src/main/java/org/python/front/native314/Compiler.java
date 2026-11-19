@@ -112,6 +112,12 @@ public final class Compiler {
         final Map<String, Integer> slots = new HashMap<>();
         final Set<Symtable.Entry> usedFunctions =
                 Collections.newSetFromMap(new IdentityHashMap<>());
+        /** The entry each definition node already owns; a {@code finally} body is compiled twice. */
+        final Map<Ast, Symtable.Entry> entryByNode = new IdentityHashMap<>();
+        /** The annotation block each definition node already owns, and whether it was resolved. */
+        final Map<Ast, Symtable.Entry> annotationByNode = new IdentityHashMap<>();
+        final Set<Ast> annotationResolved =
+                Collections.newSetFromMap(new IdentityHashMap<>());
 
         Scope(Scope parent, Symtable.Entry entry, String qualName, List<Object> body) {
             this.parent = parent;
@@ -255,51 +261,46 @@ public final class Compiler {
         }
 
         Symtable.Entry takeFunctionEntry(String name, Ast node) {
-            for (Symtable.Entry child : entry.children) {
-                if (child.type == Symtable.FUNCTION_BLOCK
-                        && child.name.equals(name)
-                        && !usedFunctions.contains(child)) {
-                    usedFunctions.add(child);
-                    return child;
-                }
-            }
-            throw new IllegalStateException(
-                    "no symbol table entry for function '" + name + "' defined at line "
-                            + node.lineno());
+            return takeEntry(Symtable.FUNCTION_BLOCK, name, node, "function");
         }
 
         Symtable.Entry takeClassEntry(String name, Ast node) {
-            for (Symtable.Entry child : entry.children) {
-                if (child.type == Symtable.CLASS_BLOCK
-                        && child.name.equals(name)
-                        && !usedFunctions.contains(child)) {
-                    usedFunctions.add(child);
-                    return child;
-                }
-            }
-            throw new IllegalStateException(
-                    "no symbol table entry for class '" + name + "' defined at line "
-                            + node.lineno());
+            return takeEntry(Symtable.CLASS_BLOCK, name, node, "class");
         }
 
         Symtable.Entry takeTypeParamsEntry(String name, Ast node) {
-            return takeOwnEntry(Symtable.TYPE_PARAMETERS_BLOCK, name, node, "type parameters of");
+            return takeEntry(
+                    Symtable.TYPE_PARAMETERS_BLOCK, name, node, "type parameters of");
         }
 
         Symtable.Entry takeTypeAliasEntry(String name, Ast node) {
-            return takeOwnEntry(Symtable.TYPE_ALIAS_BLOCK, name, node, "type alias");
+            return takeEntry(Symtable.TYPE_ALIAS_BLOCK, name, node, "type alias");
         }
 
         Symtable.Entry takeTypeVariableEntry(String name, Ast node) {
-            return takeOwnEntry(Symtable.TYPE_VARIABLE_BLOCK, name, node, "type parameter value");
+            return takeEntry(
+                    Symtable.TYPE_VARIABLE_BLOCK, name, node, "type parameter value");
         }
 
-        private Symtable.Entry takeOwnEntry(int type, String name, Ast node, String label) {
+        /**
+         * Returns the entry a definition node owns.
+         *
+         * <p>A {@code try ... finally} body is generated once per exit path, but it is the same
+         * AST subtree both times, so the node keeps the entry it took the first time instead of
+         * failing on the second visit. Repeated definitions of one name stay distinct because the
+         * binding is keyed by node identity.
+         */
+        private Symtable.Entry takeEntry(int type, String name, Ast node, String label) {
+            Symtable.Entry bound = entryByNode.get(node);
+            if (bound != null) {
+                return bound;
+            }
             for (Symtable.Entry child : entry.children) {
                 if (child.type == type
                         && child.name.equals(name)
                         && !usedFunctions.contains(child)) {
                     usedFunctions.add(child);
+                    entryByNode.put(node, child);
                     return child;
                 }
             }
@@ -314,9 +315,15 @@ public final class Compiler {
          * <p>The symbol table records annotations as an {@code __annotate__} block created right
          * before the function block, so it is the immediately preceding sibling. A class or module
          * body shares one annotation block between all its {@code AnnAssign} statements; that block
-         * is never the predecessor of a function and is excluded explicitly.
+         * is never the predecessor of a function and is excluded explicitly. As with {@link
+         * #takeEntry}, the answer is remembered per definition node so the second copy of a {@code
+         * finally} body finds the same block.
          */
-        Symtable.Entry takeFunctionAnnotationEntry(Symtable.Entry functionEntry) {
+        Symtable.Entry takeFunctionAnnotationEntry(Ast node, Symtable.Entry functionEntry) {
+            if (annotationResolved.contains(node)) {
+                return annotationByNode.get(node);
+            }
+            annotationResolved.add(node);
             int at = entry.children.indexOf(functionEntry);
             if (at <= 0) {
                 return null;
@@ -329,6 +336,7 @@ public final class Compiler {
                 return null;
             }
             usedFunctions.add(previous);
+            annotationByNode.put(node, previous);
             return previous;
         }
     }
@@ -389,6 +397,19 @@ public final class Compiler {
     private Scope scope;
     private CodeBuilder builder;
     private Deque<Loop> loops = new ArrayDeque<>();
+
+    /**
+     * The code object each function or class entry already produced.
+     *
+     * <p>A {@code finally} body is generated once per exit path, so a definition in it is visited
+     * twice. CPython keeps one code object per symbol table entry and references it from both
+     * copies; rebuilding it would leave two equal but distinct objects in {@code co_consts} and
+     * consume the entry's children twice.
+     */
+    private final Map<Symtable.Entry, NativeCode> codeByEntry = new IdentityHashMap<>();
+
+    /** The annotate function each annotation block already produced, for the same reason. */
+    private final Map<Symtable.Entry, Annotation> annotationByEntry = new IdentityHashMap<>();
 
     /** Cleanups that a structured exit inside the current region must run, innermost last. */
     private final List<Cleanup> cleanups = new ArrayList<>();
@@ -2279,7 +2300,7 @@ public final class Compiler {
             return;
         }
         Symtable.Entry entry = scope.takeFunctionEntry(name, node);
-        Symtable.Entry annotationEntry = scope.takeFunctionAnnotationEntry(entry);
+        Symtable.Entry annotationEntry = scope.takeFunctionAnnotationEntry(node, entry);
         String qualName = qualifiedName(name);
         String annotationQualName = qualifiedName("__annotate__");
         int firstLine = firstLine(node);
@@ -2853,7 +2874,7 @@ public final class Compiler {
         int defaultsCount = (defaults ? 1 : 0) + (kwDefaults ? 1 : 0);
         ScopeState saved = pushScope(entry, qualName);
         Symtable.Entry functionEntry = scope.takeFunctionEntry(name, node);
-        Symtable.Entry annotationEntry = scope.takeFunctionAnnotationEntry(functionEntry);
+        Symtable.Entry annotationEntry = scope.takeFunctionAnnotationEntry(node, functionEntry);
         String functionQualName = qualifiedName(name);
         String annotationQualName = qualifiedName("__annotate__");
         Annotation annotate =
@@ -3094,6 +3115,10 @@ public final class Compiler {
             String qualName,
             int firstLine,
             List<Object> body) {
+        NativeCode memo = codeByEntry.get(entry);
+        if (memo != null) {
+            return memo;
+        }
         Scope parent = scope;
         CodeBuilder outer = builder;
         Deque<Loop> outerLoops = loops;
@@ -3209,6 +3234,7 @@ public final class Compiler {
         inExceptStar = outerExceptStar;
         annotationIndex = outerAnnotationIndex;
         conditionalAnnotations = outerConditionalAnnotations;
+        codeByEntry.put(entry, code);
         return code;
     }
 
@@ -3296,6 +3322,10 @@ public final class Compiler {
             Ast arguments,
             Ast returns,
             List<Ast> annAssigns) {
+        Annotation memo = annotationByEntry.get(annotationEntry);
+        if (memo != null) {
+            return memo;
+        }
         Scope parent = scope;
         CodeBuilder outer = builder;
         Deque<Loop> outerLoops = loops;
@@ -3412,7 +3442,9 @@ public final class Compiler {
         inExceptStar = outerExceptStar;
         annotationIndex = outerAnnotationIndex;
         conditionalAnnotations = outerConditionalAnnotations;
-        return new Annotation(code, freeVars);
+        Annotation result = new Annotation(code, freeVars);
+        annotationByEntry.put(annotationEntry, result);
+        return result;
     }
 
     private void collectSignatureAnnotations(
@@ -3482,6 +3514,10 @@ public final class Compiler {
             Ast arguments,
             Ast expressionBody,
             List<Object> body) {
+        NativeCode memo = codeByEntry.get(entry);
+        if (memo != null) {
+            return memo;
+        }
         List<Object> posonly = seq(arguments.field("posonlyargs"));
         List<Object> positional = seq(arguments.field("args"));
         List<Object> kwonly = seq(arguments.field("kwonlyargs"));
@@ -3599,6 +3635,7 @@ public final class Compiler {
         inExceptStar = outerExceptStar;
         annotationIndex = outerAnnotationIndex;
         conditionalAnnotations = outerConditionalAnnotations;
+        codeByEntry.put(entry, code);
         return code;
     }
 

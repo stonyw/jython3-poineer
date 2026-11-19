@@ -3003,8 +3003,48 @@ type/message/lineno 及顺序。新增 `CompileDiagnosticsDifferentialTest`。
 `python3.14`。
 
 **具名分歧**：无效转义序列由 tokenizer 层发出，本片未建模；`finally` 体内的 `def`/`class`
-因 finally 体生成两份且符号只消费一次而报 `IllegalStateException`（5b 以来的既有限制），
-故「嵌套函数内 return 不告警」无法用可编译语料锁定；默认参数与函数体同时告警时顺序相反
-（消息/行号相同）；`except*` 内 `return`/`break`/`continue` 仍为既有 `CompileError` 形状。
+因 finally 体生成两份且符号只消费一次而报 `IllegalStateException`（5b 以来的既有限制，
+切片 7d 已修复），故本片删除了「嵌套函数内 return 不告警」那条 warn 语料；默认参数与函数体
+同时告警时顺序相反（消息/行号相同）；`except*` 内 `return`/`break`/`continue` 仍为既有
+`CompileError` 形状。
+
+**下一片**：7d（`finally` 体内定义）→ 8（`compile()`/`eval()`/`exec()` 面）。
+
+## M5.1 切片 7d 明细：`finally` 体内的定义复用（2026-11-20）
+
+**缺陷**（7c 记录）：`try ... finally` 的 finally 体按退出路径生成两份（正常路径 + 异常路径，
+另加 `return`/`break`/`continue` 的 cleanup 站点）；函数/类符号在第一次生成时被
+`Scope.takeFunctionEntry`/`takeClassEntry` 消费，第二份再取就抛 `IllegalStateException`。
+因此 `finally:` 里直接写 `def`/`class` 无法编译。
+
+**修法**（只改 `Compiler`，`runtime` 未动）：
+
+- `Scope` 增加按 **AST 节点身份** 的绑定表 `entryByNode` / `annotationByNode` +
+  `annotationResolved`；`takeEntry`、`takeFunctionAnnotationEntry` 命中已绑定的节点时直接
+  返回同一 `Symtable.Entry`。同一作用域内同名的多次定义仍是不同节点，各自绑定自己的条目，
+  不破坏原有「同名重定义」语义（`entryByNode` 用 `IdentityHashMap`）。
+- `Compiler` 增加 `codeByEntry` / `annotationByEntry`：`functionCode`、`classCode`、
+  `annotationCode` 以符号表条目为键缓存产物。CPython 每个 STE 只产出一个 code object，两份
+  finally 代码引用同一个 `LOAD_CONST` 槽；不做这一步会得到两个相等但不同的 code object
+  （`co_consts` 重复），且第二份会重新消费子条目。
+- 默认参数、装饰器、闭包元组等仍在两份代码中各自重新发射——与参考一致（3.14 实测：
+  `deco`、`LOAD_DEREF`/`defaults` 在两份里都出现，而 `<lambda>`/`g`/`C` 的 code object 只出现一次）。
+
+**语料**：
+
+- 新增 `code/corpus/ok/112_finally_nested_def.py`（probes: r1–r4）：finally 内带注解与默认值的
+  `def helper(...)`、`class Box`、以及异常路径的 `def nested()` + `global`；覆盖正常与异常两条
+  退出路径的运行时行为，并由 `generate_code_expected.py` 生成基准。
+- 恢复 7c 删掉的「嵌套函数内 `return` 不告警」为
+  `code/diagnostics/corpus/warn/19_finally_nested_function.py`（编译器必须成功且 warn 列表为空），
+  诊断语料 30 → **31**。
+
+**判据**：`env -u PYTHONPATH ./gradlew :front-native314:test --rerun-tasks` → **530** 例全绿
+（原生代码 142 / 解释器接缝 154 / 诊断 31）；`./gradlew check` 全绿（含 jy3 harness 12 PASS、
+surprises 0）；六个 `--check` 生成器全部 0 stale（code 136 份、diagnostics 31 份）。测试不依赖
+`python3.14`。
+
+**仍具名分歧**：`finally` 体内的 `lambda` 默认值等若位于 generic 定义（PEP 695）内部，辅助
+code 未走条目缓存，会出现相等的重复 code object（不可观察，除非自省 `co_consts`）；不新开语料。
 
 **下一片**：8（`compile()`/`eval()`/`exec()` 面）。

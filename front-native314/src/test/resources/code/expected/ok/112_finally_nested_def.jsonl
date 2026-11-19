@@ -1,0 +1,4 @@
+{"probe":"r1","repr":"20"}
+{"probe":"r2","repr":"['body', 'finally', 3, 7]"}
+{"probe":"r3","repr":"'nested'"}
+{"probe":"r4","repr":"'boom'"}
