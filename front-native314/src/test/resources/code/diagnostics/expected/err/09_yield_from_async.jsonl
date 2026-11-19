@@ -1,0 +1,1 @@
+{"warnings":[],"error":{"type":"SyntaxError","message":"'yield from' inside async function","lineno":2,"offset":5,"end_lineno":2,"end_offset":22,"text":null}}

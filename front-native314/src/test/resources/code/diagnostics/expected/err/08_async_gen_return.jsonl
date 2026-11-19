@@ -1,0 +1,1 @@
+{"warnings":[],"error":{"type":"SyntaxError","message":"'return' with value in async generator","lineno":3,"offset":5,"end_lineno":3,"end_offset":13,"text":null}}

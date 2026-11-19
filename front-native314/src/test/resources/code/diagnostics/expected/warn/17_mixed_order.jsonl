@@ -1,0 +1,1 @@
+{"warnings":[{"type":"SyntaxWarning","message":"\"is\" with 'int' literal. Did you mean \"==\"?","lineno":1},{"type":"SyntaxWarning","message":"assertion is always true, perhaps remove parentheses?","lineno":2},{"type":"SyntaxWarning","message":"\"is\" with 'int' literal. Did you mean \"==\"?","lineno":3}]}

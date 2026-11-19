@@ -418,6 +418,14 @@ public final class Compiler {
     private Set<Ast> conditionalAnnotations =
             Collections.newSetFromMap(new IdentityHashMap<>());
 
+    /** Where {@code SyntaxWarning}s go, or {@code null} when the caller does not collect them. */
+    private List<CompileWarning> warnings;
+
+    /** The innermost control-flow context, mirroring CPython's AST pre-processing stack. */
+    private final Deque<ControlContext> controlContexts = new ArrayDeque<>();
+
+    private record ControlContext(boolean inFinally, boolean inFunction, boolean inLoop) {}
+
     private Compiler(String fileName) {
         this.fileName = fileName;
     }
@@ -429,13 +437,143 @@ public final class Compiler {
      * {@code single}; the root is what the parser chose, so callers never pass a mode string.
      */
     public static NativeCode compile(Ast root, String fileName) {
+        return compile(root, fileName, null);
+    }
+
+    /**
+     * Compiles one parsed root, appending the {@code SyntaxWarning}s CPython would emit to {@code
+     * warnings}.
+     *
+     * <p>The warnings are collected in emission order. The {@code return}/{@code break}/{@code
+     * continue}-in-{@code finally} family is raised by CPython's AST pre-processing pass, which runs
+     * before the symbol table is built, so those come first and survive a later compile error; the
+     * {@code "is"} comparison and parenthesized-assertion warnings are raised while code is
+     * generated, in statement order. A {@code null} list turns collection off.
+     */
+    public static NativeCode compile(
+            Ast root, String fileName, List<CompileWarning> warnings) {
         Compiler compiler = new Compiler(fileName);
+        compiler.warnings = warnings;
+        if (warnings != null) {
+            compiler.warnControlFlowInFinally(root);
+        }
         return switch (root.kind()) {
             case "Module" -> compiler.compileModule(root);
             case "Expression" -> compiler.compileExpression(root);
             case "Interactive" -> compiler.compileInteractive(root);
             default -> throw new IllegalArgumentException(
                     "expected Module, Expression or Interactive, got " + root.kind());
+        };
+    }
+
+    /**
+     * Emits the control-flow warnings CPython's pre-processing pass raises before the symbol table is
+     * built.
+     *
+     * <p>The pass only needs statements: {@code return}, {@code break} and {@code continue} cannot
+     * appear inside an expression, and a nested function or loop pushes a context that hides the
+     * enclosing {@code finally}. A class body pushes nothing, matching {@code ast_preprocess.c}, so a
+     * {@code return} written directly in one still sees the surrounding {@code finally}.
+     */
+    private void warnControlFlowInFinally(Ast root) {
+        controlContexts.clear();
+        switch (root.kind()) {
+            case "Module", "Interactive" -> warnStatements(seq(root.field("body")));
+            default -> {}
+        }
+    }
+
+    private void warnStatements(List<Object> body) {
+        for (Object statement : body) {
+            warnStatement(ast(statement));
+        }
+    }
+
+    private void warnStatement(Ast node) {
+        switch (node.kind()) {
+            case "FunctionDef", "AsyncFunctionDef" -> {
+                controlContexts.push(new ControlContext(false, true, false));
+                warnStatements(seq(node.field("body")));
+                controlContexts.pop();
+            }
+            case "ClassDef" -> warnStatements(seq(node.field("body")));
+            case "For", "AsyncFor", "While" -> {
+                controlContexts.push(new ControlContext(false, false, true));
+                warnStatements(seq(node.field("body")));
+                controlContexts.pop();
+                warnStatements(seq(node.field("orelse")));
+            }
+            case "If" -> {
+                warnStatements(seq(node.field("body")));
+                warnStatements(seq(node.field("orelse")));
+            }
+            case "With", "AsyncWith" -> warnStatements(seq(node.field("body")));
+            case "Try", "TryStar" -> {
+                warnStatements(seq(node.field("body")));
+                for (Object handler : seq(node.field("handlers"))) {
+                    warnStatements(seq(ast(handler).field("body")));
+                }
+                warnStatements(seq(node.field("orelse")));
+                controlContexts.push(new ControlContext(true, false, false));
+                warnStatements(seq(node.field("finalbody")));
+                controlContexts.pop();
+            }
+            case "Match" -> {
+                for (Object matchCase : seq(node.field("cases"))) {
+                    warnStatements(seq(ast(matchCase).field("body")));
+                }
+            }
+            case "Return" -> {
+                ControlContext top = controlContexts.peek();
+                if (top != null && top.inFinally() && !top.inFunction()) {
+                    warning(node, "'return' in a 'finally' block");
+                }
+            }
+            case "Break", "Continue" -> {
+                ControlContext top = controlContexts.peek();
+                if (top != null && top.inFinally() && !top.inLoop()) {
+                    warning(
+                            node,
+                            ("Break".equals(node.kind()) ? "'break'" : "'continue'")
+                                    + " in a 'finally' block");
+                }
+            }
+            default -> {}
+        }
+    }
+
+    /** Appends one warning at {@code node}'s first line, as {@code warnings} reports it. */
+    private void warning(Ast node, String message) {
+        if (warnings != null) {
+            warnings.add(new CompileWarning("SyntaxWarning", message, node.lineno()));
+        }
+    }
+
+    /** A CPython {@code SyntaxError} raised while generating code, in Symtable's report shape. */
+    private ParseError syntaxError(Ast node, String message) {
+        return new ParseError(
+                "SyntaxError",
+                message,
+                node.lineno(),
+                node.colOffset() + 1,
+                node.endLineno(),
+                node.endColOffset() + 1,
+                null,
+                fileName);
+    }
+
+    /** Whether the current scope accepts {@code return}, {@code yield} and {@code yield from}. */
+    private boolean inFunctionLikeScope() {
+        if (scope == null || scope.entry == null) {
+            return false;
+        }
+        return switch (scope.entry.type) {
+            case Symtable.FUNCTION_BLOCK,
+                    Symtable.ANNOTATION_BLOCK,
+                    Symtable.TYPE_ALIAS_BLOCK,
+                    Symtable.TYPE_VARIABLE_BLOCK,
+                    Symtable.TYPE_PARAMETERS_BLOCK -> true;
+            default -> false;
         };
     }
 
@@ -650,7 +788,7 @@ public final class Compiler {
                     throw inExceptStarExit(node);
                 }
                 if (loops.isEmpty()) {
-                    throw new IllegalStateException("break outside a loop");
+                    throw syntaxError(node, "'break' outside loop");
                 }
                 Loop loop = loops.peek();
                 emitCleanups(loop.cleanupDepth, node);
@@ -666,7 +804,7 @@ public final class Compiler {
                     throw inExceptStarExit(node);
                 }
                 if (loops.isEmpty()) {
-                    throw new IllegalStateException("continue outside a loop");
+                    throw syntaxError(node, "'continue' not properly in loop");
                 }
                 Loop loop = loops.peek();
                 emitCleanups(loop.cleanupDepth, node);
@@ -942,10 +1080,16 @@ public final class Compiler {
     }
 
     private void returnStatement(Ast node) {
+        if (!inFunctionLikeScope()) {
+            throw syntaxError(node, "'return' outside function");
+        }
+        Ast value = ast(node.field("value"));
+        if (value != null && inAsyncGenerator()) {
+            throw syntaxError(node, "'return' with value in async generator");
+        }
         if (inExceptStar) {
             throw inExceptStarExit(node);
         }
-        Ast value = ast(node.field("value"));
         if (value != null) {
             expression(value);
         } else {
@@ -2098,7 +2242,11 @@ public final class Compiler {
     }
 
     private void assertStatement(Ast node) {
-        expression(ast(node.field("test")));
+        Ast test = ast(node.field("test"));
+        if ("Tuple".equals(test.kind()) && !seq(test.field("elts")).isEmpty()) {
+            warning(node, "assertion is always true, perhaps remove parentheses?");
+        }
+        expression(test);
         CodeBuilder.Label end = builder.newLabel();
         builder.at(node);
         builder.emitJump(Opcodes.POP_JUMP_IF_TRUE, end);
@@ -3793,6 +3941,9 @@ public final class Compiler {
             case "ListComp", "SetComp", "DictComp" -> comprehension(node);
             case "GeneratorExp" -> generatorExpression(node);
             case "Yield" -> {
+                if (!inFunctionLikeScope()) {
+                    throw syntaxError(node, "'yield' outside function");
+                }
                 Ast value = ast(node.field("value"));
                 if (value == null) {
                     builder.at(node);
@@ -3807,7 +3958,15 @@ public final class Compiler {
                 builder.emit(Opcodes.YIELD_VALUE, 0);
                 builder.emit(Opcodes.RESUME, 5);
             }
-            case "YieldFrom" -> yieldFrom(node);
+            case "YieldFrom" -> {
+                if (!inFunctionLikeScope()) {
+                    throw syntaxError(node, "'yield from' outside function");
+                }
+                if (scope.entry.coroutine) {
+                    throw syntaxError(node, "'yield from' inside async function");
+                }
+                yieldFrom(node);
+            }
             case "Await" -> awaitExpression(node);
             case "TemplateStr" -> templateStr(node);
             case "JoinedStr" -> joinedStr(node);
@@ -4365,6 +4524,7 @@ public final class Compiler {
     }
 
     private void compare(Ast node) {
+        warnIdentityLiteral(node);
         List<Object> ops = seq(node.field("ops"));
         List<Object> comparators = seq(node.field("comparators"));
         expression(ast(node.field("left")));
@@ -4396,6 +4556,89 @@ public final class Compiler {
         builder.emit(Opcodes.SWAP, 2);
         builder.emit(Opcodes.POP_TOP);
         builder.mark(end);
+    }
+
+    /**
+     * Mirrors {@code codegen_check_compare}: warns when an {@code is}/{@code is not} compares against
+     * a constant literal, and points at the whole comparison.
+     *
+     * <p>Only {@code Constant} and tuples made entirely of constants count as literals, which is why
+     * {@code x is [1]} stays silent; {@code None}, {@code True}, {@code False} and {@code ...} are
+     * deliberately excluded, since identity is the intended test for them.
+     */
+    private void warnIdentityLiteral(Ast node) {
+        if (warnings == null) {
+            return;
+        }
+        List<Object> ops = seq(node.field("ops"));
+        List<Object> comparators = seq(node.field("comparators"));
+        Ast left = ast(node.field("left"));
+        boolean leftConstant = isConstantLiteral(left);
+        for (int i = 0; i < ops.size(); i++) {
+            Ast right = ast(comparators.get(i));
+            boolean rightConstant = isConstantLiteral(right);
+            String op = ast(ops.get(i)).kind();
+            if (("Is".equals(op) || "IsNot".equals(op)) && (leftConstant || rightConstant)) {
+                Ast literal = leftConstant ? left : right;
+                String compare = "Is".equals(op) ? "\"is\"" : "\"is not\"";
+                String suggestion = "Is".equals(op) ? "\"==\"" : "\"!=\"";
+                warning(
+                        node,
+                        compare
+                                + " with '"
+                                + literalTypeName(literal)
+                                + "' literal. Did you mean "
+                                + suggestion
+                                + "?");
+                return;
+            }
+            leftConstant = rightConstant;
+        }
+    }
+
+    /** Whether an expression is a literal for {@code is}: a constant or a tuple of constants. */
+    private static boolean isConstantLiteral(Ast node) {
+        if ("Tuple".equals(node.kind())) {
+            for (Object element : seq(node.field("elts"))) {
+                if (!"Constant".equals(ast(element).kind())) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if (!"Constant".equals(node.kind())) {
+            return false;
+        }
+        Object value = node.field("value");
+        return value != null && value != Boolean.TRUE && value != Boolean.FALSE
+                && value != Ast.ELLIPSIS;
+    }
+
+    /** The {@code tp_name} of a literal's type, as {@code infer_type} reports it. */
+    private static String literalTypeName(Ast node) {
+        if ("Tuple".equals(node.kind())) {
+            return "tuple";
+        }
+        Object value = node.field("value");
+        if (value instanceof Boolean) {
+            return "bool";
+        }
+        if (value instanceof BigInteger) {
+            return "int";
+        }
+        if (value instanceof Double) {
+            return "float";
+        }
+        if (value instanceof String) {
+            return "str";
+        }
+        if (value instanceof byte[]) {
+            return "bytes";
+        }
+        if (value instanceof Ast.Complex) {
+            return "complex";
+        }
+        return "NoneType";
     }
 
     private void comparison(Ast op) {

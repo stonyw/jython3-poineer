@@ -592,8 +592,9 @@ err **2** 份；基准共 **57** 份，`generate_code_expected.py --check` → 0
 - **异常状态恢复方式不同**：本 `runtime` 的 `handledException` 是线程全局且在帧退出时不恢复，
   因此编译器在 `finally`/`except`/`with` 的退出路径显式发 `POP_EXCEPT`（并相应调整
   `RERAISE` 前栈形）。语义与 3.14 一致，但指令序列与 CPython 不完全相同。
-- **不产生编译期 `SyntaxWarning`**：例如 `finally` 中的 `return`、`assert (x, "m")` 等，
-  CPython 3.14 会在编译时告警，本前端当前静默；归切片 7（语法诊断对齐）处理。
+- **编译期 `SyntaxWarning` 覆盖范围**：切片 7c 已补上 `finally` 中的 `return`/`break`/
+  `continue`、`is`/`is not` 与字面量比较、括号化的 `assert` 元组三类；无效转义序列由
+  tokenizer 层发出，本轮不建模（见 §4.17）。
 - **异常表/行表为前端自有编码**：`code.replace()` 只在前端格式内往返。
 
 ### 4.8 切片 5b-3a：`import`、`match` 与 `except*`（2026-11-19，已完成）
@@ -1037,6 +1038,64 @@ symtable 52 + 原生代码 141 + 编译模式 16 + 解释器接缝 153）；`./g
   single statement`（与 CPython 一致，因为它在首行 NEWLINE 处就停止，不再 tokenize）。
 - 5c/6 具名的分歧不变（模块/类 `co_varnames`、无值注解的孤立 `0`、`multiple statements`
   位置、`co_stacksize` 保守上界）。
+
+### 4.17 切片 7c：编译期错误与 `SyntaxWarning`（2026-11-20，已完成）
+
+**范围**：`Compiler` 在代码生成阶段的 `SyntaxError` 与 `SyntaxWarning`，不改 `runtime` 执行链。
+
+**编译期 `SyntaxError`**（以 `ParseError` 抛出，`text = null`、列 = AST 的 UTF-8 byte 列 + 1，
+与 `Symtable` 一致）：
+
+- `'return' outside function`、`'break' outside loop`、`'continue' not properly in loop`、
+  `'yield' outside function`、`'yield from' outside function`、`'yield from' inside async
+  function`、`'return' with value in async generator`。
+- 「函数式作用域」判定镜像 `_PyST_IsFunctionLike`：`FUNCTION`/`ANNOTATION`/`TYPE_ALIAS`/
+  `TYPE_VARIABLE`/`TYPE_PARAMETERS` 块为真；模块与类体为假。因此 `class C: return 1` 照参考
+  报 `'return' outside function`，而类体不会把外层函数的 `return` 合法化。
+- 顺序对齐：`return` 先判作用域、再判 async generator、最后才轮到 `except*` 的拒绝；`break`/
+  `continue` 保持 `except*` 优先（与 `codegen_break` 先 unwind fblock 再查 loop 一致）。
+- `'yield from' inside async function` 用 `scope.entry.coroutine` 判定，async generator 也覆盖。
+
+**编译期 `SyntaxWarning`**（`Compiler.compile(Ast, String, List<CompileWarning>)` 收集；
+`CompileWarning(type, message, lineno)`；传 `null` 关闭）：
+
+- `'return'/'break'/'continue' in a 'finally' block`：在符号表构建**之前**按
+  `ast_preprocess.c` 的上下文栈单独遍历语句发出，因此即使随后编译失败也保留。函数体压
+  `FUNCTION`、循环体压 `LOOP`、类体不压；只有栈顶同时满足 `inFinally && !inFunction`（`return`）
+  或 `inFinally && !inLoop`（`break`/`continue`）才告警。
+- `"is"/"is not" with '<type>' literal. Did you mean "=="/"!="?`：镜像
+  `codegen_check_compare`，只在 `Constant` 或「全为常量的 tuple」上触发；`None`/`True`/
+  `False`/`...` 与 list/set/dict 显示不告警；对整条比较表达式取行号，每个比较最多一条。
+- `assertion is always true, perhaps remove parentheses?`：`assert` 的 test 是非空 `Tuple`。
+- 前两类在代码生成时按语句顺序发出；`finally` 一族在预扫描阶段，故列表顺序为「先 finally、
+  后其它」，与 CPython 的 preprocess → codegen 两阶段一致。
+
+**语料与对拍**：`code/diagnostics/corpus/{err,warn}` **30** 份（err **12** / warn **18**），
+基准 `code/diagnostics/expected/{err,warn}/*.jsonl` 由
+`tools/generate_diagnostics_expected.py`（`compile(..., "exec")` +
+`warnings.catch_warnings(record=True)`，`simplefilter("always")`）生成；错误记录
+`type/message/lineno/offset/end_lineno/end_offset/text`，警告记录 `type/message/lineno`
+（`warnings` 不保留列号，除非提升为错误）。新增 `CompileDiagnosticsDifferentialTest`。
+`--check` → **30** 份 0 stale。
+
+**判据**：`env -u PYTHONPATH ./gradlew :front-native314:test --rerun-tasks` → **527** 例全绿
+（tokenizer 31 + parser 81 + ast-text 11 + `AstParser` 7 + parser 模式 5 + symtable 52 +
+原生代码 141 + 编译模式 16 + 解释器接缝 153 + 诊断 **30**）；`./gradlew check` 全绿；
+六个 `--check` 生成器全部 0 stale。
+
+**已具名分歧**：
+
+- **无效转义序列**：`"\d"` 一类由 tokenizer 层经 `warnings` 发出（`ast.parse` 即触发），本片
+  未在 tokenizer 建模，语料不覆盖。
+- **`finally` 体内 `def`/`class` 的符号消费**：`try ... finally` 的 finally 体会生成两份代码
+  （正常路径与异常路径），而函数/类符号在第一次生成时已被 `takeFunctionEntry`/
+  `takeClassEntry` 消费，第二份报 `IllegalStateException`。这是 5b 以来的既有限制，不是 7c
+  引入；因此「嵌套函数内的 `return` 不告警」只能由预扫描逻辑保证，无法用可编译语料锁定
+  （warn 语料里删除了这一例，保留循环抑制 `16_finally_nested_loop`）。
+- **默认参数与函数体的告警顺序**：本前端先编译函数体、再编译默认参数，两者都告警时顺序与
+  CPython（默认参数在函数体之前）相反；消息与行号相同，语料不含该类混合顺序。
+- `except*` 内 `return`/`break`/`continue` 仍以既有 `CompileError` 拒绝（消息/列不是
+  CPython 的 `SyntaxError` 形状），未纳入本片。
 
 ## 5. M5.2 标准库分发与引导
 

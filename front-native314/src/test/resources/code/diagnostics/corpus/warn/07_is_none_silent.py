@@ -1,0 +1,3 @@
+x is None
+y is True
+z is ...

@@ -1,0 +1,1 @@
+{"warnings":[{"type":"SyntaxWarning","message":"'return' in a 'finally' block","lineno":4}],"error":{"type":"SyntaxError","message":"'return' outside function","lineno":4,"offset":5,"end_lineno":4,"end_offset":13,"text":null}}

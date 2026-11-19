@@ -2971,3 +2971,40 @@ try 3、赋值目标 7、注解 4、comma 6、优先级 3、f-string 4），错�
 
 **下一片**：7c（symtable/compile 级错误 + `SyntaxWarning`）。
 
+
+## M5.1 切片 7c 明细：编译期错误与 `SyntaxWarning`（2026-11-20）
+
+**范围**（`Compiler`；不改 `runtime` 执行链）：
+
+- 编译期 `SyntaxError`（`ParseError`，`text = null`、列 = byte 列 + 1）：`'return' outside
+  function`、`'break' outside loop`、`'continue' not properly in loop`、`'yield' outside
+  function`、`'yield from' outside function`、`'yield from' inside async function`、
+  `'return' with value in async generator`。
+- 作用域判定镜像 `_PyST_IsFunctionLike`（FUNCTION/ANNOTATION/TYPE_ALIAS/TYPE_VARIABLE/
+  TYPE_PARAMETERS 为真；模块与类体为假），故 `class C: return 1` 报 outside function。
+- 顺序：`return` 先作用域、再 async generator、最后 `except*`；`break`/`continue` 保持
+  `except*` 优先。
+- `SyntaxWarning`：`Compiler.compile(Ast, String, List<CompileWarning>)` 收集，
+  `CompileWarning(type, message, lineno)`，`null` 关闭。
+  - `'return'/'break'/'continue' in a 'finally' block` 在符号表前按 `ast_preprocess.c`
+    上下文栈预扫描发出（函数压 FUNCTION、循环压 LOOP、类体不压），编译随后失败也保留。
+  - `"is"/"is not" with '<type>' literal. Did you mean "=="/"!="?` 镜像
+    `codegen_check_compare`（Constant 或全常量 tuple；None/True/False/... 与 list/set/dict
+    不告警）。
+  - `assertion is always true, perhaps remove parentheses?`（非空 Tuple test）。
+
+**语料**：`code/diagnostics/corpus/{err,warn}` 新增 **30** 份（err 12 / warn 18），基准
+`code/diagnostics/expected/{err,warn}/*.jsonl` 由 `tools/generate_diagnostics_expected.py`
+生成（`compile(..., "exec")` + `catch_warnings(record=True)`）；错误比七项，警告比
+type/message/lineno 及顺序。新增 `CompileDiagnosticsDifferentialTest`。
+
+**判据**：`env -u PYTHONPATH ./gradlew :front-native314:test --rerun-tasks` → **527** 例全绿
+（诊断 30）；`./gradlew check` 全绿；六个 `--check` 生成器全部 0 stale；测试不依赖
+`python3.14`。
+
+**具名分歧**：无效转义序列由 tokenizer 层发出，本片未建模；`finally` 体内的 `def`/`class`
+因 finally 体生成两份且符号只消费一次而报 `IllegalStateException`（5b 以来的既有限制），
+故「嵌套函数内 return 不告警」无法用可编译语料锁定；默认参数与函数体同时告警时顺序相反
+（消息/行号相同）；`except*` 内 `return`/`break`/`continue` 仍为既有 `CompileError` 形状。
+
+**下一片**：8（`compile()`/`eval()`/`exec()` 面）。
