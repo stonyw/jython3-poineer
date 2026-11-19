@@ -1,0 +1,1 @@
+{"error":{"type":"SyntaxError","message":"f-string: expecting '}'","lineno":1,"offset":9,"end_lineno":1,"end_offset":9,"text":"x = f\"{y\""}}

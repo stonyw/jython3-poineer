@@ -2908,3 +2908,34 @@ code object 含 `TYPEVAR` 与 `SUBSCRIPT_GENERIC`，并用 Stage A + `refs/cpyth
 数值不同；差分基准不记录该字段，判据不受影响。切片 5c 的三项分歧不变。
 
 **下一片**：7（语法错误消息与位置逐字节对齐，含 `SyntaxWarning`）。
+
+## M5.1 切片 7a 明细：词法/记号层错误形状（2026-11-19）
+
+**拆分**：切片 7 拆为 7a（词法/记号层形状，本片）、7b（文法消息）、7c（symtable/compile
+级错误 + `SyntaxWarning`），`7 = 7a + 7b + 7c`，详见
+[native-frontend.md](docs/plan/native-frontend.md) §4.15。
+
+**范围**（不改执行链、不改 `tokenize` 面）：
+
+- `TokenizerException` 新增 `ParseShape(typeName, message, lineno, offset, endLineno,
+  endOffset, text)` 与带该参数的构造器；6 参构造器保留旧行为作为默认形状。
+- `ParseError.fromTokenizer` 直接取 `parseShape()`，不再自行从 tokenize 字段拼形状。
+- `Tokenizer`：
+  - `syntaxError`/`knownRangeSyntaxError` 在失败点给出解析面形状（`end_offset == offset`、
+    `text` 为物理行不带尾换行）；
+  - `tokenizerError()` 分 `E_EOF`（有/无未闭合括号）、`E_DEDENT`、`E_TABSPACE`、
+    `E_TOODEEP`、`E_LINECONT` 各自给形状；未闭合括号指向最内层括号、`end_offset = 0`，
+    `text` 按括号行是否等于当前行决定带不带尾换行；
+  - `underflow` 记录 `currentLine` 快照，避免缓冲区被丢弃后取不到行文本；
+  - 三引号消息的 `_transform_msg` 改写只作用于 `tokenize` 面。
+- 语料：`parser/corpus/err/18..31` 新增 14 份，错误语料 17 → **31** 份；基准由
+  `tools/generate_parser_expected.py` 生成（`--check` 58 份 0 stale）。
+
+**判据**：`env -u PYTHONPATH ./gradlew :front-native314:test --rerun-tasks` → **458** 例全绿
+（parser 42 = ok 11 + err 31）；`./gradlew check` 全绿；`generate_code_expected.py --check`
+135 份、`generate_mode_expected.py --check` 16 份 0 stale；测试不依赖 `python3.14`。
+
+**具名分歧**：错误优先级（本前端 tokenize 优先；CPython 解析失败后再看 tokenizer 错误行是否
+更早）；7b/7c 的消息清理尚未进行；5c/6 的分歧不变。
+
+**下一片**：7b（文法消息与位置）。

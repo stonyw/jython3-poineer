@@ -1,0 +1,1 @@
+{"error":{"type":"SyntaxError","message":"'{' was never closed","lineno":1,"offset":5,"end_lineno":1,"end_offset":0,"text":"x = {1: 2\n"}}

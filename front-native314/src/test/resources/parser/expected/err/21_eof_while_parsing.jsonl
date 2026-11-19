@@ -1,0 +1,1 @@
+{"error":{"type":"SyntaxError","message":"unexpected EOF while parsing","lineno":1,"offset":6,"end_lineno":1,"end_offset":-1,"text":"x = \\\n"}}

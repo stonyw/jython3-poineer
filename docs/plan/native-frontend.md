@@ -915,6 +915,65 @@ PEP 695 顺延为 5b-3c。本片未改 `runtime`。
 - 切片 5c 具名的三项分歧不变（模块/类 `co_varnames`、无值注解的孤立 `0`、`multiple statements`
   的报错位置）。
 
+### 4.15 切片 7a：词法/记号层错误形状（2026-11-19，已完成）
+
+**拆分**：切片 7（语法错误消息逐字节对齐）按错误来源拆成三片，编号顺延：
+
+- **7a 词法/记号层形状**（本片）：tokenizer 自己失败——未闭合括号、多行语句 EOF、未终止
+  单/三引号、坏数字字面量、非法行续接、过深括号、不可打印字符、f/t-string 缺 `}`；
+- **7b 文法消息**：解析器能继续、但消息/位置与参考不同——`expected ':'`、缩进块、
+  forgot-a-comma、`import` 名字列表、`try`/`except`、注解目标、命名表达式目标、f-string
+  非法转换字符等；
+- **7c symtable/compile 级错误**：`return` outside function、`break` outside loop、`nonlocal`
+  未绑定、重复参数等，以及 `SyntaxWarning`。`7 = 7a + 7b + 7c`。
+
+**两种错误面**：同一次词法失败，`tokenize` 与 `compile()` 给出不同答案。`tokenize` 报
+`TokenError`（缩进类保留 `IndentationError`/`TabError`），消息可能被 `_transform_msg` 改写
+（三引号未终止 → `EOF in multi-line string`），只保留 `(row, offset)`、无 text/end；解析器报
+`SyntaxError` 家族，保留原始消息，`text` 与 `end_offset` 另算。若把两者混成一个异常，7a 的
+任何一边都会被另一边拖错。
+
+**实现**：`TokenizerException` 新增
+`ParseShape(typeName, message, lineno, offset, endLineno, endOffset, text)`，在失败点由扫描器
+状态一次算出；`tokenize` 面继续用 `kind/message/row/offset/text`，解析面由
+`ParseError.fromTokenizer` 直接取 `parseShape()`。三引号消息的改写只留在 `tokenize` 面。
+括号行文本可能落在已被丢弃的缓冲区里，故 `underflow` 另记 `currentLine` 快照。
+
+**按 3.14.10 实测对齐的形状**（都由新语料锁定）：
+
+- 未闭合括号：`'%c' was never closed`，指向最内层括号的 1-based 列，`end_offset = 0`；
+  `text` 在括号行就是当前行时带尾换行（缓冲区语义），跨行时取源码该行且**不带**尾换行。
+- 多行语句 EOF 且无未闭合括号：`unexpected EOF while parsing`，`offset = cur - line_start`
+  （行尾后一列），`end_offset = -1`，`text` 带尾换行。
+- 词法 `syntaxError`（坏数字、未终止字符串、过深括号、不可打印字符）：`end_offset ==
+  offset`，`text` 是当前物理行且**不带**尾换行；三引号消息含 `(detected at line N)`，
+  `lineno`/`offset` 指回起始引号。
+- 非法行续接：指向反斜杠后那个字符，`offset = cur - line_start`、`end_offset = 0`，`text`
+  带尾换行。
+- 缩进类：`IndentationError` 的 `end_offset = -1`；`TabError` 固定 `offset = 1`、
+  `end_offset = 0`；`text` 均带尾换行。
+
+**语料**：`src/test/resources/parser/corpus/err/18..31` 新增 14 份（未闭合 `(`/`[`/`{` 含
+同行与跨行、EOF、未终止单/三引号、`1_`/`0x`/`0o8`、201 层括号、f/t-string 缺 `}`、行续接、
+不可打印字符），错误语料从 17 份增至 **31 份**；基准仍由
+`tools/generate_parser_expected.py`（`ast.parse`）生成，`--check` 覆盖 58 份 0 stale。
+
+**判据**：`env -u PYTHONPATH ./gradlew :front-native314:test --rerun-tasks` → **458** 例全绿
+（tokenizer 31 + parser **42 = ok 11 + err 31** + ast-text 11 + `AstParser` 7 + parser 模式 5 +
+symtable 52 + 原生代码 141 + 编译模式 16 + 解释器接缝 153）；`./gradlew check` 全绿；
+`generate_code_expected.py --check` 135 份、`generate_mode_expected.py --check` 16 份 0 stale；
+执行链未切换。
+
+**已具名分歧**：
+
+- **错误优先级**：本前端先完整 tokenize 再解析，词法错误总是优先；CPython 先解析，失败后
+  重新 tokenize，仅当 tokenizer 错误行更早时才采用它。7a 语料都是纯词法错误，判据不受影响；
+  若出现「更早的文法错误 + 更晚的词法错误」，在 7b 定夺。
+- 7b/7c 的消息清单（`expected ':'`、缩进块、forgot-a-comma、`SyntaxWarning` 等）尚未对齐，
+  本片不碰。
+- 5c/6 具名的分歧不变（模块/类 `co_varnames`、无值注解的孤立 `0`、`multiple statements`
+  位置、`co_stacksize` 保守上界）。
+
 ## 5. M5.2 标准库分发与引导
 
 **目标**：把 CPython 3.14 `Lib/` 的纯 Python 部分（187/297）随发行版装配，按 D5 的

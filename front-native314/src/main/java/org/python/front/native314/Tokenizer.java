@@ -96,6 +96,8 @@ public final class Tokenizer {
     private int start = NULL_POS;
     private int lineno;
     private int firstLineno;
+    /** Last physical line appended to the buffer, including the newline the buffer ensures. */
+    private String currentLine = "";
     private boolean atbol = true;
     private int indent;
     private final int[] indstack = new int[MAXINDENT];
@@ -221,6 +223,7 @@ public final class Tokenizer {
             return false;
         }
         ensureCapacity(len + line.length + 1);
+        int from = len;
         System.arraycopy(line, 0, buf, len, line.length);
         len += line.length;
         inp = len;
@@ -230,6 +233,9 @@ public final class Tokenizer {
             inp = len;
             implicitNewline = true;
         }
+        // The last physical line as the parser sees it (with the newline the buffer ensures).
+        // Kept because the buffer may be dropped before the error shape is built.
+        currentLine = new String(buf, from, len - from);
         lineno++;
         lineStart = cur;
         return true;
@@ -787,7 +793,7 @@ public final class Tokenizer {
             reason = "cannot combine a 'u' prefix with a 't' prefix";
         }
         if (reason != null) {
-            throw knownRangeSyntaxError(start + 1 - lineStart, reason);
+            throw knownRangeSyntaxError(start + 1 - lineStart, cur - lineStart, reason);
         }
     }
 
@@ -1176,16 +1182,29 @@ public final class Tokenizer {
 
     /* ############################ errors ############################ */
 
+    /**
+     * {@code _PyTokenizer_syntaxerror}: the lexer raises a plain {@code SyntaxError} whose text is
+     * the current physical line without its newline, and whose end column equals the start column.
+     * {@code tokenize} rewrites it to a {@code TokenError} with the transformed message and no
+     * text.
+     */
     private TokenizerException syntaxError(String message) {
         int offset = cur - lineStart;
+        TokenizerException.ParseShape shape = new TokenizerException.ParseShape(
+                "SyntaxError", message, lineno, offset, lineno, offset, physicalLine(lineStart));
         // TokenError drops the third SyntaxError argument, so no text is exposed.
         return new TokenizerException(TokenizerException.Kind.TOKEN_ERROR, transform(message),
-                lineno, offset, null, out);
+                lineno, offset, null, out, shape);
     }
 
-    private TokenizerException knownRangeSyntaxError(int colOffset, String message) {
+    /** {@code _PyTokenizer_syntaxerror_known_range}: explicit 1-based character columns. */
+    private TokenizerException knownRangeSyntaxError(int colOffset, int endColOffset,
+                                                    String message) {
+        TokenizerException.ParseShape shape = new TokenizerException.ParseShape(
+                "SyntaxError", message, lineno, colOffset, lineno, endColOffset,
+                physicalLine(lineStart));
         return new TokenizerException(TokenizerException.Kind.TOKEN_ERROR, transform(message),
-                lineno, colOffset, null, out);
+                lineno, colOffset, null, out, shape);
     }
 
     /** {@code _PyTokenizer_indenterror}: done=E_TABSPACE, cur=inp. */
@@ -1195,39 +1214,91 @@ public final class Tokenizer {
         return tokenizerError();
     }
 
-    /** {@code _tokenizer_error} for the {@code E_*} codes set by the scanner. */
+    /**
+     * {@code _tokenizer_error} for the {@code E_*} codes set by the scanner, plus the parser-facing
+     * shape {@code _Pypegen_tokenizer_error} derives from the same state.
+     *
+     * <p>{@code tokenize} reports every one of these as a {@code TokenError} with
+     * {@code inp - bufStart} as the offset; the parser raises {@code SyntaxError},
+     * {@code IndentationError} or {@code TabError} and positions some of them differently (an
+     * unclosed bracket points at the bracket, a bad line continuation at the offending character).
+     */
     private TokenizerException tokenizerError() {
         String message;
         TokenizerException.Kind kind;
+        TokenizerException.ParseShape shape;
         switch (done) {
-            case E_EOF:
-                message = "unexpected EOF in multi-line statement";
-                kind = TokenizerException.Kind.TOKEN_ERROR;
-                return new TokenizerException(kind, message, lineno, inp - bufStart, null, out);
+            case E_EOF: {
+                String tokenizeMessage = "unexpected EOF in multi-line statement";
+                if (level > 0) {
+                    // _Pypegen_tokenizer_error -> raise_unclosed_parentheses_error: point at the
+                    // innermost bracket, with an empty end column.
+                    int openLine = parenlinenostack[level - 1];
+                    int openCol = parencolstack[level - 1] + 1;
+                    // The same-line case reads the line the buffer was holding (which keeps the
+                    // newline); the cross-line case reads the source line (which strips it).
+                    String text = openLine == lineno ? currentLine
+                            : sourceLineStripped(openLine);
+                    shape = new TokenizerException.ParseShape("SyntaxError",
+                            String.format("'%c' was never closed", parenstack[level - 1]),
+                            openLine, openCol, openLine, 0, text);
+                } else {
+                    shape = new TokenizerException.ParseShape("SyntaxError",
+                            "unexpected EOF while parsing", lineno, cur - lineStart, lineno, -1,
+                            currentLine);
+                }
+                return new TokenizerException(TokenizerException.Kind.TOKEN_ERROR, tokenizeMessage,
+                        lineno, inp - bufStart, null, out, shape);
+            }
             case E_DEDENT:
                 message = "unindent does not match any outer indentation level";
                 kind = TokenizerException.Kind.INDENTATION_ERROR;
+                shape = new TokenizerException.ParseShape(kind.pythonName(), message, lineno,
+                        cur - lineStart, lineno, -1, currentLine);
                 break;
             case E_TABSPACE:
                 message = "inconsistent use of tabs and spaces in indentation";
                 kind = TokenizerException.Kind.TAB_ERROR;
+                shape = new TokenizerException.ParseShape(kind.pythonName(), message, lineno, 1,
+                        lineno, 0, currentLine);
                 break;
             case E_TOODEEP:
                 message = "too many levels of indentation";
                 kind = TokenizerException.Kind.INDENTATION_ERROR;
+                shape = new TokenizerException.ParseShape(kind.pythonName(), message, lineno,
+                        cur - lineStart, lineno, -1, currentLine);
                 break;
             case E_LINECONT:
                 message = "unexpected character after line continuation character";
                 kind = TokenizerException.Kind.TOKEN_ERROR;
+                // The parser points at the character that followed the backslash, not at the end
+                // of the buffer that tokenize reports.
+                shape = new TokenizerException.ParseShape("SyntaxError", message, lineno,
+                        cur - lineStart, lineno, 0, currentLine);
                 break;
             default:
                 message = "unknown tokenization error";
                 kind = TokenizerException.Kind.TOKEN_ERROR;
+                shape = new TokenizerException.ParseShape("SyntaxError", message, lineno,
+                        inp - bufStart, lineno, -1, null);
                 break;
         }
         // Plain SyntaxErrors become TokenError, which only keeps (lineno, offset).
         String text = kind == TokenizerException.Kind.TOKEN_ERROR ? null : bufferText();
-        return new TokenizerException(kind, message, lineno, inp - bufStart, text, out);
+        return new TokenizerException(kind, message, lineno, inp - bufStart, text, out, shape);
+    }
+
+    /** Physical source line {@code row} (1-based) without its trailing newline. */
+    private String sourceLineStripped(int row) {
+        if (row < 1 || row > lines.size()) {
+            return "";
+        }
+        int[] line = lines.get(row - 1);
+        int end = line.length;
+        if (end > 0 && line[end - 1] == '\n') {
+            end--;
+        }
+        return new String(line, 0, end);
     }
 
     /** {@code tok->buf .. tok->inp}, minus the trailing newline {@code _tokenizer_error} strips. */

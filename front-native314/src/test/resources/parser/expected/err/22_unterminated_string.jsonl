@@ -1,0 +1,1 @@
+{"error":{"type":"SyntaxError","message":"unterminated string literal (detected at line 1)","lineno":1,"offset":5,"end_lineno":1,"end_offset":5,"text":"x = \"abc"}}

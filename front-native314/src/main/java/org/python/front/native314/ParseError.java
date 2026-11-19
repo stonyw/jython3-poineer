@@ -65,36 +65,22 @@ public final class ParseError extends RuntimeException {
     }
 
     /**
-     * Maps a tokenizer failure to the shape {@code compile()} shows. Indentation and tab errors
-     * keep their own classes; tokenizer {@code TokenError}s surface as {@code SyntaxError}.
+     * Maps a tokenizer failure to the shape {@code compile()} shows. The tokenizer computes that
+     * shape itself, because the two surfaces ({@code tokenize} and the parser) disagree on the
+     * message, end position and source line; see {@link TokenizerException.ParseShape}.
      */
     static ParseError fromTokenizer(TokenizerException e, String source) {
         return fromTokenizer(e, source, "<unknown>");
     }
 
     static ParseError fromTokenizer(TokenizerException e, String source, String filename) {
-        String type = e.typeName();
-        int lineno = e.row();
-        int offset = e.offset();
-        int endLineno = e.row();
-        int endOffset = -1;
-        String message = e.getMessage();
-        if (e.kind() == TokenizerException.Kind.TAB_ERROR) {
-            // compile() reports tab errors at column 1 with an empty end, not at the token.
-            type = "TabError";
-            offset = 1;
-            endOffset = 0;
-        } else if (e.kind() == TokenizerException.Kind.TOKEN_ERROR) {
-            type = "SyntaxError";
+        TokenizerException.ParseShape shape = e.parseShape();
+        String text = shape.text();
+        if (text == null && source != null) {
+            text = lineText(source, shape.lineno());
         }
-        String text = e.text();
-        if (text != null) {
-            text = text + "\n";
-        } else if (source != null) {
-            text = lineText(source, lineno);
-        }
-        return new ParseError(type, message, lineno, offset, endLineno, endOffset, text,
-                filename);
+        return new ParseError(shape.typeName(), shape.message(), shape.lineno(), shape.offset(),
+                shape.endLineno(), shape.endOffset(), text, filename);
     }
 
     /** Physical line {@code lineno} (1-based) with a trailing newline, or {@code null}. */
