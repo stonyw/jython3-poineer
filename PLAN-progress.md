@@ -3102,3 +3102,16 @@ identifier None、ctx 不符、Compare ops、行范围、`id="None"`）。语料
 （`_ast` 缺口，不在前端范围）。
 
 **下一片**：9（自有 `JY3C` 缓存），随后 10（`-m`/REPL 收口）。
+
+## M5.1 切片 9 明细：自有 `JY3C` 缓存（2026-11-20）
+
+**实现**：`NativeCodeCache implements CodeCacheFormat`。沿用 `JY3C` 标记、版本 2（native 存
+var/cell/free 三张名字表，Stage A 存 localsplus 名字与 kinds，版本不同可互相拒绝）。编码
+`NativeCode` 的全部解释器字段加常量池（含嵌套 `NativeCode`、变长 int、bytes、tuple、frozenset、
+NaN/-0.0）；解码重建 `NativeCode`，负计数/超长字段/未知 tag 均报明确错误。
+
+**判据**：`NativeCodeCacheTest` 5 例（字段级往返、常量 tag 往返、解码后执行结果一致、外来前缀
+返回 null、版本与截断报错）。`:front-native314:test --rerun-tasks` 559 例全绿；`./gradlew check`
+全绿；七个生成器 `--check` 0 stale。
+
+**下一片**：10（`-m`/REPL 收口），随后 M5.2。

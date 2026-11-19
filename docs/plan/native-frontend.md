@@ -1222,6 +1222,27 @@ excepthandler/arg/keyword/alias 的 end 缺省取 start；pattern/type_param 的
   所以从 `ast.Name(id="x")` 这类「构造后不再补字段」的对象出发会在本侧报
   `required field "ctx" missing from Name`。建树与写文本都在运行时，属 `_ast` 缺口，不在 8b。
 
+### 4.21 切片 9：自有 `JY3C` 缓存（2026-11-20，已完成）
+
+**范围**：新增 `NativeCodeCache`（`CodeCacheFormat` 实现）。`encode` 只接受 `NativeCode`，其余
+`PyCode` 返回 null；`decode` 对非 `JY3C` 前缀返回 null。头部沿用运行时的四字节标记 `JY3C`，
+版本为 **2**——native 体存 `co_varnames`/`co_cellvars`/`co_freevars`，Stage A 存 localsplus 的
+名字与 kinds，版本号让两种布局互相拒绝而不是误读。
+
+**写入内容**：`argCount`/`posOnlyArgCount`/`kwOnlyArgCount`/`stackSize`/`flags`/`firstLine`、
+file/name/qualName、字节码与 line/exception 表、三张名字表、常量池、`names`。常量 tag 覆盖
+None/True/False/Ellipsis/int（`BigInteger` 变长）/float/complex/str/bytes/tuple/frozenset/
+嵌套 `NativeCode`；字符串 UTF-8 带字节长度，计数拒绝负数，字段长度超过剩余字节报截断，未知 tag
+与无法编码的常量类型直接报错。解码重建 `NativeCode`，嵌套体递归。
+
+**判据**：新增 `NativeCodeCacheTest`（5 例）：字段级往返（含嵌套 `inner` 与 `cellvars`/
+`freevars`）、全部常量 tag 往返（NaN、-0.0、超长 int、bytes、tuple、frozenset、嵌套 code）、
+解码后的代码执行结果与原件一致、外来前缀不读、版本不符与截断的报错文本。门禁：
+`:front-native314:test --rerun-tasks` **559** 例全绿；`./gradlew check` 全绿；七个 `--check`
+生成器 0 stale。
+
+**不在本片**：缓存格式的安装点仍在 `embedding`，按可用性选择是 M5.3 切片 1；本片不切换默认链。
+
 ## 5. M5.2 标准库分发与引导
 
 **目标**：把 CPython 3.14 `Lib/` 的纯 Python 部分（187/297）随发行版装配，按 D5 的
