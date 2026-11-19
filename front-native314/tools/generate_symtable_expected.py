@@ -2,11 +2,11 @@
 """Generate the reference symbol tables used by the differential tests.
 
 Runs CPython 3.14's ``_symtable.symtable`` over every file in
-``src/test/resources/symtable/corpus/{exec,eval,err}`` and writes one JSON
+``src/test/resources/symtable/corpus/{exec,eval,single,err}`` and writes one JSON
 object per file, on the same single-line contract the parser corpus uses:
 
 * ``exec`` -> ``{"text": "<B/S/V lines>"}``
-* ``eval`` -> ``{"mode": "eval", "text": "<B/S/V lines>"}``
+* ``eval`` / ``single`` -> ``{"mode": "<mode>", "text": "<B/S/V lines>"}``
 * ``err``  -> ``{"error": {type, message, lineno, offset, end_lineno,
   end_offset, text}}``
 
@@ -115,7 +115,7 @@ def main(argv: list[str]) -> int:
     check = "--check" in argv
     failures = 0
     generated = 0
-    for mode in ("exec", "eval", "err"):
+    for mode in ("exec", "eval", "single", "err"):
         source_dir = CORPUS / mode
         if not source_dir.is_dir():
             continue

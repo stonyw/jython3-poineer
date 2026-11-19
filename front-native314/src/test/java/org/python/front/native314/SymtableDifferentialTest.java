@@ -50,6 +50,11 @@ class SymtableDifferentialTest {
     }
 
     @TestFactory
+    Stream<DynamicTest> singleCorpus() throws IOException, URISyntaxException {
+        return corpusTests("single");
+    }
+
+    @TestFactory
     Stream<DynamicTest> errorCorpus() throws IOException, URISyntaxException {
         return corpusTests("err");
     }
@@ -120,6 +125,7 @@ class SymtableDifferentialTest {
         Ast root = switch (mode) {
             case "exec" -> Parser.parse(text, "<string>");
             case "eval" -> Parser.parseExpression(text, "<string>");
+            case "single" -> Parser.parseInteractive(text, "<string>");
             default -> throw new IllegalArgumentException("unsupported mode " + mode);
         };
         return Symtable.build(root, "<string>").text();

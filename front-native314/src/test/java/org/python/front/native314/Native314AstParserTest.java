@@ -12,9 +12,9 @@ import org.python.core.SourceRefused;
  *
  * <p>{@link Native314AstParser} answers constructor text for {@code runtime} and maps a refusal to
  * {@link SourceRefused}; these tests pin the parts a differential run cannot see on a machine without
- * {@code python3.14}: that {@code exec} and {@code eval} delegate to the parser, that bytes are
- * decoded by their own cookie, and that the modes and switches this slice does not implement are
- * refused by name instead of approximated.
+ * {@code python3.14}: that {@code exec}, {@code eval} and {@code single} delegate to the parser, that
+ * bytes are decoded by their own cookie, and that the modes and switches this slice does not
+ * implement are refused by name instead of approximated.
  */
 class Native314AstParserTest {
 
@@ -57,12 +57,18 @@ class Native314AstParserTest {
     }
 
     @Test
-    void singleModeIsRefusedByName() {
-        SourceRefused refused = refusal(() ->
-                parser.parseAst("pass\n", "<memory>", "single", 0, 0, -1));
+    void singleModeUsesTheInteractiveGrammar() {
+        assertThat(parser.parseAst("pass\n", "<memory>", "single", 0, 0, -1))
+                .isEqualTo(Parser.parseInteractive("pass\n", "<memory>").constructorText());
+    }
 
-        assertThat(refused.report()).startsWith("ValueError: ")
-                .contains("mode 'single'");
+    @Test
+    void singleModeKeepsTheOneStatementRule() {
+        SourceRefused refused = refusal(() ->
+                parser.parseAst("x = 1\ny = 2\n", "<memory>", "single", 0, 0, -1));
+
+        assertThat(refused.report())
+                .contains("multiple statements found while compiling a single statement");
     }
 
     @Test

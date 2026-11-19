@@ -1,0 +1,1 @@
+{"mode":"single","error":{"type":"SyntaxError","message":"multiple statements found while compiling a single statement","lineno":1,"offset":12,"end_lineno":1,"end_offset":16,"text":"total = 0  # c\n"}}

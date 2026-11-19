@@ -14,16 +14,17 @@ import org.python.core.SourceRefused;
  * <p>What it does not do is recorded rather than approximated:
  *
  * <ul>
- *   <li>{@code single} and {@code func_type} modes are refused with {@code ValueError}; neither has a
- *       grammar entry here yet, and a plausible-looking tree for {@code single} would hide the
- *       "multiple statements found" diagnostic the interactive parser raises.
+ *   <li>{@code func_type} mode is refused with {@code ValueError}: the grammar has no {@code func_type}
+ *       entry, and inventing one would accept a signature the interpreter's own compile does not
+ *       accept either.
  *   <li>{@code _feature_version} is refused: the grammar is 3.14's, so accepting a request for an
  *       older version would silently admit syntax that version rejects.
  *   <li>{@code PyCF_TYPE_COMMENTS} is ignored, as it was in slice 2: the tokenizer does not retain
  *       comments, so {@code type_comment} stays {@code None}. A source without a {@code # type:}
  *       comment produces the same tree either way.
- *   <li>{@code optimize > 0} is ignored: {@code __debug__} is not folded until the compiler slice
- *       owns that switch.
+ *   <li>{@code optimize > 0} is ignored: {@code __debug__} is not folded. The compiled code therefore
+ *       still reads the builtin, and {@code assert} still runs, where CPython's {@code compile(...,
+ *       optimize=1)} would drop both.
  * </ul>
  */
 public final class Native314AstParser implements AstParser {
@@ -43,13 +44,24 @@ public final class Native314AstParser implements AstParser {
             int featureVersion) {
         checkSupported(mode, fileName, featureVersion);
         try {
-            Ast tree = mode.equals("eval")
-                    ? Parser.parseExpression(source, fileName)
-                    : Parser.parse(source, fileName);
-            return tree.constructorText();
+            return parseTree(source, fileName, mode).constructorText();
         } catch (ParseError error) {
             throw refuse(error);
         }
+    }
+
+    /**
+     * Parses {@code source} in the compile mode CPython answers with the same root kind.
+     *
+     * <p>{@code single} goes through the interactive grammar, so "multiple statements found while
+     * compiling a single statement" and the expression echo are the interactive parser's own.
+     */
+    static Ast parseTree(String source, String fileName, String mode) {
+        return switch (mode) {
+            case "eval" -> Parser.parseExpression(source, fileName);
+            case "single" -> Parser.parseInteractive(source, fileName);
+            default -> Parser.parse(source, fileName);
+        };
     }
 
     @Override
@@ -73,12 +85,12 @@ public final class Native314AstParser implements AstParser {
 
     private static void checkSupported(String mode, String fileName, int featureVersion) {
         switch (mode) {
-            case "exec", "eval" -> {
+            case "exec", "eval", "single" -> {
                 // Parsed below.
             }
-            case "single", "func_type" -> throw refused(
+            case "func_type" -> throw refused(
                     "ValueError",
-                    "compile() mode '" + mode + "' is not supported by the native parser yet",
+                    "compile() mode 'func_type' is not supported by the native parser",
                     fileName);
             default -> throw refused(
                     "ValueError",
@@ -93,7 +105,7 @@ public final class Native314AstParser implements AstParser {
         }
     }
 
-    private static SourceRefused refuse(ParseError error) {
+    static SourceRefused refuse(ParseError error) {
         return new SourceRefused(
                 report(error),
                 error.typeName(),

@@ -64,7 +64,8 @@
 **切片起点**：M5.1 切片 1 = tokenizer 移植（按 3.14 词法规则，已落地，见 §4.1）；切片 2 =
 PEG 解析器 + 3.14 grammar + AST（手写转写，见 §4.2）。其后建议顺序：切片 3 AST 与 `ast` 模块接缝；
 切片 4 symtable；切片 5 code object / `NativeCode`；切片 6 解释器接缝（`PyCode` 接口）；
-切片 7 语法错误消息对齐；切片 8 `compile()`/`eval()`/`exec()`；切片 9 缓存格式；切片 10 `-m`/REPL 收口。
+切片 7 语法错误消息对齐；切片 8 `compile()`/`eval()`/`exec()`（拆为 8a 编译面 / 8b 树面）；
+切片 9 缓存格式；切片 10 `-m`/REPL 收口。
 其中切片 5 因工作量拆为 **5a/5b/5c**，拆分点见 §4.5。
 
 ### 4.1 切片 1：Java 侧 Python 3.14 tokenizer（2026-11-18，已完成）
@@ -1130,6 +1131,58 @@ symtable 52 + 原生代码 141 + 编译模式 16 + 解释器接缝 153）；`./g
 
 **仍具名分歧**：PEP 695 generic 定义若出现在 finally 体内，其辅助 code 走 `buildAuxCode`
 而不是条目缓存，可能产生相等的重复 code object（只能靠自省 `co_consts` 观察）；本片未加语料。
+
+### 4.19 切片 8a：`compile()` 面与 `eval`/`single` 位置归一化（2026-11-20，已完成）
+
+**范围**：新增 `Native314SourceCompiler`（`SourceCompiler` 的原生实现，`INSTANCE` 单例），七个
+入口接到已完成的 tokenizer/parser/symtable/generator：`compile`/`compileBytes`/
+`compileExpression` 返回 `NativeCode`；`parseAst`/`parseAstBytes`、`symtable`/`symtableBytes`
+复用 `Native314AstParser` 与 `Symtable`；`compileAst`/`rebuildAst` 明确拒绝
+（`NotImplementedError`），留给 8b——树以构造文本跨接缝，回读需要 CPython 编译器的 ASDL 必填
+字段校验表。`func_type` 与 `_feature_version != -1` 仍以 `ValueError` 拒绝；
+`PyCF_TYPE_COMMENTS` 与 `optimize > 0` 忽略，与 `Native314AstParser` 同口径。
+
+**错误映射**：`CompileError` 中以 `" is not implemented until slice 5b"` 结尾的是生成器尚未实现
+的构造 → `NotImplementedError`；其余（`except*` 内离开）→ `SyntaxError`，位置取
+`CompileError` 的字节列。`SourceRefused.python()` 增加 `NotImplementedError` 分支。
+
+**`eval`/`single` 的偏移归一化**：tokenizer 对所有模式都补尾换行（`tokenize` 的表面行为），而
+CPython 的 eval/single 不补。`ParseError` 新增 `EndOfInput { NONE, ENDMARKER,
+IMPLICIT_NEWLINE }`，`syntaxError()` 按出错 token 打标，`Parser.evalReport` 只在 eval/single
+入口归一化：ENDMARKER → `lineno-1`、`offset`/`end_offset` 归 0、`text` 取该物理行；落在隐式
+NEWLINE 上同理；exec 不动。与 3.14 实测一致：`""`→`0/0/""`、`"\n"`→`1/0/"\n"`、
+`"1 +"`→`1/0/"1 +"`、`"1 +\n"`→`4/5`、single `"if 1:"`→`5/-1`。
+
+**single 的“多余语句”定位**（本轮收口）：CPython `pegen.c` 的 `bad_single_statement` 在解析
+成功后回看缓冲区，若还有非空白/注释内容，就以 `tokens[mark-1]`（结束第一句的 NEWLINE）报
+`multiple statements found while compiling a single statement`。原实现把位置固定为 `1/1/1/1`。
+现在 `Parser.interactive()` 记录第一句后消费的 token，失败时以它定位；NEWLINE 若跨行尾注释，
+起点取 `#`（CPython 的 NEWLINE token 覆盖注释），故 `total = 0  # c` 报 `offset 12 /
+end_offset 16`。另一方面交互文法是 `single_compound_stmt NEWLINE`，复合语句后的多余 token 在
+解析阶段就失败，报普通 `invalid syntax`（`if 1:\n    pass\ntotal = 0` → `3/1/3/6`），不是
+multiple-statements 消息；两条路径现在都按参考分流。
+
+**语料与判据**：
+
+- 新增 `compile/corpus/ok/` 6 份（eval/exec、三种模式、bytes、symtable、错误字段）与 `err/`
+  1 份；基准由新生成器 `generate_compile_expected.py` 产出。`CompileSurfaceDifferentialTest`
+  安装 `Native314SourceCompiler.INSTANCE` 后用 `PyRuntime.exec` 真执行：ok 逐 probe 比 `repr`，
+  err 比类型与消息（`PyRaise` 不带行号）。
+- `ok/06_syntax_error_fields.py` 以探针比较 eval/single/exec 的 8 个 `SyntaxError` 字段（含
+  `"\n\n"` 这种纯空行），把偏移归一化钉在语料上。
+- symtable single 语料 3 → 5（新增行尾注释、复合语句后多余语句各一份）；symtable 语料
+  55 → 57。
+- 门禁：`:front-native314:test --rerun-tasks` **543** 例全绿（7d 收口时为 530）；
+  `./gradlew check` 全绿；七个生成器 `--check` 全部 0 stale（code 136、diagnostics 31、
+  parser 97、symtable 57、compile 7 等）。
+
+**具名分歧**：
+
+- 纯空白未终止输入：`compile("  ", ..., "eval")`/`"single"` 我们报 `SyntaxError`
+  `1/0/1/0`、`text="  "`，CPython 报 `IndentationError`、`offset 2`/`end_offset -1`。根因仍是
+  tokenizer 统一补尾换行，eval/single 无法区分“真换行”与“补出来的换行”；收敛需要给 tokenizer
+  增加按模式的尾换行开关（会牵动 `tokenize` 表面），本轮不动。
+- `compile(ast_object)` / `ast.fix_missing_locations` 的树面留 8b。
 
 ## 5. M5.2 标准库分发与引导
 

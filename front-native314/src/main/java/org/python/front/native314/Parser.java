@@ -49,9 +49,9 @@ public final class Parser extends ParserExpr {
             parser.expectEndOfInput();
             return Ast.node("Expression", "body", body);
         } catch (Fail fail) {
-            throw loaded.choose(parser.syntaxError());
+            throw parser.evalReport(loaded.choose(parser.syntaxError()));
         } catch (ParseError error) {
-            throw loaded.choose(error);
+            throw parser.evalReport(loaded.choose(error));
         }
     }
 
@@ -68,26 +68,10 @@ public final class Parser extends ParserExpr {
         try {
             List<Object> body = parser.interactive();
             return Ast.node("Interactive", "body", body);
-        } catch (SingleStatementFail fail) {
-            throw new ParseError(
-                    "SyntaxError",
-                    "multiple statements found while compiling a single statement",
-                    1,
-                    1,
-                    1,
-                    1,
-                    ParseError.lineText(source, 1),
-                    filename);
         } catch (Fail fail) {
-            throw loaded.choose(parser.syntaxError());
+            throw parser.evalReport(loaded.choose(parser.syntaxError()));
         } catch (ParseError error) {
-            throw loaded.choose(error);
-        }
-    }
-
-    private static final class SingleStatementFail extends RuntimeException {
-        SingleStatementFail() {
-            super(null, null, false, false);
+            throw parser.evalReport(loaded.choose(error));
         }
     }
 
@@ -96,13 +80,60 @@ public final class Parser extends ParserExpr {
             throw Fail.INSTANCE;
         }
         List<Object> body = statement();
+        int terminator = pos - 1;
         while (type() == Tokens.NEWLINE) {
             advance();
         }
         if (type() != Tokens.ENDMARKER) {
-            throw new SingleStatementFail();
+            if (body.size() == 1 && body.get(0) instanceof Ast node && isCompound(node.kind())) {
+                // The interactive grammar is `single_compound_stmt NEWLINE`, so the reference
+                // parser never accepts a compound statement with something after it: the leftover
+                // token is an ordinary syntax error, not the single-statement refusal.
+                throw Fail.INSTANCE;
+            }
+            throw multipleStatements(terminator);
         }
         return body;
+    }
+
+    /**
+     * {@code bad_single_statement}: what is left after the accepted statement is not whitespace or
+     * a comment, so the reference refuses it and points at the token that ended the statement.
+     *
+     * <p>Its {@code NEWLINE} token spans a trailing comment as well as the newline, which is why a
+     * line like {@code x = 1  # c} highlights from the {@code #} rather than from the newline.
+     */
+    private ParseError multipleStatements(int terminator) {
+        Token newline = toks[terminator];
+        int row = newline.startRow();
+        int startCol = newline.startCol();
+        int endCol = newline.endCol();
+        Token previous = terminator > 0 ? toks[terminator - 1] : null;
+        int from = previous != null && previous.endRow() == row ? previous.endCol() : 0;
+        List<String> lines = List.of(source.split("\n", -1));
+        if (row >= 1 && row <= lines.size()) {
+            int comment = lines.get(row - 1).indexOf('#', from);
+            if (comment >= 0 && comment < startCol) {
+                startCol = comment;
+            }
+        }
+        return new ParseError(
+                "SyntaxError",
+                "multiple statements found while compiling a single statement",
+                row,
+                startCol + 1,
+                row,
+                endCol + 1,
+                ParseError.lineText(source, row),
+                filename);
+    }
+
+    private static boolean isCompound(String kind) {
+        return switch (kind) {
+            case "FunctionDef", "AsyncFunctionDef", "ClassDef", "If", "While", "For", "AsyncFor",
+                 "Try", "TryStar", "With", "AsyncWith", "Match" -> true;
+            default -> false;
+        };
     }
 
     /**
@@ -1373,6 +1404,96 @@ public final class Parser extends ParserExpr {
         }
         return new ParseError("SyntaxError", "invalid syntax", token.startRow(),
                 token.startCol() + 1, token.endRow(), token.endCol() + 1,
-                ParseError.lineText(source, token.startRow()), filename);
+                ParseError.lineText(source, token.startRow()), filename)
+                .endingAt(endOfInput(index, type));
+    }
+
+    /**
+     * Whether the generic refusal ran out of tokens.
+     *
+     * <p>The tokenizer appends a newline to an unterminated last line, so the token the parser
+     * tripped over can be {@code ENDMARKER} or that fabricated newline. CPython's refusal reads the
+     * token's unresolved column, which is what makes it report zero there; the marker keeps the
+     * fact so {@link #evalReport} can apply the same rule without the tokenizer giving it up.
+     */
+    private ParseError.EndOfInput endOfInput(int index, int type) {
+        if (type == Tokens.ENDMARKER) {
+            return ParseError.EndOfInput.ENDMARKER;
+        }
+        if (type == Tokens.NEWLINE && index == toks.length - 2 && !source.endsWith("\n")) {
+            return ParseError.EndOfInput.IMPLICIT_NEWLINE;
+        }
+        return ParseError.EndOfInput.NONE;
+    }
+
+    /**
+     * The refusal as {@code eval} and {@code single} report it.
+     *
+     * <p>Those modes tokenize the source exactly as written, so a refusal that ran out of tokens is
+     * positioned at the cursor ({@code offset} and {@code end_offset} zero, at the newline count),
+     * and the reported line is the physical line, without a newline the tokenizer would have
+     * appended. Neither adjustment applies to {@code exec}, which appends the newline as the
+     * reference does.
+     */
+    private ParseError evalReport(ParseError error) {
+        int lineno = error.lineno();
+        int offset = error.offset();
+        int endLineno = error.endLineno();
+        int endOffset = error.endOffset();
+        String text = error.text();
+        switch (error.endOfInput()) {
+            case ENDMARKER -> {
+                // ENDMARKER sits one row past the last physical line; the refusal names the line
+                // it ran out on, which is the newline count.
+                lineno = Math.max(0, lineno - 1);
+                offset = 0;
+                endLineno = lineno;
+                endOffset = 0;
+                text = physicalLine(lineno);
+            }
+            case IMPLICIT_NEWLINE -> {
+                offset = 0;
+                endLineno = lineno;
+                endOffset = 0;
+                text = physicalLine(lineno);
+            }
+            case NONE -> {
+                if (text != null && unterminatedLastLine(lineno)) {
+                    if (text.endsWith("\n")) {
+                        text = text.substring(0, text.length() - 1);
+                    }
+                    if (endOffset == -1 && offset == lastLineLength() + 1) {
+                        // No newline closes this line, so the reference's cursor is one column
+                        // left of where an appended one would begin.
+                        offset--;
+                    }
+                }
+            }
+        }
+        return new ParseError(error.typeName(), error.msg(), lineno, offset, endLineno, endOffset,
+                text, error.filename(), error.endOfInput());
+    }
+
+    /** Physical line {@code lineno} as written, with a newline only if the source had one. */
+    private String physicalLine(int lineno) {
+        if (lineno <= 0) {
+            return "";
+        }
+        String[] lines = source.split("\n", -1);
+        if (lineno > lines.length) {
+            return null;
+        }
+        boolean terminated = lineno < lines.length || source.endsWith("\n");
+        return terminated ? lines[lineno - 1] + "\n" : lines[lineno - 1];
+    }
+
+    private boolean unterminatedLastLine(int lineno) {
+        return !source.endsWith("\n") && lineno == source.split("\n", -1).length;
+    }
+
+    private int lastLineLength() {
+        String[] lines = source.split("\n", -1);
+        String last = lines[lines.length - 1];
+        return last.codePointCount(0, last.length());
     }
 }

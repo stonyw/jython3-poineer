@@ -3048,3 +3048,32 @@ surprises 0）；六个 `--check` 生成器全部 0 stale（code 136 份、diagn
 code 未走条目缓存，会出现相等的重复 code object（不可观察，除非自省 `co_consts`）；不新开语料。
 
 **下一片**：8（`compile()`/`eval()`/`exec()` 面）。
+
+## M5.1 切片 8a 明细：`compile()` 面与 eval/single 位置（2026-11-20）
+
+**接缝**：新增 `Native314SourceCompiler`（`SourceCompiler` 的 `INSTANCE`），把
+`compile`/`compileBytes`/`compileExpression` 接到 parser + `Compiler`，`parseAst`/`symtable`
+接到 `Native314AstParser`/`Symtable`；`compileAst`/`rebuildAst` 以 `NotImplementedError`
+明确拒绝（树面留 8b），`func_type`/`_feature_version` 仍为 `ValueError`。`CompileError` 中
+“is not implemented until slice 5b”映射 `NotImplementedError`，其余映射 `SyntaxError`；
+`SourceRefused.python()` 增加 `NotImplementedError` 分支。
+
+**偏移归一化**：`ParseError` 新增 `EndOfInput { NONE, ENDMARKER, IMPLICIT_NEWLINE }` 标记，
+`Parser.evalReport` 只在 eval/single 入口归一化 ENDMARKER/隐式 NEWLINE 的位置与 text（exec 不
+动），因为 tokenizer 对所有模式统一补尾换行。`Parser.interactive()` 的多余语句改用结束第一句的
+NEWLINE 定位（行尾注释时从 `#` 起），复合语句后的多余 token 则按参考报普通 `invalid syntax`。
+
+**语料**：新增 `compile/corpus/{ok×6,err×1}` 与生成器 `generate_compile_expected.py`；
+`CompileSurfaceDifferentialTest` 以 `Native314SourceCompiler.INSTANCE` 真执行，
+`ok/06_syntax_error_fields.py` 钉住 eval/single/exec 的 8 个 `SyntaxError` 字段。symtable
+single 语料 3 → 5（注释、复合语句后多余语句），symtable 57 份。
+
+**判据**：`env -u PYTHONPATH ./gradlew :front-native314:test --rerun-tasks` → **543** 例全绿
+（原生代码 142 / 解释器接缝 154 / 诊断 31 / parser 81 / symtable 57 / tokenizer 31 /
+compile 7 等）；`./gradlew check` 全绿；七个 `--check` 生成器全部 0 stale（code 136、
+diagnostics 31、parser 97、symtable 57、compile 7）。测试不依赖 `python3.14`。
+
+**仍具名分歧**：纯空白未终止输入在 eval/single 下我们报 `SyntaxError 1/0`，CPython 报
+`IndentationError offset 2 / end_offset -1`；需 tokenizer 的模式化尾换行开关才能收敛，本片不做。
+
+**下一片**：8b（`compileAst`/`rebuildAst` 树面 + ASDL 必填字段表）。

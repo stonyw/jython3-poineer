@@ -10,6 +10,23 @@ import java.util.List;
  */
 public final class ParseError extends RuntimeException {
 
+    /**
+     * Where an "invalid syntax" refusal landed when the parser ran out of tokens.
+     *
+     * <p>The reference tokenizer appends a newline to input that lacks one only for {@code exec};
+     * {@code eval} and {@code single} leave the source as written. Either way the generic refusal is
+     * reported with {@code offset == end_offset == 0} at the newline count rather than at a token, so
+     * the position carries the fact rather than a guessed token location.
+     */
+    public enum EndOfInput {
+        /** The refusal points at a real token. */
+        NONE,
+        /** The last token read was {@code ENDMARKER}, one row past the last physical line. */
+        ENDMARKER,
+        /** The last token read was the newline the tokenizer fabricated for an unterminated line. */
+        IMPLICIT_NEWLINE
+    }
+
     private final String typeName;
     private final String msg;
     private final int lineno;
@@ -18,9 +35,15 @@ public final class ParseError extends RuntimeException {
     private final int endOffset;
     private final String text;
     private final String filename;
+    private final EndOfInput endOfInput;
 
     public ParseError(String typeName, String msg, int lineno, int offset, int endLineno,
                       int endOffset, String text, String filename) {
+        this(typeName, msg, lineno, offset, endLineno, endOffset, text, filename, EndOfInput.NONE);
+    }
+
+    public ParseError(String typeName, String msg, int lineno, int offset, int endLineno,
+                      int endOffset, String text, String filename, EndOfInput endOfInput) {
         super(msg);
         this.typeName = typeName;
         this.msg = msg;
@@ -30,6 +53,20 @@ public final class ParseError extends RuntimeException {
         this.endOffset = endOffset;
         this.text = text;
         this.filename = filename;
+        this.endOfInput = endOfInput;
+    }
+
+    /** The same refusal, marked as having landed on the end of the token stream. */
+    ParseError endingAt(EndOfInput where) {
+        if (where == endOfInput) {
+            return this;
+        }
+        return new ParseError(typeName, msg, lineno, offset, endLineno, endOffset, text, filename,
+                where);
+    }
+
+    public EndOfInput endOfInput() {
+        return endOfInput;
     }
 
     public String typeName() {
