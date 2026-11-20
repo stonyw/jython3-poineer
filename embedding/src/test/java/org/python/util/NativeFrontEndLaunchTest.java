@@ -30,9 +30,10 @@ import org.python.util.Jy3Process.Result;
  * session produced, and that it kept producing them after the error, are the observable under test.
  *
  * <p>M5.3 made this front end the launcher's default, so {@link Jy3Process#jy3Command()} measures it
- * too. The last three tests pin the availability-based assembly itself: the default needs no
- * reference interpreter, an explicit {@code stage-a} is where {@code CompilerUnavailable} belongs,
- * and a class path with neither front end says so in one line.
+ * too. The launcher tests at the end pin the availability-based assembly itself: the default needs
+ * no reference interpreter, an explicit {@code stage-a} is where {@code CompilerUnavailable}
+ * belongs, a class path with neither front end says so in one line, and Stage A's jar can be taken
+ * out of the default while an explicit {@code stage-a} then reports the missing jar in one line.
  */
 class NativeFrontEndLaunchTest {
 
@@ -170,7 +171,7 @@ class NativeFrontEndLaunchTest {
     void withoutEitherFrontEndTheDefaultSaysSoInOneLine() throws Exception {
         Result result = Jy3Process.run(
                 work,
-                commandWithoutNativeFrontEnd(),
+                commandWithout("front-native314"),
                 List.of("-c", "print('ran')"),
                 null,
                 withoutReferenceInterpreter());
@@ -184,6 +185,37 @@ class NativeFrontEndLaunchTest {
         assertThat(result.err().strip()).doesNotContain("\n");
     }
 
+    @Test
+    void theDefaultRunsWithTheStageAJarTakenOut() throws Exception {
+        // M5.3 slice 4: Stage A is optional. Nothing on the default path may name its classes, so a
+        // class path that leaves the jar out still answers with the native front end.
+        Result result = Jy3Process.run(
+                work,
+                commandWithout("front-cpython314"),
+                List.of("-c", "print(1 + 1)"),
+                null,
+                withoutReferenceInterpreter());
+
+        assertThat(result.exit()).as(result.err()).isZero();
+        assertThat(result.out()).isEqualTo("2\n");
+        assertThat(result.err()).isEmpty();
+    }
+
+    @Test
+    void stageANamedExplicitlyWithoutItsJarSaysItIsMissing() throws Exception {
+        List<String> command = commandWithout("front-cpython314");
+        command.add(command.indexOf("-cp"), "-Djy3.compiler=stage-a");
+
+        Result result = Jy3Process.run(
+                work, command, List.of("-c", "print('ran')"), null, withoutReferenceInterpreter());
+
+        assertThat(result.exit()).isEqualTo(70);
+        assertThat(result.out()).isEmpty();
+        assertThat(result.err())
+                .isEqualTo("jy3: the Stage A front end is not on this classpath:"
+                        + " front-cpython314 is missing, and `jy3.compiler=stage-a` needs it\n");
+    }
+
     private static Map<String, String> withoutReferenceInterpreter() {
         Map<String, String> environment = new HashMap<>();
         environment.put("JY3_COMPILER", null);
@@ -193,12 +225,12 @@ class NativeFrontEndLaunchTest {
         return environment;
     }
 
-    /** The launcher's class path with the native jar taken out, so only Stage A could answer. */
-    private static List<String> commandWithoutNativeFrontEnd() {
+    /** The launcher's class path with one module's jar taken out, so the rest must answer. */
+    private static List<String> commandWithout(String module) {
         List<String> command = new ArrayList<>(Jy3Process.jy3Command());
         int classpath = command.indexOf("-cp");
         command.set(classpath + 1, Arrays.stream(command.get(classpath + 1).split(File.pathSeparator))
-                .filter(entry -> !entry.contains("front-native314"))
+                .filter(entry -> !entry.contains(module))
                 .collect(Collectors.joining(File.pathSeparator)));
         return command;
     }

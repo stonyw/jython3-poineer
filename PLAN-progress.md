@@ -3390,3 +3390,34 @@ Stage A 与之仅两处不同：`test_io` 513→514 ok / 85→84 fail，`test_ss
 
 **下一片**：M5.3 切片 4（判据 6 的 `front-cpython314` 可选化）。
 
+## M5.3 切片 4 明细：Stage A 可选化（2026-11-20）
+
+**目标**：判据 6 的打包面——默认运行路径不再需要 `front-cpython314`。
+
+**改动**：
+
+- `embedding/build.gradle.kts`：`implementation(project(":front-cpython314"))` 改
+  `runtimeOnly`，测试源集补 `testImplementation`（嵌入测试仍直接点名 Stage A 异常类型）。
+- `FrontEnd`：删掉 `Cpython314Compiler`/`CodeCacheStream` 的静态引用，改为与原生前端同款的
+  按类名反射（`COMPILER`/`FORMAT`），并反射调用 `isAvailable()`/`executable()`；显式 `stage-a`
+  而 jar 不在 classpath 时抛 `Unavailable`，一句话指明缺哪个 jar。
+- `runtime`：新增 `SourceUnavailable`（免栈、带 `advice()`）；Stage A 的
+  `CompilerUnavailable` 改为继承它，`advice()` 文案不变。
+- `jy3`：catch 改为运行时的 `SourceRefused` / `SourceUnavailable`；`abspath` 两行实现随
+  `absolutePath` 落到本地。
+
+**证据**：
+
+- 新增启动器测试两例：去掉 `front-cpython314` 后默认 `-c "print(1+1)"` 得 `2`、exit 0；
+  同一 classpath 上显式 `stage-a` 得
+  `jy3: the Stage A front end is not on this classpath: front-cpython314 is missing, and
+  jy3.compiler=stage-a needs it`、exit 70。
+- 手工复核：用 `installDist/lib` 中除该 jar 外的全部 jar 跑 `java -cp ... org.python.util.jy3
+  -c "print(1+1)"`，输出 `2`、exit 0。
+- 门禁：`:embedding:test` 610 例、`:front-native314:test` 572 例、`:front-cpython314:test`、
+  `./gradlew check`、七个生成器 `--check`（0 stale）。
+
+**收口**：M5 的 §3.1 七条判据全部兑现，M5 状态改为 ✅。Stage A jar 仍随 `installDist` 发布
+（`runtimeOnly`），`-Djy3.compiler=stage-a` 照旧可用；是否从最终产物移除留待单独决定。
+
+

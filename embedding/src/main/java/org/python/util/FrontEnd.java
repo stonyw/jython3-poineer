@@ -2,8 +2,6 @@ package org.python.util;
 
 import org.python.core.CodeCacheFormat;
 import org.python.core.SourceCompiler;
-import org.python.front.cpython314.CodeCacheStream;
-import org.python.front.cpython314.Cpython314Compiler;
 
 /**
  * The one place a process decides which front end compiles its Python.
@@ -14,11 +12,10 @@ import org.python.front.cpython314.Cpython314Compiler;
  * drifting apart. The choice is read once per process from {@value #COMPILER_PROPERTY} (or the
  * {@value #COMPILER_ENVIRONMENT} environment variable, when the property is unset or empty).
  *
- * <p>The native front end is looked up reflectively rather than named in a field, because "is it on
- * this classpath" is the question being answered: a build that leaves the jar out must get one
- * sentence, not a {@code NoClassDefFoundError} out of the first compile. Stage A is a compile-time
- * dependency of this module for now — it is also what {@code stage-a} selects — so it is referenced
- * directly.
+ * <p>Both front ends are looked up reflectively rather than named in a field, because "is it on this
+ * classpath" is the question being answered: a build that leaves either jar out must get one
+ * sentence, not a {@code NoClassDefFoundError} out of the first compile. Stage A is a runtime
+ * dependency of this module, not a compile-time one, so nothing here needs its classes to exist.
  *
  * <p><b>When neither can run.</b> The default is a choice, not a promise that something exists: if
  * the native jar is absent and no CPython 3.14 answers, {@link #assembly()} throws {@link Unavailable}
@@ -40,8 +37,10 @@ final class FrontEnd {
     private static final String NATIVE_CACHE = "org.python.front.native314.NativeCodeCache";
 
     /** Stage A as it is asked for and as it is fallen back to; the reference's own cache form. */
-    private static final Assembly STAGE_A =
-            new Assembly(Cpython314Compiler.COMPILER, CodeCacheStream.FORMAT);
+    private static final String STAGE_A_COMPILER =
+            "org.python.front.cpython314.Cpython314Compiler";
+
+    private static final String STAGE_A_CACHE = "org.python.front.cpython314.CodeCacheStream";
 
     private FrontEnd() {}
 
@@ -76,7 +75,13 @@ final class FrontEnd {
             return native314;
         }
         if ("stage-a".equals(choice)) {
-            return STAGE_A;
+            Assembly stageA = stageAOrNull();
+            if (stageA == null) {
+                throw new Unavailable(
+                        "the Stage A front end is not on this classpath: front-cpython314 is missing,"
+                                + " and `" + COMPILER_PROPERTY + "=stage-a` needs it");
+            }
+            return stageA;
         }
         if (choice != null) {
             throw new Unavailable(
@@ -86,12 +91,18 @@ final class FrontEnd {
         if (native314 != null) {
             return native314;
         }
-        if (Cpython314Compiler.isAvailable()) {
-            return STAGE_A;
+        Assembly stageA = stageAOrNull();
+        if (stageA != null && stageAAvailable()) {
+            return stageA;
+        }
+        if (stageA == null) {
+            throw new Unavailable(
+                    "no source compiler is available: neither front-native314 nor front-cpython314"
+                            + " is on this classpath");
         }
         throw new Unavailable(
                 "no source compiler is available: front-native314 is not on this classpath, and '"
-                        + Cpython314Compiler.executable()
+                        + stageAExecutable()
                         + "' is not a CPython 3.14 that Stage A can run"
                         + " (add front-native314, or install CPython 3.14 and set"
                         + " JY3_REF_PYTHON / -Djython3.refPython)");
@@ -104,6 +115,34 @@ final class FrontEnd {
                     (CodeCacheFormat) member(NATIVE_CACHE, "FORMAT"));
         } catch (ReflectiveOperationException | LinkageError absent) {
             return null;
+        }
+    }
+
+    private static Assembly stageAOrNull() {
+        try {
+            return new Assembly(
+                    (SourceCompiler) member(STAGE_A_COMPILER, "COMPILER"),
+                    (CodeCacheFormat) member(STAGE_A_CACHE, "FORMAT"));
+        } catch (ReflectiveOperationException | LinkageError absent) {
+            return null;
+        }
+    }
+
+    /** Whether Stage A can find a reference interpreter, asked without linking against its classes. */
+    private static boolean stageAAvailable() {
+        try {
+            return (Boolean) Class.forName(STAGE_A_COMPILER).getMethod("isAvailable").invoke(null);
+        } catch (ReflectiveOperationException | LinkageError absent) {
+            return false;
+        }
+    }
+
+    /** The interpreter Stage A would have run, for the sentence that says it does not answer. */
+    private static String stageAExecutable() {
+        try {
+            return (String) Class.forName(STAGE_A_COMPILER).getMethod("executable").invoke(null);
+        } catch (ReflectiveOperationException | LinkageError absent) {
+            return "python3.14";
         }
     }
 

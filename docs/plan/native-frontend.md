@@ -1747,6 +1747,39 @@ Stage A 下跑 `-m test <suite> -j1`（`env -i PATH=...`，Stage A 的 PATH 额�
 `./gradlew :embedding:test`（`env -u PYTHONPATH`，608 例）、`./gradlew check`、七个生成器
 `--check`（0 stale）。
 
+### 切片 4：Stage A 可选化（2026-11-20，已完成）
+
+**目标**：兑现判据 6 的打包面——默认运行路径不再需要 `front-cpython314`，它退化为
+`-Djy3.compiler=stage-a` 才用到的可选回退模块。
+
+**做法**：
+
+- `embedding` 对 `front-cpython314` 的依赖由 `implementation` 改为 `runtimeOnly`，测试源集单独
+  保留 `testImplementation`（嵌入测试仍要直接点名 Stage A 的异常类型）。
+- `FrontEnd` 不再静态引用 `Cpython314Compiler`/`CodeCacheStream`，与原生前端一样按类名反射查
+  找 `COMPILER`/`FORMAT`，并反射调用 `isAvailable()`/`executable()`：
+  - 显式 `stage-a` 且 jar 不在 classpath：报
+    `the Stage A front end is not on this classpath: front-cpython314 is missing, ...`（70）；
+  - 默认装配在原生缺失时仍先问 Stage A 的可运行性，问法和文案不变。
+- `jy3` 不再引用 Stage A 的嵌套异常类型：改 catch 运行时已有的 `SourceRefused`（Stage A 的
+  `CompilationRefused` 与原生语法错误共用此基类）和新增的 `SourceUnavailable`
+  （`CompilerUnavailable` 改为继承它，`advice()` 语义不变）。`abspath` 的两行实现随
+  `absolutePath` 迁到 `jy3` 本地。
+
+**证据**：
+
+- 启动器测试新增两例：`theDefaultRunsWithTheStageAJarTakenOut`（从 classpath 去掉
+  `front-cpython314`，`-c "print(1+1)"` 得 `2`、exit 0）与
+  `stageANamedExplicitlyWithoutItsJarSaysItIsMissing`（同一 classpath 上显式 `stage-a` 得一句话、
+  exit 70）。原有「两边都没有」「显式 stage-a 但解释器不可用」两例继续通过。
+- 手工复核：`java -cp` 使用 `installDist/lib` 里除 `front-cpython314` 外的全部 jar，`-c` 正常。
+- 门禁：`:embedding:test` 610 例（新增 2 例）、`:front-cpython314:test`、
+  `:front-native314:test`、`./gradlew check`、七个生成器 `--check`。
+
+**边界**：Stage A 仍随 `installDist` 发布（`runtimeOnly`），因此 `-Djy3.compiler=stage-a` 在
+默认产物上照旧可用；「可选」指默认路径不依赖它，而不是把它从产物里删掉。是否在最终发布中
+彻底移除 Stage A jar，留待 M5 收口后单独决定。
+
 ## 7. 建议顺序
 
 1. **M5.1 先做最小闭环**：tokenizer → grammar → code object → 解释器，门是判据 1、2、4。

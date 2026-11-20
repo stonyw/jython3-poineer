@@ -24,9 +24,10 @@ import org.python.core.PyRuntime;
 import org.python.core.PyStr;
 import org.python.core.Slots;
 import org.python.core.SourceCompiler;
+import org.python.core.SourceRefused;
+import org.python.core.SourceUnavailable;
 import org.python.core.TracebackReport;
 import org.python.javaclass.JavaInterop;
-import org.python.front.cpython314.Cpython314Compiler;
 
 /**
  * Jython3 launcher: the {@code jy3} command.
@@ -155,13 +156,13 @@ public final class jy3 {
             status = run(args);
         } catch (PyRaise raised) {
             status = reportUncaught(raised);
-        } catch (Cpython314Compiler.CompilationRefused refusal) {
+        } catch (SourceRefused refusal) {
             // The reference compiler has already laid this out the way a Python user reads it:
             // file, line, the offending source, a caret, the reason. Quoting it beats imitating it.
             String report = refusal.report();
             write(report.endsWith("\n") ? report : report + "\n");
             status = FAILED;
-        } catch (Cpython314Compiler.CompilerUnavailable unavailable) {
+        } catch (SourceUnavailable unavailable) {
             write(PROGRAM + ": " + unavailable.advice() + "\n");
             status = INTERNAL_CRASH;
         } catch (RuntimeException | StackOverflowError bug) {
@@ -560,7 +561,7 @@ public final class jy3 {
         if (!Files.isReadable(script)) {
             // CPython resolves the name before complaining, so the path it prints is the working
             // directory's own spelling of itself rather than whatever was typed.
-            write(PROGRAM + ": can't open file '" + Cpython314Compiler.absolutePath(script)
+            write(PROGRAM + ": can't open file '" + absolutePath(script)
                     + "': [Errno 2] No such file or directory\n");
             return USAGE_ERROR;
         }
@@ -570,7 +571,7 @@ public final class jy3 {
         // derived from the search path.
         start(importPath(switches, layout), scriptDirectory(script), switches);
         PyRuntime.setArgv(operands.get(0), operands.subList(1, operands.size()));
-        String resolved = Cpython314Compiler.absolutePath(script);
+        String resolved = absolutePath(script);
         byte[] source = readScript(script);
         if (source == null) {
             write(PROGRAM + ": can't open file '" + resolved
@@ -958,6 +959,16 @@ public final class jy3 {
         }
     }
 
+    /**
+     * The reference's {@code abspath}: the working directory's spelling of the name.
+     *
+     * <p>{@code normalize()} rather than {@code toRealPath()}: {@code abspath} resolves the working
+     * directory, not the file, so a symlinked script keeps the name it was invoked by.
+     */
+    private static String absolutePath(Path script) {
+        return Path.of("").toAbsolutePath().resolve(script).normalize().toString();
+    }
+
     /** CPython's own complaint about an option that lost its argument. */
     private static boolean argumentExpected(String option, String[] args, int at) {
         if (at + 1 < args.length) {
@@ -1011,7 +1022,7 @@ public final class jy3 {
         PyRuntime.CommandLine switches = PyRuntime.commandLine();
         start(importPath(switches, layout), "", switches);
         PyRuntime.setArgv(test.toString(), List.of());
-        String resolved = Cpython314Compiler.absolutePath(test);
+        String resolved = absolutePath(test);
         byte[] source = readScript(test);
         if (source == null) {
             return notImplemented(

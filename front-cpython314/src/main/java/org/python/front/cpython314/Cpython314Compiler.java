@@ -17,6 +17,7 @@ import org.python.core.PyCode;
 import org.python.core.PyRuntime;
 import org.python.core.SourceCompiler;
 import org.python.core.SourceRefused;
+import org.python.core.SourceUnavailable;
 
 /**
  * Stage A of decision D1: CPython 3.14 is the compiler, and this class is the whole seam.
@@ -940,13 +941,14 @@ public final class Cpython314Compiler {
     }
 
     /** Stage A could not be run at all: no reference interpreter, or the wrong one. */
-    public static final class CompilerUnavailable extends RuntimeException {
+    public static final class CompilerUnavailable extends SourceUnavailable {
 
         CompilerUnavailable(String message) {
-            super(message, null, false, false);
+            super(message);
         }
 
         /** What to tell the user, including how to point at a different interpreter. */
+        @Override
         public String advice() {
             return getMessage()
                     + "\nInstall CPython 3.14, or set "
