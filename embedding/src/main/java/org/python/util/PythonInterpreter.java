@@ -6,8 +6,6 @@ import org.python.core.PyObject;
 import org.python.core.PyRaise;
 import org.python.core.PyRuntime;
 import org.python.core.Slots;
-import org.python.front.cpython314.CodeCacheStream;
-import org.python.front.cpython314.Cpython314Compiler;
 import org.python.javaclass.JavaConvert;
 import org.python.javaclass.JavaInterop;
 
@@ -36,8 +34,15 @@ import org.python.javaclass.JavaInterop;
  * exception whose {@code value()} is the exception itself, so a caller can read its type and arguments
  * rather than only its text. A Java exception thrown underneath Python code comes back as a
  * {@code PyRaise} too, and {@code value()} of that is a {@link org.python.javaclass.PyJavaThrowable}
- * holding the original {@code Throwable}. {@link Cpython314Compiler.CompilationRefused} is the source's
- * own fault and is reported as CPython reports it.
+ * holding the original {@code Throwable}. A source that does not compile is the third: it arrives as
+ * the {@code SyntaxError} the reference would have raised, so a caller can catch it the way Python
+ * code catches the same failure.
+ *
+ * <p><b>The front end is the build's, not this class's.</b> The constructor installs the one
+ * {@link FrontEnd} answers for — native when the classpath carries it, Stage A only as an available
+ * fallback — so an embedder needs no CPython to run Python. A caller with a compiler of its own hands
+ * it in afterwards with {@code PyRuntime.setSourceCompiler}, which still overrides what the
+ * constructor installed (D2).
  */
 public class PythonInterpreter {
 
@@ -65,8 +70,12 @@ public class PythonInterpreter {
     public PythonInterpreter(PyModule module) {
         // The runtime reads imported source through this hand-in, because by design it cannot see the
         // compiler itself; an embedder that imports a module needs the same one the launcher uses.
-        PyRuntime.setSourceCompiler(Cpython314Compiler.COMPILER);
-        PyRuntime.setCodeCacheFormat(CodeCacheStream.FORMAT);
+        // `FrontEnd` is the one place that decision is made: native by default, Stage A only when it
+        // is actually available, and a named failure when neither can run. `setSourceCompiler` after
+        // this overrides it, which is the D2 hand-in unchanged.
+        FrontEnd.Assembly frontEnd = FrontEnd.assembly();
+        PyRuntime.setSourceCompiler(frontEnd.compiler());
+        PyRuntime.setCodeCacheFormat(frontEnd.format());
         JavaInterop.install();
         this.namespace = module;
     }
@@ -80,7 +89,7 @@ public class PythonInterpreter {
      * already have set it on a shared {@code __main__} should keep it.
      */
     public void exec(String source) {
-        PyRuntime.exec(Cpython314Compiler.compileSource(source, SOURCE_NAME), namespace, null);
+        PyRuntime.exec(PyRuntime.compileLauncherUnit(source, SOURCE_NAME, "exec", -1), namespace, null);
     }
 
     /** Evaluate one expression and give back the Java object its Python value stands for. */
@@ -175,6 +184,6 @@ public class PythonInterpreter {
 
     private PyObject evaluate(String source) {
         return PyRuntime.eval(
-                Cpython314Compiler.compileExpression(source, SOURCE_NAME), namespace);
+                PyRuntime.compileLauncherUnit(source, SOURCE_NAME, "eval", -1), namespace);
     }
 }

@@ -1912,6 +1912,15 @@ abstract class ParserExpr extends Peg {
                 }
                 expectOp("/");
                 expectSlashFollow(lambda);
+                while (true) {
+                    int saved = mark();
+                    try {
+                        args.add(param(lambda, ParamKind.WITH_DEFAULT, argDefaults));
+                    } catch (Fail fail) {
+                        reset(saved);
+                        break;
+                    }
+                }
                 StarEtc star = optionalStarEtc(lambda);
                 vararg = star.vararg;
                 kwonly.addAll(star.kwonly);

@@ -1,0 +1,8 @@
+{"probe":"r1","repr":"'widget+base'"}
+{"probe":"r2","repr":"'private'"}
+{"probe":"r3","repr":"7"}
+{"probe":"r4","repr":"[0, 1, 2]"}
+{"probe":"r5","repr":"[True, 1, False, False]"}
+{"probe":"r6","repr":"(slice(1, 3, None),)"}
+{"probe":"r7","repr":"['outer-local']"}
+{"probe":"r8","repr":"'outer-local'"}

@@ -3215,3 +3215,58 @@ NaN/-0.0）；解码重建 `NativeCode`，负计数/超长字段/未知 tag 均�
 `~/.local/lib/python3.14/site-packages`。目录不存在时两侧 `sys.path` 相同，不伪造 framework。
 
 **下一片**：M5.2 判据 1–6 全部兑现，M5.2 收口；进入 M5.3 切片 1（编译器按可用性装配）。
+
+## M5.3 切片 1 明细：编译器装配按可用性选择（2026-11-20）
+
+**实现**：
+
+- 新增 `embedding/src/main/java/org/python/util/FrontEnd.java`，`PythonInterpreter` 与 `jy3`
+  共用。显式 `-Djy3.compiler` / `JY3_COMPILER`（`native` / `stage-a`）优先；未指定默认原生；
+  原生不在且 `Cpython314Compiler.isAvailable()` 才回退 Stage A；两者皆缺抛
+  `FrontEnd.Unavailable`（`IllegalStateException`，非 `CompilerUnavailable`），一句话点名两个
+  缺口与 `JY3_REF_PYTHON` / `-Djython3.refPython` 修法。
+- `PythonInterpreter` 构造函数安装该装配，`exec`/`eval` 改走 `PyRuntime.compileLauncherUnit`，
+  与 `import`、`compile()` 同一编译器；构造后 `PyRuntime.setSourceCompiler` 仍覆盖。
+- `jy3` 不再预置 `Cpython314Compiler.COMPILER`：未知名字退出 2，无可用装配退出 70。
+- `embedding` 把 `front-native314` 从 `testImplementation` 提到 `implementation`；
+  `front-cpython314` 仍是编译期依赖（判据 6 留给后续切片）。
+
+**默认切换后补齐的原生差异**（每处先与 `python3.14` 逐行差分，再由语料钉住）：
+
+- 解析器：`def f(a, b=1, /, c=2, d=3)` 的 slash 后带默认参数列表（`ParserExpr`）。
+- 私有名 mangling：类体内名字/属性/`import ... as` 绑定/`IMPORT_FROM`/注解 key 统一走
+  `mangle`；`__x__` 与 `co_name` 不变。
+- `super()`：`LOAD_SUPER_ATTR`（`name<<2 | twoArg<<1 | methodForm`），门禁按参考实测——模块
+  符号表出现过 `super` 即整个模块不用该指令。
+- 调用位方法形 `LOAD_ATTR (name<<1)|1` 压 `[attribute, NULL]`，`CALL` 的 argc 只数显式实参。
+- 内联推导式被闭包捕获的迭代变量 `DEF_COMP_CELL`；类体内联推导式读外层名字的
+  `DEF_FREE_CLASS` 进 `co_freevars`（闭包元组改用 `closureFreeVars(code)`）。
+- `True & True` 保持 `True`（`PyBool` 位运算三件），`True & 1` 仍是 `1`。
+- 元组下标里的切片 `Keys()[1:3,]`（`sliceElement`）。
+- `finally` 内 `return`/`break` 的异常状态：异常进入的副本在 `PUSH_EXC_INFO` 之后运行，新增
+  `FinallyStateCleanup` 在结构化退出点发 `POP_TOP; POP_EXCEPT`；否则
+  `try: raise ... finally: return` 结束后 `sys.exc_info()` 仍可见该异常。
+- 文档字符串 dedent：新增 `cleanDoc` 对齐 `_PyCompile_CleanDoc`（tab 8 列展开、首行去前导空格、
+  其后按最小缩进裁切、`\r\n` 归一为 `\n`；与 `inspect.cleandoc` 不同，不去首尾空行、保留行尾
+  空格）。修好后类/函数 `__doc__` 不带缩进，`__text_signature__` 可切出。
+
+**语料**：新增 ok 101（mangling、super 读写、comp cell、bool 位运算、元组切片、类体 free）、
+ok 102（finally 返回值与异常状态、三种 docstring 形状）、err 26（
+`BaseException.with_traceback() takes exactly one argument (0 given)`）；删除 ok 100
+（`import a.b.c as x` 在无标准库 harness 上必然 `ModuleNotFoundError`，该行为由嵌入测试覆盖）。
+
+**默认切换后仍走 Stage A 的脚本**（`Jy3LauncherTest.REFERENCE_COMPILE_SURFACE`）：m6a 三份
+（`co_code`/`optimize`/`func_type`/type comments/顶层 `await`）、m5 `01_ast_nodes_and_parse`
+（`func_type` 模式）与 `38_generator_frame_locals`（`co_varnames` 里的 `.native_return`）、
+m3 `16_traceback`/`37_code_positions`/`123`–`128`（代码对象与 PEP 657 位置表）、
+m3/uncaught `24/25/27`（生成器回溯）与 `43/44/46/47`（match 失败）的 `~~~^^^` 跨度。都是
+「帧与行号一致、跨度或槽位不同」的内省面，M5.1 已记为原生边界。
+
+**判据**：`:embedding:test` 607 例全绿；`env -u PYTHONPATH ./gradlew :front-native314:test
+--rerun-tasks` 570 例全绿；`./gradlew check` 全绿；七个生成器 `--check` 0 stale。
+
+**具名偏差**：`def f(:` 的错误仍选左括号（`'(' was never closed`）而非冒号，M5.1 错误消息面
+遗留；native 的代码对象带隐藏快变量 `.native_return`、位置表按语句/表达式记，故上述内省脚本
+用 Stage A 回归。
+
+**下一片**：M5.3 切片 2（`jy3 -cp/--class-path`，判据 4）。

@@ -1456,6 +1456,132 @@ wheel；顺带把判据 6（替换 `Lib/` 不需要重建 jar）变成有测试�
 
 **切片起点**：M5.3 切片 1 = 编译器装配点改为「按可用性选择」。依赖 M5.1 可编译、M5.2 可导入。
 
+### 切片 1：编译器装配按可用性选择
+
+**实现**：新增 `embedding/src/main/java/org/python/util/FrontEnd.java`，作为
+`PythonInterpreter` 与 `jy3` 共用的唯一装配点，两边不再各自写死一个编译器。
+
+- 显式选择优先：`-Djy3.compiler`（空值视同未设）或 `JY3_COMPILER`，取值 `native` / `stage-a`。
+  `native` 即使 classpath 缺 jar 也按原样报错，不静默回退；`stage-a` 直接交回，探测留给第一次
+  编译——那正是 `CompilerUnavailable` 该出现的地方。
+- 未指定时默认原生：反射取 `Native314SourceCompiler.INSTANCE` 与
+  `NativeCodeCache.FORMAT`（只依赖 `SourceCompiler`/`CodeCacheFormat` 接口，缺 jar 得到一句话，
+  而不是 `NoClassDefFoundError`）。
+- 原生不在时才考虑 Stage A，且先确认参考解释器「真能跑」：新增
+  `Cpython314Compiler.isAvailable()`，用与驱动相同的 `sys.version_info[:2] == (3, 14)` 探测，
+  `PATH` 上的 3.13 不会被误认，输出被丢弃。
+- 两者都不可用：`FrontEnd.Unavailable`（`IllegalStateException`）用一句话点名
+  `front-native314` 缺失与 `python3.14` 不可运行，并给出 `JY3_REF_PYTHON` /
+  `-Djython3.refPython` 的修法。它刻意**不是** `CompilerUnavailable`：判据 5 要求后者只属于
+  显式 Stage A。
+- `PythonInterpreter` 构造函数安装该装配，`exec`/`eval` 改走
+  `PyRuntime.compileLauncherUnit`，于是与 `import`、`compile()` 用同一个编译器。源码不再出现
+  `Cpython314Compiler`；编译失败以 `PyRaise` 里的 `SyntaxError` 到达调用方（此前是 Stage A 的
+  `CompilationRefused`），与「Python 异常以 `PyRaise` 过界」的既有口径一致。构造之后再调用
+  `PyRuntime.setSourceCompiler` 仍然覆盖，D2 未变。
+- `jy3` 的静态字段不再预置 `Cpython314Compiler.COMPILER`；未知名字退出 2（用法错误），
+  无可用装配退出 70（与 `CompilerUnavailable` 的既有状态一致）。
+- `embedding` 把 `front-native314` 从 `testImplementation` 提升为 `implementation`：
+  `installDist` 与测试子进程都带上它。`front-cpython314` 仍是编译期依赖，它退化为可选回退是
+  判据 6，留给后续切片。
+
+**判据 1/2/5 的证据（JUnit）**：
+
+- `PythonInterpreterTest.theDefaultFrontEndIsTheNativeOne`：默认装配就是
+  `Native314SourceCompiler.INSTANCE` 与 `NativeCodeCache.FORMAT`。
+- `withoutAReferenceInterpreterExecEvalAndInvokeStillWork`：`jython3.refPython` 指向不存在
+  路径时，`exec` / `eval` / `invoke` 均成功（判据 2）。
+- `aCompilerHandedInAfterConstructionStillOverridesTheDefault`：构造后交入 Stage A、再把参考
+  解释器指走，`exec` 抛 `CompilerUnavailable`——hand-in 确实覆盖了构造函数的默认（判据 1）。
+- `aSourceThatDoesNotCompileArrivesAsTheSyntaxErrorTheReferenceRaises`：嵌入方的编译错误口径。
+- `NativeFrontEndLaunchTest` 三例：无 `-D` 且无参考解释器时 `-c` 正常（判据 1、2 的 CLI 侧）；
+  显式 `stage-a` 且解释器缺席时退出 70 并报 `CompilerUnavailable`（判据 5）；class path 去掉
+  `front-native314` 且无参考解释器时，默认路径用一行说明两者都不可用。
+
+**默认切换暴露并修掉的原生差异**（语料 101／102 与 err 26 钉住）：
+
+默认从 Stage A 换成原生后，M1–M6a 语料里一些此前由参考编译器「兜住」的路径才第一次用原生
+编译。下面每一处都先与 `python3.14` 逐行差分，再补进原生语料：
+
+1. 解析器：`def f(a, b=1, /, c=2, d=3)`。CPython 3.14 允许 slash 之后再来一串带默认参数，
+   `ParserExpr.parameters` 的 `slash_with_default` 分支原先只收一个，现在按 `param_with_default*`
+   收（`01_ast_nodes_and_parse.py` 因此从「解析失败」变成「只差 `func_type` 模式」）。
+2. 私有名 mangling：`Compiler.mangle` 在类体编译期间改写名字、属性、`import ... as` 绑定、
+   `IMPORT_FROM` 与注解 key，`__x__` 形式不变；`co_name` 保持原文（13_slots、32_descriptor_protocol）。
+3. `super()`：新增 `LOAD_SUPER_ATTR`（`name<<2 | twoArg<<1 | methodForm`）。门禁照参考实测：
+   模块符号表里出现过 `super`（哪怕只读）就整个模块不用该指令；无参形式要求 `__class__` 是 FREE
+   且 `co_varnames` 非空（10_super、11_super_attribute_form、121_super_book）。
+4. 调用位的方法形 `LOAD_ATTR (name<<1)|1`：压 `[attribute, NULL]`，`CALL` 的 argc 仍只数显式实参
+   （15_exceptions、24_group_names、39_add_note、73_oserror 一类）。
+5. 内联推导式被闭包捕获的迭代变量：`DEF_COMP_CELL` 同时进 `co_varnames` 与 `co_cellvars`，
+   prologue `MAKE_CELL`，循环体 `STORE_DEREF`（102_property_table）。
+6. 类体内联推导式读外层函数的名字：`DEF_FREE_CLASS` 的符号照参考进 `co_freevars` 而不是
+   `co_varnames`，闭包元组用 `closureFreeVars(code)` 组装（31_class_body_cells）。
+7. `True & True` 是 `True` 而 `True & 1` 是 `1`：`PyBool` 的位运算三件在两侧都是 bool 时保持
+   bool（68_bool_dictionary）。
+8. 元组下标里的切片：`Keys()[1:3,]` 是 `BUILD_SLICE 2` 加 `BUILD_TUPLE 1`（161_memoryview_slice）。
+9. **`finally` 里 `return`／`break` 的异常状态**：异常进入的 finally 副本在 `PUSH_EXC_INFO` 之后
+   运行，从它退出必须把异常状态弹干净。新增 `FinallyStateCleanup`，在结构化退出点发
+   `POP_TOP; POP_EXCEPT`（值在、状态在其下，和参考的 `POP_TOP; POP_EXCEPT` 同序）。漏掉时
+   `try: raise ... finally: return` 结束后 `sys.exc_info()` 还能看到那个异常
+   （`aReturnInAFinallyReplacesTheExceptionUnderway`）。
+10. **文档字符串 dedent**：新增 `Compiler.cleanDoc`，对齐 `_PyCompile_CleanDoc`：tab 按 8 列展开、
+    首行去前导空格、其后各行去掉「非空行里最小缩进」，换行按 `splitlines` 读（`\r\n` 存成 `\n`）。
+    与 `inspect.cleandoc` 的关键差别是**不去掉首尾空行**、行尾空格保留；此前 docstring 原样入库，
+    类/函数的 `__doc__` 带缩进，`__text_signature__` 也就切不出来（118_constructor_tables）。
+
+**默认切换后仍走 Stage A 的参考编译器面**（`Jy3LauncherTest.REFERENCE_COMPILE_SURFACE`）：
+
+1. M6a 的 `10_compile_modes_and_optimize.py`、`12_compile_ast_inputs.py`、
+   `13_async_top_level_await.py` 逐字节比较 `co_code`、`optimize`、`func_type` /
+   `_feature_version`、type comments 与顶层 `await`——正是 M5.1 记录的原生前端边界。
+2. M3 的 `16_traceback`、`37_code_positions`、`123`–`128` 把代码对象和 PEP 657 位置表读回来：
+   原生前端按语句/表达式记位置、异常表是自有四 varint 编码、跨清理的返回值放在隐藏的
+   `.native_return` 快变量里，这些都能被 `dis` 式内省看到。`118_constructor_tables` 修好 dedent
+   后归队默认原生。
+3. `m3/uncaught` 的 `24/25/27`（生成器回溯）与 `43/44/46/47`（match 失败）只差 PEP 657 的
+   `~~~^^^` 跨度：帧与行号一致，跨度粒度不同。
+4. `m5/corpus/38_generator_frame_locals.py` 打印 `co_varnames`，隐藏的 `.native_return` 在那里
+   可见；`m5/corpus/01_ast_nodes_and_parse.py` 要 `ast.parse(mode="func_type")`，原生解析器不提供。
+
+**仍未处理的一处（记录，不阻塞本切片）**：
+
+1. `def f(:` 的错误选择不同：参考报 `SyntaxError: invalid syntax` 指着冒号，原生报
+   `'(' was never closed` 指着左括号。原生先把整段源码词法化，恢复过程到达 ENDMARKER 后，
+   tokenizer 的括号错误压过了更靠后的语法错误；参考是惰性词法化，解析器在冒号处失败时还没读到
+   EOF。这是 M5.1 错误消息面的遗留，对应 parity 用例暂时显式跑 Stage A，另加
+   `theDefaultFrontEndReportsASyntaxErrorTheWayTheReferenceDoes` 覆盖默认路径的常见未闭合括号。
+
+### 离线可用的模块面（核实）
+
+用户要求写明的口径，实测与源码如下——**`Lib/` 只是纯 Python 标准库，不等于整套 CPython 标准库**：
+
+- `Lib/` 由 `stdlib/tools/sync_lib.py` 生成：只复制 `sys.stdlib_module_names` 中带 `.py` 或
+  `__init__.py` 的名字，另加生成的 `_sysconfigdata_*.py`；当前 188 个顶层条目。
+  `_ssl.py`、`_socket.py`、`_json.py`、`_sqlite3.py` 都不存在——扩展模块不是文件。
+- 扩展模块由运行时用 Java 实现：`PyRuntime` 的 `BUILTIN_MODULE_NAMES`（含 `_socket`、
+  `_json`、`zlib`、`binascii`、`_hashlib`、`_sre`、`array`、`mmap`、`_datetime`、`_random`、
+  `_csv`、`_struct`、`_codecs*` 等）加上启动时单独装入的 `_ssl`、`_posixsubprocess`、
+  `select`、`pyexpat`。`_socket`、`_json` 来自模块表，`_ssl` 来自单独注册；三者都能在
+  离线 `jy3` 上 `import`，`ssl`、`socket`、`json` 因此可用（已实测）。
+- 不可用的是「纯 Python 文件在、它要求的扩展不在」的那一层，实测（`PATH=/usr/bin:/bin`、
+  `JY3_REF_PYTHON` 指向不存在路径）：
+  - `sqlite3` / `_sqlite3`：`Lib/sqlite3/dbapi2.py` 第 27 行 `from _sqlite3 import *` 失败；
+    `_sqlite3` 未实现是既定决定（见 `docs/sqlite3-inventory.md`，替代为 `zxJDBC`）。
+  - `ctypes`（`_ctypes`）、`lzma`（`_lzma`）、`bz2`（`_bz2`）、`curses`（`_curses`）、
+    `tkinter`（`_tkinter`）、`readline`、`tracemalloc`（`_tracemalloc`）、`cProfile`
+    （`_lsprof`）均 `ModuleNotFoundError`。
+  - 顶层 `import` 成功不等于能力齐全：`dbm`、`multiprocessing`、`queue`、`uuid`、`decimal`
+    都能导入，但对应的 `_dbm`/`_gdbm`、`_multiprocessing`、`_queue`、`_uuid`、`_decimal`
+    缺席，走到依赖它们的路径才会失败。
+- 结论：判据 2/3 的「无 `python3.14` 可运行」只承诺 Java 模块表覆盖到的路径；离线模块面比带
+  CPython 时窄，窄在扩展模块。把这条写明，避免把 `sqlite3` 这类既有缺口误记为 M5.3 的回归。
+
+**本切片门禁**：`./gradlew :embedding:test`（607 例）、
+`env -u PYTHONPATH ./gradlew :front-native314:test --rerun-tasks`（570 例）、`./gradlew check`、
+七个生成器的 `--check`（0 stale）。`-cp/--class-path`、无 `python3.14` 的 `-m`/REPL 与判据 6 的
+`front-cpython314` 可选化留给后续切片。
+
 ## 7. 建议顺序
 
 1. **M5.1 先做最小闭环**：tokenizer → grammar → code object → 解释器，门是判据 1、2、4。

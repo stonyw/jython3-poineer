@@ -28,16 +28,38 @@ public final class PyBool extends PyObject {
     // --- numeric slots ---------------------------------------------------------------------
     //
     // A bool computes as the integer it stands for, which is why every one of these answers is an
-    // {@code int} rather than another bool: {@code True + True} is {@code 2}.
+    // {@code int} rather than another bool: {@code True + True} is {@code 2}. The bitwise three are
+    // the exception CPython writes twice over: two bools keep a bool ({@code True & True} is
+    // {@code True}), while a bool and anything else falls through to the integer slot
+    // ({@code True & 1} is {@code 1}).
 
     @Override
     public PyObject binaryOp(BinaryOp op, PyObject other) {
+        if (other instanceof PyBool b && isBitwise(op)) {
+            return bothTruthValues(op, this, b);
+        }
         return Numeric.integerSlot(op, this, other);
     }
 
     @Override
     public PyObject reflectedOp(BinaryOp op, PyObject other) {
+        if (other instanceof PyBool b && isBitwise(op)) {
+            return bothTruthValues(op, b, this);
+        }
         return Numeric.integerSlot(op, other, this);
+    }
+
+    private static boolean isBitwise(BinaryOp op) {
+        return op == BinaryOp.AND || op == BinaryOp.OR || op == BinaryOp.XOR;
+    }
+
+    private static PyObject bothTruthValues(BinaryOp op, PyBool left, PyBool right) {
+        return of(
+                switch (op) {
+                    case AND -> left.value && right.value;
+                    case OR -> left.value || right.value;
+                    default -> left.value != right.value;
+                });
     }
 
     @Override

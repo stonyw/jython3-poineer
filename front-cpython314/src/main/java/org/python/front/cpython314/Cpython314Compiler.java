@@ -568,6 +568,34 @@ public final class Cpython314Compiler {
         return configured == null || configured.isEmpty() ? DEFAULT_EXECUTABLE : configured;
     }
 
+    /**
+     * Whether Stage A can actually run here: the named interpreter exists and is a CPython 3.14.
+     *
+     * <p>The assembly point asks this before falling back to Stage A, because the compiler class
+     * being on the classpath is a different fact from its interpreter being installed. The probe is
+     * the driver's own version test rather than a bare {@code --version}, so a 3.13 on {@code PATH}
+     * is not mistaken for the front end this build needs. Nothing is written to either stream.
+     */
+    public static boolean isAvailable() {
+        try {
+            Process process = new ProcessBuilder(
+                    executable(),
+                    "-I",
+                    "-S",
+                    "-c",
+                    "import sys; raise SystemExit(0 if sys.version_info[:2] == (3, 14) else 1)")
+                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                    .redirectError(ProcessBuilder.Redirect.DISCARD)
+                    .start();
+            return process.waitFor() == 0;
+        } catch (IOException unavailable) {
+            return false;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
     /** {@code os.path.abspath} of a path that exists, without a subprocess. */
     public static String absolutePath(Path script) {
         // normalize() rather than toRealPath(): abspath resolves the working directory, not the

@@ -6,8 +6,11 @@ import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.python.util.Jy3Process.Result;
@@ -25,6 +28,11 @@ import org.python.util.Jy3Process.Result;
  * prompts and the traceback of an error it recovers from to stderr, and this launcher writes no
  * prompt at all, so comparing stderr would compare a line editor with its absence. The values the
  * session produced, and that it kept producing them after the error, are the observable under test.
+ *
+ * <p>M5.3 made this front end the launcher's default, so {@link Jy3Process#jy3Command()} measures it
+ * too. The last three tests pin the availability-based assembly itself: the default needs no
+ * reference interpreter, an explicit {@code stage-a} is where {@code CompilerUnavailable} belongs,
+ * and a class path with neither front end says so in one line.
  */
 class NativeFrontEndLaunchTest {
 
@@ -117,6 +125,79 @@ class NativeFrontEndLaunchTest {
         assertThat(result.exit()).isEqualTo(2);
         assertThat(result.out()).isEmpty();
         assertThat(result.err()).contains("unknown compiler 'pegen'");
+    }
+
+    @Test
+    void theDefaultLauncherRunsWithoutAReferenceInterpreter() throws Exception {
+        // No -D at all: this is the binary as installed, and the reference interpreter is pointed at
+        // a path that does not exist so that only a front end needing no subprocess can pass.
+        Result result = Jy3Process.run(
+                work,
+                Jy3Process.jy3Command(),
+                List.of("-c", "print(1 + 1)"),
+                null,
+                withoutReferenceInterpreter());
+
+        assertThat(result.exit()).as(result.err()).isZero();
+        assertThat(result.out()).isEqualTo("2\n");
+        assertThat(result.err()).isEmpty();
+    }
+
+    @Test
+    void stageANamedExplicitlyStillReportsCompilerUnavailable() throws Exception {
+        List<String> command = new ArrayList<>(Jy3Process.jy3Command());
+        command.add(command.indexOf("-cp"), "-Djy3.compiler=stage-a");
+
+        Result result = Jy3Process.run(
+                work,
+                command,
+                List.of("-c", "print('ran')"),
+                null,
+                withoutReferenceInterpreter());
+
+        // Criterion 5: the explicit choice is the only place this report belongs.
+        assertThat(result.exit()).isEqualTo(70);
+        assertThat(result.out()).isEmpty();
+        assertThat(result.err())
+                .startsWith("jy3: cannot run '/nonexistent/python3.14' as the Stage A compiler")
+                .contains("Install CPython 3.14");
+    }
+
+    @Test
+    void withoutEitherFrontEndTheDefaultSaysSoInOneLine() throws Exception {
+        Result result = Jy3Process.run(
+                work,
+                commandWithoutNativeFrontEnd(),
+                List.of("-c", "print('ran')"),
+                null,
+                withoutReferenceInterpreter());
+
+        assertThat(result.exit()).isEqualTo(70);
+        assertThat(result.out()).isEmpty();
+        assertThat(result.err())
+                .startsWith("jy3: no source compiler is available:")
+                .contains("front-native314")
+                .contains("/nonexistent/python3.14");
+        assertThat(result.err().strip()).doesNotContain("\n");
+    }
+
+    private static Map<String, String> withoutReferenceInterpreter() {
+        Map<String, String> environment = new HashMap<>();
+        environment.put("JY3_COMPILER", null);
+        environment.put("JY3_REF_PYTHON", "/nonexistent/python3.14");
+        environment.put("PYTHONPATH", null);
+        environment.put("PYTHONHOME", null);
+        return environment;
+    }
+
+    /** The launcher's class path with the native jar taken out, so only Stage A could answer. */
+    private static List<String> commandWithoutNativeFrontEnd() {
+        List<String> command = new ArrayList<>(Jy3Process.jy3Command());
+        int classpath = command.indexOf("-cp");
+        command.set(classpath + 1, Arrays.stream(command.get(classpath + 1).split(File.pathSeparator))
+                .filter(entry -> !entry.contains("front-native314"))
+                .collect(Collectors.joining(File.pathSeparator)));
+        return command;
     }
 
     private static List<String> cpythonCommand() {

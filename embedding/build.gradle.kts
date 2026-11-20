@@ -6,12 +6,12 @@ plugins {
 dependencies {
     api(project(":runtime"))
     implementation(project(":front-cpython314"))
+    // The native front end ships as the default (M5.3). `FrontEnd` still reaches it reflectively, so
+    // a custom class path that leaves the jar out gets a sentence rather than a linkage error; this
+    // dependency is what puts it on the launcher's own class path and in `installDist`. Stage A stays
+    // for `-Djy3.compiler=stage-a` until the milestone that makes it an optional fallback.
+    implementation(project(":front-native314"))
     implementation(project(":javainterop"))
-    // Only the tests name a front end other than the reference one: the launcher reaches the native
-    // compiler reflectively, and the tests put it on the class path so that `-Djy3.compiler=native`
-    // can be exercised end to end. The dependency moves into `implementation` when the launcher's
-    // default becomes native.
-    testImplementation(project(":front-native314"))
 }
 
 application {

@@ -21,6 +21,9 @@ import org.python.core.PyStr;
 import org.python.core.PyTraceback;
 import org.python.core.PyTuple;
 import org.python.core.Slots;
+import org.python.front.cpython314.Cpython314Compiler;
+import org.python.front.native314.Native314SourceCompiler;
+import org.python.front.native314.NativeCodeCache;
 import org.python.interop.fixtures.Panel;
 import org.python.interop.fixtures.Widget;
 import org.python.javaclass.PyJavaThrowable;
@@ -969,5 +972,72 @@ class PythonInterpreterTest {
                 .satisfies(original -> assertThat(original)
                         .isInstanceOf(IllegalStateException.class)
                         .hasMessage("widget is broken"));
+    }
+
+    // --- the front end ---------------------------------------------------------------------
+    //
+    // M5.3: the interpreter no longer names Stage A. The default is the front end this class path can
+    // run, and these pin both halves of that sentence — native when it is there, and a compiler handed
+    // in afterwards still winning — plus what an embedder sees when no reference interpreter exists.
+
+    @Test
+    void theDefaultFrontEndIsTheNativeOne() {
+        assertThat(FrontEnd.assembly().compiler()).isSameAs(Native314SourceCompiler.INSTANCE);
+        assertThat(FrontEnd.assembly().format()).isSameAs(NativeCodeCache.FORMAT);
+    }
+
+    @Test
+    void withoutAReferenceInterpreterExecEvalAndInvokeStillWork() {
+        String previous = System.getProperty(REFERENCE_PYTHON);
+        System.setProperty(REFERENCE_PYTHON, "/nonexistent/python3.14");
+        try {
+            PythonInterpreter py = new PythonInterpreter();
+            py.exec("def double(n):\n    return n * 2\n");
+            py.exec("answer = double(21)\n");
+
+            assertThat(py.eval("answer")).isEqualTo(42);
+            assertThat(py.eval("'jy' + '3'")).isEqualTo("jy3");
+            assertThat(py.invoke("double", 4)).isEqualTo(8);
+        } finally {
+            restoreProperty(REFERENCE_PYTHON, previous);
+        }
+    }
+
+    @Test
+    void aCompilerHandedInAfterConstructionStillOverridesTheDefault() {
+        PythonInterpreter py = new PythonInterpreter();
+        String previous = System.getProperty(REFERENCE_PYTHON);
+        // Stage A with no interpreter to run is the clearest witness that the hand-in took effect:
+        // the default front end would have compiled the line without complaint.
+        PyRuntime.setSourceCompiler(Cpython314Compiler.COMPILER);
+        System.setProperty(REFERENCE_PYTHON, "/nonexistent/python3.14");
+        try {
+            assertThatThrownBy(() -> py.exec("stage_a_probe = 1\n"))
+                    .isInstanceOf(Cpython314Compiler.CompilerUnavailable.class);
+        } finally {
+            restoreProperty(REFERENCE_PYTHON, previous);
+            PyRuntime.setSourceCompiler(Native314SourceCompiler.INSTANCE);
+            PyRuntime.setCodeCacheFormat(NativeCodeCache.FORMAT);
+        }
+    }
+
+    @Test
+    void aSourceThatDoesNotCompileArrivesAsTheSyntaxErrorTheReferenceRaises() {
+        PythonInterpreter py = new PythonInterpreter();
+
+        assertThatThrownBy(() -> py.exec("def f(:\n"))
+                .isInstanceOf(PyRaise.class)
+                .hasMessageContaining("SyntaxError");
+    }
+
+    /** The property Stage A reads for its interpreter's path; the test only needs to point it away. */
+    private static final String REFERENCE_PYTHON = "jython3.refPython";
+
+    private static void restoreProperty(String name, String previous) {
+        if (previous == null) {
+            System.clearProperty(name);
+        } else {
+            System.setProperty(name, previous);
+        }
     }
 }

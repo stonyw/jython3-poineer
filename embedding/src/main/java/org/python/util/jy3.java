@@ -26,7 +26,6 @@ import org.python.core.Slots;
 import org.python.core.SourceCompiler;
 import org.python.core.TracebackReport;
 import org.python.javaclass.JavaInterop;
-import org.python.front.cpython314.CodeCacheStream;
 import org.python.front.cpython314.Cpython314Compiler;
 
 /**
@@ -101,27 +100,19 @@ public final class jy3 {
     private static final String PROGRAM_VERSION = "0.1.0-M4";
 
     /**
-     * Which front end to run on: {@code stage-a} (the default) or {@code native}.
+     * Which front end to run on: native by default, Stage A when this classpath cannot supply it.
      *
-     * <p>The reference compiler is the default until the native one is assembled into the launcher;
-     * {@code -Djy3.compiler=native} or {@code JY3_COMPILER=native} asks for the other so that the
-     * same launcher can be measured both ways. The native classes are looked up by name because this
-     * module does not depend on {@code front-native314} — the milestone that switches the default is
-     * also the one that adds the dependency and chooses by availability.
+     * <p>{@code -Djy3.compiler=stage-a} keeps the reference compiler reachable for a debugging run,
+     * and {@code -Djy3.compiler=native} refuses a classpath that lacks the native jar instead of
+     * falling back. The selection itself is {@link FrontEnd}'s, shared with the embedding API; only
+     * the launcher's reporting of a bad name belongs here.
      */
-    private static final String COMPILER_PROPERTY = "jy3.compiler";
-
-    private static final String COMPILER_ENVIRONMENT = "JY3_COMPILER";
-
-    private static final String NATIVE_COMPILER =
-            "org.python.front.native314.Native314SourceCompiler";
-
-    private static final String NATIVE_CACHE = "org.python.front.native314.NativeCodeCache";
+    private static final String COMPILER_PROPERTY = FrontEnd.COMPILER_PROPERTY;
 
     /** The compiler this process installed, and the cache form that pairs with it. */
-    private static SourceCompiler sourceCompiler = Cpython314Compiler.COMPILER;
+    private static SourceCompiler sourceCompiler;
 
-    private static CodeCacheFormat codeCacheFormat = CodeCacheStream.FORMAT;
+    private static CodeCacheFormat codeCacheFormat;
 
     private static final String USAGE =
             "usage: " + PROGRAM + " [option] ... [-c cmd | -m mod | file | -] [arg] ...\n"
@@ -214,8 +205,9 @@ public final class jy3 {
 
     /** Parse the command line, compile whatever it names, run it. Returns the exit status. */
     private static int run(String[] args) {
-        if (!selectCompiler()) {
-            return USAGE_ERROR;
+        int setup = selectCompiler();
+        if (setup != PASSED) {
+            return setup;
         }
         String command = null;
         String module = null;
@@ -697,41 +689,29 @@ public final class jy3 {
     }
 
     /**
-     * Read {@link #COMPILER_PROPERTY} / {@link #COMPILER_ENVIRONMENT} and install the front end it
-     * names, answering {@code false} after explaining a name this build cannot honour.
+     * Install the front end this process should run on, answering the exit status when it cannot.
      *
-     * <p>The native compiler is reached reflectively; that is the price of keeping the launcher's
-     * compile-time dependencies at the reference front end until the assembly milestone. A class
-     * path without {@code front-native314} therefore fails here with one line rather than with a
-     * {@code NoClassDefFoundError} out of the first compile.
+     * <p>{@link FrontEnd} makes the decision, shared with the embedding API: native by default, Stage
+     * A only when it can actually run, and an explicit name honoured as asked. Only a name this build
+     * does not know is the launcher's own business, and it is a usage error; a classpath with no
+     * usable front end at all is reported in one line and leaves as a crash, because the harness
+     * reads that as an installation fault rather than something a command line can fix.
      */
-    private static boolean selectCompiler() {
-        String choice = System.getProperty(COMPILER_PROPERTY);
-        if (choice == null) {
-            choice = System.getenv(COMPILER_ENVIRONMENT);
-        }
-        if (choice == null || choice.isEmpty() || choice.equals("stage-a")) {
-            return true;
-        }
-        if (!choice.equals("native")) {
+    private static int selectCompiler() {
+        String choice = FrontEnd.requested();
+        if (choice != null && !choice.equals("native") && !choice.equals("stage-a")) {
             write(PROGRAM + ": unknown compiler '" + choice + "'; expected stage-a or native\n");
-            return false;
+            return USAGE_ERROR;
         }
         try {
-            sourceCompiler = (SourceCompiler) nativeMember(NATIVE_COMPILER, "INSTANCE");
-            codeCacheFormat = (CodeCacheFormat) nativeMember(NATIVE_CACHE, "FORMAT");
-            return true;
-        } catch (ReflectiveOperationException | LinkageError absent) {
-            write(PROGRAM + ": the native front end is not on this classpath: "
-                    + "front-native314 is missing, and `" + COMPILER_PROPERTY
-                    + "=native` needs it\n");
-            return false;
+            FrontEnd.Assembly assembly = FrontEnd.assembly();
+            sourceCompiler = assembly.compiler();
+            codeCacheFormat = assembly.format();
+            return PASSED;
+        } catch (FrontEnd.Unavailable unavailable) {
+            write(PROGRAM + ": " + unavailable.getMessage() + "\n");
+            return INTERNAL_CRASH;
         }
-    }
-
-    private static Object nativeMember(String className, String field)
-            throws ReflectiveOperationException {
-        return Class.forName(className).getField(field).get(null);
     }
 
     /**

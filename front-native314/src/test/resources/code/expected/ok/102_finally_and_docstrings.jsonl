@@ -1,0 +1,7 @@
+{"probe":"r1","repr":"'returned'"}
+{"probe":"r2","repr":"(None, None)"}
+{"probe":"r3","repr":"0"}
+{"probe":"r4","repr":"'a\\nb\\n'"}
+{"probe":"r5","repr":"'x\\ny\\n'"}
+{"probe":"r6","repr":"'a\\nb  \\n'"}
+{"probe":"r7","repr":"'a\\nb\\n'"}

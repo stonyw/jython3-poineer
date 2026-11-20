@@ -48,6 +48,30 @@ public final class Jy3Process {
         return jy3Command("-Djy3.compiler=native");
     }
 
+    /**
+     * The same launcher with Stage A named explicitly.
+     *
+     * <p>For tests that measure the reference compiler's own surface rather than the build's default:
+     * M5.3 made native the default, and the M6a compile-surface scripts exercise what M5.1 recorded as
+     * outside it ({@code co_code} bytes, {@code optimize}, {@code func_type}, {@code _feature_version},
+     * type comments, top-level await). Naming Stage A is the launcher's own switch, not a test hook.
+     */
+    public static List<String> jy3CommandStageA() {
+        return jy3Command("-Djy3.compiler=stage-a");
+    }
+
+    /**
+     * The environment that carries {@link #jy3CommandStageA()}'s choice into a child process.
+     *
+     * <p>A {@code -D} property reaches a child only if the child is handed it, and a corpus script that
+     * starts {@code sys.executable} does not: the child runs the installed launcher with its own
+     * command line. {@code JY3_COMPILER} is the launcher's other input, inherited through the
+     * environment, so a test measuring the reference compiler sets both and the child measures it too.
+     */
+    public static Map<String, String> stageAEnvironment() {
+        return Map.of("JY3_COMPILER", "stage-a");
+    }
+
     private static List<String> jy3Command(String property) {
         String classpath = System.getProperty("java.class.path");
         if (classpath == null || classpath.isEmpty()) {

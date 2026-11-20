@@ -145,6 +145,16 @@ public final class Compiler {
             for (Map.Entry<String, Integer> symbol : entry.symbols.entrySet()) {
                 String name = symbol.getKey();
                 int scope = (symbol.getValue() >> 12) & 0xF;
+                if (classBody && (symbol.getValue() & Symtable.DEF_FREE_CLASS) != 0) {
+                    // A class body that also binds a name the enclosing function owns keeps the
+                    // assignment in the class dictionary (STORE_NAME) but still needs the enclosing
+                    // cell: a comprehension in the body and any method that closes over the name
+                    // reach it as a free variable. CPython lists it in co_freevars, not co_varnames.
+                    if (!freeVars.contains(name)) {
+                        freeVars.add(name);
+                    }
+                    continue;
+                }
                 if (scope == Symtable.LOCAL) {
                     if (annotationScope && name.equals(".format")) {
                         continue;
@@ -158,6 +168,14 @@ public final class Compiler {
                     cellVars.add(name);
                 } else if (scope == Symtable.FREE) {
                     freeVars.add(name);
+                }
+                if ((symbol.getValue() & Symtable.DEF_COMP_CELL) != 0
+                        && !cellVars.contains(name)) {
+                    // A comprehension's iteration target that something inside the comprehension
+                    // closes over stays a fast local of the enclosing scope, but CPython also makes
+                    // it a cell so the closure can reach it: it is listed in both co_varnames and
+                    // co_cellvars and gets a MAKE_CELL in the prologue.
+                    cellVars.add(name);
                 }
             }
             if (classBody && entry.needsClassClosure) {
@@ -251,6 +269,23 @@ public final class Compiler {
         int scopeOf(String name) {
             Integer value = entry.symbols.get(name);
             return value == null ? -1 : (value >> 12) & 0xF;
+        }
+
+        /**
+         * Whether a name occupies a cell slot, which includes an inlined comprehension's iteration
+         * target closed over from inside the comprehension: that one keeps a LOCAL scope bit but
+         * carries {@code DEF_COMP_CELL}, and every read or write of it dereferences the cell.
+         */
+        boolean isCell(String name) {
+            Integer value = entry.symbols.get(name);
+            return scopeOf(name) == Symtable.CELL
+                    || (value != null && (value & Symtable.DEF_COMP_CELL) != 0);
+        }
+
+        /** A class-body name the enclosing function owns that the body also binds. */
+        boolean isClassFree(String name) {
+            Integer value = entry.symbols.get(name);
+            return classBody && value != null && (value & Symtable.DEF_FREE_CLASS) != 0;
         }
 
         int slot(String name) {
@@ -372,6 +407,20 @@ public final class Compiler {
         }
     }
 
+    /**
+     * The exception state a {@code finally} pushed after {@code PUSH_EXC_INFO}, popped before a
+     * structured exit leaves that copy.
+     *
+     * <p>A {@code finally} body runs three ways: after the normal completion of the body (no handler
+     * state), from an exit inside the body (again none, the exit already ran it), and from the
+     * handler an exception entered. The third copy begins after {@code PUSH_EXC_INFO}, so a
+     * {@code return} written in it has to restore the outer exception state first — CPython emits
+     * {@code POP_EXCEPT} before {@code RETURN_VALUE} for exactly that reason. Without it the
+     * exception that led into the finally stays visible to {@code sys.exc_info()} after the function
+     * has answered.
+     */
+    private static final class FinallyStateCleanup implements Cleanup {}
+
     /** A {@code with} level whose {@code __exit__} has to be called before leaving. */
     private static final class WithCleanup implements Cleanup {}
 
@@ -397,6 +446,16 @@ public final class Compiler {
     private final String fileName;
     private Scope scope;
     private CodeBuilder builder;
+
+    /**
+     * The class whose body is being compiled, for private-name mangling; {@code null} outside one.
+     *
+     * <p>CPython's compiler carries the same value and nothing but a class block changes it, so it
+     * stays in force through every function and lambda nested in the body: {@code self.__x} in a
+     * method of {@code C} is {@code self._C__x}. A nested class sets its own name and restores the
+     * outer one when its body is done.
+     */
+    private String privateName;
     private Deque<Loop> loops = new ArrayDeque<>();
 
     /**
@@ -630,7 +689,7 @@ public final class Compiler {
         int start = 0;
         if (docstring != null) {
             builder.at(module);
-            builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyStr.of(docstring)));
+            builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyStr.of(cleanDoc(docstring))));
             builder.emit(Opcodes.STORE_NAME, builder.addName("__doc__"));
             start = 1;
         }
@@ -863,7 +922,7 @@ public final class Compiler {
                 storeName(node, str(target.field("id")));
             }
             case "Attribute" -> {
-                String attribute = str(target.field("attr"));
+                String attribute = mangle(str(target.field("attr")));
                 expression(ast(target.field("value")));
                 builder.at(target);
                 builder.emit(Opcodes.COPY, 1);
@@ -967,7 +1026,8 @@ public final class Compiler {
             case "Attribute" -> {
                 expression(ast(target.field("value")));
                 builder.at(target);
-                builder.emit(Opcodes.DELETE_ATTR, builder.addName(str(target.field("attr"))));
+                builder.emit(
+                        Opcodes.DELETE_ATTR, builder.addName(mangle(str(target.field("attr")))));
             }
             case "Subscript" -> {
                 expression(ast(target.field("value")));
@@ -1168,6 +1228,12 @@ public final class Compiler {
                 if (handler.name != null) {
                     clearExceptName(site, handler.name);
                 }
+            } else if (cleanup instanceof FinallyStateCleanup) {
+                // The handler copy runs with the entered exception and the saved state above the
+                // base, so both go: the value first (CPython's POP_TOP), then the state.
+                builder.at(site);
+                builder.emit(Opcodes.POP_TOP);
+                builder.emit(Opcodes.POP_EXCEPT);
             } else if (cleanup instanceof FinallyCleanup fin) {
                 compileFinallyBody(fin, fin.outerBase);
             }
@@ -1176,12 +1242,27 @@ public final class Compiler {
 
     /** Runs a {@code finally} body with the loop/cleanup context that surrounded the try. */
     private void compileFinallyBody(FinallyCleanup fin, int base) {
+        compileFinallyBody(fin, base, false);
+    }
+
+    /**
+     * Runs a {@code finally} body, optionally as the copy the exception handler entered.
+     *
+     * <p>{@code handlerCopy} marks the copy compiled after {@code PUSH_EXC_INFO}: a structured exit
+     * from it — {@code return}, {@code break}, {@code continue} — has to pop the exception state it
+     * pushed before it goes, which is what {@link FinallyStateCleanup} does. The other copies run
+     * with no handler state and add nothing.
+     */
+    private void compileFinallyBody(FinallyCleanup fin, int base, boolean handlerCopy) {
         Deque<Loop> savedLoops = loops;
         List<Cleanup> savedCleanups = new ArrayList<>(cleanups);
         int savedBase = stackBase;
         loops = new ArrayDeque<>(fin.outerLoops);
         cleanups.clear();
         cleanups.addAll(fin.outerCleanups);
+        if (handlerCopy) {
+            cleanups.add(new FinallyStateCleanup());
+        }
         stackBase = base;
         block(fin.body);
         stackBase = savedBase;
@@ -1249,7 +1330,7 @@ public final class Compiler {
             CodeBuilder.Label guardCleanup = builder.newLabel();
             CodeBuilder.Handler guard =
                     builder.startHandler(guardCleanup, base + 1, true);
-            compileFinallyBody(fin, base + 2);
+            compileFinallyBody(fin, base + 2, true);
             builder.endHandler(guard);
             builder.at(node);
             // Restore the exception that was being handled before this finally ran, then re-raise
@@ -1325,7 +1406,7 @@ public final class Compiler {
             builder.emit(Opcodes.PUSH_EXC_INFO);
             CodeBuilder.Label guardCleanup = builder.newLabel();
             CodeBuilder.Handler guard = builder.startHandler(guardCleanup, base + 1, true);
-            compileFinallyBody(fin, base + 2);
+            compileFinallyBody(fin, base + 2, true);
             builder.endHandler(guard);
             builder.at(node);
             builder.emit(Opcodes.SWAP, 2);
@@ -1593,10 +1674,25 @@ public final class Compiler {
                 } else if (name.indexOf('.') < 0) {
                     storeName(node, asname);
                 } else {
-                    int dot = name.lastIndexOf('.');
-                    builder.at(node);
-                    builder.emit(Opcodes.IMPORT_FROM, builder.addName(name.substring(dot + 1)));
-                    storeName(node, asname);
+                    // CPython walks the module one component at a time, dropping the parent between
+                    // the steps: `import a.b.c as x` is IMPORT_FROM b, SWAP 2, POP_TOP,
+                    // IMPORT_FROM c, STORE x, POP_TOP. Reaching straight for `c` on the top module
+                    // asks the wrong object for the last name.
+                    int dot = name.indexOf('.');
+                    while (dot >= 0) {
+                        int next = name.indexOf('.', dot + 1);
+                        String component =
+                                name.substring(dot + 1, next < 0 ? name.length() : next);
+                        builder.at(node);
+                        builder.emit(Opcodes.IMPORT_FROM, builder.addName(mangle(component)));
+                        if (next < 0) {
+                            storeName(node, asname);
+                        } else {
+                            builder.emit(Opcodes.SWAP, 2);
+                            builder.emit(Opcodes.POP_TOP);
+                        }
+                        dot = next;
+                    }
                     builder.at(node);
                     builder.emit(Opcodes.POP_TOP);
                 }
@@ -1629,7 +1725,7 @@ public final class Compiler {
             String name = str(alias.field("name"));
             String asname = alias.field("asname") == null ? null : str(alias.field("asname"));
             builder.at(node);
-            builder.emit(Opcodes.IMPORT_FROM, builder.addName(name));
+            builder.emit(Opcodes.IMPORT_FROM, builder.addName(mangle(name)));
             storeName(node, asname == null ? name : asname);
         }
         builder.at(node);
@@ -2355,7 +2451,10 @@ public final class Compiler {
 
         List<Object> bases = seq(node.field("bases"));
         List<Object> keywords = seq(node.field("keywords"));
-        List<String> classFree = freeVarsOf(entry);
+        // The class body's own free list, which for a name the body also binds is not the same as
+        // the symbol table's scope bits: it arrives through DEF_FREE_CLASS. Building the tuple from
+        // the finished code object keeps the two in step whatever the reason for the free variable.
+        List<String> classFree = closureFreeVars(code);
         builder.at(node);
         builder.emit(Opcodes.LOAD_BUILD_CLASS);
         builder.emit(Opcodes.PUSH_NULL);
@@ -3128,6 +3227,8 @@ public final class Compiler {
         boolean outerExceptStar = inExceptStar;
         Map<Ast, Integer> outerAnnotationIndex = annotationIndex;
         Set<Ast> outerConditionalAnnotations = conditionalAnnotations;
+        String outerPrivate = privateName;
+        privateName = name;
         Scope inner = new Scope(parent, entry, qualName, body);
         scope = inner;
         builder = inner.builder;
@@ -3170,7 +3271,7 @@ public final class Compiler {
         }
         int start = 0;
         if (docstring != null) {
-            builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyStr.of(docstring)));
+            builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyStr.of(cleanDoc(docstring))));
             builder.emit(Opcodes.STORE_NAME, builder.addName("__doc__"));
             start = 1;
         }
@@ -3226,6 +3327,7 @@ public final class Compiler {
                         inner.varNames,
                         inner.cellVars,
                         inner.freeVars);
+        privateName = outerPrivate;
         scope = parent;
         builder = outer;
         loops = outerLoops;
@@ -3406,7 +3508,7 @@ public final class Compiler {
                 builder.emit(Opcodes.COPY, 2);
                 builder.emit(
                         Opcodes.LOAD_CONST,
-                        builder.addConst(PyStr.of(str(target.field("id")))));
+                        builder.addConst(PyStr.of(mangle(str(target.field("id"))))));
                 builder.emit(Opcodes.STORE_SUBSCR);
                 if (guarded) {
                     builder.mark(skipped);
@@ -3548,7 +3650,7 @@ public final class Compiler {
 
         String docstring = expressionBody == null ? docString(body) : null;
         if (docstring != null) {
-            builder.addConst(PyStr.of(docstring));
+            builder.addConst(PyStr.of(cleanDoc(docstring)));
         }
         int flags = CO_OPTIMIZED | CO_NEWLOCALS;
         if (entry.varargs) {
@@ -3764,7 +3866,7 @@ public final class Compiler {
             case "Attribute" -> {
                 expression(ast(target.field("value")));
                 builder.at(target);
-                builder.emit(Opcodes.STORE_ATTR, builder.addName(str(target.field("attr"))));
+                builder.emit(Opcodes.STORE_ATTR, builder.addName(mangle(str(target.field("attr")))));
             }
             case "Subscript" -> {
                 expression(ast(target.field("value")));
@@ -3800,12 +3902,22 @@ public final class Compiler {
         }
     }
 
+    /**
+     * {@code _Py_Mangle} as the compiler uses it: every name and attribute spelled in a class body
+     * is rewritten for the innermost enclosing class before it reaches the symbol table or the
+     * code's name table. The symbol table has already done the same to its own keys, which is what
+     * makes the lookup agree.
+     */
+    private String mangle(String name) {
+        return privateName == null ? name : Symtable.mangle(privateName, name);
+    }
+
     private boolean fastHidden(String name) {
         return inlinedComp > 0 && fastHidden.contains(name);
     }
 
     private void loadFastName(String name) {
-        if (scope.scopeOf(name) == Symtable.CELL) {
+        if (scope.isCell(name)) {
             builder.emit(Opcodes.LOAD_DEREF, scope.slot(name));
         } else {
             builder.emit(Opcodes.LOAD_FAST, scope.slot(name));
@@ -3813,6 +3925,7 @@ public final class Compiler {
     }
 
     private void loadName(Ast node, String name) {
+        name = mangle(name);
         builder.at(node);
         int where = scope.scopeOf(name);
         if (scope.classBody && inlinedComp > 0) {
@@ -3820,7 +3933,8 @@ public final class Compiler {
             // comprehension's own targets and genuine free variables stay in the frame.
             if (fastHidden(name)) {
                 loadFastName(name);
-            } else if (where == Symtable.CELL || where == Symtable.FREE) {
+            } else if (scope.isClassFree(name) || where == Symtable.CELL
+                    || where == Symtable.FREE) {
                 builder.emit(Opcodes.LOAD_DEREF, scope.slot(name));
             } else {
                 builder.emit(Opcodes.LOAD_GLOBAL, builder.addName(name) << 1);
@@ -3884,10 +3998,11 @@ public final class Compiler {
     }
 
     private void storeName(Ast node, String name) {
+        name = mangle(name);
         builder.at(node);
         int where = scope.scopeOf(name);
         if (fastHidden(name)) {
-            if (where == Symtable.CELL) {
+            if (scope.isCell(name)) {
                 builder.emit(Opcodes.STORE_DEREF, scope.slot(name));
             } else {
                 builder.emit(Opcodes.STORE_FAST, scope.slot(name));
@@ -3921,6 +4036,7 @@ public final class Compiler {
     }
 
     private void deleteName(Ast node, String name) {
+        name = mangle(name);
         builder.at(node);
         int where = scope.scopeOf(name);
         if (scope.module) {
@@ -4013,9 +4129,12 @@ public final class Compiler {
             case "JoinedStr" -> joinedStr(node);
             case "FormattedValue" -> formattedValue(node);
             case "Attribute" -> {
+                if (superAttribute(node, false)) {
+                    return;
+                }
                 expression(ast(node.field("value")));
                 builder.at(node);
-                builder.emit(Opcodes.LOAD_ATTR, builder.addName(str(node.field("attr"))) << 1);
+                builder.emit(Opcodes.LOAD_ATTR, builder.addName(mangle(str(node.field("attr")))) << 1);
             }
             case "Subscript" -> {
                 expression(ast(node.field("value")));
@@ -4102,7 +4221,7 @@ public final class Compiler {
         }
         for (String target : targets) {
             builder.emit(Opcodes.LOAD_FAST_AND_CLEAR, scope.slot(target));
-            if (scope.scopeOf(target) == Symtable.CELL) {
+            if (scope.isCell(target)) {
                 builder.emit(Opcodes.MAKE_CELL, scope.slot(target));
             }
         }
@@ -4731,8 +4850,76 @@ public final class Compiler {
         builder.mark(end);
     }
 
+    /**
+     * Emits {@code super(...).name} as {@code LOAD_SUPER_ATTR} where CPython does, else says no.
+     *
+     * <p>The instruction is handed the loaded {@code super}, the class and the value, and answers the
+     * attribute itself; the method form also leaves the receiver slot a {@code CALL} expects. It is
+     * used only while the builtin is what {@code super} resolves to: a module that names {@code super}
+     * anywhere at its own level — even just to read it — keeps every such read on the ordinary call,
+     * which is why the gate looks at the module's symbol table rather than the method's. The
+     * one-argument {@code super(C)} form stays a call too, and so does the implicit form outside a
+     * method, since that is exactly what the {@code __class__} cell being a free variable means.
+     *
+     * @return whether the attribute was emitted
+     */
+    private boolean superAttribute(Ast attribute, boolean methodForm) {
+        Ast call = ast(attribute.field("value"));
+        if (!"Call".equals(call.kind())) {
+            return false;
+        }
+        Ast func = ast(call.field("func"));
+        if (!"Name".equals(func.kind()) || !"super".equals(str(func.field("id")))) {
+            return false;
+        }
+        List<Object> args = seq(call.field("args"));
+        if (!seq(call.field("keywords")).isEmpty() || args.size() > 2) {
+            return false;
+        }
+        for (Object arg : args) {
+            if ("Starred".equals(ast(arg).kind())) {
+                return false;
+            }
+        }
+        int where = scope.scopeOf("super");
+        if (where != -1 && where != Symtable.GLOBAL_IMPLICIT) {
+            return false;
+        }
+        Scope root = scope;
+        while (root.parent != null) {
+            root = root.parent;
+        }
+        if (root.entry.symbols.containsKey("super")) {
+            return false;
+        }
+        if (args.isEmpty()) {
+            if (scope.entry.type != Symtable.FUNCTION_BLOCK
+                    || scope.scopeOf("__class__") != Symtable.FREE
+                    || scope.entry.varnames.isEmpty()) {
+                return false;
+            }
+        } else if (args.size() == 1) {
+            return false;
+        }
+        loadName(call, "super");
+        if (args.isEmpty()) {
+            loadName(call, "__class__");
+            loadName(call, scope.entry.varnames.get(0));
+        } else {
+            expression(ast(args.get(0)));
+            expression(ast(args.get(1)));
+        }
+        builder.at(attribute);
+        builder.emit(
+                Opcodes.LOAD_SUPER_ATTR,
+                (builder.addName(mangle(str(attribute.field("attr")))) << 2)
+                        | (args.size() == 2 ? 2 : 0)
+                        | (methodForm ? 1 : 0));
+        return true;
+    }
+
     private void call(Ast node) {
-        expression(ast(node.field("func")));
+        Ast func = ast(node.field("func"));
         List<Object> args = seq(node.field("args"));
         List<Object> keywords = seq(node.field("keywords"));
         boolean expands = false;
@@ -4746,8 +4933,25 @@ public final class Compiler {
                 expands = true;
             }
         }
-        builder.at(node);
-        builder.emit(Opcodes.PUSH_NULL);
+        // A call whose callee is an attribute asks LOAD_ATTR for the method form, which pushes the
+        // attribute and the receiver slot together. That is what CPython does, and it matters for the
+        // message of a refusal: a built-in method reached this way keeps the name of the class that
+        // defines it (`BaseException.with_traceback()`), where the plain form names the instance's
+        // class. The receiver slot it pushes is null in this runtime, so the argument count is the
+        // same as for the plain form.
+        boolean superCall =
+                !expands && "Attribute".equals(func.kind()) && superAttribute(func, true);
+        boolean methodForm = !superCall && !expands && "Attribute".equals(func.kind());
+        if (methodForm) {
+            expression(ast(func.field("value")));
+            builder.at(func);
+            builder.emit(
+                    Opcodes.LOAD_ATTR, (builder.addName(mangle(str(func.field("attr")))) << 1) | 1);
+        } else if (!superCall) {
+            expression(func);
+            builder.at(node);
+            builder.emit(Opcodes.PUSH_NULL);
+        }
         if (!expands) {
             for (Object arg : args) {
                 expression(ast(arg));
@@ -4901,6 +5105,32 @@ public final class Compiler {
 
     /** Pushes the subscript key: an ordinary expression, or a slice object. */
     private void subscriptKey(Ast slice) {
+        if ("Tuple".equals(slice.kind())) {
+            // A tuple key is the one place a slice can hide inside another expression:
+            // `mv[0:2,]` is a one-element tuple whose element is a slice, and CPython builds the
+            // slice inside the tuple. Nothing else in the tuple is special.
+            List<Object> elements = seq(slice.field("elts"));
+            boolean nestedSlice = false;
+            boolean starred = false;
+            for (Object element : elements) {
+                String kind = ast(element).kind();
+                nestedSlice |= "Slice".equals(kind);
+                starred |= "Starred".equals(kind);
+            }
+            if (nestedSlice && !starred) {
+                for (Object element : elements) {
+                    sliceElement(ast(element));
+                }
+                builder.at(slice);
+                builder.emit(Opcodes.BUILD_TUPLE, elements.size());
+                return;
+            }
+        }
+        sliceElement(slice);
+    }
+
+    /** One element of a subscript key: a slice builds a slice object, anything else is itself. */
+    private void sliceElement(Ast slice) {
         if (!"Slice".equals(slice.kind())) {
             expression(slice);
             return;
@@ -4977,6 +5207,83 @@ public final class Compiler {
         }
         Object constant = value.field("value");
         return constant instanceof String text ? text : null;
+    }
+
+    /**
+     * The text a leading string literal becomes once CPython has dedented it.
+     *
+     * <p>{@code _PyCompile_CleanDoc} rewrites the constant before it is stored as {@code __doc__}:
+     * tabs are expanded to eight-column stops, the first line loses its leading spaces, and every
+     * following line loses the indentation the least-indented non-blank line of that group carries.
+     * Blank lines are cut the same way, so a line of three spaces in a body indented by two keeps
+     * one. Nothing is stripped above or below, which is the difference from {@code
+     * inspect.cleandoc}: a docstring that opens and closes on its own lines keeps both empty lines,
+     * and a line of trailing spaces survives. Line breaks are read the way {@code splitlines} reads
+     * them, so a {@code \r\n} docstring is stored with {@code \n} between its lines.
+     */
+    private static String cleanDoc(String doc) {
+        List<String> lines = new ArrayList<>();
+        int start = 0;
+        for (int i = 0; i < doc.length(); i++) {
+            char c = doc.charAt(i);
+            if (c == '\n' || c == '\r') {
+                lines.add(expandTabs(doc.substring(start, i)));
+                if (c == '\r' && i + 1 < doc.length() && doc.charAt(i + 1) == '\n') {
+                    i++;
+                }
+                start = i + 1;
+            }
+        }
+        lines.add(expandTabs(doc.substring(start)));
+
+        int margin = Integer.MAX_VALUE;
+        for (int i = 1; i < lines.size(); i++) {
+            String line = lines.get(i);
+            int indent = 0;
+            while (indent < line.length() && line.charAt(indent) == ' ') {
+                indent++;
+            }
+            if (indent < line.length()) {
+                margin = Math.min(margin, indent);
+            }
+        }
+
+        StringBuilder cleaned = new StringBuilder();
+        String first = lines.get(0);
+        int skip = 0;
+        while (skip < first.length() && first.charAt(skip) == ' ') {
+            skip++;
+        }
+        cleaned.append(first, skip, first.length());
+        for (int i = 1; i < lines.size(); i++) {
+            String line = lines.get(i);
+            cleaned.append('\n');
+            cleaned.append(line, margin == Integer.MAX_VALUE ? 0 : Math.min(margin, line.length()),
+                    line.length());
+        }
+        return cleaned.toString();
+    }
+
+    /** {@code str.expandtabs(8)} on one line, whose column starts at zero. */
+    private static String expandTabs(String line) {
+        if (line.indexOf('\t') < 0) {
+            return line;
+        }
+        StringBuilder expanded = new StringBuilder();
+        int column = 0;
+        for (int i = 0; i < line.length(); i++) {
+            char c = line.charAt(i);
+            if (c == '\t') {
+                do {
+                    expanded.append(' ');
+                    column++;
+                } while (column % 8 != 0);
+            } else {
+                expanded.append(c);
+                column++;
+            }
+        }
+        return expanded.toString();
     }
 
     private static Ast ast(Object value) {
