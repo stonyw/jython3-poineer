@@ -1653,6 +1653,100 @@ jar；同一段 `from extras.lab import Answer` 程序分别用 `-cp <dir>`、`-
 七个生成器的 `--check`（0 stale）。判据 3 的「无 `python3.14` 跑 `-m`/REPL」与判据 6 的
 `front-cpython314` 可选化留给后续切片。
 
+### 切片 3：M5 总账（2026-11-20，已完成）
+
+**做法**：同一构建（`./gradlew :embedding:installDist`）、同一天，17 套回归分别在原生与
+Stage A 下跑 `-m test <suite> -j1`（`env -i PATH=...`，Stage A 的 PATH 额外带
+`/opt/homebrew/bin`，环境变量 `JY3_COMPILER=stage-a`），再按每例的 START/结果行重建名单，
+**逐测试名**比对两份名单；只有名字与结果都在才算一致，套级计数相同不算。
+
+**17 套逐数（原生，ran/ok/fail/err/skip）**：
+
+| 套 | 原生 | Stage A | 差异 |
+|---|---|---|---|
+| test_io | 675/513/85/57/20 | 675/514/84/57/20 | `CBufferedReaderTest.test_threads` |
+| test_bytes | 325/298/6/8/13 | 同 | — |
+| test_str | 139/120/2/10/7 | 同 | — |
+| test_memoryview | 171/124/0/27/20 | 同 | — |
+| test_array | 893/809/14/42/28 | 同 | — |
+| test_re | 166/129/21/12/4 | 同 | — |
+| test_csv | 134/130/0/0/4 | 同 | — |
+| test_tarfile | 768/426/8/1/333 | 同 | — |
+| test_socket | 749/198/8/24/519 | 同 | — |
+| test_ssl | 207/102/42/29/34 | 207/101/42/30/34 | `ContextTests.test_sni_callback_race` |
+| test_os | 385/171/11/11/192 | 同 | — |
+| test_descr | 163/145/4/6/8 | 同 | — |
+| test_class | 42/39/1/0/2 | 同 | — |
+| test_types | 128/124/0/2/2 | 同 | — |
+| test_json | 225/224/0/0/1 | 同 | — |
+| test_runpy | 40/28/0/12/0 | 同 | — |
+| test_importlib | 335/297/0/0/38 | 同 | — |
+
+15 套零差异；两处差异都已定性为**非前端缺陷**（下两条）。原生重测的数字与旧记录逐数一致。
+
+**差异 1：`test_io.CBufferedReaderTest.test_threads`（运行时竞态，不属 M5 面）**
+
+- 现象：20 个线程共享同一个 `io.BufferedReader(io.FileIO(path,'rb'), 8)`，按 `1`/`19` 交替
+  `read`；参考得 1000×256 字节，本运行时偶得 999。
+- 复现：把上面的程序单独跑 5 次，**原生与 Stage A 各 5/5 全部丢字节**（原生 999 != 1000）。
+  这排除了「前端编错」：两个编译器生成同一程序后行为一致，问题在
+  `runtime/.../BufferedReader` 的填充/消费临界区。
+- 处置：作为**运行时具名待办**登记，不混入 M5 记账；Stage A 那次 ok 只是线程调度把它躲过去，
+  不代表已覆盖。
+
+**差异 2：`test_ssl.ContextTests.test_sni_callback_race`（原生 ok 是空跑）**
+
+- 该测试的 `deadline = time.monotonic() + 0.1` 在 worker 进入前就耗尽：实测
+  `run_concurrently` 本身耗约 100ms，而 worker 比 deadline 晚 0.6–2ms，循环体**零执行**，
+  于是「没有错误」被记成 ok。
+- 原生侧 `_wrap_bio` 还没接线，这条路径走不到实际的 SSL 对象，所以真正的结论是
+  **未覆盖**，不是「原生更好」。Stage A 在该测试上报 error 属于接线缺口的暴露。
+- 处置：登记为具名边界，文档注明「原生 ok 是空跑」，避免以后被当成已覆盖。
+
+**默认切换暴露并就地修掉的真缺陷**（本切片一起提交）：
+
+1. **async-for/comprehension 栈平衡**（`Compiler.java`）：推导式内的 `stackBase` 按保存值恢复；
+   async-for 的 `JUMP_BACKWARD_NO_INTERRUPT` 回跳到 `SEND` 而不是 `GET_ANEXT`；`asyncForStatement`
+   拆开异常路径与恢复路径的 handler。修前 `asyncio` 语料在原生下炸栈，修后与参考一致。
+2. **字符串转义解码错误**（`Literal.java`/`Peg.java`/`ParserExpr.java`/`Parser.java`）：位置按
+   「转义起点 .. 解码器最后消费的字符」的升码点下标计算，源码中非 ASCII 字面字符每字符按
+   `\UXXXXXXXX` 拼写计 10（每码点 +9）；消息形如
+   `(unicode error) 'unicodeescape' codec can't decode bytes in position S-E: <detail>`，
+   bytes 的 `\x` 为 `(value error) invalid \x escape at position N`。21 例对拍全部一致
+   （两例只差 `SyntaxWarning`）。
+3. **`single` 模式的块内展示与 `sys.displayhook`**：判据是「模块作用域」而非「第一层」——
+   `with`/`if`/`for` 块内的表达式语句也展示，函数/类体内不展示；运行时 `INTRINSIC_PRINT`
+   改为调用 `sys.displayhook`（`None` 不调用），替换 hook 后生效。`singleprobe.py` 7 例与参考
+   `IDENTICAL`。
+4. **`-i` 接管道 stdin**（`jy3`）：参考的 `Py_FdIsInteractive` 在 `-i` 下对管道也答 yes，因此
+   stdin 直接进交互循环，不再先整程序编译、跑完再续交互。
+5. **`os.sendfile` 的 `headers`/`trailers`/`flags`**（`PosixModule`/`SocketModule`）：按
+   「头块 → 文件字节 → 尾块」各做一次非阻塞写，短写即返回已写字节数；非零 `flags` 抛
+   `NotImplementedError`。`SocketModule.writeFdOrBlocked` 把 EAGAIN 归一为 -1。
+
+**297 名普查**（`-m test` 逐模块名单，默认原生 vs Stage A）：
+
+- 结果 **240 OK / 55 ModuleNotFoundError / 2 SKIPPED**，两编译器逐模块零差异。
+- 与切片 80 的 `239/56/2` 相比只多 1 名：`_functools`（M5.2 切片 1 新增的加速器）由
+  `ModuleNotFoundError` 转 `OK`，缺的名额同步减一；其余名字与结果不变。
+- 55 个缺失全部是 C 扩展支撑模块或平台模块，属既有具名边界；没有「原生能导入、Stage A 不能」
+  或反向的模块。
+
+**两条旧记录过期更正**（不留暗账）：
+
+- `test_runpy` 旧记录 `40/38/0/2` → 现 `40/28/0/12`。差的 10 例来自切片 80 起「导入系统不写
+  `.pyc`」的具名边界（`make_legacy_pyc` 一族），不是回归。
+- `test_importlib` 旧记录 `304/297/0/0/7` → 现 `335/297/0/0/38`。测试数增加来自参考标准库随
+  3.14.10 更新；31 例差异全部是 `_testmultiphase` 等 C 扩展缺失导致的 skip。
+
+**判据状态**：§3.1 七条全部实测通过——判据 3（无参考 REPL/`-i`）与判据 6（无参考
+`compile/eval/exec/-m`）在本轮补测后由「待做」改为「已兑现」；判据 6 只剩
+`front-cpython314` 可选化这一打包面（切片 4）。
+
+**本切片门禁**：`./gradlew :front-native314:test --rerun-tasks`（572 例）、
+`./gradlew :embedding:test`（`env -u PYTHONPATH`，608 例）、`./gradlew check`、七个生成器
+`--check`（0 stale）。
+
 ## 7. 建议顺序
 
 1. **M5.1 先做最小闭环**：tokenizer → grammar → code object → 解释器，门是判据 1、2、4。

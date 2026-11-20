@@ -47,6 +47,9 @@ class NativeFrontEndLaunchTest {
     void thePromptRunsBlocksAndKeepsGoingAfterAnError() throws Exception {
         String session = String.join("\n", List.of(
                 "1 + 1",
+                "if True:",
+                "    2 + 2",
+                "",
                 "class CM:",
                 "    def __enter__(self):",
                 "        print('enter')",

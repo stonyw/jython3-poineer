@@ -23,3 +23,6 @@ local.properties
 
 assets/
 vibe_images/
+
+# Temporary trees left in the working directory by -m test runs.
+@test_*/

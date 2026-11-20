@@ -20,6 +20,53 @@ final class Literal {
     }
 
     /**
+     * A failure the reference reports through the unicode escape codec rather than as a bare
+     * {@code invalid syntax}.
+     *
+     * <p>{@code start} and {@code end} are the positions the reference prints: the escape's
+     * backslash and the last character the decoder consumed before it gave up. The reference words
+     * them that way — {@code '\x1'} spans {@code 0-2} while {@code '\xzz'} spans {@code 0-1} — and
+     * {@link #position} carries the tokenizer's spelling of non-ASCII characters into the count.
+     */
+    static final class Decode extends IllegalArgumentException {
+
+        /** Which wording the parser uses for the failure. */
+        enum Kind {
+            /** {@code (unicode error) 'unicodeescape' codec ...} for a {@code str} literal. */
+            UNICODE,
+            /** {@code (value error) invalid \\x escape at position N} for a {@code bytes} literal. */
+            VALUE,
+            /** A message with no codec wrapper and no positions. */
+            PLAIN
+        }
+
+        final Kind kind;
+        final String detail;
+        final int start;
+        final int end;
+
+        private Decode(Kind kind, String detail, int start, int end) {
+            super(detail);
+            this.kind = kind;
+            this.detail = detail;
+            this.start = start;
+            this.end = end;
+        }
+
+        static Decode unicode(int start, int end, String detail) {
+            return new Decode(Kind.UNICODE, detail, start, end);
+        }
+
+        static Decode value(int start) {
+            return new Decode(Kind.VALUE, "invalid \\x escape", start, start);
+        }
+
+        static Decode plain(String message) {
+            return new Decode(Kind.PLAIN, message, -1, -1);
+        }
+    }
+
+    /**
      * Decodes a whole {@code STRING} token, including prefix and quotes.
      *
      * @throws IllegalArgumentException when the literal is not representable (the reference would
@@ -92,8 +139,7 @@ final class Literal {
             for (int i = 0; i < body.length(); i++) {
                 char c = body.charAt(i);
                 if (c > 0x7f) {
-                    throw new IllegalArgumentException(
-                            "bytes can only contain ASCII literal characters");
+                    throw Decode.plain("bytes can only contain ASCII literal characters");
                 }
                 out[i] = (byte) c;
             }
@@ -105,8 +151,7 @@ final class Literal {
             char c = body.charAt(i);
             if (c != '\\') {
                 if (c > 0x7f) {
-                    throw new IllegalArgumentException(
-                            "bytes can only contain ASCII literal characters");
+                    throw Decode.plain("bytes can only contain ASCII literal characters");
                 }
                 out.write(c);
                 i++;
@@ -115,10 +160,9 @@ final class Literal {
             int[] next = new int[1];
             int cp = escape(body, i, true, next);
             if (cp >= 0) {
-                if (cp > 0xff) {
-                    throw new IllegalArgumentException("bytes must be in range(0, 256)");
-                }
-                out.write(cp);
+                // An octal escape may reach 0o777; the reference keeps its low byte rather than
+                // refusing the literal, and warns that the spelling is going away.
+                out.write(cp > 0xff ? cp & 0xff : cp);
             } else if (cp <= -2) {
                 out.write('\\');
                 out.write(-2 - cp);
@@ -173,40 +217,81 @@ final class Literal {
                 next[0] = i + 1;
                 return 0x0b;
             case 'x': {
-                int value = hex(body, i + 1, 2);
+                int value = 0;
+                int last = i;
+                for (int k = 1; k <= 2; k++) {
+                    int at = i + k;
+                    int digit = at < body.length() ? Character.digit(body.charAt(at), 16) : -1;
+                    if (digit < 0) {
+                        if (bytes) {
+                            throw Decode.value(position(body, start));
+                        }
+                        throw Decode.unicode(position(body, start), position(body, last),
+                                "truncated \\xXX escape");
+                    }
+                    value = value * 16 + digit;
+                    last = at;
+                }
                 next[0] = i + 3;
                 return value;
             }
             case 'u':
             case 'U': {
                 if (bytes) {
-                    throw new IllegalArgumentException("invalid \\" + e + " escape in bytes literal");
+                    // The reference treats this as an unknown escape in a bytes literal: it warns
+                    // and keeps the backslash rather than refusing the literal.
+                    next[0] = i + 1;
+                    return -2 - e;
                 }
                 int digits = e == 'u' ? 4 : 8;
-                int value = hex(body, i + 1, digits);
+                long value = 0;
+                int last = i;
+                for (int k = 1; k <= digits; k++) {
+                    int at = i + k;
+                    int digit = at < body.length() ? Character.digit(body.charAt(at), 16) : -1;
+                    if (digit < 0) {
+                        throw Decode.unicode(position(body, start), position(body, last),
+                                "truncated \\" + e + (e == 'u' ? "XXXX" : "XXXXXXXX") + " escape");
+                    }
+                    value = value * 16 + digit;
+                    last = at;
+                }
                 if (value > 0x10ffff) {
-                    throw new IllegalArgumentException("illegal Unicode character");
+                    throw Decode.unicode(position(body, start), position(body, last),
+                            "illegal Unicode character");
                 }
                 next[0] = i + 1 + digits;
-                return value;
+                return (int) value;
             }
             case 'N': {
                 if (bytes) {
-                    throw new IllegalArgumentException("invalid \\N escape in bytes literal");
+                    next[0] = i + 1;
+                    return -2 - e;
                 }
-                if (i + 1 >= body.length() || body.charAt(i + 1) != '{') {
-                    throw new IllegalArgumentException("malformed \\N character escape");
+                if (i + 1 >= body.length()) {
+                    throw Decode.unicode(position(body, start), position(body, i),
+                            "malformed \\N character escape");
+                }
+                if (body.charAt(i + 1) != '{') {
+                    throw Decode.unicode(position(body, start), position(body, i + 1),
+                            "malformed \\N character escape");
                 }
                 int close = body.indexOf('}', i + 2);
                 if (close < 0) {
-                    throw new IllegalArgumentException("malformed \\N character escape");
+                    throw Decode.unicode(position(body, start), position(body, body.length() - 1),
+                            "malformed \\N character escape");
                 }
                 String name = body.substring(i + 2, close);
+                if (name.isEmpty()) {
+                    throw Decode.unicode(position(body, start), position(body, close - 1),
+                            "malformed \\N character escape");
+                }
                 next[0] = close + 1;
                 try {
                     return Character.codePointOf(name);
                 } catch (IllegalArgumentException ex) {
-                    throw new IllegalArgumentException("unknown Unicode character name " + name);
+                    throw Decode.unicode(position(body, start), position(body, close),
+                            "unknown Unicode character name");
                 }
             }
             default:
@@ -230,19 +315,26 @@ final class Literal {
         }
     }
 
-    private static int hex(String body, int start, int digits) {
-        if (start + digits > body.length()) {
-            throw new IllegalArgumentException("truncated escape sequence");
-        }
-        int value = 0;
-        for (int i = start; i < start + digits; i++) {
-            int digit = Character.digit(body.charAt(i), 16);
-            if (digit < 0) {
-                throw new IllegalArgumentException("truncated escape sequence");
+    /**
+     * Where the reference reports a body index in a decoding failure.
+     *
+     * <p>Its tokenizer hands the decoder a form in which every non-ASCII character occupies a
+     * ten-character {@code \UXXXXXXXX} spelling, so a literal {@code é} ahead of the failing escape
+     * shifts the reported positions by nine. Counting code points and adding that shift reproduces
+     * the arithmetic exactly.
+     */
+    private static int position(String body, int charIndex) {
+        int index = Math.min(charIndex, body.length());
+        int codePoints = body.codePointCount(0, index);
+        int shift = 0;
+        for (int i = 0; i < index; ) {
+            int codePoint = body.codePointAt(i);
+            if (codePoint > 0x7f) {
+                shift += 9;
             }
-            value = value * 16 + digit;
+            i += Character.charCount(codePoint);
         }
-        return value;
+        return codePoints + shift;
     }
 
     static byte[] utf8(String s) {

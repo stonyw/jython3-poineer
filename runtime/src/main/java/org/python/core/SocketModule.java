@@ -461,6 +461,28 @@ final class SocketModule {
         return writeStream(stream(found), octets, 0.0);
     }
 
+    /**
+     * One non-blocking send attempt: the bytes taken, or {@code -1} where the socket has no room now.
+     *
+     * <p>{@code os.sendfile} has to keep the two apart, because {@code sendfile(2)} answers a full
+     * socket with {@code EAGAIN} and answers a spent file with a zero-byte send. It sends headers,
+     * body and trailers as separate attempts, so a refusal that arrives after some bytes are out has
+     * to be a return value rather than an exception.
+     */
+    static int writeFdOrBlocked(int fd, byte[] octets) {
+        try {
+            return writeFdNonBlocking(fd, octets);
+        } catch (PyRaise blocked) {
+            if (blocked.value() instanceof PyOSError error
+                    && error.args().elements().length >= 2
+                    && error.args().elements()[0] instanceof PyInt number
+                    && number.getValue().intValue() == EAGAIN) {
+                return -1;
+            }
+            throw blocked;
+        }
+    }
+
     private static void quietly(AutoCloseable channel) {
         if (channel == null) {
             return;

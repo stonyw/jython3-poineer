@@ -508,9 +508,14 @@ public final class jy3 {
         if (stdin) {
             start(importPath(switches, layout), "", switches);
             PyRuntime.setArgv("-", operands);
+            if (interactive) {
+                // `-i` makes the reference's `Py_FdIsInteractive` answer yes even for a pipe, so the
+                // stream is read by the interactive loop rather than compiled as one program.
+                return interact(optimize, PASSED);
+            }
             int status = execute(PyRuntime.compileLauncherUnit(
                     readStdin(), "<stdin>", "exec", optimize), "<stdin>");
-            return interactive ? interact(optimize, status) : status;
+            return status;
         }
         if (operands.isEmpty()) {
             if (System.console() != null) {
@@ -528,9 +533,14 @@ public final class jy3 {
             // argument at all and left the one empty element.
             start(importPath(switches, layout), "", switches);
             PyRuntime.setArgv("", operands);
+            if (interactive) {
+                // `-i`, however, marks standard input interactive for `Py_FdIsInteractive`, so the
+                // same pipe is fed to the loop instead of being compiled as a single program.
+                return interact(optimize, PASSED);
+            }
             int status = execute(PyRuntime.compileLauncherUnit(
                     readStdin(), "<stdin>", "exec", optimize), "<stdin>");
-            return interactive ? interact(optimize, status) : status;
+            return status;
         }
 
         Path script;

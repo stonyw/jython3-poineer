@@ -840,6 +840,9 @@ abstract class ParserExpr extends Peg {
         Literal.Value value;
         try {
             value = Literal.parse(tokenText);
+        } catch (Literal.Decode e) {
+            recordDecode(e, toks[start], start);
+            throw Fail.INSTANCE;
         } catch (IllegalArgumentException e) {
             throw Fail.INSTANCE;
         }
@@ -864,6 +867,9 @@ abstract class ParserExpr extends Peg {
                 String text;
                 try {
                     text = Literal.decodeMiddle(middle.string(), raw);
+                } catch (Literal.Decode e) {
+                    recordDecode(e, middle, pos);
+                    throw Fail.INSTANCE;
                 } catch (IllegalArgumentException e) {
                     throw Fail.INSTANCE;
                 }
@@ -1021,6 +1027,9 @@ abstract class ParserExpr extends Peg {
                 String text;
                 try {
                     text = Literal.decodeMiddle(middle.string(), raw);
+                } catch (Literal.Decode e) {
+                    recordDecode(e, middle, pos);
+                    throw Fail.INSTANCE;
                 } catch (IllegalArgumentException e) {
                     throw Fail.INSTANCE;
                 }
@@ -1364,13 +1373,8 @@ abstract class ParserExpr extends Peg {
     }
 
     private Ast delTarget() {
-        int start = mark();
-        if (isOp("*")) {
-            advance();
-            Ast inner = delTarget();
-            return at(Ast.node("Starred", "value", setCtx(inner, "Del"),
-                    "ctx", Ast.node("Del")), start);
-        }
+        // A starred target is legal on the left of `=` but not after `del`; `del *x` is a syntax
+        // error the statement-level hint reports as "cannot delete starred".
         return delTAtom();
     }
 
@@ -1390,10 +1394,27 @@ abstract class ParserExpr extends Peg {
             return span(Ast.node("Name", "id", name, "ctx", Ast.node("Del")), start, start);
         }
         if (isOp("(")) {
+            // `del ()` is an empty tuple target, `del (x)` is the name itself, and `del (x, y)`
+            // is a tuple; the reference reads the parentheses as `t_atom`'s optional tuple list.
             expectOp("(");
-            Ast inner = delTarget();
+            if (eatOp(")")) {
+                return at(Ast.node("Tuple", "elts", List.of(), "ctx", Ast.node("Del")), start);
+            }
+            List<Object> elts = new ArrayList<>();
+            elts.add(delTarget());
+            boolean comma = false;
+            while (eatOp(",")) {
+                comma = true;
+                if (isOp(")")) {
+                    break;
+                }
+                elts.add(delTarget());
+            }
             expectOp(")");
-            return inner;
+            if (!comma) {
+                return (Ast) elts.get(0);
+            }
+            return at(Ast.node("Tuple", "elts", elts, "ctx", Ast.node("Del")), start);
         }
         if (isOp("[")) {
             expectOp("[");

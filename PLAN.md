@@ -14,8 +14,9 @@
 > `sys.prefix`/`sys.path` 真值、`-E`/`-I` 隔离）、M5.2 切片 2（`site` 启动顺序与
 > `ensurepip.version()`，判据 4）、M5.3 切片 1（编译器装配按可用性选择：默认原生，
 > 无 `python3.14` 时嵌入与 CLI 均成立）、M5.3 切片 2（`-cp`/`--class-path` 加载第三方
-> 目录与 jar）已完成**，M5.2 判据 1–6 全部兑现；M5.3 判据 1、2、4、5 已兑现，后续切片从 3
-> 继续（无参考的 `-m`/REPL、判据 6）。
+> 目录与 jar）、M5.3 切片 3（M5 总账：17 套 A/B 逐测试名对拍、297 名普查、默认切换暴露的
+> 真缺陷就地修完）已完成**，M5.2 判据 1–6 全部兑现；**§3.1 七条判据全部实测通过**，后续只剩
+> 判据 6 的打包面（`front-cpython314` 可选化，切片 4）。
 > 默认编译前端现在是原生前端（`Native314SourceCompiler`）；`-Djy3.compiler=stage-a` /
 > `JY3_COMPILER=stage-a` 仍可显式选用 Stage A，参考解释器只在原生缺失且 Stage A 可运行时
 > 才作为回退。
@@ -72,10 +73,10 @@
 | M2 | 双向互操作 → MVP②③④ | `PyJavaType`/重载/SAM/`@Exposed`/包扫描；`PythonInterpreter`；跨边界异常 | 四条 MVP 各有可运行 demo；`import java.util.*`、`from java.awt import Point`、Java 调 py 取回 `List` | ✅ 四条达成（2026-10-19）；残差 ①数组切片 ②`@Exposed` ③`__tojava__` 另一侧 | — | [embedding-interop.md](docs/plan/embedding-interop.md) |
 | M3 | 语言面完整 | 异常/class/descriptor/生成器/内建/f-string/描述符 | 六套测试达到约定通过率，且余量只落在已具名硬墙 | ✅ 切片 1–106 达成（2026-11-12）；七套终值见 [extension-batches.md](docs/plan/extension-batches.md) §2 | 引用计数、`__del__` 时机、`getsizeof`、`gettrace` | [m0-m4-history.md](docs/plan/m0-m4-history.md) |
 | M4 | 导入系统 + 标准库装配 | `import`/包/`__main__`/`-m`/缓存/zipimport；`Lib/` 装配 | `unittest`/`json`/`logging`/`configparser`/`datetime`/`dataclasses` 可导入；`jy3 -m unittest` 可自举；N=40 个纯 Python 模块可用 | ✅ 切片 107–127 达成（2026-11-12）；六模块 2026-11-17 实测可导入；`-m` 由切片 76 补齐；模块普查以 297 名口径记账（切片 80：239 可导入 / 56 不可 / 2 跳过） | — | 同上 + [m5-legacy-slices.md](docs/plan/m5-legacy-slices.md) §4 |
-| **M5** | **原生前端（总目标）** | 用原生前端替换 Stage A；Stage A 只作过渡 | 见 §3.1「M5 总判据」 | 🟡 默认已切原生（M5.3 切片 1），M5.3 余下切片待做；M5.1 **切片 1–4、5a、5b-1、5b-2、5b-3a、5b-3b、5b-3c、5b-4a、5b-4b、5c、6、7a、7b、7c、7d、8a、8b、9、10 已完成**（tokenizer、PEG 解析器 + AST、AST/`ast` 接缝、symtable、`NativeCode` + 可执行子集、类/推导式/f-string/装饰器、生成器/异常/`with`、`import`/`match`/`except*`、注解/PEP 649、PEP 695、t-string、async 家族、`eval`/`single` 模式、解释器接缝、词法错误形状、文法消息与位置、编译期错误与 `SyntaxWarning`、`finally` 体内定义复用、`compile()` 面、树面 `compileAst`/`rebuildAst`、自有 `JY3C` 缓存、`-m`/REPL 收口）；历史切片 1–80 另行记账 | ①②③④ | [native-frontend.md](docs/plan/native-frontend.md) |
+| **M5** | **原生前端（总目标）** | 用原生前端替换 Stage A；Stage A 只作过渡 | 见 §3.1「M5 总判据」 | 🟡 默认已切原生（M5.3 切片 1），**§3.1 七条判据全部实测兑现**（切片 3 总账）；余下仅判据 6 的打包面（切片 4）；M5.1 **切片 1–4、5a、5b-1、5b-2、5b-3a、5b-3b、5b-3c、5b-4a、5b-4b、5c、6、7a、7b、7c、7d、8a、8b、9、10 已完成**（tokenizer、PEG 解析器 + AST、AST/`ast` 接缝、symtable、`NativeCode` + 可执行子集、类/推导式/f-string/装饰器、生成器/异常/`with`、`import`/`match`/`except*`、注解/PEP 649、PEP 695、t-string、async 家族、`eval`/`single` 模式、解释器接缝、词法错误形状、文法消息与位置、编译期错误与 `SyntaxWarning`、`finally` 体内定义复用、`compile()` 面、树面 `compileAst`/`rebuildAst`、自有 `JY3C` 缓存、`-m`/REPL 收口）；历史切片 1–80 另行记账 | ①②③④ | [native-frontend.md](docs/plan/native-frontend.md) |
 | M5.1 | 原生编译器核心 | tokenizer + pegen4j + AST + symtable + `NativeCode` | §3.1 判据 1–7：离线 `-c`/脚本/REPL/import；语法错误逐字节一致；`compile` 面；自有缓存 | 切片 1 已完成（31 份语料 / 1558 条 JSONL 与 3.14.10 逐字节一致）；切片 2 已完成（28 份解析语料与 3.14.10 `ast.dump` 逐字节一致：ok 11 份 414 行 + err 17 份 28 行）；切片 3 已完成（`AstParser` 接缝 + 构造文本 11/11 逐字节一致 + eval 模式 5 份）；切片 4 已完成（symtable 52 份语料：exec 19 / eval 5 / err 28）；切片 5a 已完成（`NativeCode` + 27 ok / 8 err 语料经运行时真执行逐 probe 比对；前端 JUnit 共 171 例）；切片 5b-1 已完成（类/`lambda`/推导式/装饰器/f-string；ok 47 / err 10，差分 59 例，前端 JUnit 共 193 例）；切片 5b-2 已完成（生成器/异常/`with`/`*bases`；ok 64 / err 16，差分 82 例，前端 JUnit 共 216 例）；切片 5b-3a 已完成（`import`/`match`/`except*`；ok 81 / err 21，差分 102 例，前端 JUnit 共 240 例）；切片 5b-3b 已完成（`AnnAssign` 与模块/函数/类注解、PEP 649 `__annotate__`；ok 90 / err 22，差分 112 例，前端 JUnit 共 250 例）；切片 5b-3c 已完成（PEP 695 类型参数与 `type` 别名；ok 97 / err 23，差分 120 例，前端 JUnit 共 259 例）；切片 5b-4a 已完成（PEP 750 t-string；ok 102 / err 23，差分 125 例，前端 JUnit 共 264 例）；切片 5b-4b 已完成（async 家族；ok 110 / err 25，差分 135 例，前端 JUnit 共 275 例）；切片 5c 已完成（`eval`/`single` 编译模式与 `co_consts` 收口；模式语料 16 份 = eval 6 / single 6 / exec 4，前端 JUnit 共 291 例）；切片 6 已完成（解释器接缝 `PyCode`：151 份语料递归自洽 + `execMain` + 属性协议，`co_stacksize` 计入异常展开；前端 JUnit 共 444 例）；切片 7a 已完成（词法/记号层错误形状：未闭合括号/EOF/未终止字符串/坏数字/行续接等 14 份新 err 语料，错误语料 17 → 31；前端 JUnit 共 458 例）；切片 7b 已完成（文法消息与位置：`expected ':'`、缩进块、import 空名字、try handler、赋值/注解目标、forgot-a-comma、f-string 转换、错误优先级；39 份新 err 语料，错误语料 31 → 70；前端 JUnit 共 497 例）；切片 7c 已完成（编译期错误与 `SyntaxWarning`：`return`/`break`/`continue`/`yield`/`yield from` 作用域错误、async generator 带值 `return`、`finally`/`is` 字面量/括号 `assert` 三类告警；诊断语料 30 份 = err 12 / warn 18；前端 JUnit 共 527 例）；切片 7d 已完成（`finally` 体内 `def`/`class`：符号按 AST 节点绑定、code object 按条目缓存，恢复「嵌套函数内 `return` 不告警」语料；诊断语料 31 份，前端 JUnit 共 530 例）；切片 8a 已完成（`Native314SourceCompiler` 接 `compile`/`eval`/`exec`/`ast.parse`/`_symtable`；eval/single 的 ENDMARKER/隐式换行位置归一化；single 多余语句按结束句的 NEWLINE 定位；compile 语料 ok 6 / err 1，symtable 57 份，前端 JUnit 共 543 例）；切片 8b 已完成（树面 `compileAst`/`rebuildAst`：`TreeSource` 读构造文本、按 `obj2ast_*` 转换并跑 `_PyAST_Validate`，补列表/可选/`ImportFrom.level`/end 默认值，tuple/frozenset 常量；compile 语料 ok 7 / err 11，前端 JUnit 共 554 例）；切片 9 已完成（自有 `JY3C` 缓存：`NativeCodeCache` 编码/解码 `NativeCode` 全字段与常量池，标记 `JY3C` 版本 2 与 Stage A 互斥；缓存往返 5 例，前端 JUnit 共 559 例）；切片 10 已完成（`-m` 与 REPL 收口：`jy3` 全部编译点接到 `PyRuntime` 接缝，`-Djy3.compiler=native` 显式选前端，REPL 支持多行块/错误续跑/EOF 冲刷；顺带修 `parseInteractive` 未闭合三引号 AIOOBE 与推导式 append 深度；`NativeFrontEndLaunchTest` 3 例，compile 语料 ok 9 / err 11，前端 JUnit 共 561 例） | ① | [native-frontend.md](docs/plan/native-frontend.md) §4.1–§4.22 |
 | M5.2 | 标准库分发与引导 | 187 个纯 Python 模块随发行版装配；`sys.prefix` 真值 | 安装产物自带 `Lib/`；清空 `PYTHONPATH` 后 `import os, json, pathlib, dataclasses, asyncio` 成功；`-S/-E/-I` 语义成立 | 切片 1 已完成（`Lib/` 187 模块/761 文件随安装进 `lib/python3.14`；安装与源码树两种布局的 `prefix`/`path` 与参考对拍；`-E`/`-I` 隔离；离线原生导入打通）；切片 2 已完成（启动顺序改为 `site` 先跑、首项后插；`site-packages`/`.pth` 交还 `site`，`-S` 真正隔离；`ensurepip.version()` 读出自带 wheel；补 `_sysconfigdata_*` 与 PEP 758 无括号 `except`）。判据 1–6 收口 | ② | 同上 §5.1–§5.2 |
-| M5.3 | 嵌入与 CLI 收口 | 默认装原生编译器；离线入口、`-cp` | 无 `python3.14` 时 `PythonInterpreter` 与 `jy3` 全部成立；`jy3 -cp` 可加载第三方 jar；`CompilerUnavailable` 只在显式回退时出现 | 切片 1（默认原生、可用性回退、两者皆缺一句话报错，判据 1/2/5；默认切换暴露的 10 处原生差异已修，语料 ok 101/102、err 26）与切片 2（`-cp`/`--class-path`：目录 + jar，判据 4，含无选项的失败对照）已完成；下一片 3 = 无参考的 `-m`/REPL 或判据 6 | ③④⑥ | 同上 §6 |
+| M5.3 | 嵌入与 CLI 收口 | 默认装原生编译器；离线入口、`-cp` | 无 `python3.14` 时 `PythonInterpreter` 与 `jy3` 全部成立；`jy3 -cp` 可加载第三方 jar；`CompilerUnavailable` 只在显式回退时出现 | 切片 1（默认原生、可用性回退、两者皆缺一句话报错，判据 1/2/5；默认切换暴露的 10 处原生差异已修，语料 ok 101/102、err 26）与切片 2（`-cp`/`--class-path`：目录 + jar，判据 4，含无选项的失败对照）与切片 3（M5 总账：17 套 A/B 逐测试名对拍、297 名普查、真缺陷就地修；判据 3/6 兑现）已完成；下一片 4 = 判据 6 的 `front-cpython314` 可选化 | ③④⑥ | 同上 §6 |
 | M6-a | 扩展兼容 第 1 批 | async/await（纯 Python `asyncio`）、`re`、`posix`/`socket`/`select`、压缩/哈希 | `test_asyncio` 子集；`re` 差异清单成文并有回归用例；subprocess/socket demo；七判据余量只落在已具名硬墙 | ✅ 收口 2026-11-15，切片 1–39 | — | [extension-batches.md](docs/plan/extension-batches.md) |
 | M6-b | 扩展兼容 第 2 批 | `_elementtree`、`_queue`、`_datetime` C-API 胶囊 | `test_xml_etree_c` 可导入并通过；`test_types` 的 method_descriptor 与 capsule 两例转 ok | 未开始，切片从 1 起 | ⑤ | 同上 §3 |
 | M6-c | 扩展兼容 第 3 批 | asyncgen hooks、`_hashlib` 家族类型身份、`_asyncio` 加速 | hooks 被实际调用；`type(_md5.md5())` 与参考同名；`_asyncio` 不改变可观察语义 | 未开始，切片从 1 起 | ⑤ | 同上 §3 |
@@ -131,15 +132,18 @@
   调用位方法形 `LOAD_ATTR`、`DEF_COMP_CELL`/`DEF_FREE_CLASS`、bool 位运算、元组内切片、
   `finally` 内 `return`/`break` 的异常状态与 docstring dedent；语料 ok 101/102、err 26，
   前端 JUnit 570 例、嵌入 JUnit 607 例）、M5.3 切片 2（`-cp`/`--class-path`：目录与 jar 同时
-  补包索引和类加载器，无选项时同一程序失败作对照；判据 4）
+  补包索引和类加载器，无选项时同一程序失败作对照；判据 4）、M5.3 切片 3（M5 总账：17 套
+  回归在原生与 Stage A 下按测试名逐例对拍，297 名普查零差异；async-for/推导式栈平衡、
+  转义解码错误位置、`single` 块内展示与 `sys.displayhook`、`-i` 接管道 stdin、
+  `os.sendfile` 的 `headers`/`trailers`/`flags` 已修；判据 3、6 兑现）
   已完成；`runtime` 新增窄接口 `AstParser`，默认执行链未切换。
-- **下一步**：M5.3 切片 3（无参考的 `-m`/REPL，判据 3）或判据 6（`front-cpython314` 可选化）。
-  M5.1 已收口判据 1–7 的切片面；M5.2 判据 1–6 已由切片 1、2 兑现；M5.3 判据 1、2、4、5 已由
-  切片 1、2 兑现，判据 3、6 待做。
+- **下一步**：M5.3 切片 4（判据 6 的打包面：`front-cpython314` 可选化）。
+  M5.1 已收口判据 1–7 的切片面；M5.2 判据 1–6 已由切片 1、2 兑现；M5.3 判据 1–6 已由
+  切片 1–3 兑现，剩判据 6 的打包面。
 - **切片计数**：M3 1–106；M4 107–127；M6-a 1–39；M5 历史 1–80；
   M5.1 **4 + 5a + 5b-1 + 5b-2 + 5b-3a + 5b-3b + 5b-3c + 5b-4a + 5b-4b + 5c + 6 + 7a + 7b + 7c + 7d + 8a + 8b + 9 + 10**（切片 5 拆为
   5a/5b-1…5b-4/5c，5b-3 再拆为 5b-3a/5b-3b/5b-3c，5b-4 再拆为 5b-4a/5b-4b，切片 7 拆为 7a/7b/7c/7d）；
-  M5.2 **2**；M5.3 **2**。
+  M5.2 **2**；M5.3 **3**。
 - **最近实测**（2026-11-20）：
   - 安装目录含 `lib/python3.14`（187 个模块）；清空 `PYTHONPATH` 后 `sys.prefix` 为安装根，
     `sys.path` 为 `['', '<prefix>/lib/python3.14']`，`import os` 成功。
@@ -161,6 +165,13 @@
     `--class-path=<jar>` 与路径分隔列表四种形式导入成功（输出 `42 42`）；不带选项时同一程序
     `ModuleNotFoundError`。运行时不存在「原生编译失败回退 Stage A」的路径（装配只发生一次，
     编译失败只转成 `SyntaxError`）。
+  - M5 总账 A/B（同一构建、同日）：17 套回归原生与 Stage A **15 套逐测试名零差异**；两处
+    差异均非前端缺陷——`test_io.CBufferedReaderTest.test_threads`（运行时竞态，两编译器各
+    5/5 复现 999 != 1000）与 `test_ssl.ContextTests.test_sni_callback_race`（原生 ok 是
+    空跑：`deadline` 100ms 在 worker 进入前耗尽，`_wrap_bio` 未接线）。
+  - 297 名普查：默认原生与 Stage A 均 **240 OK / 55 ModuleNotFoundError / 2 SKIPPED**，
+    逐模块零差异。两条旧记录已更正（`test_runpy` 的 10 例 `.pyc` 边界、`test_importlib`
+    的 31 例 C 扩展 skip），明细见 [native-frontend.md](docs/plan/native-frontend.md) §6 切片 3。
   - 七套测试终值与门禁计数（runtime / embedding）见
     [extension-batches.md](docs/plan/extension-batches.md) §2 与 [PLAN-progress.md](PLAN-progress.md)。
 
@@ -171,7 +182,7 @@
 | ① | **无 Java 前端** | 3.14 tokenizer（切片 1）、PEG 解析器与 AST（切片 2）、`ast` 接缝（切片 3）、symtable（切片 4）、`NativeCode` + 可执行子集（切片 5a）、类/`lambda`/推导式/装饰器/f-string（5b-1）、生成器/异常/`with`（5b-2）、`import`/`match`/`except*`（5b-3a）、注解与 PEP 649（5b-3b）、PEP 695（5b-3c）、t-string（5b-4a）、async 家族（5b-4b）、`eval`/`single` 模式（5c）、解释器接缝（6）、词法错误形状（7a）、文法消息与位置（7b）、编译期错误与告警（7c）、`finally` 体内定义（7d）、`compile()` 面（8a）、树面（8b）、自有缓存（9）、`-m`/REPL 收口（10）已就位；`SourceCompiler` 现有 `Cpython314Compiler` 与 `Native314SourceCompiler` 两个实现，默认已选后者（M5.3 切片 1） | 已关闭（M5.1 + M5.3 切片 1） |
 | ② | **无标准库分发** | 切片 1 已把 `Lib/` 装进发行版并给对 `sys.prefix`/`sys.path`、`PYTHONHOME`、`-S`/`-E`/`-I`；切片 2 让 `site` 按参考顺序启动、`site-packages`/`.pth` 回到 `site`，`ensurepip.version()` 可用 | 已关闭（M5.2） |
 | ③ | **嵌入层无法注入编译器** | `PythonInterpreter` 与 `jy3` 共用 `FrontEnd` 装配点（M5.3 切片 1）：显式 `-Djy3.compiler`/`JY3_COMPILER` 优先，默认原生，原生缺失且 Stage A 可运行才回退；两者都缺时一句话报错。构造后 `PyRuntime.setSourceCompiler` 仍可覆盖 | 已关闭（M5.3 切片 1） |
-| ④ | **CLI 无离线/classpath 入口** | `jy3` 的 `-cp`/`--class-path` 已补（M5.3 切片 2：目录与 jar 同时接入包索引与类加载器）；离线「只读缓存」启动路径仍属判据 3 的剩余面 | 部分关闭（M5.3 切片 2）→ 判据 3 |
+| ④ | **CLI 无离线/classpath 入口** | `jy3` 的 `-cp`/`--class-path` 已补（M5.3 切片 2：目录与 jar 同时接入包索引与类加载器）；离线 `-m`/REPL 与 `-i` 接管道 stdin 由切片 3 对拍（判据 3） | 已关闭（M5.3 切片 2、3） |
 
 ⑤ 是 **C 扩展面**（M6-b 起）：`_elementtree`、`_queue`、`_datetime` 胶囊、asyncgen hooks、
 `_hashlib` 类型身份、`_asyncio` 加速面。
@@ -193,6 +204,18 @@
 11. 没有 `_asyncio` 加速面
 12. C 扩展模块面（兜底条；后续变化见该文件 §2：`_ssl`/`_csv`/`_symtable`/`_statistics` 已落地，
     `_sqlite3` 改走 `zxJDBC`，仍空的是 `_elementtree`/`_queue`/`_datetime` 胶囊/子解释器）
+
+**M5 总账定性的边界（不是前端缺陷，不计入判据）**：
+
+1. 导入系统不读写 `.pyc`（`ImportlibExternal.SourceLoader` 注释明示）→ `test_runpy` 12 例
+   `FileNotFoundError`（含 10 例 `make_legacy_pyc`）。
+2. C 扩展缺失（`_testmultiphase` 等）→ `test_importlib` 38 例 skip。
+3. `_wrap_bio` 未接线 → `test_ssl.ContextTests.test_sni_callback_race` 原生 ok 是**空跑**
+   （`deadline` 100ms 在 worker 进入前耗尽，实测 worker 晚 0.6–2ms，循环零执行）。
+4. `BufferedReader` 并发竞态 → `test_io.CBufferedReaderTest.test_threads` 999 != 1000，
+   两编译器各 5/5 复现，**运行时待办**，留待运行时修复。
+5. 无效字符串转义（`\400`、`b'\777'`）不发射 `SyntaxWarning`；取值与参考一致。
+6. `os.SF_NODISKIO` 缺失 → `test_flags` skip。
 
 **边界（明确不做）**：见 §8。三处 JVM 结构性硬墙是 `sys.getrefcount`、weakref 回调时刻、
 引用计数驱动的导出拒绝——不造值、不垫常量。

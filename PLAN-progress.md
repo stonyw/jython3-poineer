@@ -3325,3 +3325,68 @@ class path 漏进来」造成的假绿。
 0 stale。
 
 **下一片**：M5.3 切片 3（无参考的 `-m`/REPL，判据 3）或判据 6（`front-cpython314` 可选化）。
+
+## M5.3 切片 3 明细：M5 总账（2026-11-20）
+
+**做法**：同一构建（`./gradlew :embedding:installDist`）、同一天，17 套回归分别在原生与
+Stage A 下跑 `-m test <suite> -j1`。原生用 `env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin`；
+Stage A 的 PATH 额外带 `/opt/homebrew/bin`（参考解释器必须可见），并设
+`JY3_COMPILER=stage-a`。每套日志解析成「测试名 → 结果」名单，两份名单**逐名**比对；套级计数
+相同不算一致，名字多一个、少一个、结果变一个都记差异。
+
+**逐套终值（原生，ran/ok/fail/err/skip）**：
+
+```
+test_io         675/513/85/57/20      test_ssl         207/102/42/29/34
+test_bytes      325/298/6/8/13        test_os          385/171/11/11/192
+test_str        139/120/2/10/7        test_descr       163/145/4/6/8
+test_memoryview 171/124/0/27/20       test_class       42/39/1/0/2
+test_array      893/809/14/42/28      test_types       128/124/0/2/2
+test_re         166/129/21/12/4       test_json        225/224/0/0/1
+test_csv        134/130/0/0/4         test_runpy       40/28/0/12/0
+test_tarfile    768/426/8/1/333       test_importlib   335/297/0/0/38
+test_socket     749/198/8/24/519
+```
+
+Stage A 与之仅两处不同：`test_io` 513→514 ok / 85→84 fail，`test_ssl` 102→101 ok / 29→30 err；
+其余 15 套逐名零差异。原生数字与旧记录逐数一致。
+
+**两处差异定性（均非前端缺陷）**：
+
+- `test_io.CBufferedReaderTest.test_threads`：20 线程共享 `BufferedReader(FileIO, 8)`，按
+  1/19 交替读 1000×256 字节；本运行时偶得 999。自写 `raceprobe.py` 连跑 5 次，**两编译器各
+  5/5 全部丢字节**——同一程序在两边同解，问题在运行时缓冲区的填充/消费临界区。登记为运行时
+  具名待办，不计入 M5；Stage A 那次 ok 是调度侥幸。
+- `test_ssl.ContextTests.test_sni_callback_race`：`deadline = monotonic() + 0.1` 在 worker
+  进入前耗尽（`run_concurrently` 本身约 100ms，worker 晚 0.6–2ms），循环体零执行，于是记 ok。
+  原生 `_wrap_bio` 未接线，真正结论是**未覆盖**；文档按此登记，避免以后被当成已覆盖。
+
+**默认切换暴露并就本片修掉的真缺陷**：
+
+- `Compiler.java`：推导式的 `stackBase` 按保存值恢复；async-for 的
+  `JUMP_BACKWARD_NO_INTERRUPT` 回跳 `SEND` 而非 `GET_ANEXT`；`asyncForStatement` 的异常路径与
+  恢复路径拆成两个 handler。此前 async 语料在原生下炸栈。
+- `Literal.java`/`Peg.java`/`ParserExpr.java`/`Parser.java`：转义解码失败的位置按「转义起点 ..
+  最后消费字符」的升码点下标计，非 ASCII 字面字符每个码点 +9；`str` 走
+  `(unicode error) 'unicodeescape' codec ... position S-E`，`bytes` 的 `\x` 走
+  `(value error) invalid \x escape at position N`；21 例对拍一致（两例仅差 `SyntaxWarning`）。
+- `Compiler.java` + `Interpreter.java`：`single` 模式按「模块作用域」展示块内表达式语句；
+  `INTRINSIC_PRINT` 改为调用 `sys.displayhook`（`None` 不调用），替换 hook 生效。
+  `singleprobe.py` 7 例与参考 `IDENTICAL`。
+- `jy3.java`：`-i` 对管道 stdin 也进交互循环，不再先整程序编译。
+- `PosixModule.java`/`SocketModule.java`：`os.sendfile` 支持 `headers`/`trailers`/`flags`
+  （非零 flags 抛 `NotImplementedError`）；`writeFdOrBlocked` 把 EAGAIN 归一为 -1。
+
+**297 名普查**：默认原生与 Stage A 均 **240 OK / 55 ModuleNotFoundError / 2 SKIPPED**，
+逐模块零差异。
+
+**旧记录更正**：`test_runpy` 40/38/0/2 → 40/28/0/12（10 例 `.pyc` 边界）；`test_importlib`
+304/297/0/0/7 → 335/297/0/0/38（31 例 C 扩展 skip，测试数随 3.14.10 增长）。
+
+**判据**：§3.1 七条全部兑现，判据 6 只剩 `front-cpython314` 可选化的打包面。
+
+**门禁**：`:front-native314:test --rerun-tasks`（572 例）、`:embedding:test`
+（`env -u PYTHONPATH`，608 例）、`./gradlew check`、七个生成器 `--check`（0 stale）。
+
+**下一片**：M5.3 切片 4（判据 6 的 `front-cpython314` 可选化）。
+

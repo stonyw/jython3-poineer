@@ -1577,3 +1577,10 @@ SUCCESSFUL**（8m 28s，26 任务：4 executed／22 up-to-date），JUnit runtim
 （0 失败 0 错误 0 跳过；`Jy3LauncherTest` 421 例，含新增语料 `47_bytecode_cache.py` 与跨解释器用例）、
 smoke 12/12、surprises 0。语料与两个 `-c` 片段在脚本里把参考标准库插进 `sys.path` 取 `os`／`py_compile`
 （纯 Python 模块，本运行时与其余语料同一条路），门禁清空 `PYTHONPATH` 后仍全绿。
+
+### 3.37 口径更新（M5.3 切片 3，2026-11-20）
+
+本节第 1 节的 297 名普查数字停在切片 80 的 **239／56／2**。当前的同口径实测为
+**240／55／2**：唯一变动是 `_functools` 由 `ModuleNotFoundError` 转 `OK`（M5.2 切片 1 的
+`aaeefe1` 新增加速器 `partial`／`Placeholder`），逐名 diff 无其他变动。默认原生与 Stage A
+在同一构建下逐模块零差异。明细见 [native-frontend.md](native-frontend.md) §6 切片 3。

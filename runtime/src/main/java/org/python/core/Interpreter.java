@@ -1803,13 +1803,15 @@ public final class Interpreter {
         switch (id) {
             case 1: {
                 // `single` mode's echo: only an expression statement gets here, and the value it left is
-                // shown the way the reference shows it — repr, one line, and nothing at all for None.
+                // handed to sys.displayhook, which prints the repr and does nothing for None. Going
+                // through the hook rather than straight to print keeps a replaced displayhook working.
                 PyObject value = frame.pop();
                 if (value != PyNone.INSTANCE) {
-                    Slots.call(
-                            Builtins.namespace().get(PyStr.of("print")),
-                            new PyObject[] {PyStr.of(Slots.repr(value))},
-                            null);
+                    PyObject hook = PyRuntime.sysModule().get("displayhook");
+                    if (hook == null) {
+                        throw Slots.runtimeError("lost sys.displayhook");
+                    }
+                    Slots.call(hook, new PyObject[] {value}, null);
                 }
                 return PyNone.INSTANCE;
             }

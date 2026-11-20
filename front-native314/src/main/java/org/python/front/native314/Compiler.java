@@ -448,6 +448,17 @@ public final class Compiler {
     private CodeBuilder builder;
 
     /**
+     * Whether the unit being compiled is {@code single} input, where an expression statement shows.
+     *
+     * <p>The reference sets the same flag for an {@code Interactive} root and tests it in
+     * {@code codegen_stmt_expr}, where the test is "module scope", not "first level": an expression
+     * statement inside a {@code with} or an {@code if} in the same code unit is shown too, while one
+     * in a function or class body is not. {@code scope.parent == null} is that same test here,
+     * because every nested unit pushes a scope.
+     */
+    private boolean interactiveUnit;
+
+    /**
      * The class whose body is being compiled, for private-name mangling; {@code null} outside one.
      *
      * <p>CPython's compiler carries the same value and nothing but a class block changes it, so it
@@ -476,6 +487,19 @@ public final class Compiler {
 
     /** How many values the enclosing statement-level constructs keep on the stack. */
     private int stackBase;
+
+    /**
+     * How many values the expressions around the one being compiled have pushed above {@link
+     * #stackBase}, so that an exception table entry can name the depth it really keeps.
+     *
+     * <p>Statement-level code records its stack in {@code stackBase}; an expression that evaluates
+     * subexpressions one after another — call arguments, the two sides of an operator, the items of a
+     * display — leaves values on the stack that {@code stackBase} does not count. An {@code async for}
+     * or {@code await} nested in one of those subexpressions has to trim the stack to a depth that
+     * includes them, and this is what says how many there are. {@link #expression} restores the value
+     * on the way out, so only the node that pushed a value sees it.
+     */
+    private int exprDepth;
 
     /** Names bound by the inlined comprehension being compiled, which use fast slots. */
     private Set<String> fastHidden = Set.of();
@@ -743,6 +767,7 @@ public final class Compiler {
 
         builder.at(interactive);
         builder.emit(Opcodes.RESUME, 0);
+        interactiveUnit = true;
         AnnotationStore annotation = emitAnnotationPrologue(interactive, annotate);
         if (scope.entry.hasConditionalAnnotations) {
             builder.at(interactive);
@@ -750,21 +775,9 @@ public final class Compiler {
             builder.emit(Opcodes.STORE_NAME, builder.addName("__conditional_annotations__"));
         }
         for (Object statement : body) {
-            interactiveStatement(ast(statement));
+            statement(ast(statement));
         }
         return finishModule(interactive, annotate, annotation, scope, "<module>", 1, 0);
-    }
-
-    /** One {@code single}-mode statement: expressions are shown, everything else runs as usual. */
-    private void interactiveStatement(Ast node) {
-        if ("Expr".equals(node.kind())) {
-            expression(ast(node.field("value")));
-            builder.at(node);
-            builder.emit(Opcodes.CALL_INTRINSIC_1, INTRINSIC_PRINT);
-            builder.emit(Opcodes.POP_TOP);
-            return;
-        }
-        statement(node);
     }
 
     /**
@@ -834,6 +847,9 @@ public final class Compiler {
             case "Expr" -> {
                 expression(ast(node.field("value")));
                 builder.at(node);
+                if (interactiveUnit && scope.parent == null) {
+                    builder.emit(Opcodes.CALL_INTRINSIC_1, INTRINSIC_PRINT);
+                }
                 builder.emit(Opcodes.POP_TOP);
             }
             case "Assign" -> assign(node);
@@ -913,9 +929,11 @@ public final class Compiler {
         Ast target = ast(node.field("target"));
         Ast value = ast(node.field("value"));
         int op = binaryArgument(ast(node.field("op")), true);
+        int base = exprDepth;
         switch (target.kind()) {
             case "Name" -> {
                 loadName(target, str(target.field("id")));
+                exprDepth = base + 1;
                 expression(value);
                 builder.at(node);
                 builder.emit(Opcodes.BINARY_OP, op);
@@ -927,6 +945,7 @@ public final class Compiler {
                 builder.at(target);
                 builder.emit(Opcodes.COPY, 1);
                 builder.emit(Opcodes.LOAD_ATTR, builder.addName(attribute) << 1);
+                exprDepth = base + 2;
                 expression(value);
                 builder.at(node);
                 builder.emit(Opcodes.BINARY_OP, op);
@@ -934,12 +953,16 @@ public final class Compiler {
                 builder.emit(Opcodes.STORE_ATTR, builder.addName(attribute));
             }
             case "Subscript" -> {
+                int targetBase = base;
                 expression(ast(target.field("value")));
+                exprDepth = targetBase + 1;
                 subscriptKey(ast(target.field("slice")));
+                exprDepth = targetBase;
                 builder.at(target);
                 builder.emit(Opcodes.COPY, 2);
                 builder.emit(Opcodes.COPY, 2);
                 builder.emit(Opcodes.BINARY_OP, BinaryOp.SUBSCR_ARG);
+                exprDepth = base + 3;
                 expression(value);
                 builder.at(node);
                 builder.emit(Opcodes.BINARY_OP, op);
@@ -950,6 +973,7 @@ public final class Compiler {
             default -> throw refuse(
                     target, "augmented assignment to " + target.kind());
         }
+        exprDepth = base;
     }
 
     private void annAssign(Ast node) {
@@ -1118,6 +1142,7 @@ public final class Compiler {
 
         int savedBase = stackBase;
         CodeBuilder.Label loop = builder.newLabel();
+        CodeBuilder.Label send = builder.newLabel();
         CodeBuilder.Label endSend = builder.newLabel();
         CodeBuilder.Label cleanup = builder.newLabel();
         CodeBuilder.Label exhausted = builder.newLabel();
@@ -1128,16 +1153,17 @@ public final class Compiler {
                 builder.startHandler(exhausted, savedBase + 1, false);
         builder.emit(Opcodes.GET_ANEXT);
         builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyNone.INSTANCE));
+        builder.mark(send);
         builder.emitJump(Opcodes.SEND, endSend);
         builder.endHandler(iterHandler);
         CodeBuilder.Handler throwHandler =
                 builder.startHandler(cleanup, savedBase + 3, false);
         builder.emit(Opcodes.YIELD_VALUE, 1);
-        builder.emit(Opcodes.RESUME, 3);
         builder.endHandler(throwHandler);
         CodeBuilder.Handler resumeHandler =
                 builder.startHandler(exhausted, savedBase + 1, false);
-        builder.emitJump(Opcodes.JUMP_BACKWARD_NO_INTERRUPT, loop);
+        builder.emit(Opcodes.RESUME, 3);
+        builder.emitJump(Opcodes.JUMP_BACKWARD_NO_INTERRUPT, send);
         builder.endHandler(resumeHandler);
 
         builder.mark(endSend);
@@ -1204,7 +1230,9 @@ public final class Compiler {
             builder.at(node);
             builder.emit(Opcodes.RAISE_VARARGS, 1);
         } else {
+            exprDepth = 1;
             expression(cause);
+            exprDepth = 0;
             builder.at(node);
             builder.emit(Opcodes.RAISE_VARARGS, 2);
         }
@@ -2374,7 +2402,9 @@ public final class Compiler {
         if (message == null) {
             builder.emit(Opcodes.RAISE_VARARGS, 1);
         } else {
+            exprDepth = 1;
             expression(message);
+            exprDepth = 0;
             builder.at(node);
             builder.emit(Opcodes.CALL, 0);
             builder.emit(Opcodes.RAISE_VARARGS, 1);
@@ -2398,7 +2428,7 @@ public final class Compiler {
         }
         Symtable.Entry entry = scope.takeFunctionEntry(name, node);
         Symtable.Entry annotationEntry = scope.takeFunctionAnnotationEntry(node, entry);
-        String qualName = qualifiedName(name);
+        String qualName = qualifiedName(name, true);
         String annotationQualName = qualifiedName("__annotate__");
         int firstLine = firstLine(node);
         Annotation annotate =
@@ -2444,7 +2474,7 @@ public final class Compiler {
         }
 
         Symtable.Entry entry = scope.takeClassEntry(name, node);
-        String qualName = qualifiedName(name);
+        String qualName = qualifiedName(name, true);
         int firstLine = firstLine(node);
         NativeCode code =
                 classCode(node, entry, name, qualName, firstLine, seq(node.field("body")));
@@ -2574,6 +2604,7 @@ public final class Compiler {
             Deque<Loop> loops,
             List<Cleanup> cleanups,
             int stackBase,
+            int exprDepth,
             boolean inExceptStar,
             Map<Ast, Integer> annotationIndex,
             Set<Ast> conditionalAnnotations) {}
@@ -2586,6 +2617,7 @@ public final class Compiler {
                         loops,
                         new ArrayList<>(cleanups),
                         stackBase,
+                        exprDepth,
                         inExceptStar,
                         annotationIndex,
                         conditionalAnnotations);
@@ -2594,6 +2626,7 @@ public final class Compiler {
         loops = new ArrayDeque<>();
         cleanups.clear();
         stackBase = 0;
+        exprDepth = 0;
         inExceptStar = false;
         annotationIndex = new IdentityHashMap<>();
         conditionalAnnotations = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -2607,6 +2640,7 @@ public final class Compiler {
         cleanups.clear();
         cleanups.addAll(saved.cleanups());
         stackBase = saved.stackBase();
+        exprDepth = saved.exprDepth();
         inExceptStar = saved.inExceptStar();
         annotationIndex = saved.annotationIndex();
         conditionalAnnotations = saved.conditionalAnnotations();
@@ -2975,7 +3009,7 @@ public final class Compiler {
         ScopeState saved = pushScope(entry, qualName);
         Symtable.Entry functionEntry = scope.takeFunctionEntry(name, node);
         Symtable.Entry annotationEntry = scope.takeFunctionAnnotationEntry(node, functionEntry);
-        String functionQualName = qualifiedName(name);
+        String functionQualName = qualifiedName(name, true);
         String annotationQualName = qualifiedName("__annotate__");
         Annotation annotate =
                 annotationEntry == null
@@ -3078,7 +3112,7 @@ public final class Compiler {
             Ast node, Symtable.Entry entry, String name, String qualName, int firstLine) {
         ScopeState saved = pushScope(entry, qualName);
         Symtable.Entry classEntry = scope.takeClassEntry(name, node);
-        String classQualName = qualifiedName(name);
+        String classQualName = qualifiedName(name, true);
         NativeCode classCode =
                 classCode(node, classEntry, name, classQualName, firstLine, seq(node.field("body")));
         List<String> classFree = closureFreeVars(classCode);
@@ -3224,6 +3258,7 @@ public final class Compiler {
         Deque<Loop> outerLoops = loops;
         List<Cleanup> outerCleanups = new ArrayList<>(cleanups);
         int outerBase = stackBase;
+        int outerExprDepth = exprDepth;
         boolean outerExceptStar = inExceptStar;
         Map<Ast, Integer> outerAnnotationIndex = annotationIndex;
         Set<Ast> outerConditionalAnnotations = conditionalAnnotations;
@@ -3235,6 +3270,7 @@ public final class Compiler {
         loops = new ArrayDeque<>();
         cleanups.clear();
         stackBase = 0;
+        exprDepth = 0;
         inExceptStar = false;
         annotationIndex = new IdentityHashMap<>();
         conditionalAnnotations = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -3334,6 +3370,7 @@ public final class Compiler {
         cleanups.clear();
         cleanups.addAll(outerCleanups);
         stackBase = outerBase;
+        exprDepth = outerExprDepth;
         inExceptStar = outerExceptStar;
         annotationIndex = outerAnnotationIndex;
         conditionalAnnotations = outerConditionalAnnotations;
@@ -3434,6 +3471,7 @@ public final class Compiler {
         Deque<Loop> outerLoops = loops;
         List<Cleanup> outerCleanups = new ArrayList<>(cleanups);
         int outerBase = stackBase;
+        int outerExprDepth = exprDepth;
         boolean outerExceptStar = inExceptStar;
         Map<Ast, Integer> outerAnnotationIndex = annotationIndex;
         Set<Ast> outerConditionalAnnotations = conditionalAnnotations;
@@ -3444,6 +3482,7 @@ public final class Compiler {
         loops = new ArrayDeque<>();
         cleanups.clear();
         stackBase = 0;
+        exprDepth = 0;
         inExceptStar = false;
         annotationIndex = new IdentityHashMap<>();
         conditionalAnnotations = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -3542,6 +3581,7 @@ public final class Compiler {
         cleanups.clear();
         cleanups.addAll(outerCleanups);
         stackBase = outerBase;
+        exprDepth = outerExprDepth;
         inExceptStar = outerExceptStar;
         annotationIndex = outerAnnotationIndex;
         conditionalAnnotations = outerConditionalAnnotations;
@@ -3633,6 +3673,7 @@ public final class Compiler {
         Deque<Loop> outerLoops = loops;
         List<Cleanup> outerCleanups = new ArrayList<>(cleanups);
         int outerBase = stackBase;
+        int outerExprDepth = exprDepth;
         boolean outerExceptStar = inExceptStar;
         Map<Ast, Integer> outerAnnotationIndex = annotationIndex;
         Set<Ast> outerConditionalAnnotations = conditionalAnnotations;
@@ -3642,6 +3683,7 @@ public final class Compiler {
         loops = new ArrayDeque<>();
         cleanups.clear();
         stackBase = 0;
+        exprDepth = 0;
         inExceptStar = false;
         // Local variable annotations never reach __annotations__, so function bodies carry no
         // annotation indices of their own.
@@ -3735,6 +3777,7 @@ public final class Compiler {
         cleanups.clear();
         cleanups.addAll(outerCleanups);
         stackBase = outerBase;
+        exprDepth = outerExprDepth;
         inExceptStar = outerExceptStar;
         annotationIndex = outerAnnotationIndex;
         conditionalAnnotations = outerConditionalAnnotations;
@@ -3762,14 +3805,17 @@ public final class Compiler {
         boolean hasClosure = !freeVars.isEmpty();
 
         builder.at(node);
+        int base = exprDepth;
         if (hasDefaults) {
-            for (Object value : defaults) {
-                expression(ast(value));
+            for (int i = 0; i < defaults.size(); i++) {
+                exprDepth = base + i;
+                expression(ast(defaults.get(i)));
             }
             builder.emit(Opcodes.BUILD_TUPLE, defaults.size());
         }
         if (hasKwDefaults) {
             builder.emit(Opcodes.BUILD_MAP, 0);
+            int mapDepth = base + (hasDefaults ? 1 : 0) + 1;
             for (int i = 0; i < kwDefaults.size(); i++) {
                 Object value = kwDefaults.get(i);
                 if (value == null) {
@@ -3777,11 +3823,14 @@ public final class Compiler {
                 }
                 String parameter = str(ast(kwonly.get(i)).field("arg"));
                 builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyStr.of(parameter)));
+                exprDepth = mapDepth + 1;
                 expression(ast(value));
                 builder.at(node);
                 builder.emit(Opcodes.MAP_ADD, 1);
             }
         }
+        int attrDepth = base + (hasDefaults ? 1 : 0) + (hasKwDefaults ? 1 : 0);
+        exprDepth = attrDepth;
         if (annotate != null) {
             emitAnnotationObject(node, annotate);
         }
@@ -3811,6 +3860,19 @@ public final class Compiler {
     }
 
     private String qualifiedName(String name) {
+        return qualifiedName(name, false);
+    }
+
+    /**
+     * The qualified name a new code object records, following {@code compiler_set_qualname}.
+     *
+     * <p>When {@code definition} is set the rule also asks whether the enclosing scope declares the
+     * name {@code global}: such a definition binds a module-level name, so its qualified name is
+     * just {@code name} instead of {@code outer.<locals>.name}. Only {@code def} and {@code class}
+     * take that branch; annotations, lambdas, comprehensions, type parameters and type aliases do
+     * not, matching the reference compiler's scope-type test.
+     */
+    private String qualifiedName(String name, boolean definition) {
         // `<generic parameters of f>` is an implementation detail: everything defined inside it
         // keeps the qualified name it would have had in the enclosing scope.
         Scope outer = scope;
@@ -3819,6 +3881,12 @@ public final class Compiler {
         }
         if (outer.module) {
             return name;
+        }
+        if (definition) {
+            int symbol = outer.entry.symbols.getOrDefault(Symtable.mangle(privateName, name), 0);
+            if (((symbol >> 12) & 0xF) == Symtable.GLOBAL_EXPLICIT) {
+                return name;
+            }
         }
         if (outer.classBody) {
             return outer.qualName + "." + name;
@@ -4069,13 +4137,32 @@ public final class Compiler {
     // Expressions
     // ------------------------------------------------------------------
 
+    /**
+     * Compiles one expression, which leaves exactly one value on the stack.
+     *
+     * <p>The depth the node was compiled at is restored afterwards: a value an inner expression left
+     * behind is accounted for by {@code stackBase}, or by the node that pushed the surrounding ones,
+     * and never by this one.
+     */
     private void expression(Ast node) {
+        int saved = exprDepth;
+        try {
+            emitExpression(node);
+        } finally {
+            exprDepth = saved;
+        }
+    }
+
+    private void emitExpression(Ast node) {
         switch (node.kind()) {
             case "Constant" -> constant(node);
             case "Name" -> loadName(node, str(node.field("id")));
             case "BinOp" -> {
+                int base = exprDepth;
                 expression(ast(node.field("left")));
+                exprDepth = base + 1;
                 expression(ast(node.field("right")));
+                exprDepth = base;
                 builder.at(node);
                 builder.emit(Opcodes.BINARY_OP, binaryArgument(ast(node.field("op")), false));
             }
@@ -4137,8 +4224,11 @@ public final class Compiler {
                 builder.emit(Opcodes.LOAD_ATTR, builder.addName(mangle(str(node.field("attr")))) << 1);
             }
             case "Subscript" -> {
+                int base = exprDepth;
                 expression(ast(node.field("value")));
+                exprDepth = base + 1;
                 subscriptKey(ast(node.field("slice")));
+                exprDepth = base;
                 builder.at(node);
                 builder.emit(Opcodes.BINARY_OP, BinaryOp.SUBSCR_ARG);
             }
@@ -4210,6 +4300,7 @@ public final class Compiler {
     /** Compiles a list/set/dict comprehension into an inlined loop, like CPython 3.14. */
     private void comprehension(Ast node) {
         List<Object> generators = seq(node.field("generators"));
+        int savedBase = stackBase;
         Ast first = ast(generators.get(0));
         expression(ast(first.field("iter")));
         builder.at(node);
@@ -4237,9 +4328,11 @@ public final class Compiler {
         Set<String> hidden = new HashSet<>(saved);
         hidden.addAll(targets);
         fastHidden = hidden;
-        int outerBase = stackBase;
+        int outerBase = stackBase + exprDepth;
         int savedDepth = targets.size() + 1;
         int entryDepth = outerBase + savedDepth;
+        int savedExprDepth = exprDepth;
+        exprDepth = 0;
         inlinedComp++;
         stackBase = entryDepth;
         // The accumulator sits above the saved names and just below this level's iterators, so the
@@ -4251,14 +4344,19 @@ public final class Compiler {
         inlinedComp--;
         fastHidden = saved;
 
-        stackBase = entryDepth;
+        stackBase = savedBase;
         builder.emit(Opcodes.SWAP, targets.size() + 1);
         for (int i = targets.size() - 1; i >= 0; i--) {
             // CPython's STORE_FAST_MAYBE_NULL is a pseudo opcode that assembles to STORE_FAST;
             // storing the null handed back by LOAD_FAST_AND_CLEAR is what clears the slot again.
             builder.emit(Opcodes.STORE_FAST, scope.slot(targets.get(i)));
         }
-        stackBase = outerBase;
+        // The values the enclosing expression had already pushed belong to its own accounting, which
+        // exprDepth carries; stackBase is the statement's, and the comprehension gives it back
+        // unchanged. Restoration never moves the target slots themselves, so the stores above are
+        // unaffected.
+        stackBase = savedBase;
+        exprDepth = savedExprDepth;
     }
 
     /**
@@ -4277,7 +4375,7 @@ public final class Compiler {
         builder.mark(loop);
         AsyncLoop asyncLoop = null;
         if (isAsync(generator)) {
-            asyncLoop = emitAsyncLoopHead(generator, loop, exhausted, entryDepth);
+            asyncLoop = emitAsyncLoopHead(generator, exhausted, entryDepth);
         } else {
             builder.emitJump(Opcodes.FOR_ITER, exhausted);
         }
@@ -4342,22 +4440,27 @@ public final class Compiler {
      * exception handlers. The iterator itself is already on the stack; {@code base} counts the
      * values below it.
      */
-    private AsyncLoop emitAsyncLoopHead(Ast site, CodeBuilder.Label loop,
+    private AsyncLoop emitAsyncLoopHead(Ast site,
             CodeBuilder.Label exhausted, int base) {
         builder.at(site);
+        CodeBuilder.Label send = builder.newLabel();
         CodeBuilder.Label endSend = builder.newLabel();
         CodeBuilder.Label cleanup = builder.newLabel();
         CodeBuilder.Handler iterHandler = builder.startHandler(exhausted, base + 1, false);
         builder.emit(Opcodes.GET_ANEXT);
         builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyNone.INSTANCE));
+        builder.mark(send);
         builder.emitJump(Opcodes.SEND, endSend);
         builder.endHandler(iterHandler);
         CodeBuilder.Handler throwHandler = builder.startHandler(cleanup, base + 3, false);
         builder.emit(Opcodes.YIELD_VALUE, 1);
-        builder.emit(Opcodes.RESUME, 3);
         builder.endHandler(throwHandler);
         CodeBuilder.Handler resumeHandler = builder.startHandler(exhausted, base + 1, false);
-        builder.emitJump(Opcodes.JUMP_BACKWARD_NO_INTERRUPT, loop);
+        builder.emit(Opcodes.RESUME, 3);
+        // A resume comes back to the SEND that parked, not to the GET_ANEXT: the value the step
+        // handed back is what that SEND forwards into the awaitable it is still driving, and
+        // asking `__anext__` again would start a second step of the same iteration.
+        builder.emitJump(Opcodes.JUMP_BACKWARD_NO_INTERRUPT, send);
         builder.endHandler(resumeHandler);
         builder.mark(endSend);
         builder.emit(Opcodes.END_SEND);
@@ -4375,6 +4478,7 @@ public final class Compiler {
     /** Compiles a generator expression as its own generator scope, like CPython. */
     private void generatorExpression(Ast node) {
         List<Object> generators = seq(node.field("generators"));
+        int base = exprDepth;
         Symtable.Entry entry = scope.takeFunctionEntry("genexpr", node);
         String qualName = qualifiedName("<genexpr>");
         NativeCode code = genexprCode(node, entry, qualName);
@@ -4382,7 +4486,9 @@ public final class Compiler {
                 "args", List.of(), "vararg", null, "kwonlyargs", List.of(),
                 "kw_defaults", List.of(), "kwarg", null, "defaults", List.of()), code,
                 freeVarsOf(entry), null);
+        exprDepth = base + 1;
         expression(ast(ast(generators.get(0)).field("iter")));
+        exprDepth = base;
         builder.at(node);
         builder.emit(isAsync(ast(generators.get(0))) ? Opcodes.GET_AITER : Opcodes.GET_ITER);
         builder.emit(Opcodes.CALL, 0);
@@ -4395,6 +4501,7 @@ public final class Compiler {
         Deque<Loop> outerLoops = loops;
         List<Cleanup> outerCleanups = new ArrayList<>(cleanups);
         int outerBase = stackBase;
+        int outerExprDepth = exprDepth;
         boolean outerExceptStar = inExceptStar;
         Scope inner = new Scope(parent, entry, qualName, null);
         scope = inner;
@@ -4402,6 +4509,7 @@ public final class Compiler {
         loops = new ArrayDeque<>();
         cleanups.clear();
         stackBase = 0;
+        exprDepth = 0;
         inExceptStar = false;
 
         int flags = CO_OPTIMIZED | CO_NEWLOCALS;
@@ -4458,6 +4566,7 @@ public final class Compiler {
         cleanups.clear();
         cleanups.addAll(outerCleanups);
         stackBase = outerBase;
+        exprDepth = outerExprDepth;
         inExceptStar = outerExceptStar;
         return code;
     }
@@ -4471,7 +4580,7 @@ public final class Compiler {
         builder.mark(loop);
         AsyncLoop asyncLoop = null;
         if (isAsync(generator)) {
-            asyncLoop = emitAsyncLoopHead(generator, loop, exhausted, entryDepth);
+            asyncLoop = emitAsyncLoopHead(generator, exhausted, entryDepth);
         } else {
             builder.emitJump(Opcodes.FOR_ITER, exhausted);
         }
@@ -4515,7 +4624,8 @@ public final class Compiler {
         expression(ast(node.field("value")));
         builder.at(node);
         builder.emit(Opcodes.GET_AWAITABLE, 0);
-        emitAwaitLoop(node, stackBase + 2);
+        // The awaitable is on the stack, and the loop pushes the None `SEND` starts with above it.
+        emitAwaitLoop(node, stackBase + exprDepth + 2);
     }
 
     /** {@code yield from expr}: drive a sub-iterator and forward everything it yields. */
@@ -4565,14 +4675,17 @@ public final class Compiler {
             builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyStr.of("")));
             return;
         }
-        for (Object value : values) {
-            Ast part = ast(value);
+        int base = exprDepth;
+        for (int i = 0; i < values.size(); i++) {
+            exprDepth = base + i;
+            Ast part = ast(values.get(i));
             if ("Constant".equals(part.kind())) {
                 constant(part);
             } else {
                 formattedValue(part);
             }
         }
+        exprDepth = base;
         if (values.size() > 1) {
             builder.at(node);
             builder.emit(Opcodes.BUILD_STRING, values.size());
@@ -4604,9 +4717,12 @@ public final class Compiler {
         builder.at(node);
         builder.emit(Opcodes.LOAD_CONST,
                 builder.addConst(PyTuple.of(strings.toArray(new PyObject[0]))));
-        for (Ast interpolation : interpolations) {
-            compileInterpolation(interpolation);
+        int base = exprDepth;
+        for (int i = 0; i < interpolations.size(); i++) {
+            exprDepth = base + 1 + i;
+            compileInterpolation(interpolations.get(i));
         }
+        exprDepth = base;
         builder.at(node);
         if (interpolations.isEmpty()) {
             builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyTuple.of()));
@@ -4624,6 +4740,7 @@ public final class Compiler {
      * 1, so the encoding is the reference's even when there is no conversion.
      */
     private void compileInterpolation(Ast node) {
+        int base = exprDepth;
         expression(ast(node.field("value")));
         Object conversion = node.field("conversion");
         int character = conversion instanceof Number number ? number.intValue() : -1;
@@ -4636,14 +4753,17 @@ public final class Compiler {
         }
         Ast specification = ast(node.field("format_spec"));
         if (specification != null) {
+            exprDepth = base + 2;
             joinedStr(specification);
             builder.at(node);
             argument |= 1;
         }
+        exprDepth = base;
         builder.emit(Opcodes.BUILD_INTERPOLATION, argument);
     }
 
     private void formattedValue(Ast node) {
+        int base = exprDepth;
         expression(ast(node.field("value")));
         Object conversion = node.field("conversion");
         int character = conversion instanceof Number number ? number.intValue() : -1;
@@ -4655,7 +4775,9 @@ public final class Compiler {
         if (specification == null) {
             builder.emit(Opcodes.FORMAT_SIMPLE);
         } else {
+            exprDepth = base + 1;
             joinedStr(specification);
+            exprDepth = base;
             builder.at(node);
             builder.emit(Opcodes.FORMAT_WITH_SPEC);
         }
@@ -4689,6 +4811,7 @@ public final class Compiler {
     private void boolOp(Ast node) {
         List<Object> values = seq(node.field("values"));
         boolean conjunction = "And".equals(ast(node.field("op")).kind());
+        int base = exprDepth;
         CodeBuilder.Label end = builder.newLabel();
         expression(ast(values.get(0)));
         for (int i = 1; i < values.size(); i++) {
@@ -4698,18 +4821,23 @@ public final class Compiler {
             builder.emitJump(
                     conjunction ? Opcodes.POP_JUMP_IF_FALSE : Opcodes.POP_JUMP_IF_TRUE, end);
             builder.emit(Opcodes.POP_TOP);
+            exprDepth = base + 1;
             expression(ast(values.get(i)));
         }
         builder.mark(end);
+        exprDepth = base;
     }
 
     private void compare(Ast node) {
         warnIdentityLiteral(node);
         List<Object> ops = seq(node.field("ops"));
         List<Object> comparators = seq(node.field("comparators"));
+        int base = exprDepth;
         expression(ast(node.field("left")));
         if (ops.size() == 1) {
+            exprDepth = base + 1;
             expression(ast(comparators.get(0)));
+            exprDepth = base;
             builder.at(node);
             comparison(ast(ops.get(0)));
             return;
@@ -4717,6 +4845,7 @@ public final class Compiler {
         CodeBuilder.Label cleanup = builder.newLabel();
         CodeBuilder.Label end = builder.newLabel();
         for (int i = 0; i < ops.size(); i++) {
+            exprDepth = base + 1;
             expression(ast(comparators.get(i)));
             builder.at(node);
             if (i == ops.size() - 1) {
@@ -4736,6 +4865,7 @@ public final class Compiler {
         builder.emit(Opcodes.SWAP, 2);
         builder.emit(Opcodes.POP_TOP);
         builder.mark(end);
+        exprDepth = base;
     }
 
     /**
@@ -4919,6 +5049,7 @@ public final class Compiler {
     }
 
     private void call(Ast node) {
+        int base = exprDepth;
         Ast func = ast(node.field("func"));
         List<Object> args = seq(node.field("args"));
         List<Object> keywords = seq(node.field("keywords"));
@@ -4952,15 +5083,22 @@ public final class Compiler {
             builder.at(node);
             builder.emit(Opcodes.PUSH_NULL);
         }
+        // Every form leaves the callable and its receiver slot above the values the caller had
+        // already pushed, which is the depth the first argument is evaluated at.
+        int argumentDepth = base + 2;
         if (!expands) {
-            for (Object arg : args) {
-                expression(ast(arg));
+            for (int i = 0; i < args.size(); i++) {
+                exprDepth = argumentDepth + i;
+                expression(ast(args.get(i)));
             }
+            exprDepth = argumentDepth;
             if (keywords.isEmpty()) {
                 builder.at(node);
                 builder.emit(Opcodes.CALL, args.size());
             } else {
+                int keywordDepth = argumentDepth + args.size();
                 for (Object keyword : keywords) {
+                    exprDepth = keywordDepth;
                     expression(ast(ast(keyword).field("value")));
                 }
                 builder.at(node);
@@ -4968,12 +5106,17 @@ public final class Compiler {
                         Opcodes.LOAD_CONST, builder.addConst(keywordNames(keywords)));
                 builder.emit(Opcodes.CALL_KW, args.size() + keywords.size());
             }
+            exprDepth = base;
             return;
         }
         builder.at(node);
         builder.emit(Opcodes.BUILD_LIST, 0);
+        // The positional list sits above the callable and its slot; each item is evaluated with the
+        // list on the stack and leaves it there, because the append pops only the item.
+        int itemDepth = argumentDepth + 1;
         for (Object arg : args) {
             Ast item = ast(arg);
+            exprDepth = itemDepth;
             if ("Starred".equals(item.kind())) {
                 expression(ast(item.field("value")));
                 builder.at(item);
@@ -4984,6 +5127,7 @@ public final class Compiler {
                 builder.emit(Opcodes.LIST_APPEND, 1);
             }
         }
+        exprDepth = base;
         builder.emit(Opcodes.CALL_INTRINSIC_1, INTRINSIC_LIST_TO_TUPLE);
         if (keywords.isEmpty()) {
             // CALL_FUNCTION_EX reads a null keyword slot, not None: the runtime checks Java null
@@ -4991,21 +5135,26 @@ public final class Compiler {
             builder.emit(Opcodes.PUSH_NULL);
         } else {
             builder.emit(Opcodes.BUILD_MAP, 0);
+            // callable, receiver slot, positional tuple, keyword map.
+            int mapDepth = argumentDepth + 2;
             for (Object keyword : keywords) {
                 Ast item = ast(keyword);
                 if (item.field("arg") == null) {
+                    exprDepth = mapDepth;
                     expression(ast(item.field("value")));
                     builder.at(item);
                     builder.emit(Opcodes.DICT_UPDATE, 1);
                 } else {
                     builder.emit(
                             Opcodes.LOAD_CONST, builder.addConst(PyStr.of(str(item.field("arg")))));
+                    exprDepth = mapDepth + 1;
                     expression(ast(item.field("value")));
                     builder.at(item);
                     builder.emit(Opcodes.MAP_ADD, 1);
                 }
             }
         }
+        exprDepth = base;
         builder.emit(Opcodes.CALL_FUNCTION_EX, keywords.isEmpty() ? 0 : 1);
     }
 
@@ -5019,11 +5168,13 @@ public final class Compiler {
 
     private void display(Ast node) {
         List<Object> elements = seq(node.field("elts"));
+        int base = exprDepth;
         switch (node.kind()) {
             case "List" -> {
                 builder.at(node);
                 builder.emit(Opcodes.BUILD_LIST, 0);
                 for (Object element : elements) {
+                    exprDepth = base + 1;
                     Ast item = ast(element);
                     if ("Starred".equals(item.kind())) {
                         expression(ast(item.field("value")));
@@ -5042,8 +5193,9 @@ public final class Compiler {
                     starred |= "Starred".equals(ast(element).kind());
                 }
                 if (!starred) {
-                    for (Object element : elements) {
-                        expression(ast(element));
+                    for (int i = 0; i < elements.size(); i++) {
+                        exprDepth = base + i;
+                        expression(ast(elements.get(i)));
                     }
                     builder.at(node);
                     builder.emit(Opcodes.BUILD_TUPLE, elements.size());
@@ -5051,6 +5203,7 @@ public final class Compiler {
                     builder.at(node);
                     builder.emit(Opcodes.BUILD_LIST, 0);
                     for (Object element : elements) {
+                        exprDepth = base + 1;
                         Ast item = ast(element);
                         if ("Starred".equals(item.kind())) {
                             expression(ast(item.field("value")));
@@ -5069,6 +5222,7 @@ public final class Compiler {
                 builder.at(node);
                 builder.emit(Opcodes.BUILD_SET, 0);
                 for (Object element : elements) {
+                    exprDepth = base + 1;
                     Ast item = ast(element);
                     if ("Starred".equals(item.kind())) {
                         expression(ast(item.field("value")));
@@ -5088,11 +5242,14 @@ public final class Compiler {
                 builder.emit(Opcodes.BUILD_MAP, 0);
                 for (int i = 0; i < keys.size(); i++) {
                     if (keys.get(i) == null) {
+                        exprDepth = base + 1;
                         expression(ast(values.get(i)));
                         builder.at(node);
                         builder.emit(Opcodes.DICT_UPDATE, 1);
                     } else {
+                        exprDepth = base + 1;
                         expression(ast(keys.get(i)));
+                        exprDepth = base + 2;
                         expression(ast(values.get(i)));
                         builder.at(node);
                         builder.emit(Opcodes.MAP_ADD, 1);
@@ -5101,6 +5258,7 @@ public final class Compiler {
             }
             default -> throw refuse(node, node.kind() + " displays");
         }
+        exprDepth = base;
     }
 
     /** Pushes the subscript key: an ordinary expression, or a slice object. */
@@ -5118,8 +5276,10 @@ public final class Compiler {
                 starred |= "Starred".equals(kind);
             }
             if (nestedSlice && !starred) {
-                for (Object element : elements) {
-                    sliceElement(ast(element));
+                int base = exprDepth;
+                for (int i = 0; i < elements.size(); i++) {
+                    exprDepth = base + i;
+                    sliceElement(ast(elements.get(i)));
                 }
                 builder.at(slice);
                 builder.emit(Opcodes.BUILD_TUPLE, elements.size());
@@ -5138,15 +5298,20 @@ public final class Compiler {
         Ast lower = ast(slice.field("lower"));
         Ast upper = ast(slice.field("upper"));
         Ast step = ast(slice.field("step"));
+        int base = exprDepth;
         loadOrNone(lower, slice);
+        exprDepth = base + 1;
         loadOrNone(upper, slice);
+        exprDepth = base;
         builder.at(slice);
         if (step == null) {
             builder.emit(Opcodes.BUILD_SLICE, 2);
         } else {
+            exprDepth = base + 2;
             expression(step);
             builder.emit(Opcodes.BUILD_SLICE, 3);
         }
+        exprDepth = base;
     }
 
     private void loadOrNone(Ast node, Ast at) {

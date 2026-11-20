@@ -226,6 +226,43 @@ public abstract class Peg {
     /** Highest token index examined so far; CPython reports generic errors at this token. */
     protected int furthest;
 
+    /**
+     * The refusal a literal's escaping earns, when the token the parser stopped at would not decode.
+     *
+     * <p>The grammar cannot carry this through an alternative: the reference decodes while the token
+     * is made, so the wording comes from the codec rather than from the grammar. Recording it
+     * beside the farthest token keeps it available for {@code Parser.syntaxError}, which prefers it
+     * over the generic refusal when both land on the same token.
+     */
+    private ParseError decodeFailure;
+    private int decodeFailureIndex = -1;
+
+    protected void recordDecode(Literal.Decode failure, Token token, int index) {
+        if (decodeFailure != null) {
+            return;
+        }
+        String message;
+        switch (failure.kind) {
+            case UNICODE:
+                message = "(unicode error) 'unicodeescape' codec can't decode bytes in position "
+                        + failure.start + "-" + failure.end + ": " + failure.detail;
+                break;
+            case VALUE:
+                message = "(value error) " + failure.detail + " at position " + failure.start;
+                break;
+            default:
+                message = failure.detail;
+                break;
+        }
+        decodeFailure = error("SyntaxError", message, token);
+        decodeFailureIndex = index;
+    }
+
+    /** The literal refusal recorded for {@code index}, or {@code null} when there is none there. */
+    protected ParseError decodeFailureAt(int index) {
+        return decodeFailureIndex == index ? decodeFailure : null;
+    }
+
     private int touch(int index) {
         int clamped = Math.min(index, toks.length - 1);
         if (clamped > furthest) {

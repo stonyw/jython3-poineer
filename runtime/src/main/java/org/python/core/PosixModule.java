@@ -355,7 +355,8 @@ final class PosixModule {
                 }));
         module.set("sendfile", function(
                 "sendfile",
-                "sendfile($module, out_fd, in_fd, offset, count, /)\n--\n\n"
+                "sendfile($module, out_fd, in_fd, offset, count, /, *, headers=None, trailers=None,"
+                        + " flags=0)\n--\n\n"
                         + "Copy count bytes from file descriptor in_fd to file descriptor out_fd.\n\n"
                         + "Starting at offset, copy count bytes from in_fd to out_fd until EOF is\n"
                         + "reached. Return the number of bytes sent.",
@@ -366,6 +367,29 @@ final class PosixModule {
                     boolean fromCurrent = args[2] == PyNone.INSTANCE;
                     long offset = fromCurrent ? 0 : longArgument(args[2]);
                     long count = longArgument(args[3]);
+                    byte[] headers = new byte[0];
+                    byte[] trailers = new byte[0];
+                    int positional = Arguments.positional(args, kwNames);
+                    for (int i = 0; i < (kwNames == null ? 0 : kwNames.length); i++) {
+                        PyObject value = args[positional + i];
+                        switch (kwNames[i]) {
+                            case "headers" -> headers = octetsOf("headers", value);
+                            case "trailers" -> trailers = octetsOf("trailers", value);
+                            case "flags" -> {
+                                // The sendfile(2) flags change page-in behaviour on macOS; the copy
+                                // here is a read and a write, so only the no-flag request is real.
+                                if (longArgument(value) != 0) {
+                                    throw PyRaise.raise(
+                                            ExceptionTypes.NOT_IMPLEMENTED_ERROR,
+                                            "sendfile() flags other than 0 are not implemented by"
+                                                    + " this runtime");
+                                }
+                            }
+                            default -> throw Slots.typeError(
+                                    "sendfile() got an unexpected keyword argument '%s'",
+                                    kwNames[i]);
+                        }
+                    }
                     if (!SocketModule.owns(out) || !Fds.isFile(in) || (!fromCurrent && offset < 0)) {
                         // sendfile(2) refuses a descriptor pair it cannot copy between (a pipe, a
                         // character device, a negative offset) with EINVAL rather than guessing.
@@ -379,14 +403,63 @@ final class PosixModule {
                     java.io.RandomAccessFile file = Fds.file(in);
                     int wanted = (int) Math.min(count, 1 << 20);
                     java.nio.ByteBuffer buffer = java.nio.ByteBuffer.allocate(wanted);
-                    long position;
-                    int read;
+                    int total = 0;
                     int holds = Gil.suspend();
                     try {
-                        // A positional read leaves the handle's own position alone, which is what a
-                        // given offset asks for; a NULL offset is the one case that advances it.
-                        position = fromCurrent ? file.getFilePointer() : offset;
-                        read = file.getChannel().read(buffer, position);
+                        // sendfile(2) writes the header block before the file's bytes and the trailer
+                        // block after them, all in one non-blocking attempt: whatever fits goes now
+                        // and the rest is the caller's to retry, which is what makes socket.sendfile's
+                        // selector wait and its timeout mean anything.
+                        if (headers.length > 0) {
+                            int sent = SocketModule.writeFdOrBlocked(out, headers);
+                            if (sent < 0) {
+                                throw wouldBlock();
+                            }
+                            total += sent;
+                            if (sent < headers.length) {
+                                return PyInt.of(total);
+                            }
+                        }
+                        long position;
+                        int read;
+                        try {
+                            // A positional read leaves the handle's own position alone, which is what
+                            // a given offset asks for; a NULL offset is the one case that advances it.
+                            position = fromCurrent ? file.getFilePointer() : offset;
+                            read = file.getChannel().read(buffer, position);
+                        } catch (IOException error) {
+                            throw PyRaise.of(PyOSError.create(
+                                    ExceptionTypes.OS_ERROR,
+                                    new PyObject[] {PyInt.of(5), PyStr.of("Input/output error")}));
+                        }
+                        if (read > 0) {
+                            byte[] bytes = read == wanted
+                                    ? buffer.array()
+                                    : Arrays.copyOf(buffer.array(), read);
+                            int sent = SocketModule.writeFdOrBlocked(out, bytes);
+                            if (sent < 0) {
+                                if (total == 0) {
+                                    throw wouldBlock();
+                                }
+                                return PyInt.of(total);
+                            }
+                            total += sent;
+                            if (fromCurrent) {
+                                // Only what was sent is consumed, so a short write leaves the rest
+                                // to be read again rather than dropping it.
+                                file.seek(position + sent);
+                            }
+                            if (sent < bytes.length) {
+                                return PyInt.of(total);
+                            }
+                        }
+                        if (trailers.length > 0) {
+                            int sent = SocketModule.writeFdOrBlocked(out, trailers);
+                            if (sent > 0) {
+                                total += sent;
+                            }
+                        }
+                        return PyInt.of(total);
                     } catch (IOException error) {
                         throw PyRaise.of(PyOSError.create(
                                 ExceptionTypes.OS_ERROR,
@@ -394,30 +467,6 @@ final class PosixModule {
                     } finally {
                         Gil.resume(holds);
                     }
-                    if (read <= 0) {
-                        return PyInt.of(0);
-                    }
-                    byte[] bytes =
-                            read == wanted ? buffer.array() : Arrays.copyOf(buffer.array(), read);
-                    // One non-blocking attempt, as sendfile(2) on a non-blocking descriptor is: what
-                    // fits goes now and the rest is the caller's to retry, which is what makes
-                    // socket.sendfile's selector wait and its timeout mean anything.
-                    int sent = SocketModule.writeFdNonBlocking(out, bytes);
-                    if (sent > 0 && fromCurrent) {
-                        int nested = Gil.suspend();
-                        try {
-                            // Only what was sent is consumed, so a short write leaves the rest to be
-                            // read again rather than dropping it.
-                            file.seek(position + sent);
-                        } catch (IOException error) {
-                            throw PyRaise.of(PyOSError.create(
-                                    ExceptionTypes.OS_ERROR,
-                                    new PyObject[] {PyInt.of(5), PyStr.of("Input/output error")}));
-                        } finally {
-                            Gil.resume(nested);
-                        }
-                    }
-                    return PyInt.of(sent);
                 }));
         module.set("lseek", function(
                 "lseek",
@@ -1655,6 +1704,31 @@ final class PosixModule {
             throw Slots.overflowError("Python int too large to convert to C int");
         }
         return number.intValue();
+    }
+
+    /**
+     * One {@code sendfile} keyword block: a sequence of bytes-like objects, or {@code None} for none.
+     *
+     * <p>{@code sendfile(2)} takes its headers and trailers as one buffer, so the pieces a caller
+     * passed as separate bytes or bytearrays are joined here rather than sent one at a time.
+     */
+    private static byte[] octetsOf(String keyword, PyObject value) {
+        if (value == PyNone.INSTANCE) {
+            return new byte[0];
+        }
+        java.io.ByteArrayOutputStream joined = new java.io.ByteArrayOutputStream();
+        PyIterator items = Slots.iterator(value);
+        while (true) {
+            PyObject item = items.nextOrNull();
+            if (item == null) {
+                return joined.toByteArray();
+            }
+            if (!(item instanceof PyBytes) && !(item instanceof PyByteArray)) {
+                throw Slots.typeError(
+                        "sendfile() argument '%s' must be a sequence of bytes-like objects", keyword);
+            }
+            joined.writeBytes(PyBytes.octets(item));
+        }
     }
 
     /**

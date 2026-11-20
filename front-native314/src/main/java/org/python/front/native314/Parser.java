@@ -452,36 +452,73 @@ public final class Parser extends ParserExpr {
     private Ast withStmt(boolean async, int start) {
         int withToken = mark();
         expectWord("with");
-        List<Object> items = new ArrayList<>();
-        boolean parenthesized = false;
+        List<Object> items = null;
+        List<Object> body = null;
         if (isOp("(")) {
-            advance();
-            parenthesized = true;
-        }
-        while (true) {
-            int itemStart = mark();
-            Ast context = expression();
-            Ast optional = null;
-            if (isName("as")) {
-                advance();
-                optional = starTarget();
+            // The parenthesized item list and a parenthesized context expression start with the
+            // same token. The grammar tries `'with' '(' ','.with_item+ ','? ')' ':' block` first
+            // and falls back to the unparenthesized form, so `with (a) as f:` reads the parentheses
+            // as part of the expression.
+            int saved = mark();
+            try {
+                items = parenthesizedWithItems();
+                expectColon();
+                body = block("'with' statement", startRow(withToken));
+            } catch (Fail fail) {
+                reset(saved);
+                items = null;
+                body = null;
             }
-            items.add(at(Ast.node("withitem", "context_expr", context,
-                    "optional_vars", optional), itemStart));
+        }
+        if (items == null) {
+            items = withItems();
+            expectColon();
+            body = block("'with' statement", startRow(withToken));
+        }
+        return at(Ast.node(async ? "AsyncWith" : "With", "items", items, "body", body,
+                "type_comment", null), start);
+    }
+
+    /** {@code '(' ','.with_item+ ','? ')'}. */
+    private List<Object> parenthesizedWithItems() {
+        expectOp("(");
+        List<Object> items = new ArrayList<>();
+        while (true) {
+            items.add(withItem());
             if (!eatOp(",")) {
                 break;
             }
-            if (parenthesized && isOp(")")) {
+            if (isOp(")")) {
                 break;
             }
         }
-        if (parenthesized) {
-            expectOp(")");
+        expectOp(")");
+        return items;
+    }
+
+    /** {@code ','.with_item+}, the unparenthesized form. */
+    private List<Object> withItems() {
+        List<Object> items = new ArrayList<>();
+        while (true) {
+            items.add(withItem());
+            if (!eatOp(",")) {
+                break;
+            }
         }
-        expectColon();
-        List<Object> body = block("'with' statement", startRow(withToken));
-        return at(Ast.node(async ? "AsyncWith" : "With", "items", items, "body", body,
-                "type_comment", null), start);
+        return items;
+    }
+
+    /** {@code with_item: expression ['as' star_target]}. */
+    private Ast withItem() {
+        int itemStart = mark();
+        Ast context = expression();
+        Ast optional = null;
+        if (isName("as")) {
+            advance();
+            optional = starTarget();
+        }
+        return at(Ast.node("withitem", "context_expr", context, "optional_vars", optional),
+                itemStart);
     }
 
     private Ast tryStmt() {
@@ -1431,7 +1468,19 @@ public final class Parser extends ParserExpr {
                     0, token.endRow(), -1,
                     ParseError.lineText(source, token.startRow()), filename);
         }
+        ParseError decoded = decodeFailureAt(index);
+        if (decoded != null) {
+            return decoded;
+        }
         ParseError hint = commaHint();
+        if (hint != null) {
+            return hint;
+        }
+        hint = legacyPrintHint(index);
+        if (hint != null) {
+            return hint;
+        }
+        hint = delTargetHint(index);
         if (hint != null) {
             return hint;
         }
@@ -1439,6 +1488,137 @@ public final class Parser extends ParserExpr {
                 token.startCol() + 1, token.endRow(), token.endCol() + 1,
                 ParseError.lineText(source, token.startRow()), filename)
                 .endingAt(endOfInput(index, type));
+    }
+
+    /**
+     * The reference's {@code invalid_legacy_expression}: a bare {@code print} or {@code exec}
+     * followed by an expression is the Python 2 spelling of that call, and the parser names the
+     * call the writer meant instead of saying only {@code invalid syntax}.
+     *
+     * <p>The hint stands only when what follows the name parses as {@code star_expressions} — the
+     * grammar's {@code a=NAME !'(' b=star_expressions} — so {@code print +} keeps the generic
+     * refusal and {@code print (} keeps the unclosed bracket. Its span is the name through that
+     * expression, which is why {@code print 1 2} underlines {@code print 1} rather than the whole
+     * line, and why {@code print 1,} includes the comma.
+     */
+    private ParseError legacyPrintHint(int failed) {
+        int from = failed;
+        while (from > 0 && !statementBoundary(toks[from - 1])) {
+            from--;
+        }
+        for (int i = failed; i >= from; i--) {
+            Token name = toks[i];
+            if (name.type() != Tokens.NAME) {
+                continue;
+            }
+            String word = name.string();
+            if (!word.equals("print") && !word.equals("exec")) {
+                continue;
+            }
+            if (i + 1 >= toks.length || toks[i + 1].string().equals("(")) {
+                continue;
+            }
+            int savedPos = pos;
+            int savedFurthest = furthest;
+            reset(i + 1);
+            try {
+                starExpressions();
+                int last = lastNonWhite(pos - 1);
+                return errorSpan("SyntaxError",
+                        "Missing parentheses in call to '" + word + "'. Did you mean "
+                                + word + "(...)?",
+                        name, toks[last]);
+            } catch (Fail notAnExpression) {
+                reset(savedPos);
+                furthest = savedFurthest;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The reference's {@code invalid_del_stmt}: when {@code del} cannot take what follows, the
+     * refusal names the first thing that is not a delete target instead of saying only
+     * {@code invalid syntax}.
+     *
+     * <p>Unlike assignment, a starred name is itself the complaint — {@code del *x} is
+     * "cannot delete starred", not a look through to {@code x} — while a list or tuple is looked
+     * through because {@code del [a, b]} is legal. The span is that offending node: {@code del x + 1}
+     * underlines the binary expression, {@code del (x, 1)} only the literal.
+     */
+    private ParseError delTargetHint(int failed) {
+        int start = -1;
+        int i = failed;
+        if (i > 0 && statementBoundary(toks[i])) {
+            // `del 1` runs out of statement at the newline, so the refusal's token is the newline
+            // itself; the `del` it belongs to is one line back, not out of reach.
+            i--;
+        }
+        for (; i >= 0; i--) {
+            Token token = toks[i];
+            int type = token.type();
+            if (type == Tokens.NEWLINE || type == Tokens.INDENT || type == Tokens.DEDENT
+                    || type == Tokens.ENDMARKER) {
+                break;
+            }
+            if (token.string().equals("del") && (i == 0 || startsSimpleStatement(toks[i - 1]))) {
+                start = i;
+                break;
+            }
+        }
+        if (start < 0) {
+            return null;
+        }
+        int savedPos = pos;
+        int savedFurthest = furthest;
+        reset(start + 1);
+        try {
+            Ast expression = starExpressions();
+            Ast invalid = invalidDelTarget(expression);
+            return invalid == null
+                    ? null
+                    : locatedError("SyntaxError", "cannot delete " + exprName(invalid), invalid);
+        } catch (Fail notAnExpression) {
+            return null;
+        } finally {
+            reset(savedPos);
+            furthest = savedFurthest;
+        }
+    }
+
+    /** {@code _PyPegen_get_invalid_target} as {@code del} applies it: starred is already invalid. */
+    private static Ast invalidDelTarget(Ast expression) {
+        switch (expression.kind()) {
+            case "Name", "Attribute", "Subscript" -> {
+                return null;
+            }
+            case "List", "Tuple" -> {
+                if (expression.field("elts") instanceof List<?> elts) {
+                    for (Object element : elts) {
+                        Ast invalid = invalidDelTarget((Ast) element);
+                        if (invalid != null) {
+                            return invalid;
+                        }
+                    }
+                }
+                return null;
+            }
+            default -> {
+                return expression;
+            }
+        }
+    }
+
+    /** Whether {@code token} ends one simple statement, in the token stream's terms. */
+    private static boolean statementBoundary(Token token) {
+        int type = token.type();
+        return type == Tokens.NEWLINE || type == Tokens.INDENT || type == Tokens.DEDENT
+                || type == Tokens.ENDMARKER || token.string().equals(";");
+    }
+
+    /** Whether a simple statement can start after {@code token}, as after {@code :} in a suite. */
+    private static boolean startsSimpleStatement(Token token) {
+        return statementBoundary(token) || token.string().equals(":");
     }
 
     /**
