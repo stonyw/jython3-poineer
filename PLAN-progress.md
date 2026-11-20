@@ -3141,3 +3141,42 @@ NaN/-0.0）；解码重建 `NativeCode`，负计数/超长字段/未知 tag 均�
 未按参考等待。
 
 **下一片**：M5.2 切片 1（安装布局与 `sys.prefix`/`sys.path` 真值）。
+
+## M5.2 切片 1 明细：安装布局与 `sys.prefix`/`sys.path` 真值（2026-11-20）
+
+**实现**：
+
+- `stdlib` 子项目新增 `tools/sync_lib.py`：按 `sys.stdlib_module_names` 装配 187 个纯 Python
+  模块（761 个文件，约 13.9 MB）到源码树 `Lib/`；`--check` 用 SHA-256 报缺失/过期/多余。
+  `Lib/` 是生成物，加入 `.gitignore`；参考解释器由 `-Pjy3.refPython`／`JY3_REF_PYTHON`
+  指定，默认 `python3.14`。
+- `stdlib/build.gradle.kts`：`syncLib`／`checkLib`，`check` 依赖 `checkLib` 且先同步。
+- `embedding/build.gradle.kts`：`installDist`/`distZip`/`distTar` 先 `:stdlib:syncLib`，发行版
+  把 `Lib/` 放到 `lib/python3.14`；启动脚本注入 `-Djy3.prefix=$APP_HOME`。
+- `jy3`：新增 `Layout`；安装布局由 `-Djy3.executable=<prefix>/bin/jy3` 的父目录定前缀，源码树
+  布局从 cwd 向上找 `Lib/os.py`（遇 `settings.gradle.kts` 停止）；`PYTHONHOME` 覆盖前缀；
+  `sys.path` 按「首项、`PYTHONPATH`、标准库、可选 `site-packages`」顺序，`-E`/`-I` 隐藏环境与
+  首项，`-S` 排除 `site-packages`；`sys.base_prefix`/`exec_prefix`/`base_exec_prefix` 与
+  `sys.flags.ignore_environment`/`isolated` 按参考报告。
+- `PyRuntime.CommandLine` 增加 `ignoreEnvironment`；`jy3.exec_prefix` 作为 `exec_prefix` 真值。
+
+**顺带修复**：
+
+- `string.templatelib` 不再启动时预注册，改为由真实标准库或 `rebuild` 兜底，恢复
+  `import string.templatelib` 的父子绑定。
+- 新增 `_functools` 加速器（`partial`/`Placeholder`/`_PlaceholderType`），Java `Partial` 支持
+  占位符替换与参考的三条错误消息；`reduce`/`cmp_to_key`/`_lru_cache_wrapper` 不提供，保留
+  `functools` 的 Python 实现。
+- `annotationlib` 仍为内建模块，但 `__file__`/`__cached__` 改指向真实标准库目录，重新导入后的
+  元数据与内建版一致。
+
+**判据**：`StdlibDistributionTest` 六例（安装布局差分、源码树布局、离线导入、`PYTHONHOME`、
+`-E`/`-I`/`-S`）全绿；`:embedding:test` 427 例全绿（含 M1/M3/M4/M6-a 语料，`functools.partial`
+与 `string.templatelib` 的回归已修）；`env -u PYTHONPATH ./gradlew :front-native314:test
+--rerun-tasks` 全绿；`./gradlew check` 全绿（含 `:stdlib:checkLib`）；七个生成器 `--check`
+0 stale。
+
+**具名偏差**：`PYTHONHOME` 指向不含 `lib/python3.14/os.py` 的目录时按「无标准库」运行
+（`ModuleNotFoundError`），不复制参考的致命错误；`python314.zip`/`lib-dynload` 不伪造。
+
+**下一片**：M5.2 切片 2（`site` 与 `ensurepip`，判据 4）。

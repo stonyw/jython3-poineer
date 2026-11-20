@@ -1307,6 +1307,68 @@ REPL 会话（表达式、类 + `with`、生成器、`1 / 0`、`'still here'`、
 **切片起点**：M5.2 切片 1 = 安装布局与 `sys.prefix`/`sys.path` 真值。M5.2 可与 M5.1 并行，
 因为分发本身不依赖新编译器。
 
+### 5.1 切片 1：安装布局与 `sys.prefix`/`sys.path` 真值（2026-11-20，已完成）
+
+**范围**：`stdlib` 子项目把参考安装的纯 Python 模块装配成源码树的 `Lib/`；
+`embedding` 的发行版把它复制到 `lib/python3.14`；`jy3` 在两种布局下给出与参考相同的
+`sys.prefix`／`base_prefix`／`exec_prefix`／`sys.path`，并让 `-S`／`-E`／`-I` 生效。判据 1、3、5
+在这一片兑现；判据 2 的离线导入同片实测通过。
+
+**实现**：
+
+- `stdlib/tools/sync_lib.py`：按 `sys.stdlib_module_names` 选有 `<name>.py` 或
+  `<name>/__init__.py` 的模块（恰 187 个、761 个文件、约 13.9 MB），排除 `__pycache__`；
+  `--check` 用 SHA-256 报缺失/过期/多余。生成物 `Lib/` 进 `.gitignore`，与 `/lib-python/`
+  同级对待：它是构建产物，不是提交物。参考解释器默认 `python3.14`，可由
+  `-Pjy3.refPython` 或 `JY3_REF_PYTHON` 指定。
+- `stdlib/build.gradle.kts`：`syncLib`／`checkLib`；`check` 依赖 `checkLib`（先同步再比对，
+  避免并行时读到半成品）。
+- `embedding/build.gradle.kts`：`installDist`/`distZip`/`distTar` 先 `:stdlib:syncLib`，
+  distribution 把 `Lib/` 放到 `lib/python3.14/`；启动脚本注入 `-Djy3.prefix=$APP_HOME`。
+- `jy3`：`Layout(prefix, execPrefix, stdlib)`。安装布局以 `-Djy3.executable=$APP_HOME/bin/jy3`
+  的 `bin/..` 为前缀；源码树布局从 cwd 向上找 `Lib/os.py`，遇 `settings.gradle.kts` 停止，
+  前缀为仓库根。`PYTHONHOME`（`-E`/`-I` 下不可见）按 `os.pathsep` 覆盖前缀，标准库在
+  `<home>/lib/python3.14`。`sys.path` 顺序：首项（`-I` 丢弃）、`PYTHONPATH`（`-E`/`-I`
+  不可见）、标准库目录、仅在目录存在且未给 `-S` 时的
+  `<exec_prefix>/lib/python3.14/site-packages`。参考的 `python314.zip`、`lib-dynload` 不伪造。
+- `PyRuntime.CommandLine` 增加 `ignoreEnvironment`，`sys.flags.ignore_environment` 与
+  `isolated` 按 `-E`/`-I` 报告；`exec_prefix`／`base_exec_prefix` 读 `jy3.exec_prefix`。
+
+**顺带修复（标准库可达后暴露的真实缺口）**：
+
+- `string.templatelib` 不再在启动时预注册：参考里它是 Python 文件，预注册的桩会先占
+  `sys.modules`，`import string.templatelib` 因而不会把子模块绑到父包上。无标准库的运行仍由
+  `rebuild` 兜底。
+- 新增 `_functools` 加速器（`partial`、`Placeholder`、`_PlaceholderType`）。参考的
+  `functools.py` 在这三个名字可导入时用 C 版 `partial`；此前无标准库走 Java 版 `functools`，
+  现在 `functools.py` 是真的，缺 `_functools` 会让 `partial()` 报 Python 函数的缺参消息而不是
+  `type 'partial' takes at least one argument`。`reduce`／`cmp_to_key`／`_lru_cache_wrapper`
+  故意不提供，让 `functools` 保留自己的 Python 实现。
+- `annotationlib` 仍由运行时内建：参考的 `annotationlib.py` 依赖「任意 dict 子类可作函数
+  globals」和 `function.__builtins__`，运行时尚未具备。内建版的 `__file__` 改为指向真实的
+  标准库目录（`sys.path` 中含 `os.py` 的那一项），使 `del sys.modules['annotationlib']` 后
+  重新导入的文件与先前的元数据一致。
+
+**判据（实测）**：
+
+- `installDist` 产物含 `<prefix>/lib/python3.14` 的 187 个模块；`PYTHONPATH`／`PYTHONHOME`
+  清空后 `sys.prefix`／`base_prefix`／`exec_prefix` 均为安装根，`sys.path` 为
+  `['', '<prefix>/lib/python3.14']`，`os.__file__` 在其中。
+- 源码树布局（`-Djy3.prefix=<repo>`）下前缀为仓库根，`sys.path` 为 `['', '<repo>/Lib']`。
+- `PATH=/usr/bin:/bin`、无 `PYTHONPATH`、`-Djy3.compiler=native` 时
+  `import os, json, pathlib, dataclasses, asyncio` 成功——M5.1 挂账的「无标准库」缺口关闭。
+- `-E` 忽略 `PYTHONPATH` 与伪 `PYTHONHOME`，`ignore_environment=1`；`-I` 另有
+  `isolated=1`、`safe_path=True` 且丢弃首项与 `PYTHONPATH`；`-S` 不加入 `site-packages`。
+- `StdlibDistributionTest`（差分）：安装布局与 `PYTHONHOME=<前缀> python3.14` 对拍
+  `prefix`／`path`（按 `python314.zip`／`lib-dynload` 过滤）；源码树布局、离线导入、
+  `PYTHONHOME`、`-E`/`-I`/`-S` 各一例。`:embedding:test` 全绿（含 427 例既有启动器语料）。
+
+**具名偏差**：`PYTHONHOME` 指向不含 `lib/python3.14/os.py` 的目录时不报参考的致命错误，而是
+按「无标准库」运行（`import os` 得 `ModuleNotFoundError`）。`site`／`ensurepip` 的判据 4 留给
+下一片。
+
+**下一片**：M5.2 切片 2（`site` 与 `ensurepip`，判据 4）。
+
 ## 6. M5.3 嵌入与 CLI 收口
 
 **目标**：默认装配原生编译器，补齐离线入口与 classpath 入口，让 Stage A 退回为显式调试开关。

@@ -4,14 +4,20 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 
 /**
- * The {@code functools} module, in the shape the standard library this runtime runs reaches for.
+ * The {@code functools} module for a run with no standard library, and the {@code _functools} half
+ * the reference's {@code functools.py} imports whenever a standard library is present.
  *
- * <p>The reference {@code functools} is a Python module over a C accelerator; this runtime files a
- * built-in of the same name because {@code re/__init__.py} imports {@code lru_cache} at module scope
- * and the pure-Python {@code functools} cannot be imported yet. {@code lru_cache}, {@code cache} and the
- * wrapper they build are provided, plus {@code update_wrapper}/{@code wraps} because
- * {@code contextlib} imports {@code wraps} before it will define a single context manager.
- * {@code cmp_to_key} is here because {@code unittest}'s loader sorts the chosen test names with it.
+ * <p>{@code functools} itself is Python in the reference, and a run that has the library loads that
+ * file. The built-in shape here is what a bare runtime falls back on: {@code re/__init__.py} imports
+ * {@code lru_cache} at module scope and a program with no library has nothing else to import.
+ * {@code lru_cache}, {@code cache} and the wrapper they build are provided, plus
+ * {@code update_wrapper}/{@code wraps} because {@code contextlib} imports {@code wraps} before it will
+ * define a single context manager. {@code cmp_to_key} is here because {@code unittest}'s loader sorts
+ * the chosen test names with it.
+ *
+ * <p>{@code _functools} is the accelerator, not the module: the reference's {@code functools.py}
+ * keeps its Python {@code partial} only when importing {@code partial}, {@code Placeholder} and
+ * {@code _PlaceholderType} fails, so a library-bearing run asks this runtime for those three names.
  */
 final class FunctoolsModule {
 
@@ -46,6 +52,48 @@ final class FunctoolsModule {
         module.set("cmp_to_key", PyNativeFunction.positional("cmp_to_key",
                 callArgs -> cmpToKey(callArgs)));
         return module;
+    }
+
+    /** The one {@code functools.Placeholder}: a marker whose identity fills an argument slot. */
+    static final PlaceholderType PLACEHOLDER = new PlaceholderType();
+
+    /**
+     * {@code _functools}: the three names {@code functools.py} takes from C in one import.
+     *
+     * <p>Only that import is answered. The reference's accelerator also carries {@code reduce},
+     * {@code cmp_to_key} and {@code _lru_cache_wrapper}; leaving those names out makes each optional
+     * import in {@code functools.py} fail separately, so the module keeps the Python body it defines
+     * for them rather than replacing it with a Java stand-in that behaves differently.
+     */
+    static PyModule newAccelerator() {
+        PyModule module = new PyModule("_functools");
+        module.set("__doc__", PyStr.of("Tools that operate on functions."));
+        PyRuntime.markBuiltIn(module, "_functools");
+        module.set("partial", PyType.PARTIAL);
+        module.set("Placeholder", PLACEHOLDER);
+        module.set("_PlaceholderType", PyType.PLACEHOLDER_TYPE);
+        return module;
+    }
+
+    /** {@code _PlaceholderType()}: the singleton, and the only value this type ever makes. */
+    static PyObject newPlaceholder(PyObject[] args, String[] kwNames) {
+        if (args.length != 0 || (kwNames != null && kwNames.length != 0)) {
+            throw Slots.typeError("PlaceholderType takes no arguments");
+        }
+        return PLACEHOLDER;
+    }
+
+    /** The type of {@code functools.Placeholder}, whose identity is the whole of its meaning. */
+    static final class PlaceholderType extends PyObject {
+
+        PlaceholderType() {
+            super(PyType.PLACEHOLDER_TYPE);
+        }
+
+        @Override
+        public String repr() {
+            return "Placeholder";
+        }
     }
 
     /**
@@ -327,20 +375,59 @@ final class FunctoolsModule {
 
         private final PyDict keywords;
 
+        /** How many of the bound arguments are {@code Placeholder}, or zero for the usual case. */
+        private final int placeholders;
+
         Partial(PyObject function, PyObject[] arguments, PyDict keywords) {
             super(PyType.PARTIAL);
+            if (arguments.length > 0 && arguments[arguments.length - 1] == PLACEHOLDER) {
+                throw Slots.typeError("trailing Placeholders are not allowed");
+            }
+            PyIterator keys = Slots.iterator(keywords);
+            PyObject key;
+            while ((key = keys.nextOrNull()) != null) {
+                if (keywords.get(key) == PLACEHOLDER) {
+                    throw Slots.typeError("Placeholder cannot be passed as a keyword argument");
+                }
+            }
+            int holes = 0;
+            for (PyObject argument : arguments) {
+                if (argument == PLACEHOLDER) {
+                    holes++;
+                }
+            }
             this.function = function;
             this.arguments = arguments;
             this.keywords = keywords;
+            this.placeholders = holes;
         }
 
         @Override
         public PyObject call(PyObject[] args, PyTuple kwNames) {
             int names = kwNames == null ? 0 : kwNames.size();
             int positional = args.length - names;
-            PyObject[] all = new PyObject[arguments.length + positional];
-            System.arraycopy(arguments, 0, all, 0, arguments.length);
-            System.arraycopy(args, 0, all, arguments.length, positional);
+            PyObject[] all;
+            if (placeholders == 0) {
+                all = new PyObject[arguments.length + positional];
+                System.arraycopy(arguments, 0, all, 0, arguments.length);
+                System.arraycopy(args, 0, all, arguments.length, positional);
+            } else {
+                if (positional < placeholders) {
+                    throw Slots.typeError(
+                            "missing positional arguments in 'partial' call; expected at least %d,"
+                                    + " got %d",
+                            placeholders, positional);
+                }
+                all = new PyObject[arguments.length + positional - placeholders];
+                int taken = 0;
+                int out = 0;
+                for (PyObject argument : arguments) {
+                    all[out++] = argument == PLACEHOLDER ? args[taken++] : argument;
+                }
+                for (int i = taken; i < positional; i++) {
+                    all[out++] = args[i];
+                }
+            }
             if (names == 0 && keywords.size() == 0) {
                 return Slots.call(function, all, null);
             }

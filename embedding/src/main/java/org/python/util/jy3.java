@@ -50,10 +50,12 @@ import org.python.front.cpython314.Cpython314Compiler;
  * ones accepted are ones whose promise already holds — {@code -B}, because no {@code .pyc} is ever
  * written, {@code -S} and {@code -s}, because no {@code site} or user directory is imported,
  * {@code -q}, because there is no banner to silence and {@code -u}, because both streams are already
- * the JVM's own. {@code -I} keeps the working directory off {@code sys.path[0]} and reports itself in
- * {@code sys.flags}, but {@code PYTHONPATH} is still honoured — it is the only place this runtime's
- * standard library can come from — and {@code -E} is accepted without being applied for the same
- * reason. Both gaps are named in the milestone notes.
+ * the JVM's own.
+ *
+ * <p>{@code -E} and {@code -I} are applied now that the standard library travels with the
+ * distribution: {@code -E} keeps {@code PYTHONPATH}, {@code PYTHONHOME} and {@code PYTHONWARNINGS}
+ * out of the configuration, and {@code -I} adds {@code -s} and keeps the working directory off
+ * {@code sys.path[0]} as well.
  *
  * <p>Harness protocol, shared with {@code org.jython3.tools.harness.Jython3Backend}:
  *
@@ -220,16 +222,10 @@ public final class jy3 {
         boolean stdin = false;
         int at = 0;
         List<String> warnOptions = new ArrayList<>();
-        // `PYTHONWARNINGS` is the same list as `-W`, read before the switches: the reference appends
-        // the command line's entries after the environment's, and empty fields are dropped from both.
-        String fromEnvironment = System.getenv("PYTHONWARNINGS");
-        if (fromEnvironment != null) {
-            for (String entry : fromEnvironment.split(",")) {
-                if (!entry.isEmpty()) {
-                    warnOptions.add(entry);
-                }
-            }
-        }
+        // `PYTHONWARNINGS` is the same list as `-W`, and the reference appends the command line's
+        // entries after the environment's. The environment half is read once `-E`/`-I` are known:
+        // those switches decide whether it is read at all.
+        List<String> optionWarnOptions = new ArrayList<>();
         List<String> xOptions = new ArrayList<>();
         boolean devMode = false;
         boolean quiet = false;
@@ -239,6 +235,7 @@ public final class jy3 {
         int optimize = 0;
         boolean noUserSite = false;
         boolean isolated = false;
+        boolean ignoreEnvironment = false;
 
         options:
         while (at < args.length) {
@@ -292,13 +289,13 @@ public final class jy3 {
                     // action, category, message, module and line number are its syntax to check, and an
                     // invalid one is reported by `_processoptions` the way the reference reports it.
                     if (glued != null) {
-                        warnOptions.add(glued);
+                        optionWarnOptions.add(glued);
                         at++;
                     } else {
                         if (!argumentExpected(option, args, at)) {
                             return USAGE_ERROR;
                         }
-                        warnOptions.add(args[at + 1]);
+                        optionWarnOptions.add(args[at + 1]);
                         at += 2;
                     }
                 }
@@ -383,8 +380,8 @@ public final class jy3 {
                     dontWriteBytecode = true;
                     at++;
                 }
+                // `-S` keeps `site` out, and with it the prefix's `site-packages` entry.
                 case "-S" -> {
-                    // There is no `site` import to suppress.
                     noSite = true;
                     at++;
                 }
@@ -393,15 +390,22 @@ public final class jy3 {
                     noUserSite = true;
                     at++;
                 }
-                // `-E` and `-u` are accepted and not applied: `PYTHONPATH` is still honoured under
-                // `-E` and both streams are already the JVM's own. `sys.flags` reports that honestly,
-                // and the milestone notes name the gap.
-                case "-E", "-u" -> at++;
+                case "-E" -> {
+                    // The environment's answers to "where is the standard library" and "which warnings
+                    // are filtered" are ignored; the distribution's own prefix is used instead.
+                    ignoreEnvironment = true;
+                    at++;
+                }
+                case "-u" -> {
+                    // Both streams are already the JVM's own, so unbuffered is what holds.
+                    at++;
+                }
                 case "-I" -> {
-                    // Isolated mode also implies `-E` and `-s`; what this runtime can honour is the
-                    // part that decides where `-m` looks: no working directory on `sys.path`.
+                    // Isolated mode also implies `-E` and `-s`, and takes the working directory off
+                    // `sys.path`.
                     isolated = true;
                     noUserSite = true;
+                    ignoreEnvironment = true;
                     at++;
                 }
                 default -> {
@@ -411,12 +415,23 @@ public final class jy3 {
             }
         }
 
+        if (!ignoreEnvironment) {
+            String fromEnvironment = System.getenv("PYTHONWARNINGS");
+            if (fromEnvironment != null) {
+                for (String entry : fromEnvironment.split(",")) {
+                    if (!entry.isEmpty()) {
+                        warnOptions.add(entry);
+                    }
+                }
+            }
+        }
+        warnOptions.addAll(optionWarnOptions);
         if (devMode) {
             // The reference adds development mode's filter before any `-W` the user wrote, whichever
             // order the two switches came in.
             warnOptions.add(0, "default");
         }
-        PyRuntime.setCommandLine(
+        PyRuntime.CommandLine switches =
                 new PyRuntime.CommandLine(
                         List.copyOf(warnOptions),
                         List.copyOf(xOptions),
@@ -426,7 +441,14 @@ public final class jy3 {
                         noSite,
                         noUserSite,
                         optimize,
-                        isolated));
+                        isolated,
+                        ignoreEnvironment);
+        PyRuntime.setCommandLine(switches);
+
+        // `sys.prefix` is the installation the launcher belongs to, or the directory
+        // `PYTHONHOME` names. It is published as a system property before any program runs because
+        // `sys` is built once, at startup, and reads it during that build.
+        Layout layout = applyLayout(ignoreEnvironment);
 
         List<String> operands = new ArrayList<>();
         for (int i = at; i < args.length; i++) {
@@ -437,7 +459,7 @@ public final class jy3 {
             // `-m` puts the working directory on `sys.path[0]` — the absolute one, because the module
             // is found from wherever the program was started rather than from where a script lives.
             // `-I` is the one switch that takes it away again.
-            start(importPath(workingDirectory(), isolated));
+            start(importPath(workingDirectory(), switches, layout));
             // `sys.argv` is the switch plus the program's arguments: the module name is not an element
             // of it, because `runpy` writes the module's own origin into slot 0.
             PyRuntime.setArgv("-m", operands);
@@ -448,7 +470,7 @@ public final class jy3 {
             return interactive ? interact(optimize, status) : status;
         }
         if (command != null) {
-            start(importPath("", isolated));
+            start(importPath("", switches, layout));
             PyRuntime.setArgv("-c", operands);
             PyCode compiled = PyRuntime.compileLauncherUnit(command, "<string>", "exec", optimize);
             // The command is the only copy of this source there is: a report of a failure in it has
@@ -459,7 +481,7 @@ public final class jy3 {
             return interactive ? interact(optimize, status) : status;
         }
         if (stdin) {
-            start(importPath("", isolated));
+            start(importPath("", switches, layout));
             PyRuntime.setArgv("-", operands);
             int status = execute(PyRuntime.compileLauncherUnit(
                     readStdin(), "<stdin>", "exec", optimize), "<stdin>");
@@ -470,7 +492,7 @@ public final class jy3 {
                 // A terminal with no program: the reference's `_pymain_run_repl` runs startup, prints
                 // no banner unless `site` did, and then reads the same stream a script would have
                 // come from. `sys.argv` is the one empty element `config_update_argv` left behind.
-                start(importPath("", isolated));
+                start(importPath("", switches, layout));
                 PyRuntime.setArgv("", operands);
                 return interact(optimize, PASSED);
             }
@@ -479,7 +501,7 @@ public final class jy3 {
             // `_PyRun_AnyFile`, and the whole stream is the program. Its `sys.argv` is not `['-']`:
             // `-` is what the explicit form asks for, while here `config_update_argv` had no program
             // argument at all and left the one empty element.
-            start(importPath("", isolated));
+            start(importPath("", switches, layout));
             PyRuntime.setArgv("", operands);
             int status = execute(PyRuntime.compileLauncherUnit(
                     readStdin(), "<stdin>", "exec", optimize), "<stdin>");
@@ -511,7 +533,7 @@ public final class jy3 {
         // startup that happens before `setSysPath` builds `sys.path` from the empty default — which
         // is what a script run would otherwise get for `importlib.__path__` and every other name
         // derived from the search path.
-        start(importPath(scriptDirectory(script), isolated));
+        start(importPath(scriptDirectory(script), switches, layout));
         PyRuntime.setArgv(operands.get(0), operands.subList(1, operands.size()));
         String resolved = Cpython314Compiler.absolutePath(script);
         byte[] source = readScript(script);
@@ -737,34 +759,169 @@ public final class jy3 {
     }
 
     /**
-     * The first {@code sys.path} entry, then {@code PYTHONPATH}.
+     * The first {@code sys.path} entry, {@code PYTHONPATH}, the standard library, then
+     * {@code site-packages}.
      *
      * <p>The reference puts the script's directory first, resolved through symlinks, and the empty
      * string — the working directory — first for {@code -c} and stdin. {@code PYTHONPATH} follows in
-     * both cases, split on the platform's path separator. {@code -I} removes that first entry
-     * ({@code safe_path}) but {@code PYTHONPATH} is still honoured, because in this runtime it is
-     * where the standard library lives; {@code -E} likewise stays unapplied. Both omissions are
-     * named in the milestone notes.
+     * both cases, split on the platform's path separator. The standard library comes next, from the
+     * prefix the launcher resolved; {@code site-packages} closes the list unless {@code -S} kept
+     * {@code site} out. {@code -I} removes the first entry ({@code safe_path}) and, like {@code -E},
+     * keeps {@code PYTHONPATH} out of the result.
      */
-    private static List<String> importPath(String first, boolean isolated) {
+    private static List<String> importPath(
+            String first, PyRuntime.CommandLine switches, Layout layout) {
         List<String> directories = new ArrayList<>();
         // `-I`'s `safe_path` keeps the first entry — the script's directory, the working directory,
         // or the empty string — out of `sys.path`, which is what makes `-I -m name` look for the
-        // module in the same places an installed program would. `PYTHONPATH` is still read: in this
-        // runtime it is where the standard library itself lives, a gap the milestone notes name.
-        if (!isolated) {
+        // module in the same places an installed program would.
+        if (!switches.isolated()) {
             directories.add(first);
         }
-        String fromEnvironment = System.getenv("PYTHONPATH");
-        if (fromEnvironment != null) {
-            for (String entry : fromEnvironment.split(
-                    java.util.regex.Pattern.quote(java.io.File.pathSeparator))) {
-                if (!entry.isEmpty()) {
-                    directories.add(entry);
+        if (!switches.ignoreEnvironment()) {
+            String fromEnvironment = System.getenv("PYTHONPATH");
+            if (fromEnvironment != null) {
+                for (String entry : fromEnvironment.split(
+                        java.util.regex.Pattern.quote(java.io.File.pathSeparator))) {
+                    if (!entry.isEmpty()) {
+                        directories.add(entry);
+                    }
                 }
             }
         }
+        if (layout.stdlib() != null) {
+            directories.add(layout.stdlib());
+        }
+        if (!switches.noSite()) {
+            // `site` adds this when it runs; a directory that is not there is not a place an import
+            // could come from, so an installation without one keeps the reference's silence.
+            String sitePackages = sitePackages(layout.execPrefix());
+            if (sitePackages != null) {
+                directories.add(sitePackages);
+            }
+        }
         return directories;
+    }
+
+    /** Where {@code sys.prefix} and the standard library come from. */
+    private record Layout(String prefix, String execPrefix, String stdlib) {}
+
+    /**
+     * Resolve the prefix and publish it as the system properties {@code sys} reads.
+     *
+     * <p>{@code PYTHONHOME} names the prefix outright; {@code -E} and {@code -I} make that variable
+     * invisible. Otherwise the installed launcher's {@code bin/jy3} locates the installation, and a
+     * source tree is recognised by its {@code Lib/os.py}, the same landmark CPython's {@code getpath}
+     * searches for. The standard library is the prefix's {@code lib/python3.14} when installed or its
+     * {@code Lib} when read from the tree.
+     */
+    private static Layout applyLayout(boolean ignoreEnvironment) {
+        Layout layout = layout(ignoreEnvironment);
+        System.setProperty("jy3.prefix", layout.prefix());
+        System.setProperty("jy3.exec_prefix", layout.execPrefix());
+        return layout;
+    }
+
+    private static Layout layout(boolean ignoreEnvironment) {
+        String home = ignoreEnvironment ? null : System.getenv("PYTHONHOME");
+        String prefix;
+        String execPrefix;
+        if (home != null && !home.isEmpty()) {
+            int split = home.indexOf(java.io.File.pathSeparatorChar);
+            prefix = split < 0 ? home : home.substring(0, split);
+            execPrefix = split < 0 ? prefix : home.substring(split + 1);
+            if (execPrefix.isEmpty()) {
+                execPrefix = prefix;
+            }
+        } else {
+            prefix = System.getProperty("jy3.prefix", "");
+            if (prefix.isEmpty()) {
+                prefix = prefixFromExecutable();
+            }
+            if (prefix.isEmpty()) {
+                prefix = prefixFromSourceTree();
+            }
+            execPrefix = System.getProperty("jy3.exec_prefix", prefix);
+        }
+        return new Layout(prefix, execPrefix, stdlibDirectory(prefix));
+    }
+
+    /** {@code <prefix>/bin/jy3}: the installation root is the directory above {@code bin}. */
+    private static String prefixFromExecutable() {
+        String executable = System.getProperty("jy3.executable");
+        if (executable == null || executable.isEmpty()) {
+            return "";
+        }
+        try {
+            Path bin = Path.of(executable).getParent();
+            if (bin == null || bin.getFileName() == null
+                    || !bin.getFileName().toString().equals("bin")) {
+                return "";
+            }
+            Path root = bin.getParent();
+            return root == null ? "" : root.toString();
+        } catch (InvalidPathException unusable) {
+            return "";
+        }
+    }
+
+    /**
+     * The checkout this process was started inside, found by walking up to a directory with
+     * {@code Lib/os.py}.
+     *
+     * <p>The walk stops at the repository root's {@code settings.gradle.kts}: a directory outside a
+     * checkout has no source tree to be part of, and should not borrow one from an ancestor.
+     */
+    private static String prefixFromSourceTree() {
+        Path directory;
+        try {
+            directory = Path.of("").toAbsolutePath();
+        } catch (RuntimeException unusable) {
+            return "";
+        }
+        for (Path at = directory; at != null; at = at.getParent()) {
+            if (Files.isRegularFile(at.resolve("Lib").resolve("os.py"))) {
+                return at.toString();
+            }
+            if (Files.isRegularFile(at.resolve("settings.gradle.kts"))) {
+                return "";
+            }
+        }
+        return "";
+    }
+
+    /** The prefix's standard library: {@code lib/python3.14} installed, {@code Lib} in a tree. */
+    private static String stdlibDirectory(String prefix) {
+        if (prefix.isEmpty()) {
+            return null;
+        }
+        try {
+            Path root = Path.of(prefix);
+            Path installed = root.resolve("lib").resolve("python3.14");
+            if (Files.isRegularFile(installed.resolve("os.py"))) {
+                return installed.toString();
+            }
+            Path source = root.resolve("Lib");
+            if (Files.isRegularFile(source.resolve("os.py"))) {
+                return source.toString();
+            }
+        } catch (InvalidPathException unusable) {
+            // A prefix the platform cannot spell is not a prefix to search.
+        }
+        return null;
+    }
+
+    /** {@code <exec_prefix>/lib/python3.14/site-packages}, or {@code null} when it is absent. */
+    private static String sitePackages(String execPrefix) {
+        if (execPrefix.isEmpty()) {
+            return null;
+        }
+        try {
+            Path directory = Path.of(execPrefix, "lib", "python3.14", "site-packages");
+            return Files.isDirectory(directory) ? directory.toString() : null;
+        } catch (InvalidPathException unusable) {
+            return null;
+        }
     }
 
     /** The directory the script lives in, as the reference spells it in {@code sys.path[0]}. */
@@ -827,7 +984,8 @@ public final class jy3 {
                     "the regrtest target " + target,
                     "no test/" + target + ".py under the working directory");
         }
-        start(importPath("", isolated));
+        Layout layout = applyLayout(false);
+        start(importPath("", PyRuntime.CommandLine.NONE, layout));
         PyRuntime.setArgv(test.toString(), List.of());
         String resolved = Cpython314Compiler.absolutePath(test);
         byte[] source = readScript(test);

@@ -1478,14 +1478,15 @@ class Jy3LauncherTest {
         Result accepted =
                 jy3(
                         List.of(
-                                "-B", "-S", "-s", "-q", "-c",
+                                "-B", "-S", "-s", "-q", "-E", "-c",
                                 "import sys; f = sys.flags;"
                                         + " print(f.dont_write_bytecode, f.no_site,"
-                                        + " f.no_user_site, f.quiet, f.ignore_environment)"));
+                                        + " f.no_user_site, f.quiet, f.ignore_environment,"
+                                        + " f.isolated)"));
         assertThat(accepted.exit()).isZero();
-        // `-E`/`-I` are absent on purpose: they are accepted and not applied, so the honest answer for
-        // `ignore_environment` — and for `isolated` — is 0.
-        assertThat(accepted.out()).isEqualTo("1 1 1 1 0\n");
+        // `-E` really is applied now that the standard library travels with the distribution:
+        // `ignore_environment` reports it, while `isolated` stays off until `-I` asks for it.
+        assertThat(accepted.out()).isEqualTo("1 1 1 1 1 0\n");
 
         for (String option : List.of("-O", "-OO")) {
             Result result =

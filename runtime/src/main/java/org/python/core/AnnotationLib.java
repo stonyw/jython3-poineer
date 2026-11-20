@@ -42,7 +42,7 @@ final class AnnotationLib {
 
     /** Build the module the runtime files under {@code annotationlib}. */
     static PyModule newModule() {
-        String origin = PyRuntime.STDLIB + "/annotationlib.py";
+        String origin = PyRuntime.stdlibRoot() + "/annotationlib.py";
         PySourceFileLoader loader = new PySourceFileLoader("annotationlib", origin);
         PyModuleSpec spec = PyModuleSpec.source("annotationlib", loader, origin, null);
         PyModule module = new PyModule("annotationlib");

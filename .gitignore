@@ -4,6 +4,9 @@
 # Vendored CPython regression tree, produced by :harness:syncCpythonTests.
 /lib-python/
 
+# Assembled pure-Python standard library, produced by :stdlib:syncLib.
+/Lib/
+
 # Build outputs.
 **/build/
 **/.gradle/

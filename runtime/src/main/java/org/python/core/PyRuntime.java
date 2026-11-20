@@ -51,7 +51,7 @@ public final class PyRuntime {
                 "_codecs_kr", "_codecs_tw", "_codecs_iso2022", "errno", "math", "time", "posix", "termios",
                 "_collections",
                 "unicodedata", "resource", "_typing", "_testinternalcapi", "_warnings", "_operator",
-                "_csv", "_stat", "_symtable", "_json", "_statistics", "zxJDBC"};
+                "_csv", "_stat", "_symtable", "_json", "_statistics", "_functools", "zxJDBC"};
 
     /** Whether {@code name} is one of the modules this runtime builds itself. */
     static boolean isBuiltinModuleName(String name) {
@@ -115,11 +115,13 @@ public final class PyRuntime {
             boolean noSite,
             boolean noUserSite,
             int optimize,
-            boolean isolated) {
+            boolean isolated,
+            boolean ignoreEnvironment) {
 
         /** What a launcher given no switches at all reports. */
         public static final CommandLine NONE =
-                new CommandLine(List.of(), List.of(), false, false, false, false, false, 0, false);
+                new CommandLine(
+                        List.of(), List.of(), false, false, false, false, false, 0, false, false);
     }
 
     private static CommandLine commandLine = CommandLine.NONE;
@@ -265,8 +267,23 @@ public final class PyRuntime {
         builtins = Builtins.namespace();
         sysModule = buildSys();
         PyModule home = new PyModule("builtins", builtins);
-        PyModule templateLib = buildTemplateLib();
+        // The C half of `functools`: `functools.py` swaps its Python `partial` for this module's when
+        // the import succeeds, and the sentence a bare `partial()` raises is part of what a program
+        // reads. The two placeholder names travel with it because the reference's import asks for all
+        // three at once; `reduce`, `cmp_to_key` and `_lru_cache_wrapper` stay absent, so `functools`
+        // keeps the Python bodies it defines for them.
+        PyModule functoolsModule = FunctoolsModule.newAccelerator();
+        // `annotationlib` stays filed here even when a standard library is present: the reference's
+        // file leans on a dict-subclass `globals` every function accepts and on `function.__builtins__`,
+        // neither of which this runtime has yet, so the module it loads is the built-in one. The
+        // module-metadata corpus compares it against the reference by shape (`__name__`, parent, loader
+        // identity, the spec's fields), which the built-in answers the same way a file would.
         PyModule annotationLib = AnnotationLib.newModule();
+        // `string.templatelib` is deliberately not filed here: it is a Python module in the reference,
+        // so a reachable standard library supplies it, and only a run with no such library falls back
+        // on the stub `rebuild` builds. Filing the stub at startup would put it in `sys.modules` ahead
+        // of the file and keep `import string.templatelib` from binding the child on its parent, which
+        // is what the module-metadata corpus measures.
         // `importlib.util` is a submodule of `importlib`, so the parent holds it as an attribute
         // before either is filed: `import importlib.util` then reads the one this runtime built.
         PyModule importLib = Importlib.newModule();
@@ -387,7 +404,7 @@ public final class PyRuntime {
         PyModule internalCapiModule = InternalCapiModule.newModule();
         modules.put(PyStr.interned("sys"), sysModule);
         modules.put(PyStr.interned("builtins"), home);
-        modules.put(PyStr.interned("string.templatelib"), templateLib);
+        modules.put(PyStr.interned("_functools"), functoolsModule);
         modules.put(PyStr.interned("annotationlib"), annotationLib);
         modules.put(PyStr.interned("importlib"), importLib);
         modules.put(PyStr.interned("importlib.util"), importLibUtil);
@@ -437,9 +454,10 @@ public final class PyRuntime {
         modules.put(PyStr.interned("math"), mathModule);
         modules.put(PyStr.interned("time"), timeModule);
         modules.put(PyStr.interned("_sre"), sreModule);
-        // `functools` is deliberately not filed here either: the reference's `functools.py` is the
-        // module programs mean, and every `_functools` import in it is optional, so it needs nothing
-        // from this runtime. Only a run with no standard library reaches `#buildFunctoolsModule`.
+        // `functools` itself is deliberately not filed: a reachable standard library supplies its
+        // `functools.py`, and only a run with no such library reaches `rebuild`'s built-in shape.
+        // The `_functools` accelerator it imports is filed above, so that module's C-level `partial`
+        // is the one a program gets in either case.
         modules.put(PyStr.interned("_contextvars"), contextvarsModule);
         modules.put(PyStr.interned("contextvars"), contextvarsWrapper);
         modules.put(PyStr.interned("posix"), posixModule);
@@ -474,7 +492,7 @@ public final class PyRuntime {
         }
         belongTo(home);
         belongTo(sysModule);
-        belongTo(templateLib);
+        belongTo(functoolsModule);
         belongTo(annotationLib);
         belongTo(importLib);
         belongTo(importLibUtil);
@@ -541,6 +559,28 @@ public final class PyRuntime {
     static final String STDLIB = "/usr/local/lib/python3.14";
 
     /**
+     * The directory a module this runtime builds should report as its own.
+     *
+     * <p>When a standard library is reachable, that directory is the one on {@code sys.path} holding
+     * {@code os.py}, so a module built here and the same module loaded from a file afterward share an
+     * origin: `del sys.modules['annotationlib']; import annotationlib` then finds the file where the
+     * built-in said it was. A run with no library keeps the fixed prefix.
+     */
+    private static String stdlib() {
+        for (String entry : sysPath) {
+            if (!entry.isEmpty() && Files.isRegularFile(Path.of(entry, "os.py"))) {
+                return entry;
+            }
+        }
+        return STDLIB;
+    }
+
+    /** The same directory, for the module builders that live in classes of their own. */
+    static String stdlibRoot() {
+        return stdlib();
+    }
+
+    /**
      * {@code string}: the package whose {@code templatelib} this runtime answers for itself.
      *
      * <p>Only what a script can see is here. The package's own constants and functions are not
@@ -548,7 +588,7 @@ public final class PyRuntime {
      * {@code string.templatelib}'s parent has to exist before the child can be found again.
      */
     private static PyModule buildStringPackage() {
-        String directory = STDLIB + "/string";
+        String directory = stdlib() + "/string";
         String origin = directory + "/__init__.py";
         PySourceFileLoader loader = new PySourceFileLoader("string", origin);
         PyModuleSpec spec = PyModuleSpec.source("string", loader, origin, directory);
@@ -580,7 +620,7 @@ public final class PyRuntime {
      * could have produced.
      */
     private static PyModule buildTemplateLib() {
-        String directory = STDLIB + "/string";
+        String directory = stdlib() + "/string";
         String origin = directory + "/templatelib.py";
         PySourceFileLoader loader = new PySourceFileLoader("string.templatelib", origin);
         PyModuleSpec spec = PyModuleSpec.source("string.templatelib", loader, origin, null);
@@ -1064,10 +1104,18 @@ public final class PyRuntime {
                 return buildStringPackage();
             case "functools":
                 return FunctoolsModule.newModule();
-            case "string.templatelib":
-                return buildTemplateLib();
-            case "annotationlib":
-                return AnnotationLib.newModule();
+            case "string.templatelib": {
+                PyModule built = buildTemplateLib();
+                belongTo(built);
+                return built;
+            }
+            case "annotationlib": {
+                PyModule built = AnnotationLib.newModule();
+                belongTo(built);
+                return built;
+            }
+            case "_functools":
+                return FunctoolsModule.newAccelerator();
             case "importlib":
                 return Importlib.newModule();
             case "importlib.util":
@@ -1892,11 +1940,11 @@ public final class PyRuntime {
      * {@code sys.flags}: the interpreter's start-up switches, all eighteen the reference answers.
      *
      * <p>Each member says what this runtime really does rather than what a switch asked for, because a
-     * flag that is accepted and not applied must not claim otherwise. {@code ignore_environment} stays
-     * 0 because {@code -E} is accepted but {@code PYTHONPATH} is still honoured; {@code isolated} and
-     * {@code safe_path} report {@code -I}, which really does keep the first entry off {@code sys.path}
-     * even though it cannot also afford to drop {@code PYTHONPATH}, the only place this runtime's
-     * standard library comes from. {@code hash_randomization} is 0 because text hashing is a
+     * flag that is accepted and not applied must not claim otherwise. {@code ignore_environment}
+     * reports {@code -E}, which keeps {@code PYTHONPATH}, {@code PYTHONHOME} and
+     * {@code PYTHONWARNINGS} out of the configuration; {@code isolated}, {@code safe_path} and
+     * {@code no_user_site} report {@code -I}, which adds {@code -E} and keeps the first entry off
+     * {@code sys.path}. {@code hash_randomization} is 0 because text hashing is a
      * deterministic FNV-1a with no per-process seed. {@code optimize} is what {@code -O} or
      * {@code -OO} asked for, because the level really does reach the code objects.
      * {@code dev_mode}, {@code safe_path} and {@code isolated} are booleans in the reference.
@@ -1921,7 +1969,8 @@ public final class PyRuntime {
         namespace.set("dont_write_bytecode", PyInt.of(commandLine.dontWriteBytecode() ? 1 : 0));
         namespace.set("no_user_site", PyInt.of(commandLine.noUserSite() ? 1 : 0));
         namespace.set("no_site", PyInt.of(commandLine.noSite() ? 1 : 0));
-        namespace.set("ignore_environment", PyInt.of(0));
+        namespace.set("ignore_environment",
+                PyInt.of(commandLine.ignoreEnvironment() ? 1 : 0));
         namespace.set("verbose", PyInt.of(0));
         namespace.set("bytes_warning", PyInt.of(0));
         namespace.set("quiet", PyInt.of(commandLine.quiet() ? 1 : 0));
@@ -2162,8 +2211,11 @@ public final class PyRuntime {
         sys.set("prefix", PyStr.of(System.getProperty("jy3.prefix", "")));
         sys.set("base_prefix", PyStr.of(System.getProperty("jy3.prefix", "")));
         // A normal installation keeps both pairs equal, and `sysconfig` reads all four at module scope.
-        sys.set("exec_prefix", PyStr.of(System.getProperty("jy3.prefix", "")));
-        sys.set("base_exec_prefix", PyStr.of(System.getProperty("jy3.prefix", "")));
+        // `PYTHONHOME` may name the executable prefix separately, which the launcher keeps apart.
+        String execPrefix =
+                System.getProperty("jy3.exec_prefix", System.getProperty("jy3.prefix", ""));
+        sys.set("exec_prefix", PyStr.of(execPrefix));
+        sys.set("base_exec_prefix", PyStr.of(execPrefix));
         sys.set("platlibdir", PyStr.of("lib"));
         sys.set("version_info", PyVersionInfo.current());
         sys.set("hash_info", hashInfo());

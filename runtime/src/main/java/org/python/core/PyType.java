@@ -1694,6 +1694,16 @@ public class PyType extends PyObject {
     public static final PyType PARTIAL =
             builtin("partial").filedUnder("functools.partial");
 
+    /**
+     * {@code _functools._PlaceholderType}: the type of {@code functools.Placeholder}.
+     *
+     * <p>The reference files it under {@code _functools} while {@code functools} re-exports the
+     * singleton, and the C type refuses subclassing; the singleton's identity is what a partial's
+     * argument list is matched against.
+     */
+    public static final PyType PLACEHOLDER_TYPE =
+            builtin("_PlaceholderType").filedUnder("_functools._PlaceholderType");
+
     /** {@code _contextvars.Context}: the mapping a callable runs in. */
     public static final PyType CONTEXT =
             builtin("Context").filedUnder("_contextvars.Context");

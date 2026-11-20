@@ -3691,11 +3691,14 @@ public final class Compiler {
         }
         builder.emit(Opcodes.LOAD_CONST, builder.addConst(code));
         builder.emit(Opcodes.MAKE_FUNCTION);
-        if (annotate != null) {
-            builder.emit(Opcodes.SET_FUNCTION_ATTRIBUTE, SET_FUNCTION_ANNOTATE);
-        }
+        // The attributes were pushed defaults, kwdefaults, annotate, closure, so the closure is on
+        // top and has to be consumed first; the reference's SET_FUNCTION_ATTRIBUTE order is closure,
+        // annotations, annotate, kwdefaults, defaults.
         if (hasClosure) {
             builder.emit(Opcodes.SET_FUNCTION_ATTRIBUTE, SET_FUNCTION_CLOSURE);
+        }
+        if (annotate != null) {
+            builder.emit(Opcodes.SET_FUNCTION_ATTRIBUTE, SET_FUNCTION_ANNOTATE);
         }
         if (hasKwDefaults) {
             builder.emit(Opcodes.SET_FUNCTION_ATTRIBUTE, SET_FUNCTION_KWDEFAULTS);

@@ -1154,9 +1154,8 @@ abstract class ParserExpr extends Peg {
             double imag = Double.parseDouble(cleaned.substring(0, cleaned.length() - 1));
             return new Ast.Complex(0.0, imag);
         }
-        if (cleaned.indexOf('.') >= 0 || cleaned.indexOf('e') >= 0 || cleaned.indexOf('E') >= 0) {
-            return Double.parseDouble(cleaned);
-        }
+        // A radix prefix is tested before the exponent marker: `0x1fbe` ends in an `e` that is a
+        // hexadecimal digit, not the start of a float's exponent.
         if (cleaned.length() > 2 && cleaned.charAt(0) == '0') {
             char base = cleaned.charAt(1);
             if (base == 'x' || base == 'X') {
@@ -1168,6 +1167,9 @@ abstract class ParserExpr extends Peg {
             if (base == 'b' || base == 'B') {
                 return new BigInteger(cleaned.substring(2), 2);
             }
+        }
+        if (cleaned.indexOf('.') >= 0 || cleaned.indexOf('e') >= 0 || cleaned.indexOf('E') >= 0) {
+            return Double.parseDouble(cleaned);
         }
         return new BigInteger(cleaned);
     }

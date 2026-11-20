@@ -318,6 +318,9 @@ final class Constructors {
         if (type == PyType.PARTIAL) {
             return FunctoolsModule.newPartial(args, keywordNames);
         }
+        if (type == PyType.PLACEHOLDER_TYPE) {
+            return FunctoolsModule.newPlaceholder(args, keywordNames);
+        }
         if (type == PyType.STRUCT_TIME) {
             return PyStructTime.called(args, kwNames);
         }
