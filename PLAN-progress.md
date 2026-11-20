@@ -3253,7 +3253,10 @@ NaN/-0.0）；解码重建 `NativeCode`，负计数/超长字段/未知 tag 均�
 **语料**：新增 ok 101（mangling、super 读写、comp cell、bool 位运算、元组切片、类体 free）、
 ok 102（finally 返回值与异常状态、三种 docstring 形状）、err 26（
 `BaseException.with_traceback() takes exactly one argument (0 given)`）；删除 ok 100
-（`import a.b.c as x` 在无标准库 harness 上必然 `ModuleNotFoundError`，该行为由嵌入测试覆盖）。
+（`100_import_dotted_alias.py`：原断言 `import a.b.c as x` 的 `IMPORT_NAME`/逐级 `IMPORT_FROM`/
+别名绑定链，裸 harness 无 `a` 包，必然 `ModuleNotFoundError`，计划内无解；现由
+`m4/corpus/04_from_imports.py` 的 `import pkg.sibling as sibling_alias` 等在真实包树上覆盖。
+完整登记见 native-frontend.md §6「上一片删除语料的补登记」）。
 
 **默认切换后仍走 Stage A 的脚本**（`Jy3LauncherTest.REFERENCE_COMPILE_SURFACE`）：m6a 三份
 （`co_code`/`optimize`/`func_type`/type comments/顶层 `await`）、m5 `01_ast_nodes_and_parse`
@@ -3270,3 +3273,55 @@ m3/uncaught `24/25/27`（生成器回溯）与 `43/44/46/47`（match 失败）�
 用 Stage A 回归。
 
 **下一片**：M5.3 切片 2（`jy3 -cp/--class-path`，判据 4）。
+
+## M5.3 切片 2 明细：`-cp`/`--class-path`（2026-11-20）
+
+**范围**：判据 4。CPython 没有 JVM class path，所以这是启动器自有选项；语义与 `java -cp` 对齐，
+作用于 `jy3` 随后运行的程序。
+
+**实现**：
+
+- `jy3` 选项循环新增 `-cp p`、`--class-path p` 与 GNU 形式 `--class-path=p`，可重复，按顺序累积
+  （`classPath` 字段）。`start(...)` 在 `JavaInterop.install()` 之后、任何程序导入之前调用
+  `JavaInterop.addClassPath(classPath)`；`-c`/`-m`/脚本/stdin/REPL 五种形式共用这一处。
+- `JavaInterop.addClassPath(List<String>)`：公开入口，转交 `PackageIndex`。
+- `PackageIndex`：
+  - 新增 `extraEntries`/`extraUrls`/`extraLoader`；`addClassPath` 按 `File.pathSeparator` 拆开
+    每个参数，扫描目录（`Files.walk`）与 jar（`JarFile`），并构造父加载器为互操作自身 loader
+    的 `URLClassLoader`；
+  - `load(...)` 在有条目时改用该 loader，否则维持原来的 `PackageIndex.class.getClassLoader()`；
+  - 索引已构建时立即扫描新条目并清空 `members` 缓存（星号导入会缓存包名）；
+  - `readClassPath` 抽出的 `readEntry` 让 `java.class.path` 与 `-cp` 共用同一套扫描；
+  - 不存在的条目跳过，与 `java -cp` 一致；条目 URL 累积，多次调用可叠加。
+- `HELP` 增加一行 `-cp`，并把 `-cp p` 列入 Accepted；类注释记录「本选项无参考对应物」。
+
+**判据 4 的证据**：
+`Jy3LauncherTest.theClassPathOptionLoadsAClassFromADirectoryAndFromAJar` 在测试里用
+`javax.tools.ToolProvider` 把 `extras.lab.Answer` 编译到测试 class path 之外的目录，再打包成 jar，
+分别用 `-cp <dir>`、`--class-path <jar>`、`--class-path=<jar>` 与 `-cp <dir>:<jar>` 运行，输出
+`42 42`；同一程序不带选项时退出 1、stderr 含 `No module named 'extras'`。这条对照排除「类从测试
+class path 漏进来」造成的假绿。
+
+**「运行时静默回退 Stage A」核实**（结论：不存在）：
+
+- `FrontEnd.assembly()` 是唯一装配点，输入 `-Djy3.compiler`/`JY3_COMPILER`；默认反射取原生，
+  原生缺且 `Cpython314Compiler.isAvailable()` 才回退，否则 `FrontEnd.Unavailable`。这是选择，
+  不是失败重试。
+- 运行期编译入口（`PyRuntime.compileUnit`/`compileBytesUnit`/`compileExpression`/`symtableText`）
+  一律调用已安装的 `sourceCompiler`；失败经 `SourceRefused` 变 Python `SyntaxError`，无 catch
+  分支换编译器重跑。
+- `front-native314` 主源码没有 `org.python.front.cpython314` 引用；全仓
+  `Cpython314Compiler.COMPILER` 只出现在 `FrontEnd` 的 Stage A 装配与显式选 Stage A 的测试里。
+- 因此 `REFERENCE_COMPILE_SURFACE` 是测试侧显式分类；测试通过 `-Djy3.compiler=stage-a` /
+  `JY3_COMPILER=stage-a` 切换子进程，产品默认路径不受影响。
+
+**`REFERENCE_COMPILE_SURFACE` 上界**（写入 native-frontend.md §6）：只收参考编译器自身产物的
+断言（`co_code`、code object 字段、PEP 657 跨度、`func_type`/`_feature_version`、type comments、
+顶层 `await`）；不收程序行为差异，行为差异必须修实现或登记为已知缺口；每项须登记原因，名单
+只随该面扩大、不随语料数量增长。
+
+**门禁**：`:embedding:test` 608 例全绿；`env -u PYTHONPATH ./gradlew :front-native314:test
+--rerun-tasks` 570 例全绿；`./gradlew check` 全绿；七个生成器（`python3.14 ... --check`）
+0 stale。
+
+**下一片**：M5.3 切片 3（无参考的 `-m`/REPL，判据 3）或判据 6（`front-cpython314` 可选化）。

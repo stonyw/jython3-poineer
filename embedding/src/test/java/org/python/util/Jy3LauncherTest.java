@@ -3,6 +3,7 @@ package org.python.util;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -11,6 +12,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
+import java.util.stream.Stream;
+import javax.tools.JavaCompiler;
+import javax.tools.ToolProvider;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -1586,6 +1592,88 @@ class Jy3LauncherTest {
         Result unknown = jy3(List.of("-Z", "-c", "print('ran')"));
         assertThat(unknown.exit()).isEqualTo(2);
         assertThat(unknown.err()).contains("Unknown option: -Z");
+    }
+
+    /**
+     * {@code -cp} is this launcher's own option: CPython has no JVM class path for the differential
+     * oracle to answer about, so the expected answer is the one the fixture class computes in Java.
+     *
+     * <p>The class is compiled into a directory outside the test class path, then zipped into a jar,
+     * and imported by name in every shape the option accepts — directory, jar, {@code --class-path=}
+     * and one path-separated list. An import resolves only if both halves of the interop learned
+     * about the entry — the package index that says {@code extras.lab} exists, and the loader that
+     * fetches {@code Answer}. The same program without the option is the control: it fails with
+     * {@code ModuleNotFoundError}, which is what makes the positive runs mean something.
+     */
+    @Test
+    void theClassPathOptionLoadsAClassFromADirectoryAndFromAJar() throws Exception {
+        Path classes = compileExtraClass();
+        Path jar = jarUp(classes, "extras.jar");
+        List<String> program = List.of(
+                "-c",
+                """
+                from extras.lab import Answer
+                print(Answer.value(), Answer.twice(21))
+                """);
+
+        Result without = jy3(program);
+        assertThat(without.out()).isEmpty();
+        assertThat(without.exit()).isEqualTo(1);
+        assertThat(without.err()).contains("No module named 'extras'");
+
+        for (List<String> given : List.of(
+                List.of("-cp", classes.toString()),
+                List.of("--class-path", jar.toString()),
+                List.of("--class-path=" + jar),
+                List.of("-cp", classes + File.pathSeparator + jar))) {
+            List<String> arguments = new ArrayList<>(given);
+            arguments.addAll(program);
+
+            Result result = jy3(arguments);
+            assertThat(result.exit()).as(given.toString()).isZero();
+            assertThat(result.out()).as(given.toString()).isEqualTo("42 42\n");
+            assertThat(result.err()).as(given.toString()).isEmpty();
+        }
+    }
+
+    /** A class in a package of its own, compiled where the JVM's class path does not reach it. */
+    private Path compileExtraClass() throws IOException {
+        Path source = work.resolve("extra-src/extras/lab/Answer.java");
+        Files.createDirectories(source.getParent());
+        Files.writeString(source, """
+                package extras.lab;
+
+                public class Answer {
+                    public static int value() {
+                        return 42;
+                    }
+
+                    public static int twice(int n) {
+                        return n * 2;
+                    }
+                }
+                """);
+        Path classes = Files.createDirectories(work.resolve("extra-classes"));
+        JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
+        assertThat(compiler).as("a JDK is running these tests").isNotNull();
+        int status = compiler.run(null, null, null, "-d", classes.toString(), source.toString());
+        assertThat(status).as("compile the class path fixture").isZero();
+        return classes;
+    }
+
+    /** The same class files as one jar, which is the other shape {@code -cp} accepts. */
+    private Path jarUp(Path classes, String name) throws IOException {
+        Path jar = work.resolve(name);
+        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar));
+                Stream<Path> files = Files.walk(classes)) {
+            for (Path file : files.filter(Files::isRegularFile).toList()) {
+                out.putNextEntry(new JarEntry(
+                        classes.relativize(file).toString().replace(File.separatorChar, '/')));
+                out.write(Files.readAllBytes(file));
+                out.closeEntry();
+            }
+        }
+        return jar;
     }
 
     // --- running -------------------------------------------------------------------------

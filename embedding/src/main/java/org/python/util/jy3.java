@@ -56,6 +56,11 @@ import org.python.front.cpython314.Cpython314Compiler;
  * out of the configuration, and {@code -I} adds {@code -s} and keeps the working directory off
  * {@code sys.path[0]} as well.
  *
+ * <p>{@code -cp} has no reference counterpart, because a JVM class path has none: it names jars and
+ * class directories that were not on the JVM's own command line, and the launcher hands them to the
+ * Java interop before the first import. Without it, a third-party class is reachable only by
+ * restarting the JVM with it on {@code java.class.path}.
+ *
  * <p>Harness protocol, shared with {@code org.jython3.tools.harness.Jython3Backend}:
  *
  * <pre>
@@ -114,6 +119,15 @@ public final class jy3 {
 
     private static CodeCacheFormat codeCacheFormat;
 
+    /**
+     * Extra Java class path entries from {@code -cp}/{@code --class-path}, in the order given.
+     *
+     * <p>A launcher runs once, so this is per-process state rather than a parameter threaded through
+     * every program form: {@code -c}, {@code -m}, a script and the prompt all reach
+     * {@link #start}, which is where the entries are handed to the Java interop index.
+     */
+    private static final List<String> classPath = new ArrayList<>();
+
     private static final String USAGE =
             "usage: " + PROGRAM + " [option] ... [-c cmd | -m mod | file | -] [arg] ...\n"
                     + "Try `" + PROGRAM + " -h' for more information.\n";
@@ -127,9 +141,11 @@ public final class jy3 {
                     + "-V     : print the version and exit\n"
                     + "-W arg : warning control; the argument goes to `warnings` verbatim\n"
                     + "-X opt : set an implementation-specific option (`utf8`, `dev`, `faulthandler`)\n"
+                    + "-cp p  : add jars or class directories to the Java class path"
+                    + " (`--class-path p`)\n"
                     + "-      : program read from stdin\n"
                     + "\n"
-                    + "Accepted: -B -E -I -S -s -q -u -W arg -X utf8 -X dev -X faulthandler\n"
+                    + "Accepted: -B -cp p -E -I -S -s -q -u -W arg -X utf8 -X dev -X faulthandler\n"
                     + "Not implemented yet: -b and -bb (BytesWarning); -O and -OO"
                     + " (`__debug__` in the code object); -X keys other than the three above\n";
 
@@ -243,6 +259,13 @@ public final class jy3 {
             if (!option.startsWith("-")) {
                 break;
             }
+            // `--class-path=<entry>` is the GNU spelling of the pair the switch below takes, and the
+            // empty value is one entry Java ignores rather than an option without an argument.
+            if (option.startsWith("--class-path=")) {
+                classPath.add(option.substring("--class-path=".length()));
+                at++;
+                continue;
+            }
             // `-W` and `-X` take their argument either as the next word or glued on, and the standard
             // library's own harness writes the glued form (`-Wd`, `-Xutf8`). Split it here so the switch
             // below sees one spelling of each option.
@@ -275,6 +298,16 @@ public final class jy3 {
                     module = args[at + 1];
                     at += 2;
                     break options;
+                }
+                case "-cp", "--class-path" -> {
+                    // CPython has no class path, so this option is this launcher's own. The entries
+                    // are collected here and handed over in `start`, before any Java import can ask
+                    // the index which packages exist.
+                    if (!argumentExpected(option, args, at)) {
+                        return USAGE_ERROR;
+                    }
+                    classPath.add(args[at + 1]);
+                    at += 2;
                 }
                 case "-W" -> {
                     // The string is kept exactly as it was written, because `warnings` parses it: the
@@ -732,6 +765,10 @@ public final class jy3 {
         PyRuntime.startup();
         // After startup, because the finders it installs go into the module table startup builds.
         JavaInterop.install();
+        // `-cp` extends both halves of Java interop — the package index that answers `import pkg`
+        // and the loader a class is fetched through — and both freeze on first use. Here is the one
+        // point all program forms pass through before anything can import.
+        JavaInterop.addClassPath(classPath);
         PyRuntime.setSourceCompiler(sourceCompiler);
         // The cache form a `py_compile` file carries, from the same front end that built the code
         // object. Without it the writers refuse rather than emit CPython marshal bytes.

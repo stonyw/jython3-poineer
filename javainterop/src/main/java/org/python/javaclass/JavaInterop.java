@@ -3,6 +3,7 @@ package org.python.javaclass;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.util.List;
 import org.python.core.ModuleFinder;
 import org.python.core.PyObject;
 import org.python.core.PyRaise;
@@ -38,6 +39,21 @@ public final class JavaInterop {
                 }
             }
         }
+    }
+
+    /**
+     * Make class path entries the JVM was not started with visible to {@code import}.
+     *
+     * <p>{@code jy3 -cp} is how a user names a jar or a directory of classes that is on neither the
+     * JVM's command line nor the module path. Two halves have to learn about it: the package index
+     * that answers {@code import pkg}, and the loader a class is fetched through. Both are
+     * {@link PackageIndex}'s, and this is the one call that hands the entries over.
+     *
+     * <p>Call it before the first Java import; an entry that does not exist is skipped, as it is by
+     * {@code java -cp} itself.
+     */
+    public static void addClassPath(List<String> entries) {
+        PackageIndex.addClassPath(entries);
     }
 
     /**

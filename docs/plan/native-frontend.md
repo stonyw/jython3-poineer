@@ -1454,7 +1454,8 @@ wheel；顺带把判据 6（替换 `Lib/` 不需要重建 jar）变成有测试�
 5. `CompilerUnavailable` 只在显式选择 Stage A 且解释器缺席时出现；默认路径不再可能抛出。
 6. 默认运行路径不再需要 `front-cpython314`（它退化为可选回退模块）。
 
-**切片起点**：M5.3 切片 1 = 编译器装配点改为「按可用性选择」。依赖 M5.1 可编译、M5.2 可导入。
+**切片起点**：M5.3 切片 1 = 编译器装配点改为「按可用性选择」；切片 2 = `-cp/--class-path`
+（判据 4）。依赖 M5.1 可编译、M5.2 可导入。
 
 ### 切片 1：编译器装配按可用性选择
 
@@ -1580,6 +1581,76 @@ wheel；顺带把判据 6（替换 `Lib/` 不需要重建 jar）变成有测试�
 **本切片门禁**：`./gradlew :embedding:test`（607 例）、
 `env -u PYTHONPATH ./gradlew :front-native314:test --rerun-tasks`（570 例）、`./gradlew check`、
 七个生成器的 `--check`（0 stale）。`-cp/--class-path`、无 `python3.14` 的 `-m`/REPL 与判据 6 的
+`front-cpython314` 可选化留给后续切片。
+
+### 切片 2：`-cp`/`--class-path`（判据 4，已完成）
+
+**语义**：CPython 没有 JVM class path，所以这是本启动器自有选项，含义与 `java -cp` 相同，只是
+作用于 `jy3` 随后运行的程序：条目可以是 class 目录或 jar，多个条目用 `File.pathSeparator` 分隔；
+`-cp p` 与 `--class-path p` 同义，另接受 GNU 形式 `--class-path=p`；选项可重复，按出现顺序累积。
+不存在的条目被跳过而不是报错——`java -cp` 就是这样，class path 是「去哪里找」的清单，不是承诺。
+
+**实现**（三处，缺一不可）：
+
+1. `jy3` 的选项循环收集条目，`start(...)` 在 `JavaInterop.install()` 之后、任何程序导入之前交给
+   互操作层。`-c`、`-m`、脚本、stdin、REPL 五种程序形式都经过这里，所以不必在每个分支重复。
+2. `JavaInterop.addClassPath(List<String>)` 是唯一的公开入口，负责把条目递给索引。
+3. `PackageIndex.addClassPath` 同时补两半：把条目扫进包索引（目录用 `Files.walk`、jar 用
+   `JarFile`，与 `java.class.path` 的扫描同一套 `readEntry`），并构造一个父加载器为互操作自身
+   loader 的 `URLClassLoader`，`load(...)` 改走它。索引若已构建，则立即扫描新条目并清空
+   `members` 缓存（星号导入会缓存包名）；条目 URL 累积，供后续调用复用。
+   这也把类注释里原先写明的边界——「运行期自建 loader 的类对索引不可见」——变成一个有 API 的
+   显式回答。
+
+**判据 4 的证据（JUnit）**：
+`Jy3LauncherTest.theClassPathOptionLoadsAClassFromADirectoryAndFromAJar` 用
+`javax.tools.ToolProvider` 把 `extras.lab.Answer` 编译到测试 class path **之外**的目录，再打包成
+jar；同一段 `from extras.lab import Answer` 程序分别用 `-cp <dir>`、`--class-path <jar>`、
+`--class-path=<jar>` 与 `-cp <dir>:<jar>`（一份路径分隔列表）运行，均输出 `42 42`。同一程序不带
+选项时退出 1 并报 `No module named 'extras'`——这条对照排除「类其实从测试 class path 漏进来」的假绿。
+
+**运行时不存在「原生编译失败就悄悄回退 Stage A」**（用户要求核实，结论：不存在）：
+
+- 装配只在 `FrontEnd.assembly()` 发生一次，输入是 `-Djy3.compiler` 或 `JY3_COMPILER`。默认反射取
+  原生；原生缺失且 `Cpython314Compiler.isAvailable()` 才选 Stage A，否则
+  `FrontEnd.Unavailable`。这是**选择**，不是失败后的重试。
+- 运行期编译入口只有 `PyRuntime.compileUnit` / `compileBytesUnit` / `compileExpression` /
+  `symtableText` 等，全部直接调用已安装的 `sourceCompiler`；失败经 `SourceRefused` 转成 Python
+  `SyntaxError`，没有任何 `catch` 分支换编译器重跑。
+- `front-native314` 的 `main` 源码中没有对 `org.python.front.cpython314` 的引用（检索为空），
+  它既不知道也无法调用 Stage A；全仓 `Cpython314Compiler.COMPILER` 只出现在 `FrontEnd` 的
+  Stage A 装配与显式选择 Stage A 的测试里。
+- 因此 `REFERENCE_COMPILE_SURFACE` 是**测试侧显式分类**：测试按名单把启动器换成
+  `-Djy3.compiler=stage-a`（子进程再加 `JY3_COMPILER=stage-a`），产品默认路径完全不受影响。
+
+**`REFERENCE_COMPILE_SURFACE` 的上界**（防止名单扩张成事实上的默认）：
+
+- 只收「参考编译器自身产物」的可执行断言：`co_code` 字节、code object 字段、PEP 657 跨度、
+  `func_type`/`_feature_version`、type comments、顶层 `await`——即 `dis`/`inspect` 能读到的
+  编译器形状。
+- **不收程序行为差异**。任何「同一程序输出不同」的情况必须修原生实现或登记为已知缺口，不得以
+  进名单收场；名单每一项都要在本节写明原因（现有四组即按此登记）。
+- 新增一项前只问一个问题：这是不是「参考编译器自己的形状」？不是就不进。名单只允许随上述面
+  扩大，不随语料数量增长。
+
+**上一片删除语料的补登记**（不留暗账）：
+
+- 文件：`front-native314/src/test/resources/code/corpus/ok/100_import_dotted_alias.py` 及其
+  `expected/ok/100_import_dotted_alias.jsonl`。
+- 原断言：`import a.b.c as x` 在 code object 层的解构链——`IMPORT_NAME a.b.c`、逐级
+  `IMPORT_FROM`、`SWAP`/`POP_TOP`，以及最终别名绑定到 `x`。
+- 为什么在计划内无解：原生语料 harness 是裸的（脚本 + stdin/stdout，无标准库、无可导入的
+  `a` 包），脚本第一条 `import a` 必然 `ModuleNotFoundError`，与编译器正确与否无关。为一条
+  指令形状去造 fixture 包，会把「编译器语料」变成「导入系统语料」；该行为已由运行期导入路径
+  覆盖。
+- 现由何处覆盖：`embedding/src/test/resources/m4/corpus/04_from_imports.py` 的
+  `import pkg.sibling as sibling_alias`、`from pkg.sibling import ...` 与 `import pkg.sibling`
+  三组断言，跑在真实包树上，并逐行对照 `python3.14`。
+- 删除后语料计数与七个生成器的 `--check` 一致；清单中不再有该项，避免「消失即无事」。
+
+**本切片门禁**：`./gradlew :embedding:test`（608 例）、
+`env -u PYTHONPATH ./gradlew :front-native314:test --rerun-tasks`（570 例）、`./gradlew check`、
+七个生成器的 `--check`（0 stale）。判据 3 的「无 `python3.14` 跑 `-m`/REPL」与判据 6 的
 `front-cpython314` 可选化留给后续切片。
 
 ## 7. 建议顺序

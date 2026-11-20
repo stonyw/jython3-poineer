@@ -2,11 +2,15 @@ package org.python.javaclass;
 
 import java.io.File;
 import java.io.IOException;
+import java.net.MalformedURLException;
 import java.net.URI;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.file.FileSystem;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -39,6 +43,12 @@ import java.util.stream.Stream;
  * refused; the JPMS boundary is enforced at the call that needs the access, not at the import. And a
  * class reachable only through a loader built at run time is invisible to a {@code java.class.path}
  * index, so that caller has to say so — the loader this index uses is the one that loaded interop itself.
+ *
+ * <p>{@link #addClassPath} is how a caller says so. The launcher's {@code -cp} names entries that are on
+ * neither {@code java.class.path} nor the module path, and both halves have to learn about them: the
+ * index, so {@code import pkg} finds the package, and a loader, so the class inside it can be fetched.
+ * Entries are scanned into the index when it already exists and remembered when it does not; the one
+ * requirement is that the call lands before the first Java import needs either half.
  */
 final class PackageIndex {
 
@@ -56,6 +66,15 @@ final class PackageIndex {
 
     private static volatile PackageIndex instance;
 
+    /** Entries {@link #addClassPath} was given, kept for a loader built before the index exists. */
+    private static final List<Path> extraEntries = new ArrayList<>();
+
+    /** Entries as URLs, so the loader that fetches a class sees the same roots the index scanned. */
+    private static final List<URL> extraUrls = new ArrayList<>();
+
+    /** The loader for those entries, or null while there are none. */
+    private static volatile ClassLoader extraLoader;
+
     private PackageIndex() {
     }
 
@@ -68,6 +87,9 @@ final class PackageIndex {
                     local = new PackageIndex();
                     local.readModules();
                     local.readClassPath();
+                    for (Path entry : extraEntries) {
+                        local.readEntry(entry);
+                    }
                     instance = local;
                 }
             }
@@ -78,6 +100,53 @@ final class PackageIndex {
     /** Whether {@code dotted} is a Java package a Python import may name. */
     static boolean isPackage(String dotted) {
         return get().packages.contains(dotted);
+    }
+
+    /**
+     * Add class path entries the launcher was given with {@code -cp}, for the rest of this run.
+     *
+     * <p>Each entry is a directory of class files or a jar, and one entry may name several of them
+     * separated by {@link File#pathSeparator}, the way {@code java -cp} accepts a list. A place that
+     * does not exist is skipped, which is what {@code java -cp} does with one: a class path is a list
+     * of places to look, not a list of promises. The loader delegates to the one that loaded interop
+     * itself, so a class already on the JVM's own path stays the same class, and only names these
+     * entries add are found through the new loader.
+     *
+     * <p>Call it before the first Java import: the index is built once, and a star import caches a
+     * package's names on first use.
+     */
+    static synchronized void addClassPath(List<String> entries) {
+        List<URL> urls = new ArrayList<>();
+        for (String entry : entries) {
+            for (String piece : entry.split(File.pathSeparator)) {
+                if (piece.isEmpty()) {
+                    continue;
+                }
+                Path path = Path.of(piece);
+                if (!Files.exists(path)) {
+                    continue;
+                }
+                try {
+                    urls.add(path.toUri().toURL());
+                } catch (MalformedURLException impossible) {
+                    throw new IllegalStateException("cannot name a class path entry: " + piece, impossible);
+                }
+                extraEntries.add(path);
+                if (instance != null) {
+                    instance.readEntry(path);
+                }
+            }
+        }
+        if (urls.isEmpty()) {
+            return;
+        }
+        extraUrls.addAll(urls);
+        extraLoader = new URLClassLoader(
+                extraUrls.toArray(URL[]::new), PackageIndex.class.getClassLoader());
+        if (instance != null) {
+            // A star import may already have cached the names these entries add to.
+            instance.members.clear();
+        }
     }
 
     /**
@@ -100,8 +169,11 @@ final class PackageIndex {
      * the caller that knows how to phrase the failure.
      */
     static Class<?> load(String binaryName) {
+        ClassLoader loader = extraLoader;
         try {
-            return Class.forName(binaryName, false, PackageIndex.class.getClassLoader());
+            return Class.forName(
+                    binaryName, false,
+                    loader == null ? PackageIndex.class.getClassLoader() : loader);
         } catch (ClassNotFoundException | LinkageError absent) {
             return null;
         }
@@ -134,12 +206,16 @@ final class PackageIndex {
             if (entry.isEmpty()) {
                 continue;
             }
-            Path file = Path.of(entry);
-            if (Files.isDirectory(file)) {
-                readDirectory(file);
-            } else if (entry.endsWith(".jar")) {
-                readJar(file);
-            }
+            readEntry(Path.of(entry));
+        }
+    }
+
+    /** One directory of class files, or one jar; anything else is not a place a class comes from. */
+    private void readEntry(Path entry) {
+        if (Files.isDirectory(entry)) {
+            readDirectory(entry);
+        } else if (Files.isRegularFile(entry)) {
+            readJar(entry);
         }
     }
 
