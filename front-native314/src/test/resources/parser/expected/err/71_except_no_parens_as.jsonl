@@ -1,0 +1,1 @@
+{"error":{"type":"SyntaxError","message":"multiple exception types must be parenthesized when using 'as'","lineno":3,"offset":8,"end_lineno":3,"end_offset":38,"text":"except ValueError, TypeError as error:\n"}}

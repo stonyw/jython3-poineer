@@ -536,6 +536,14 @@ public final class Parser extends ParserExpr {
         return error("SyntaxError", message, tok());
     }
 
+    /**
+     * {@code 'except' [expression [',' expression]*] ['as' NAME] ':' block}.
+     *
+     * <p>The comma list is PEP 758's: 3.14 accepts {@code except A, B:} without the parentheses and
+     * builds the same {@code Tuple} the parenthesized spelling builds. What it keeps is the refusal —
+     * a parenthesized list may take {@code as}, one spelled with commas may not, because the name
+     * would bind to the last element rather than the tuple.
+     */
     private Ast exceptBlock(boolean star) {
         int start = mark();
         expectWord("except");
@@ -548,10 +556,34 @@ public final class Parser extends ParserExpr {
             if (type() == Tokens.NEWLINE) {
                 throw error("SyntaxError", "expected ':'", tok());
             }
-            type = expression();
+            int typeStart = mark();
+            Token typeStartToken = tok();
+            Ast first = expression();
+            boolean bareTuple = false;
+            if (isOp(",")) {
+                List<Object> elts = new ArrayList<>();
+                elts.add(first);
+                while (eatOp(",")) {
+                    if (!startsExpression()) {
+                        break;
+                    }
+                    elts.add(expression());
+                }
+                type = at(Ast.node("Tuple", "elts", elts, "ctx", Ast.node("Load")), typeStart);
+                bareTuple = true;
+            } else {
+                type = first;
+            }
             if (isName("as")) {
                 advance();
                 name = expectName();
+                if (bareTuple) {
+                    throw errorSpan(
+                            "SyntaxError",
+                            "multiple exception types must be parenthesized when using 'as'",
+                            typeStartToken,
+                            toks[pos - 1]);
+                }
             }
         }
         expectColon();

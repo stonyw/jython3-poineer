@@ -48,9 +48,9 @@ import org.python.front.cpython314.Cpython314Compiler;
  * which replays the list at import time. {@code -X} is matched against the keys this runtime can honour
  * and refused by name otherwise; an unknown key is never filed away and forgotten. Of the rest, the
  * ones accepted are ones whose promise already holds — {@code -B}, because no {@code .pyc} is ever
- * written, {@code -S} and {@code -s}, because no {@code site} or user directory is imported,
- * {@code -q}, because there is no banner to silence and {@code -u}, because both streams are already
- * the JVM's own.
+ * written, {@code -S}, because {@code site} is not imported at startup, {@code -s}, because the
+ * user site directory is kept off {@code sys.path}, {@code -q}, because there is no banner to
+ * silence and {@code -u}, because both streams are already the JVM's own.
  *
  * <p>{@code -E} and {@code -I} are applied now that the standard library travels with the
  * distribution: {@code -E} keeps {@code PYTHONPATH}, {@code PYTHONHOME} and {@code PYTHONWARNINGS}
@@ -459,7 +459,7 @@ public final class jy3 {
             // `-m` puts the working directory on `sys.path[0]` — the absolute one, because the module
             // is found from wherever the program was started rather than from where a script lives.
             // `-I` is the one switch that takes it away again.
-            start(importPath(workingDirectory(), switches, layout));
+            start(importPath(switches, layout), workingDirectory(), switches);
             // `sys.argv` is the switch plus the program's arguments: the module name is not an element
             // of it, because `runpy` writes the module's own origin into slot 0.
             PyRuntime.setArgv("-m", operands);
@@ -470,7 +470,7 @@ public final class jy3 {
             return interactive ? interact(optimize, status) : status;
         }
         if (command != null) {
-            start(importPath("", switches, layout));
+            start(importPath(switches, layout), "", switches);
             PyRuntime.setArgv("-c", operands);
             PyCode compiled = PyRuntime.compileLauncherUnit(command, "<string>", "exec", optimize);
             // The command is the only copy of this source there is: a report of a failure in it has
@@ -481,7 +481,7 @@ public final class jy3 {
             return interactive ? interact(optimize, status) : status;
         }
         if (stdin) {
-            start(importPath("", switches, layout));
+            start(importPath(switches, layout), "", switches);
             PyRuntime.setArgv("-", operands);
             int status = execute(PyRuntime.compileLauncherUnit(
                     readStdin(), "<stdin>", "exec", optimize), "<stdin>");
@@ -492,7 +492,7 @@ public final class jy3 {
                 // A terminal with no program: the reference's `_pymain_run_repl` runs startup, prints
                 // no banner unless `site` did, and then reads the same stream a script would have
                 // come from. `sys.argv` is the one empty element `config_update_argv` left behind.
-                start(importPath("", switches, layout));
+                start(importPath(switches, layout), "", switches);
                 PyRuntime.setArgv("", operands);
                 return interact(optimize, PASSED);
             }
@@ -501,7 +501,7 @@ public final class jy3 {
             // `_PyRun_AnyFile`, and the whole stream is the program. Its `sys.argv` is not `['-']`:
             // `-` is what the explicit form asks for, while here `config_update_argv` had no program
             // argument at all and left the one empty element.
-            start(importPath("", switches, layout));
+            start(importPath(switches, layout), "", switches);
             PyRuntime.setArgv("", operands);
             int status = execute(PyRuntime.compileLauncherUnit(
                     readStdin(), "<stdin>", "exec", optimize), "<stdin>");
@@ -533,7 +533,7 @@ public final class jy3 {
         // startup that happens before `setSysPath` builds `sys.path` from the empty default — which
         // is what a script run would otherwise get for `importlib.__path__` and every other name
         // derived from the search path.
-        start(importPath(scriptDirectory(script), switches, layout));
+        start(importPath(switches, layout), scriptDirectory(script), switches);
         PyRuntime.setArgv(operands.get(0), operands.subList(1, operands.size()));
         String resolved = Cpython314Compiler.absolutePath(script);
         byte[] source = readScript(script);
@@ -734,8 +734,20 @@ public final class jy3 {
         return Class.forName(className).getField(field).get(null);
     }
 
-    /** Bring the runtime up with this process's import path, and install the compiler it needs. */
-    private static void start(List<String> directories) {
+    /**
+     * Bring the runtime up with this process's import path, and install the compiler it needs.
+     *
+     * <p>The order is the reference's startup order, and two steps depend on it. {@code site} is
+     * imported here — its own bottom line runs {@code main()} because {@code sys.flags.no_site} is
+     * false — and only afterwards is the program's first entry inserted. That is what
+     * {@code removeduppaths()} must not see: it makes every entry absolute, and the reference keeps
+     * {@code ''} as {@code ''} because the entry arrives later. {@code -S} skips the import entirely,
+     * which is also why an installation without a {@code site.py} — a stripped-down prefix a test
+     * points {@code PYTHONHOME} at — still starts: an {@code ImportError} from the import is the one
+     * failure the reference clears rather than reports.
+     */
+    private static void start(
+            List<String> directories, String first, PyRuntime.CommandLine switches) {
         PyRuntime.setSysPath(directories);
         PyRuntime.startup();
         // After startup, because the finders it installs go into the module table startup builds.
@@ -756,28 +768,33 @@ public final class jy3 {
                 }
             }
         }
+        if (!switches.noSite()) {
+            try {
+                PyRuntime.importModule("site");
+            } catch (PyRaise missing) {
+                if (!missing.value().matches(ExceptionTypes.MODULE_NOT_FOUND_ERROR)) {
+                    throw missing;
+                }
+            }
+        }
+        // `-I`'s `safe_path` keeps the first entry — the script's directory, the working directory,
+        // or the empty string — off `sys.path`, and it is the only switch that does.
+        if (!switches.isolated()) {
+            PyRuntime.insertSysPathFirst(first);
+        }
     }
 
     /**
-     * The first {@code sys.path} entry, {@code PYTHONPATH}, the standard library, then
-     * {@code site-packages}.
+     * {@code PYTHONPATH} and the standard library, in that order: what {@code sys.path} holds before
+     * {@code site} runs and before the program's own first entry is inserted.
      *
-     * <p>The reference puts the script's directory first, resolved through symlinks, and the empty
-     * string — the working directory — first for {@code -c} and stdin. {@code PYTHONPATH} follows in
-     * both cases, split on the platform's path separator. The standard library comes next, from the
-     * prefix the launcher resolved; {@code site-packages} closes the list unless {@code -S} kept
-     * {@code site} out. {@code -I} removes the first entry ({@code safe_path}) and, like {@code -E},
-     * keeps {@code PYTHONPATH} out of the result.
+     * <p>{@code site-packages} is deliberately absent: {@code site.addsitepackages} adds it, and so
+     * do the {@code .pth} files inside it, which is why {@code -S} now means what it says. {@code -E}
+     * and {@code -I} keep {@code PYTHONPATH} out of the result.
      */
     private static List<String> importPath(
-            String first, PyRuntime.CommandLine switches, Layout layout) {
+            PyRuntime.CommandLine switches, Layout layout) {
         List<String> directories = new ArrayList<>();
-        // `-I`'s `safe_path` keeps the first entry — the script's directory, the working directory,
-        // or the empty string — out of `sys.path`, which is what makes `-I -m name` look for the
-        // module in the same places an installed program would.
-        if (!switches.isolated()) {
-            directories.add(first);
-        }
         if (!switches.ignoreEnvironment()) {
             String fromEnvironment = System.getenv("PYTHONPATH");
             if (fromEnvironment != null) {
@@ -791,14 +808,6 @@ public final class jy3 {
         }
         if (layout.stdlib() != null) {
             directories.add(layout.stdlib());
-        }
-        if (!switches.noSite()) {
-            // `site` adds this when it runs; a directory that is not there is not a place an import
-            // could come from, so an installation without one keeps the reference's silence.
-            String sitePackages = sitePackages(layout.execPrefix());
-            if (sitePackages != null) {
-                directories.add(sitePackages);
-            }
         }
         return directories;
     }
@@ -911,19 +920,6 @@ public final class jy3 {
         return null;
     }
 
-    /** {@code <exec_prefix>/lib/python3.14/site-packages}, or {@code null} when it is absent. */
-    private static String sitePackages(String execPrefix) {
-        if (execPrefix.isEmpty()) {
-            return null;
-        }
-        try {
-            Path directory = Path.of(execPrefix, "lib", "python3.14", "site-packages");
-            return Files.isDirectory(directory) ? directory.toString() : null;
-        } catch (InvalidPathException unusable) {
-            return null;
-        }
-    }
-
     /** The directory the script lives in, as the reference spells it in {@code sys.path[0]}. */
     private static String scriptDirectory(Path script) {
         try {
@@ -985,7 +981,8 @@ public final class jy3 {
                     "no test/" + target + ".py under the working directory");
         }
         Layout layout = applyLayout(false);
-        start(importPath("", PyRuntime.CommandLine.NONE, layout));
+        PyRuntime.CommandLine switches = PyRuntime.commandLine();
+        start(importPath(switches, layout), "", switches);
         PyRuntime.setArgv(test.toString(), List.of());
         String resolved = Cpython314Compiler.absolutePath(test);
         byte[] source = readScript(test);

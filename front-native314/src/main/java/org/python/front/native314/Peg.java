@@ -185,6 +185,19 @@ public abstract class Peg {
     }
 
     /**
+     * Builds a refusal spanning {@code first}'s start to {@code last}'s end, both 1-based as
+     * CPython reports them.
+     *
+     * <p>The grammar rules that answer after consuming a whole construct — an {@code except} clause
+     * that may not take {@code as} — report the construct, not the token that ended it.
+     */
+    protected ParseError errorSpan(String typeName, String message, Token first, Token last) {
+        return new ParseError(typeName, message, first.startRow(), first.startCol() + 1,
+                last.endRow(), last.endCol() + 1,
+                ParseError.lineText(source, first.startRow()), filename);
+    }
+
+    /**
      * Builds a refusal whose end position CPython leaves unset ({@code end_offset == -1}), which is
      * what an indentation error or a missing handler reports.
      */

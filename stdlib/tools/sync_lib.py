@@ -2,10 +2,18 @@
 """Assemble the pure-Python standard library into the source tree's ``Lib``.
 
 The runtime implements the extension modules in Java; everything else is the
-reference implementation's own ``.py`` files.  Which modules those are is not a
-hand-written list that can drift: ``sys.stdlib_module_names`` is the reference's
-answer, and a name belongs here exactly when the reference installation carries
-``<name>.py`` or ``<name>/__init__.py`` for it.
+reference implementation's own ``.py`` files, selected by
+``sys.stdlib_module_names`` — a name belongs here exactly when the reference
+installation carries ``<name>.py`` or ``<name>/__init__.py`` for it.
+
+One generated module is outside that list and still has to travel.  ``sysconfig``
+imports ``_sysconfigdata_<platform>_<os>`` and that module is written by the build
+system of the reference installation, not shipped in the source tree, so it has no
+entry in ``sys.stdlib_module_names``.  Without it ``import sysconfig`` raises
+``ModuleNotFoundError``, and ``ensurepip`` — which queries ``sysconfig`` while being
+imported — cannot even load.  Every ``_sysconfigdata_*.py`` is copied for the
+same reason the rest of the library is: jy3 has no C build of its own to describe,
+and the reference's answer is the one the differential tests compare against.
 
 The destination is a build product, not a library to edit by hand.  ``installDist``
 copies it into ``lib/python3.14`` under the installation prefix, so upgrading the
@@ -34,6 +42,13 @@ def pure_modules(source):
             yield name, True
 
 
+def generated_modules(source):
+    """Yield the generated top-level modules the reference build wrote beside the library."""
+    for entry in sorted(os.listdir(source)):
+        if entry.startswith("_sysconfigdata_") and entry.endswith(".py"):
+            yield entry, os.path.join(source, entry)
+
+
 def expected_files(source):
     """The relative paths the assembled library must contain."""
     expected = {}
@@ -47,6 +62,8 @@ def expected_files(source):
             for entry in sorted(files):
                 path = os.path.join(directory, entry)
                 expected[os.path.relpath(path, source)] = path
+    for relative, path in generated_modules(source):
+        expected[relative] = path
     return expected
 
 

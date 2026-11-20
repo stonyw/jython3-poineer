@@ -3180,3 +3180,38 @@ NaN/-0.0）；解码重建 `NativeCode`，负计数/超长字段/未知 tag 均�
 （`ModuleNotFoundError`），不复制参考的致命错误；`python314.zip`/`lib-dynload` 不伪造。
 
 **下一片**：M5.2 切片 2（`site` 与 `ensurepip`，判据 4）。
+
+## M5.2 切片 2 明细：`site` 与 `ensurepip`（2026-11-20）
+
+**实现**：
+
+- `jy3.start` 的启动顺序改为参考的顺序：`warnings`（有 `-W` 时）→ `site`（未给 `-S`）→
+  插入首项（未给 `-I`）。`site.main()` 因此先于首项运行，`removeduppaths()` 不会把 `''`／
+  脚本目录绝对化；`-S` 跳过导入，`-I` 仍运行 `site` 但由 `no_user_site` 关掉用户目录。
+- `importPath` 只保留 `PYTHONPATH` 与标准库，`site-packages` 交还 `site.addsitepackages()`；
+  `-S` 不再只是「不处理 site」，而是「没有 site、也没有 site-packages」。
+- `PyRuntime.insertSysPathFirst`：首项在 `site` 之后进入活的 `sys.path` 列表（保持列表身份），
+  同时更新运行时静态副本；`PyList.insert` 是包内接口。`PyRuntime.commandLine()` 让 harness
+  读取本次启动开关（原先固定 `CommandLine.NONE`）。
+- `site` 导入的 `ImportError` 按参考清除：没有 `site.py` 的前缀仍能启动。
+
+**顺带修复（同类根因）**：
+
+- `sysconfig` → 生成的 `_sysconfigdata_<platform>_<os>` 不在 `sys.stdlib_module_names`，
+  `sync_lib.py` 漏拷，`import ensurepip` 直接 `ModuleNotFoundError`。现在额外复制标准库根目录
+  下的 `_sysconfigdata_*.py` 并纳入 `--check`；不写 Java 版，因为这些值描述参考构建。
+- 3.14 `site.py` 使用 PEP 758 无括号 `except A, B:`；原生解析器只认带括号元组，离线启动在
+  `site.py:582` 失败。`except`／`except*` 改为按逗号列表解析并生成同样的 `Tuple(Load)`；
+  `as` 形式按参考报错，错误跨度为表达式首到名字末。解析语料新增 ok 12／err 71。
+- 核实 `_sitebuiltins` 是纯 Python 且已在 `Lib/`（顶层只导入 `sys`），不需要启动期内建注册。
+
+**判据**：`StdlibDistributionTest` 九例全绿（新增 site 启动／幂等、`-s`／`-I` 的用户目录开关、
+`ensurepip.version()`、复制前缀的 `.pth` 与 `-S` 四例，其中 `.pth` 例同时证明替换
+`lib/python3.14` 不需要重建 jar）；`:front-native314:test --rerun-tasks` 564 例全绿；
+`./gradlew check` 全绿；七个生成器 `--check` 0 stale（解析基准 100 份）。
+
+**具名偏差**：macOS 参考是 framework 构建，用户级 `site-packages` 在
+`~/Library/Python/3.14/lib/python/site-packages`；本运行时 `sys._framework` 为空，落在
+`~/.local/lib/python3.14/site-packages`。目录不存在时两侧 `sys.path` 相同，不伪造 framework。
+
+**下一片**：M5.2 判据 1–6 全部兑现，M5.2 收口；进入 M5.3 切片 1（编译器按可用性装配）。

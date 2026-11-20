@@ -1369,6 +1369,77 @@ REPL 会话（表达式、类 + `with`、生成器、`1 / 0`、`'still here'`、
 
 **下一片**：M5.2 切片 2（`site` 与 `ensurepip`，判据 4）。
 
+### 5.2 切片 2：`site` 与 `ensurepip`（2026-11-20，已完成）
+
+**范围**：判据 4 —— `site` 在启动期导入、`site.main()` 幂等、`ensurepip.version()` 读出自带
+wheel；顺带把判据 6（替换 `Lib/` 不需要重建 jar）变成有测试证据的结论。切片 1 的启动顺序是
+「首项、`PYTHONPATH`、标准库、手工加的 `site-packages`」；本片改成参考的顺序：「`site` 先跑，
+首项后插」，并把 `site-packages` 交还 `site`。
+
+**实现**：
+
+- `jy3.start` 在 `warnings`（若有 `-W`）之后、插入首项之前导入 `site`；导入只发生在未给
+  `-S` 时。`site` 自己的末行 `if not sys.flags.no_site: main()` 因此照常执行 `main()`。
+  首项（脚本目录／`-m` 的绝对 cwd／`-c` 与 stdin 的 `''`）在 `main()` 之后再插入，所以
+  `removeduppaths()` 看不到它——这正是参考把 `''` 留成 `''` 的原因；若先插入，`site` 会把它
+  绝对化，`sys.path[0]` 就会与参考不同。
+- `importPath` 只返回 `PYTHONPATH`（`-E`/`-I` 不可见）与标准库；不再手工追加
+  `site-packages`。`site.addsitepackages()` 与 `.pth` 文件负责剩余部分，`-S` 因此真正等于
+  「没有 `site`，也没有 `site-packages`」。
+- `PyRuntime.insertSysPathFirst` 同时更新两处：活的 `sys.path` 列表（保持列表身份，只插入
+  一个元素）和运行时用于 importlib 路径与模块来源的静态副本。`PyList.insert` 作为包内接口
+  提供给启动路径，不新增 Python 可见的列表操作。`PyRuntime.commandLine()` 让 harness 也能
+  读到本次启动的开关（此前 harness 固定按 `CommandLine.NONE` 构造路径，`-S` 在那里不生效）。
+- `site` 导入失败只清除 `ImportError`（与参考一致）：`PYTHONHOME` 指向一个没有 `site.py`
+  的精简前缀时，启动继续，不打印、不退出。
+
+**顺带修复（同类「纯 Python 模块依赖先有某个模块／语法」的根因）**：
+
+- **`sysconfig` 需要生成的 `_sysconfigdata_*` 模块**。`ensurepip/__init__.py` 顶部就执行
+  `sysconfig.get_config_var('WHEEL_PKG_DIR')`，而 `sysconfig` 会 `import
+  _sysconfigdata_<platform>_<os>`。这个模块是参考安装的构建系统写进标准库目录的生成物，
+  **不在 `sys.stdlib_module_names` 里**，因此 `sync_lib.py` 按名字选模块时漏掉了它，表现为
+  `import ensurepip` → `ModuleNotFoundError: No module named
+  '_sysconfigdata__darwin_darwin'`。修法：`sync_lib.py` 额外复制标准库根目录下所有
+  `_sysconfigdata_*.py`（生成物随参考安装走，与其余纯 Python 文件同源），`--check` 一并复核。
+  运行时不为它写 Java 版：这套值描述的是参考构建，差分对拍以参考为准。
+- **`site.py` 用了 PEP 758 的无括号 `except` 列表**。3.14 的 `site.py` 里有
+  `except FileNotFoundError, PermissionError:`；原生解析器此前只接受带括号的异常元组，
+  离线（`-Djy3.compiler=native`、PATH 无 `python3.14`）时在 `site.py:582` 报
+  `SyntaxError: multiple exception types must be parenthesized`，连带整个离线启动失败。
+  修法：`except`／`except*` 的类型位按逗号列表解析，构造与带括号写法相同的 `Tuple(Load)`；
+  无括号形式带 `as` 时按参考报
+  `multiple exception types must be parenthesized when using 'as'`，错误跨度从表达式首
+  到名字末（参考的 `offset`/`end_offset` 是 8/38，不是 `as` 的列）。新增解析语料
+  ok `12_except_no_parens.py`（普通列表、三元素、`except*`、带括号 `as` 对照）与
+  err `71_except_no_parens_as.py`，基准重新生成。
+- **`_sitebuiltins` 不需要内建**。切片 1 的经验是「纯 Python 模块会先要求某个内建模块
+  存在」；这里核实后结论相反：3.14 的 `_sitebuiltins.py` 是纯 Python 且在 `Lib/` 里，
+  顶层只导入 `sys`，`os`/`pydoc`/`_pyrepl.pager` 都在方法内延迟导入，所以
+  `import _sitebuiltins` 直接读文件即可，加载顺序无需特殊处理。记录在此，避免下一片
+  再为它加启动期注册。
+
+**判据（实测）**：
+
+- `StdlibDistributionTest` 九例，新增四例差分：`site` 启动期存在、`site.main()` 连调两次后
+  `sys.path` 不变（与参考对拍，过滤 `python314.zip`/`lib-dynload`）；`-s`／`-I` 下
+  `ENABLE_USER_SITE` 为 `False` 而 `site` 仍在 `sys.modules`；`ensurepip.version()` 与参考
+  相同且形如 `26.2.2`；把整个 `lib/python3.14` 复制到可写前缀并加 `zz.pth` 后，
+  `site-packages` 与 `.pth` 目录进入 `sys.path`、探针模块可导入，`-S` 下两者都不出现。
+  该例同时是判据 6 的证据：行为由 `lib/python3.14` 的文件决定，jar 里没有 Python 模块。
+- 复制前缀的差分例在参考与本运行时两侧都读同一份 `site.py`／`_sysconfigdata`，输出逐字相同。
+- `:front-native314:test --rerun-tasks` 564 例全绿；`./gradlew check` 全绿；七个生成器
+  `--check` 0 stale（解析基准 100 份）。
+
+**具名偏差**：macOS 上参考是 framework 构建（`sys._framework` 非空），用户级
+`site-packages` 落在 `~/Library/Python/3.14/lib/python/site-packages`；本运行时
+`sys._framework` 为空，落在 `~/.local/lib/python3.14/site-packages`。两侧该目录都不存在，
+`sys.path` 因此不受影响；不伪造 framework 身份。`PYTHONHOME` 指向没有 `site.py` 的前缀时
+静默跳过 `site`，与参考清除 `ImportError` 的处理一致。
+
+**下一片**：M5.2 判据 1–6 已全部兑现，切片 2 收口 M5.2；随后进入 M5.3 切片 1（编译器按可用性
+装配）。
+
 ## 6. M5.3 嵌入与 CLI 收口
 
 **目标**：默认装配原生编译器，补齐离线入口与 classpath 入口，让 Stage A 退回为显式调试开关。

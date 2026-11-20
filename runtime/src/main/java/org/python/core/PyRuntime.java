@@ -132,6 +132,17 @@ public final class PyRuntime {
     }
 
     /**
+     * The switches the launcher recorded.
+     *
+     * <p>Startup reads {@code no_site} and {@code isolated} back out of {@code sys.flags}, but the
+     * launcher also uses this to decide whether {@code site} should be imported at all, and the
+     * harness entry point has no switches of its own to ask.
+     */
+    public static CommandLine commandLine() {
+        return commandLine;
+    }
+
+    /**
      * The {@code -W} switches the launcher read, in order, after {@code PYTHONWARNINGS}.
      *
      * <p>The launcher asks for them when it decides whether to import {@code warnings} before user
@@ -1540,6 +1551,28 @@ public final class PyRuntime {
             entries[i] = PyStr.of(sysPath.get(i));
         }
         return PyList.of(entries);
+    }
+
+    /**
+     * Put the program's own directory at {@code sys.path[0]}, after startup has finished with the
+     * list.
+     *
+     * <p>The reference inserts this entry <em>after</em> {@code site} has run, which is what keeps
+     * {@code ''} as {@code ''}: {@code site.removeduppaths} makes every entry absolute, and it never
+     * sees the one the program is about to add. The same ordering here means an already-imported
+     * {@code sys.path} list keeps its identity and only grows by one element, while the runtime's own
+     * copy of the path — the one the importlib search path and the module origins are derived from —
+     * stays in step.
+     */
+    public static void insertSysPathFirst(String entry) {
+        List<String> updated = new ArrayList<>(sysPath.size() + 1);
+        updated.add(entry);
+        updated.addAll(sysPath);
+        sysPath = List.copyOf(updated);
+        PyObject path = sysModule == null ? null : sysModule.get("path");
+        if (path instanceof PyList list) {
+            list.insert(0, PyStr.of(entry));
+        }
     }
 
     /**

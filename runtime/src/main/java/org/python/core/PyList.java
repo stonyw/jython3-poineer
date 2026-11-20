@@ -131,6 +131,17 @@ public final class PyList extends PyObject {
         items.add(item);
     }
 
+    /**
+     * Insert before the element at {@code index}.
+     *
+     * <p>For the runtime's own use rather than a Python operation: {@code list.insert} is a built-in
+     * function whose index conversion and clamping live where that call is bound. Startup needs the
+     * plain store — {@code sys.path[0]} goes in after {@code site} has finished with the list.
+     */
+    void insert(int index, PyObject item) {
+        items.add(index, item);
+    }
+
     public List<PyObject> getItems() {
         return items;
     }
