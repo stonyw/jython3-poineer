@@ -3455,5 +3455,36 @@ Stage A 与之仅两处不同：`test_io` 513→514 ok / 85→84 fail，`test_ss
 - 门禁：`:runtime:test` 全绿（含 `StreamLayersTest`、`InputStreamTest`）、`:embedding:test`
   610 例。
 
+## M5 清单外 2：发布产物移除 Stage A jar（2026-11-21）
+
+**目标**：`installDist`/`distZip`/`distTar` 的运行时 classpath 里不再有 `front-cpython314`，
+`jy3` 主路径只用原生前端；Stage A 只保留「单独一个 jar、手工加 classpath」的可选形态。
+
+**做法**：
+
+- `embedding/build.gradle.kts` 删掉 `runtimeOnly(project(":front-cpython314"))`；`FrontEnd` 本来
+  就按类名反射查找，主代码没有编译期依赖。`testImplementation` 保留——启动器测试把测试 class
+  path 交给子进程，显式 `stage-a` 的用例仍能跑。
+- Stage A 的可选形态就是模块自己的 jar：`./gradlew :front-cpython314:jar` 产出
+  `front-cpython314/build/libs/front-cpython314-<version>.jar`；它不在任何发布产物的默认
+  classpath 上。
+
+**证据**（同一构建，`embedding/build/install/jy3`）：
+
+- 三个产物里 `front-cpython314` 出现 0 次：`installDist/lib` 只剩 `embedding`、`runtime`、
+  `front-native314`、`javainterop` 与 `python3.14/`；`unzip -l`/`tar tzf` 对 `jy3-*.zip`/`.tar`
+  的匹配数均为 0。
+- 不设 `PYTHONPATH`、只留 `PATH=/usr/bin:/bin:/usr/sbin:/sbin`：
+  - `bin/jy3 -c "print(1+1)"` → `2`，exit 0；
+  - 脚本（`dataclasses`/`csv`/`io`/`json`/`pathlib`/`datetime`/`collections`）输出与 3.14.10
+    一致，exit 0；
+  - `-c "import json, csv, dataclasses, collections, itertools, decimal, fractions, statistics,
+    typing; print('imports ok')"` → `imports ok`，exit 0。
+- 同一默认 classpath 上显式 `JY3_COMPILER=stage-a`：一句话
+  `jy3: the Stage A front end is not on this classpath: front-cpython314 is missing, ...`，exit 70。
+- 手工把 `front-cpython314-0.1.0-M0.jar` 加到 `-cp` 后，同一 `JY3_COMPILER=stage-a` 的
+  `-c "print(1+1)"` → `2`，exit 0。
+- 门禁：`:embedding:test` 610 例全绿（子进程走测试 class path，Stage A 用例不受影响）。
+
 
 

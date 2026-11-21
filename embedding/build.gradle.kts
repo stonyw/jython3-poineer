@@ -5,16 +5,16 @@ plugins {
 
 dependencies {
     api(project(":runtime"))
-    // Stage A is an optional fallback (M5.3 slice 4). `FrontEnd` also reaches it reflectively, so a
-    // class path that leaves the jar out runs the default native front end; `runtimeOnly` keeps
-    // `-Djy3.compiler=stage-a` working out of `installDist` and in the launcher tests.
-    runtimeOnly(project(":front-cpython314"))
     // The native front end ships as the default (M5.3). `FrontEnd` still reaches it reflectively, so
     // a custom class path that leaves the jar out gets a sentence rather than a linkage error; this
     // dependency is what puts it on the launcher's own class path and in `installDist`.
     implementation(project(":front-native314"))
     implementation(project(":javainterop"))
-    // The embedding tests still name Stage A's types directly to show what an explicit stage-a means.
+    // Stage A is not on the distribution's runtime class path (M5 follow-up 2): the default is the
+    // native front end, and `installDist`/`distZip`/`distTar` no longer carry its jar. It stays a test
+    // dependency because the launcher tests hand children the test class path to exercise an explicit
+    // `jy3.compiler=stage-a`. `./gradlew :front-cpython314:jar` still builds the jar for anyone who
+    // wants that optional front end; it is added to a class path by hand.
     testImplementation(project(":front-cpython314"))
 }
 

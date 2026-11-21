@@ -140,8 +140,8 @@
   （`front-cpython314` 可选化：依赖改 `runtimeOnly`，`FrontEnd`/`jy3` 改反射与运行时异常基类，
   默认 classpath 去掉该 jar 仍运行；判据 6 的打包面兑现）
   已完成；`runtime` 新增窄接口 `AstParser`，默认执行链未切换。
-- **下一步**：M5 已收口（§3.1 七条全部兑现）。`BufferedReader` 并发竞态已在清单外 1 修完
-  （2026-11-21）。此后可选：M6-b/c/d 扩展批次、以及是否从最终发布产物中移除 Stage A jar。
+- **下一步**：M5 已收口（§3.1 七条全部兑现）。清单外 1（`BufferedReader` 并发竞态）与清单外 2
+  （发布产物移除 Stage A jar）均已修完（2026-11-21）。此后可选：M6-b/c/d 扩展批次。
   M5.1 已收口判据 1–7 的切片面；M5.2 判据 1–6 已由切片 1、2 兑现；M5.3 判据 1–6 已由
   切片 1–4 兑现。
 - **切片计数**：M3 1–106；M4 107–127；M6-a 1–39；M5 历史 1–80；
@@ -182,6 +182,10 @@
   - `BufferedReader` 并发（清单外 1）：`PyBufferedReader` 补上对象锁（对应 `ENTER_BUFFERED`），
     跨 `Gil.blockingIO` 的整行互斥；`raceprobe.py` 原生与 Stage A 各 25 trial 零丢字节，
     此前两前端各 5/5 复现。
+  - 发布产物（清单外 2）：`installDist/lib`、`distZip`、`distTar` 中 `front-cpython314` 出现 0 次；
+    只留 `PATH` 运行 `bin/jy3 -c "print(1+1)"` 得 `2`、脚本与 9 个标准库模块导入均成立；
+    默认 classpath 上显式 `stage-a` 报一句话 exit 70，手工加
+    `front-cpython314/build/libs/front-cpython314-0.1.0-M0.jar` 后同一命令得 `2`。
   - 七套测试终值与门禁计数（runtime / embedding）见
     [extension-batches.md](docs/plan/extension-batches.md) §2 与 [PLAN-progress.md](PLAN-progress.md)。
 
