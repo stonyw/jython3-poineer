@@ -3420,4 +3420,40 @@ Stage A 与之仅两处不同：`test_io` 513→514 ok / 85→84 fail，`test_ss
 **收口**：M5 的 §3.1 七条判据全部兑现，M5 状态改为 ✅。Stage A jar 仍随 `installDist` 发布
 （`runtimeOnly`），`-Djy3.compiler=stage-a` 照旧可用；是否从最终产物移除留待单独决定。
 
+## M5 清单外 1：`BufferedReader` 并发竞态（2026-11-21）
+
+**根因**（`/tmp/m5_criteria/raceprobe.py`；20 线程共享 `io.BufferedReader(FileIO, 8)`，
+`read` 在 1/19 间交替，期望每个字节 1000 次）：
+
+- 运行时确有协作式 GIL（`Gil`），只移动 `pos` 的 fast path 在 GIL 内是原子的；竞态只在
+  碰描述符的慢路径：`PyFileIO.octets` 走 `Gil.blockingIO`，读盘期间放弃 GIL，另一线程可以
+  整段跑完 `read`，含 `reset`/`fill`。
+- 两个线程各填一次 8 字节 block，`readEnd` 只留最后一次写入，另一块的 8 字节已从描述符
+  消费却不在 store 里——丢字节按 8 的整数倍累计（实测 255752 = 256000 − 31×8）。
+  不是 `readahead()` 与 `take()` 之间的检查-执行间隙（那会重复而不丢总数），也不是缓冲区
+  字段的可见性问题（GIL 已给 fast path 提供顺序）。
+
+**修复**（`PyBufferedReader`）：按参考的 `ENTER_BUFFERED` 加对象级 `ReentrantLock`，每个公开
+行整行持锁（fast path 也持，多一次无竞争 `tryLock`）；等待时用 `Gil.blockingRun` 先放弃 GIL
+再取锁，对应 `_enter_buffered_busy` 的 `Py_BEGIN_ALLOW_THREADS`（否则「持 GIL 等 buffer 锁 /
+持 buffer 锁等 GIL」互锁；首版正是这样挂住，线程转储已证实）。同线程重入在取锁前判
+`owner`，抛参考同句 `RuntimeError: reentrant call inside ...`。`close()` 按参考在 flush 前后
+各放/取一次锁，`detach()` 不持锁；`detached`/`initialized`/`readable`/`writable`/`descriptor`
+改为 `volatile`（锁外只读这些简单标志）。
+
+**为什么丢字节在机制上不再可能**：任何会放弃 GIL 的行（`read` 慢路径、`read1`、`peek`、
+`readline`、`readinto`、`write`、`flush`、`seek` 回退、`truncate`、`tell`、`__init__`）从入口到
+`fill`/`take` 结束都持有同一把锁；另一个线程的 `read` 在 `tryLock` 处等待，拿不到锁就不能读
+`readahead()`、不能 `reset`、更不能 `fill`。描述符读取与 `readEnd` 的发布、以及 `pos` 的推进
+处在同一临界区，不再存在「已从描述符消费但 store 不可见」的中间态。
+
+**证据**（默认原生前端，`embedding/build/install/jy3`）：
+
+- 修复前：`raceprobe.py` 两前端各 5/5 轮丢字节（`BAD_TRIALS=5`）。
+- 修复后：原生 25 trial、Stage A 25 trial，`BAD_TRIALS=0`；每轮 256 个字节各出现 1000 次，
+  总长 256000。
+- 门禁：`:runtime:test` 全绿（含 `StreamLayersTest`、`InputStreamTest`）、`:embedding:test`
+  610 例。
+
+
 

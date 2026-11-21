@@ -3,6 +3,7 @@ package org.python.core;
 import java.io.ByteArrayOutputStream;
 import java.util.Arrays;
 import java.util.Set;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * {@code sys.stdin.buffer}: the octet store the text stream reads through, and the layer that decides
@@ -46,7 +47,7 @@ public final class PyBufferedReader extends PyIOStream {
     private static final String SEEK = "seek of closed file";
     private static final String TRUNCATE = "truncate of closed file";
 
-    private PyObject descriptor;
+    private volatile PyObject descriptor;
 
     /** {@code self->buffer_size}, which every blockful below is measured in. */
     private int bufferSize;
@@ -77,14 +78,37 @@ public final class PyBufferedReader extends PyIOStream {
     private long absPos = -1;
 
     /** Whether {@code detach()} has taken the descriptor away, which is the first question of every row. */
-    private boolean detached;
+    private volatile boolean detached;
 
     /** {@code self->initialized}: a failed {@code __init__} leaves the layer unable to answer at all. */
-    private boolean initialized = true;
+    private volatile boolean initialized = true;
 
     /** The two directions the mode string chose, which decide what the rows below refuse. */
-    private boolean readable;
-    private boolean writable;
+    private volatile boolean readable;
+    private volatile boolean writable;
+
+    /**
+     * {@code self->lock}: the mutex {@code ENTER_BUFFERED} takes around a whole row.
+     *
+     * <p>The reference has a GIL, so the rows that only move {@code pos} are already atomic and their
+     * fast paths run unlocked; what the lock is for is the rows that <em>give the GIL up</em> — a
+     * descriptor read goes through {@link Gil#blockingIO}, exactly as CPython's raw read uses
+     * {@code Py_BEGIN_ALLOW_THREADS}. Another thread may then run a whole {@code read} while the first
+     * one is still holding a half-updated store: two fills both fetch a block from the descriptor, only
+     * one {@code readEnd} survives, and the octets of the other are gone from the stream. This lock is
+     * held across the whole row, fill included, so the cursors a suspended thread resumes with are the
+     * ones it left.
+     */
+    private final ReentrantLock lock = new ReentrantLock();
+
+    /**
+     * The thread inside {@link #lock}, or {@code null}: the reference's {@code self->owner}.
+     *
+     * <p>Only the thread that took the lock can read its own write here, and the answer is used for one
+     * question only — whether this call is a re-entry, which the reference refuses with
+     * {@code RuntimeError} rather than letting the reentrant mutex deadlock the process.
+     */
+    private Thread owner;
 
     PyBufferedReader(PyFileIO raw) {
         this(raw, PyType.BUFFERED_READER, true, false, DEFAULT_BUFFER_SIZE);
@@ -199,9 +223,14 @@ public final class PyBufferedReader extends PyIOStream {
                 2);
         // `buffered_init` writes the new raw before it checks the size, so a refusal leaves the layer
         // uninitialized rather than pointed at the raw it had a moment ago.
-        initialized = false;
-        initialize(values[0], bufferSizeValue(values[1]));
-        return PyNone.INSTANCE;
+        enter();
+        try {
+            initialized = false;
+            initialize(values[0], bufferSizeValue(values[1]));
+            return PyNone.INSTANCE;
+        } finally {
+            leave();
+        }
     }
 
     /** Point this layer at {@code raw}: the descriptor and the cursors, as {@code buffered_init} does. */
@@ -234,6 +263,35 @@ public final class PyBufferedReader extends PyIOStream {
     /** The same answer when the raw layer is a descriptor this runtime can read directly. */
     PyFileIO fileDescriptor() {
         return descriptor instanceof PyFileIO file ? file : null;
+    }
+
+    /**
+     * {@code ENTER_BUFFERED}: take the row's lock, and refuse the one call the mutex cannot see.
+     *
+     * <p>The reference checks {@code self->owner} before it waits, because its lock is not reentrant: a
+     * raw object that calls back into the buffer it belongs to would otherwise wait on itself forever.
+     * The same check here turns the same call into the same {@code RuntimeError}, and it has to come
+     * before {@link ReentrantLock#tryLock()} — which would happily let the thread through twice.
+     */
+    private void enter() {
+        if (owner == Thread.currentThread()) {
+            throw Slots.runtimeError("reentrant call inside " + repr());
+        }
+        if (!lock.tryLock()) {
+            // Waiting must not hold the interpreter lock. The thread that owns the buffer lock is often
+            // inside a descriptor read, which {@link Gil} runs with the interpreter lock given up; it can
+            // only hand the buffer back after it takes that lock again, so a waiter that kept it would
+            // wait for a thread waiting for it. The reference makes the same move in
+            // {@code _enter_buffered_busy}, around its {@code Py_BEGIN_ALLOW_THREADS}.
+            Gil.blockingRun(lock::lock);
+        }
+        owner = Thread.currentThread();
+    }
+
+    /** {@code LEAVE_BUFFERED}. */
+    private void leave() {
+        owner = null;
+        lock.unlock();
     }
 
     /** The descriptor, or the refusal that says there no longer is one. */
@@ -554,21 +612,26 @@ public final class PyBufferedReader extends PyIOStream {
      * what was asked answers that part.
      */
     private PyObject read(long wanted) {
-        requireReadable("read");
-        held();
-        if (wanted < -1) {
-            throw Slots.valueError("read length must be non-negative or -1");
+        enter();
+        try {
+            requireReadable("read");
+            held();
+            if (wanted < -1) {
+                throw Slots.valueError("read length must be non-negative or -1");
+            }
+            checkClosed(READ);
+            if (wanted == -1) {
+                return readAll();
+            }
+            byte[] fast = readFast(wanted);
+            if (fast != null) {
+                return PyBytes.of(fast);
+            }
+            byte[] generic = readGeneric(wanted);
+            return generic == null ? PyNone.INSTANCE : PyBytes.of(generic);
+        } finally {
+            leave();
         }
-        checkClosed(READ);
-        if (wanted == -1) {
-            return readAll();
-        }
-        byte[] fast = readFast(wanted);
-        if (fast != null) {
-            return PyBytes.of(fast);
-        }
-        byte[] generic = readGeneric(wanted);
-        return generic == null ? PyNone.INSTANCE : PyBytes.of(generic);
     }
 
     /**
@@ -699,25 +762,30 @@ public final class PyBufferedReader extends PyIOStream {
 
     /** {@code buffer.read1(n)}: the store if it holds anything, and one read of the descriptor if not. */
     private PyObject read1(long wanted) {
-        requireReadable("read1");
-        held();
-        // A negative count is one storeful, and the answer to a dry store is that one read whatever the
-        // count was, so what a read1 fetches beyond its own answer is lost rather than buffered.
-        long limit = wanted < 0 ? bufferSize : wanted;
-        checkClosed(READ);
-        if (limit == 0) {
-            return PyBytes.of(new byte[0]);
+        enter();
+        try {
+            requireReadable("read1");
+            held();
+            // A negative count is one storeful, and the answer to a dry store is that one read whatever the
+            // count was, so what a read1 fetches beyond its own answer is lost rather than buffered.
+            long limit = wanted < 0 ? bufferSize : wanted;
+            checkClosed(READ);
+            if (limit == 0) {
+                return PyBytes.of(new byte[0]);
+            }
+            long have = readahead();
+            if (have > 0) {
+                return PyBytes.of(take(Math.min(have, limit)));
+            }
+            if (writable) {
+                flushAndRewind();
+            }
+            resetReadBuf();
+            byte[] fetched = fetch(limit);
+            return PyBytes.of(fetched == null ? new byte[0] : fetched);
+        } finally {
+            leave();
         }
-        long have = readahead();
-        if (have > 0) {
-            return PyBytes.of(take(Math.min(have, limit)));
-        }
-        if (writable) {
-            flushAndRewind();
-        }
-        resetReadBuf();
-        byte[] fetched = fetch(limit);
-        return PyBytes.of(fetched == null ? new byte[0] : fetched);
     }
 
     /**
@@ -741,102 +809,112 @@ public final class PyBufferedReader extends PyIOStream {
                     name, Slots.argumentName(args[0]));
         }
         requireReadable(name);
-        held();
-        checkClosed(READ);
-        int length = target.length();
-        if (length == 0) {
-            return PyInt.of(0);
-        }
-        int total = 0;
-        long have = readahead();
-        if (have > 0) {
-            int given = (int) Math.min(have, length);
-            target.write(0, take(given), given);
-            total += given;
-            if (given == length) {
-                // The store answered the whole request, which the reference returns without touching
-                // the descriptor at all.
-                return PyInt.of(total);
+        enter();
+        try {
+            held();
+            checkClosed(READ);
+            int length = target.length();
+            if (length == 0) {
+                return PyInt.of(0);
             }
-        }
-        if (writable) {
-            flushAndRewind();
-        }
-        resetReadBuf();
-        pos = 0;
-        if (single) {
-            int remaining = length - total;
-            if (remaining > 0) {
-                if (length > bufferSize) {
-                    // A request wider than the store is read straight into the caller's span rather than
-                    // through the store — one read of the descriptor either way, but of the whole
-                    // remainder rather than of one block.
-                    byte[] chunk = fetch(remaining);
-                    if (chunk == null) {
-                        return total == 0 ? PyNone.INSTANCE : PyInt.of(total);
-                    }
-                    int given = Math.min(chunk.length, remaining);
-                    target.write(total, chunk, given);
-                    total += given;
-                } else if (total == 0) {
-                    // A dry store within one block wide: one fill, then copy what it brought.
-                    int got = fill();
-                    if (got < 0) {
-                        return PyNone.INSTANCE;
-                    }
-                    if (got > 0) {
-                        int given = Math.min(got, length);
-                        target.write(0, take(given), given);
+            int total = 0;
+            long have = readahead();
+            if (have > 0) {
+                int given = (int) Math.min(have, length);
+                target.write(0, take(given), given);
+                total += given;
+                if (given == length) {
+                    // The store answered the whole request, which the reference returns without touching
+                    // the descriptor at all.
+                    return PyInt.of(total);
+                }
+            }
+            if (writable) {
+                flushAndRewind();
+            }
+            resetReadBuf();
+            pos = 0;
+            if (single) {
+                int remaining = length - total;
+                if (remaining > 0) {
+                    if (length > bufferSize) {
+                        // A request wider than the store is read straight into the caller's span rather than
+                        // through the store — one read of the descriptor either way, but of the whole
+                        // remainder rather than of one block.
+                        byte[] chunk = fetch(remaining);
+                        if (chunk == null) {
+                            return total == 0 ? PyNone.INSTANCE : PyInt.of(total);
+                        }
+                        int given = Math.min(chunk.length, remaining);
+                        target.write(total, chunk, given);
                         total += given;
-                        if (readahead() == 0) {
-                            reset();
+                    } else if (total == 0) {
+                        // A dry store within one block wide: one fill, then copy what it brought.
+                        int got = fill();
+                        if (got < 0) {
+                            return PyNone.INSTANCE;
+                        }
+                        if (got > 0) {
+                            int given = Math.min(got, length);
+                            target.write(0, take(given), given);
+                            total += given;
+                            if (readahead() == 0) {
+                                reset();
+                            }
                         }
                     }
                 }
+                return PyInt.of(total);
+            }
+            boolean wouldBlock = false;
+            while (total < length) {
+                if (readahead() == 0) {
+                    reset();
+                }
+                int got = fill();
+                if (got < 0) {
+                    wouldBlock = true;
+                    break;
+                }
+                if (got == 0) {
+                    break;
+                }
+                int given = Math.min(got, length - total);
+                target.write(total, take(given), given);
+                total += given;
+                if (readahead() == 0) {
+                    reset();
+                }
+            }
+            if (total == 0 && wouldBlock) {
+                return PyNone.INSTANCE;
             }
             return PyInt.of(total);
+        } finally {
+            leave();
         }
-        boolean wouldBlock = false;
-        while (total < length) {
-            if (readahead() == 0) {
-                reset();
-            }
-            int got = fill();
-            if (got < 0) {
-                wouldBlock = true;
-                break;
-            }
-            if (got == 0) {
-                break;
-            }
-            int given = Math.min(got, length - total);
-            target.write(total, take(given), given);
-            total += given;
-            if (readahead() == 0) {
-                reset();
-            }
-        }
-        if (total == 0 && wouldBlock) {
-            return PyNone.INSTANCE;
-        }
-        return PyInt.of(total);
     }
 
     /** {@code buffer.peek(n)}: the whole store, which the count never limits. */
     private PyObject peek() {
         requireReadable("peek");
-        held();
-        checkClosed(PEEK);
-        if (readahead() > 0) {
+        enter();
+        try {
+            held();
+            checkClosed(PEEK);
+            if (readahead() > 0) {
+                return PyBytes.of(heldOctets());
+            }
+            if (writable) {
+                flushAndRewind();
+            }
+            reset();
+            fill();
+            pos = 0;
             return PyBytes.of(heldOctets());
+        } finally {
+            leave();
         }
-        if (writable) {
-            flushAndRewind();
-        }
-        reset();
-        fill();
-        pos = 0;
-        return PyBytes.of(heldOctets());
     }
 
     /**
@@ -849,56 +927,61 @@ public final class PyBufferedReader extends PyIOStream {
      */
     private PyObject readline(long limit) {
         requireReadable("readline");
-        held();
-        checkClosed(READLINE);
-        int scanned = (int) (limit >= 0 ? Math.min(readahead(), limit) : readahead());
-        int stop = indexOf(store, pos, pos + scanned, '\n');
-        if (stop >= 0) {
-            byte[] line = Arrays.copyOfRange(store, pos, stop + 1);
-            pos = stop + 1;
-            return PyBytes.of(line);
-        }
-        if (scanned == limit) {
-            byte[] line = Arrays.copyOfRange(store, pos, pos + scanned);
-            pos += scanned;
-            return PyBytes.of(line);
-        }
-        ByteArrayOutputStream line = new ByteArrayOutputStream();
-        if (scanned > 0) {
-            writeInto(line, Arrays.copyOfRange(store, pos, pos + scanned));
-            pos += scanned;
-            if (limit >= 0) {
-                limit -= scanned;
-            }
-        }
-        if (writable) {
-            flushAndRewind();
-        }
-        while (true) {
-            reset();
-            int got = fill();
-            if (got <= 0) {
-                break;
-            }
-            if (limit >= 0 && got > limit) {
-                got = (int) limit;
-            }
-            stop = indexOf(store, 0, got, '\n');
+        enter();
+        try {
+            held();
+            checkClosed(READLINE);
+            int scanned = (int) (limit >= 0 ? Math.min(readahead(), limit) : readahead());
+            int stop = indexOf(store, pos, pos + scanned, '\n');
             if (stop >= 0) {
-                writeInto(line, Arrays.copyOfRange(store, 0, stop + 1));
+                byte[] line = Arrays.copyOfRange(store, pos, stop + 1);
                 pos = stop + 1;
-                break;
+                return PyBytes.of(line);
             }
-            writeInto(line, Arrays.copyOfRange(store, 0, got));
-            if (got == limit) {
-                pos = got;
-                break;
+            if (scanned == limit) {
+                byte[] line = Arrays.copyOfRange(store, pos, pos + scanned);
+                pos += scanned;
+                return PyBytes.of(line);
             }
-            if (limit >= 0) {
-                limit -= got;
+            ByteArrayOutputStream line = new ByteArrayOutputStream();
+            if (scanned > 0) {
+                writeInto(line, Arrays.copyOfRange(store, pos, pos + scanned));
+                pos += scanned;
+                if (limit >= 0) {
+                    limit -= scanned;
+                }
             }
+            if (writable) {
+                flushAndRewind();
+            }
+            while (true) {
+                reset();
+                int got = fill();
+                if (got <= 0) {
+                    break;
+                }
+                if (limit >= 0 && got > limit) {
+                    got = (int) limit;
+                }
+                stop = indexOf(store, 0, got, '\n');
+                if (stop >= 0) {
+                    writeInto(line, Arrays.copyOfRange(store, 0, stop + 1));
+                    pos = stop + 1;
+                    break;
+                }
+                writeInto(line, Arrays.copyOfRange(store, 0, got));
+                if (got == limit) {
+                    pos = got;
+                    break;
+                }
+                if (limit >= 0) {
+                    limit -= got;
+                }
+            }
+            return PyBytes.of(line.toByteArray());
+        } finally {
+            leave();
         }
-        return PyBytes.of(line.toByteArray());
     }
 
     /** Where the octet is in the store, or -1 — the scan the reference does over the same bytes. */
@@ -933,36 +1016,49 @@ public final class PyBufferedReader extends PyIOStream {
     @Override
     public PyObject close() {
         held();
-        if (Slots.truth(Slots.getAttr(descriptor, "closed"))) {
+        boolean wasClosed;
+        enter();
+        try {
+            wasClosed = Slots.truth(Slots.getAttr(descriptor, "closed"));
+        } finally {
+            leave();
+        }
+        if (wasClosed) {
             return PyNone.INSTANCE;
         }
         // The reference flushes through the object's own row — so an instance-level `flush` is honoured —
-        // and remembers a failure rather than giving up: the descriptor is closed regardless.
+        // and remembers a failure rather than giving up: the descriptor is closed regardless. It drops the
+        // lock before that call because `flush` takes it again, and re-enters afterwards for the close.
         PyRaise flushFailure = null;
         try {
             Slots.call(Slots.getAttr(this, "flush"), new PyObject[0], null);
         } catch (PyRaise failure) {
             flushFailure = failure;
         }
-        PyRaise closeFailure = null;
+        enter();
         try {
-            ask("close");
-        } catch (PyRaise failure) {
-            closeFailure = failure;
-        }
-        pos = 0;
-        readEnd = 0;
-        if (closeFailure != null) {
-            if (flushFailure != null) {
-                // The close failure is what the caller sees; the flush failure is its context.
-                closeFailure.value().setContext(flushFailure.value());
+            PyRaise closeFailure = null;
+            try {
+                ask("close");
+            } catch (PyRaise failure) {
+                closeFailure = failure;
             }
-            throw closeFailure;
+            pos = 0;
+            readEnd = 0;
+            if (closeFailure != null) {
+                if (flushFailure != null) {
+                    // The close failure is what the caller sees; the flush failure is its context.
+                    closeFailure.value().setContext(flushFailure.value());
+                }
+                throw closeFailure;
+            }
+            if (flushFailure != null) {
+                throw flushFailure;
+            }
+            return PyNone.INSTANCE;
+        } finally {
+            leave();
         }
-        if (flushFailure != null) {
-            throw flushFailure;
-        }
-        return PyNone.INSTANCE;
     }
 
     private PyObject truncate(PyObject[] args, String[] kwNames) {
@@ -977,18 +1073,23 @@ public final class PyBufferedReader extends PyIOStream {
         if (!writable) {
             throw Slots.unsupportedOperation("truncate");
         }
-        checkClosed(TRUNCATE);
-        flushAndRewind();
-        PyObject position = args.length > 0 ? args[0] : PyNone.INSTANCE;
-        PyObject answer = Slots.call(
-                Slots.getAttr(descriptor, "truncate"), new PyObject[] {position}, null);
-        // Reset the cached position: the descriptor may have moved it.
+        enter();
         try {
-            rawTell();
-        } catch (PyRaise notSeekable) {
-            absPos = -1;
+            checkClosed(TRUNCATE);
+            flushAndRewind();
+            PyObject position = args.length > 0 ? args[0] : PyNone.INSTANCE;
+            PyObject answer = Slots.call(
+                    Slots.getAttr(descriptor, "truncate"), new PyObject[] {position}, null);
+            // Reset the cached position: the descriptor may have moved it.
+            try {
+                rawTell();
+            } catch (PyRaise notSeekable) {
+                absPos = -1;
+            }
+            return answer;
+        } finally {
+            leave();
         }
-        return answer;
     }
 
     /**
@@ -1011,97 +1112,102 @@ public final class PyBufferedReader extends PyIOStream {
             throw Slots.unsupportedOperation("write");
         }
         byte[] octets = PyFileIO.octetsToWrite(data);
-        held();
-        checkClosed("write to closed file");
-        // The fast path: the octets fit from the cursor and are copied into the store in place. A write
-        // does not reset the read buffer — it overwrites the read-ahead it has run past, and that is what
-        // makes a later seek back into the store read the new octets out of it.
-        if (!validRead() && !validWrite()) {
-            pos = 0;
-            rawPos = 0;
-        }
-        int avail = bufferSize - pos;
-        if (octets.length <= avail && octets.length < bufferSize) {
-            System.arraycopy(octets, 0, store, pos, octets.length);
-            if (!validWrite() || writePos > pos) {
-                writePos = pos;
-            }
-            adjustPosition(pos + octets.length);
-            if (pos > writeEnd) {
-                writeEnd = pos;
-            }
-            return PyInt.of(octets.length);
-        }
-
-        // Hand over what the store already holds. A non-blocking descriptor that fills up leaves the
-        // accepted octets in the store for the caller to retry from.
+        enter();
         try {
-            flushUnlocked();
-        } catch (PyRaise refusal) {
-            if (!blocked(refusal)) {
-                throw refusal;
+            held();
+            checkClosed("write to closed file");
+            // The fast path: the octets fit from the cursor and are copied into the store in place. A write
+            // does not reset the read buffer — it overwrites the read-ahead it has run past, and that is what
+            // makes a later seek back into the store read the new octets out of it.
+            if (!validRead() && !validWrite()) {
+                pos = 0;
+                rawPos = 0;
+            }
+            int avail = bufferSize - pos;
+            if (octets.length <= avail && octets.length < bufferSize) {
+                System.arraycopy(octets, 0, store, pos, octets.length);
+                if (!validWrite() || writePos > pos) {
+                    writePos = pos;
+                }
+                adjustPosition(pos + octets.length);
+                if (pos > writeEnd) {
+                    writeEnd = pos;
+                }
+                return PyInt.of(octets.length);
+            }
+
+            // Hand over what the store already holds. A non-blocking descriptor that fills up leaves the
+            // accepted octets in the store for the caller to retry from.
+            try {
+                flushUnlocked();
+            } catch (PyRaise refusal) {
+                if (!blocked(refusal)) {
+                    throw refusal;
+                }
+                if (readable) {
+                    resetReadBuf();
+                }
+                // Make some place by shifting the buffer down, and buffer as much as there is room for.
+                System.arraycopy(store, writePos, store, 0, writeEnd - writePos);
+                writeEnd -= writePos;
+                rawPos -= writePos;
+                pos -= writePos;
+                writePos = 0;
+                avail = bufferSize - writeEnd;
+                if (octets.length <= avail) {
+                    System.arraycopy(octets, 0, store, writeEnd, octets.length);
+                    writeEnd += octets.length;
+                    pos += octets.length;
+                    return PyInt.of(octets.length);
+                }
+                System.arraycopy(octets, 0, store, writeEnd, avail);
+                writeEnd += avail;
+                pos += avail;
+                throw wouldBlock(avail);
+            }
+
+            // A read-ahead that was filled but not modified still has to be pulled back, which is the
+            // issue-6629 adjustment the flush alone does not make.
+            long offset = rawOffset();
+            if (offset != 0) {
+                rawSeek(-offset, 1);
+                rawPos -= offset;
+            }
+
+            int remaining = octets.length;
+            int written = 0;
+            while (remaining >= bufferSize) {
+                int taken = emit(Arrays.copyOfRange(octets, written, octets.length));
+                if (taken == 0) {
+                    // The raw file is non-blocking and took nothing: buffer as much as possible.
+                    if (remaining > bufferSize) {
+                        System.arraycopy(octets, written, store, 0, bufferSize);
+                        rawPos = 0;
+                        adjustPosition(bufferSize);
+                        writeEnd = bufferSize;
+                        written += bufferSize;
+                        throw wouldBlock(written);
+                    }
+                    break;
+                }
+                written += taken;
+                remaining -= taken;
             }
             if (readable) {
                 resetReadBuf();
             }
-            // Make some place by shifting the buffer down, and buffer as much as there is room for.
-            System.arraycopy(store, writePos, store, 0, writeEnd - writePos);
-            writeEnd -= writePos;
-            rawPos -= writePos;
-            pos -= writePos;
+            if (remaining > 0) {
+                System.arraycopy(octets, written, store, 0, remaining);
+                written += remaining;
+            }
             writePos = 0;
-            avail = bufferSize - writeEnd;
-            if (octets.length <= avail) {
-                System.arraycopy(octets, 0, store, writeEnd, octets.length);
-                writeEnd += octets.length;
-                pos += octets.length;
-                return PyInt.of(octets.length);
-            }
-            System.arraycopy(octets, 0, store, writeEnd, avail);
-            writeEnd += avail;
-            pos += avail;
-            throw wouldBlock(avail);
+            writeEnd = remaining;
+            adjustPosition(remaining);
+            rawPos = 0;
+            return PyInt.of(written);
+        } finally {
+            leave();
         }
-
-        // A read-ahead that was filled but not modified still has to be pulled back, which is the
-        // issue-6629 adjustment the flush alone does not make.
-        long offset = rawOffset();
-        if (offset != 0) {
-            rawSeek(-offset, 1);
-            rawPos -= offset;
-        }
-
-        int remaining = octets.length;
-        int written = 0;
-        while (remaining >= bufferSize) {
-            int taken = emit(Arrays.copyOfRange(octets, written, octets.length));
-            if (taken == 0) {
-                // The raw file is non-blocking and took nothing: buffer as much as possible.
-                if (remaining > bufferSize) {
-                    System.arraycopy(octets, written, store, 0, bufferSize);
-                    rawPos = 0;
-                    adjustPosition(bufferSize);
-                    writeEnd = bufferSize;
-                    written += bufferSize;
-                    throw wouldBlock(written);
-                }
-                break;
-            }
-            written += taken;
-            remaining -= taken;
-        }
-        if (readable) {
-            resetReadBuf();
-        }
-        if (remaining > 0) {
-            System.arraycopy(octets, written, store, 0, remaining);
-            written += remaining;
-        }
-        writePos = 0;
-        writeEnd = remaining;
-        adjustPosition(remaining);
-        rawPos = 0;
-        return PyInt.of(written);
     }
 
     /** Whether a refused flush is the {@code BlockingIOError} a non-blocking descriptor raises. */
@@ -1135,40 +1241,45 @@ public final class PyBufferedReader extends PyIOStream {
             throw Slots.valueError("whence value %d unsupported", whence);
         }
         held();
-        checkClosed(SEEK);
-        if (ask("seekable") != PyBool.TRUE) {
-            throw Slots.unsupportedOperation("File or stream is not seekable.");
-        }
-        long target = Numbers.cLong(args[0]);
-        // Seeking inside the store costs no descriptor call at all: the reference turns the pair into an
-        // offset from the cursor and only moves `pos` when it lands in the octets already held.
-        if ((whence == 0 || whence == 1) && readable) {
-            long current = rawTell();
-            long avail = readahead();
-            if (avail > 0) {
-                long offset = whence == 0 ? target - (current - rawOffset()) : target;
-                if (offset >= -pos && offset <= avail) {
-                    pos += (int) offset;
-                    // GH-95782: a seek before the start of the stream answers zero rather than a
-                    // negative position.
-                    return PyInt.of(Math.max(current - avail + offset, 0));
+        enter();
+        try {
+            checkClosed(SEEK);
+            if (ask("seekable") != PyBool.TRUE) {
+                throw Slots.unsupportedOperation("File or stream is not seekable.");
+            }
+            long target = Numbers.cLong(args[0]);
+            // Seeking inside the store costs no descriptor call at all: the reference turns the pair into an
+            // offset from the cursor and only moves `pos` when it lands in the octets already held.
+            if ((whence == 0 || whence == 1) && readable) {
+                long current = rawTell();
+                long avail = readahead();
+                if (avail > 0) {
+                    long offset = whence == 0 ? target - (current - rawOffset()) : target;
+                    if (offset >= -pos && offset <= avail) {
+                        pos += (int) offset;
+                        // GH-95782: a seek before the start of the stream answers zero rather than a
+                        // negative position.
+                        return PyInt.of(Math.max(current - avail + offset, 0));
+                    }
                 }
             }
+            // The fallback: hand over the writes and let the descriptor seek. A relative seek is relative to
+            // the logical position, which is the pointer less what the store read ahead of it.
+            if (writable) {
+                flushUnlocked();
+            }
+            if (whence == 1) {
+                target -= rawOffset();
+            }
+            long answer = rawSeek(target, whence);
+            rawPos = -1;
+            if (readable) {
+                resetReadBuf();
+            }
+            return PyInt.of(answer);
+        } finally {
+            leave();
         }
-        // The fallback: hand over the writes and let the descriptor seek. A relative seek is relative to
-        // the logical position, which is the pointer less what the store read ahead of it.
-        if (writable) {
-            flushUnlocked();
-        }
-        if (whence == 1) {
-            target -= rawOffset();
-        }
-        long answer = rawSeek(target, whence);
-        rawPos = -1;
-        if (readable) {
-            resetReadBuf();
-        }
-        return PyInt.of(answer);
     }
 
     /** Clinic's {@code (self, size=-1, /)} over {@code Py_ssize_t(accept={int, NoneType})}. */
@@ -1231,10 +1342,15 @@ public final class PyBufferedReader extends PyIOStream {
             .addNoArgument("tell", self -> {
                 PyBufferedReader buffer = (PyBufferedReader) self;
                 buffer.held();
-                // The reference asks the descriptor every time — the cache is only for the seek fast path —
-                // which is what makes `tell` on a closed buffer refuse at all.
-                long position = Numbers.cLong(buffer.ask("tell")) - buffer.rawOffset();
-                return PyInt.of(Math.max(position, 0));
+                buffer.enter();
+                try {
+                    // The reference asks the descriptor every time — the cache is only for the seek fast
+                    // path — which is what makes `tell` on a closed buffer refuse at all.
+                    long position = Numbers.cLong(buffer.ask("tell")) - buffer.rawOffset();
+                    return PyInt.of(Math.max(position, 0));
+                } finally {
+                    buffer.leave();
+                }
             })
             // `flush` is `_io._Buffered.flush`: a writable layer hands over its octets and rewinds the
             // descriptor to the logical position, which drops the read-ahead; a reader only asks its
@@ -1242,11 +1358,18 @@ public final class PyBufferedReader extends PyIOStream {
             .addNoArgument("flush", self -> {
                 PyBufferedReader buffer = (PyBufferedReader) self;
                 buffer.held();
-                buffer.checkClosed("flush of closed file");
-                if (buffer.writable) {
-                    buffer.flushAndRewind();
-                    return PyNone.INSTANCE;
+                buffer.enter();
+                try {
+                    buffer.checkClosed("flush of closed file");
+                    if (buffer.writable) {
+                        buffer.flushAndRewind();
+                        return PyNone.INSTANCE;
+                    }
+                } finally {
+                    buffer.leave();
                 }
+                // A reader's flush is the descriptor's own row, asked without the lock — the reference's
+                // simple flush does not take it either.
                 return buffer.ask("flush");
             })
             .addNoArgument("close", self -> ((PyBufferedReader) self).close())

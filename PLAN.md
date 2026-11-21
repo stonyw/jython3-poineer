@@ -140,8 +140,8 @@
   （`front-cpython314` 可选化：依赖改 `runtimeOnly`，`FrontEnd`/`jy3` 改反射与运行时异常基类，
   默认 classpath 去掉该 jar 仍运行；判据 6 的打包面兑现）
   已完成；`runtime` 新增窄接口 `AstParser`，默认执行链未切换。
-- **下一步**：M5 已收口（§3.1 七条全部兑现）。此后可选：运行时待办（`BufferedReader` 并发
-  竞态）、M6-b/c/d 扩展批次、以及是否从最终发布产物中移除 Stage A jar。
+- **下一步**：M5 已收口（§3.1 七条全部兑现）。`BufferedReader` 并发竞态已在清单外 1 修完
+  （2026-11-21）。此后可选：M6-b/c/d 扩展批次、以及是否从最终发布产物中移除 Stage A jar。
   M5.1 已收口判据 1–7 的切片面；M5.2 判据 1–6 已由切片 1、2 兑现；M5.3 判据 1–6 已由
   切片 1–4 兑现。
 - **切片计数**：M3 1–106；M4 107–127；M6-a 1–39；M5 历史 1–80；
@@ -171,14 +171,17 @@
     编译失败只转成 `SyntaxError`）。
   - M5 总账 A/B（同一构建、同日）：17 套回归原生与 Stage A **15 套逐测试名零差异**；两处
     差异均非前端缺陷——`test_io.CBufferedReaderTest.test_threads`（运行时竞态，两编译器各
-    5/5 复现 999 != 1000）与 `test_ssl.ContextTests.test_sni_callback_race`（原生 ok 是
-    空跑：`deadline` 100ms 在 worker 进入前耗尽，`_wrap_bio` 未接线）。
+    5/5 复现 999 != 1000，已在清单外 1 修掉）与 `test_ssl.ContextTests.test_sni_callback_race`
+    （原生 ok 是空跑：`deadline` 100ms 在 worker 进入前耗尽，`_wrap_bio` 未接线）。
   - 297 名普查：默认原生与 Stage A 均 **240 OK / 55 ModuleNotFoundError / 2 SKIPPED**，
     逐模块零差异。两条旧记录已更正（`test_runpy` 的 10 例 `.pyc` 边界、`test_importlib`
     的 31 例 C 扩展 skip），明细见 [native-frontend.md](docs/plan/native-frontend.md) §6 切片 3。
   - Stage A 可选化：从启动器 classpath 去掉 `front-cpython314` 后，`jy3 -c "print(1+1)"` 仍输出
     `2`、exit 0；同一 classpath 上显式 `jy3.compiler=stage-a` 报
     `the Stage A front end is not on this classpath: front-cpython314 is missing`、exit 70。
+  - `BufferedReader` 并发（清单外 1）：`PyBufferedReader` 补上对象锁（对应 `ENTER_BUFFERED`），
+    跨 `Gil.blockingIO` 的整行互斥；`raceprobe.py` 原生与 Stage A 各 25 trial 零丢字节，
+    此前两前端各 5/5 复现。
   - 七套测试终值与门禁计数（runtime / embedding）见
     [extension-batches.md](docs/plan/extension-batches.md) §2 与 [PLAN-progress.md](PLAN-progress.md)。
 
