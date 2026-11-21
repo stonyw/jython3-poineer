@@ -24,11 +24,13 @@ import java.util.Map;
  * runtime has no such tables, but the JVM does have the character sets themselves, so every codec whose
  * character set the JDK ships is built on {@link Charset}: the mapping between bytes and characters is
  * the JDK's, the walk over sequences, the error ranges and the handler protocol are written here to match
- * {@code multibytecodec.c}. Where a codec has no JDK character set ({@code shift_jis_2004},
- * {@code euc_jis_2004}, {@code euc_jisx0213}, {@code shift_jisx0213}, {@code iso2022_jp_1},
- * {@code iso2022_jp_2004}, {@code iso2022_jp_3} and {@code iso2022_jp_ext}) {@code getcodec} answers the
- * reference's own refusal — {@code LookupError: no such codec is supported.} — and the gap is named in
- * PLAN.md rather than papered over.
+ * {@code multibytecodec.c}. The four JIS X 0213 codecs use the JDK's {@code x-SJIS_0213} and
+ * {@code x-eucJP-Open} tables; those tables carry the 2004 revision, so the reference's 2000-revision
+ * spellings ({@code shift_jisx0213}, {@code euc_jisx0213}) differ on the handful of code points revised
+ * in 2004. Where a codec has no JDK character set ({@code iso2022_jp_1}, {@code iso2022_jp_2004},
+ * {@code iso2022_jp_3} and {@code iso2022_jp_ext}) {@code getcodec} answers the reference's own refusal —
+ * {@code LookupError: no such codec is supported.} — and the gap is named in PLAN.md rather than papered
+ * over.
  *
  * <p>Three families are stateful and cannot be a flat table lookup. {@code hz}, {@code iso2022_jp} and
  * {@code iso2022_kr} are written as small state machines over the JDK's GB2312, EUC-JP and EUC-KR tables,
@@ -74,6 +76,10 @@ final class MultibyteCodecModule {
         add(new Spec("shift_jis", "Shift_JIS", Kind.STATELESS));
         add(new Spec("cp932", "windows-31j", Kind.STATELESS));
         add(new Spec("euc_jp", "EUC-JP", Kind.STATELESS));
+        add(new Spec("shift_jis_2004", "x-SJIS_0213", Kind.STATELESS));
+        add(new Spec("shift_jisx0213", "x-SJIS_0213", Kind.STATELESS));
+        add(new Spec("euc_jis_2004", "x-eucJP-Open", Kind.STATELESS));
+        add(new Spec("euc_jisx0213", "x-eucJP-Open", Kind.STATELESS));
         add(new Spec("euc_kr", "EUC-KR", Kind.STATELESS));
         add(new Spec("cp949", "x-windows-949", Kind.STATELESS));
         add(new Spec("johab", "x-Johab", Kind.STATELESS));

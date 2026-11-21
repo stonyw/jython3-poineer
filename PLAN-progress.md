@@ -3668,5 +3668,81 @@ Stage A 与之仅两处不同：`test_io` 513→514 ok / 85→84 fail，`test_ss
   `test_bug_xmltoolkit63` 仍是 `sys.getrefcount` 的具名缺口。
 - 门禁：`:runtime:test` 758 / `:embedding:test` 610，均 0 失败。
 
+## M6-b 切片 5：expat 六项（2026-11-21）
+
+**范围**：清掉 `test_xml_etree` 余下的六项——`test_encoding`（编码表）、`test_attlist_default`
+（DTD 默认属性）、`test_bug_xmltoolkit62`（实体文本顺序）、`test_error_position`（顶层文本位置）、
+`test_expat224_utf8_bug_file` 与 `test_xml_c14n2` 两例（属性值空白归一）。`test_bug_xmltoolkit63`
+仍归 `sys.getrefcount` 具名缺口，不在本切片。
+
+**参考对照（CPython 3.14.10，`Modules/pyexpat.c`、`Modules/expat/*` 与 `Objects/unicodeobject.c`）**：
+
+- 属性值归一（XML 1.0 §3.3.3）：字面 `#x9`/`#xA`/`#xD` 先变空格；字符引用保留其字符。非 CDATA 类型
+  （`ID`/`IDREF(S)`/`ENTITY(IES)`/`NMTOKEN(S)`/`NOTATION`/枚举）再裁掉首尾 U+0020，并把连续 U+0020
+  折成一个；CR/LF/TAB 不参与折叠。
+- `<!ATTLIST>` 的默认属性进入 StartElementHandler 报告，排在显式属性之后（`ordered_attributes` 下
+  可见）；`specified_attributes` 为真时只报文档写出的属性。`#FIXED` 的值同时是默认值。
+- expat 自读 ISO-8859-1、US-ASCII、UTF-8、UTF-16、UTF-16BE、UTF-16LE；其余名字交给
+  `PyUnknownEncodingHandler`：用 `PyUnicode_Decode(0..255, name, "replace")` 建表，长度不是 256 时
+  报 `ValueError("multi-byte encodings are not supported")`；未知名由 codec 抛 `LookupError`，
+  `undefined` 抛 `UnicodeError`。建好的表由 `XmlInitUnknownEncoding` 两遍复核：第一遍对 i<128 的
+  非 `BT_OTHER`/`BT_NONXML` 字节要求 `table[i]==i`，第二遍对任意 i 要求 `table[i]` 若落在 ASCII
+  的非 `BT_OTHER`/`BT_NONXML` 值上就必须等于 i；两遍都允许重写控制字符、`$`、`@`、`\`、`^`、
+  反引号、`{`、`}`、`~`。
+  不满足时 expat 报 `XML_ERROR_UNKNOWN_ENCODING`，位置指向声明中的编码名。
+- 错误位置：顶层纯文本不立即报错，等到下一个 `<`（code 4，定位 `<`）或 EOF（code 2，定位首个非空格
+  字符）；顶层文本中紧跟非空格字符的 `&` 立即 code 4（定位 `&`）；根元素闭合后的文本 code 9；空文档
+  code 3。非法 UTF-8 字节：不可能开始的字节是 invalid token（code 4），被 EOF 截断的序列是 partial
+  character（code 6），位置都指向出错字节。
+- `charmap_decode`：无表走 latin-1；`str` 表长度 >= 256 时第 b 个字节取第 b 个字符；否则逐字节走映射
+  协议——`None`/`0xFFFE` 视为缺项，int 是 code point，单字符 str 是该字符，更长 str 整体拼接；
+  越界（<0 或 >0x10FFFF）报 `character mapping must be in range(0x110000)`，非法类型报
+  `character mapping must return integer, None or str`；缺项按单字节区间交给处理器。
+
+**实现**：
+
+- `CodecsModule`：新增 `charmap_decode` 注册与 `charmapDecode`/`charmapRead`；缺项用
+  `Slots.unicodeDecode("charmap", ...)` 交给 `ErrorHandlers.lookup(errors)`，接受 `(str, int)` 并推进，
+  否则报 `decoding error handler must return (str, int) tuple`。
+- `PyexpatModule.State`：新增 `int[] byteMap`（非内置编码的 256 项表）与
+  `Map<String, Map<String, AttDecl>> attlists`；新增 `AttDecl(type, defaultValue)` 记录。
+- 属性值：`expandInto` 在属性上下文中把字面 `\t`/`\n`/`\r` 写成空格；`expandAttribute` 增加
+  `boolean cdata`，非 CDATA 走新增的 `collapse`（裁首尾空格、折叠连续 U+0020）；`startTag` 对每个
+  属性查 `isCdata`，并在 `event` 之后、命名空间扫描之前补上缺省属性（`specified_attributes` 为真时
+  跳过，已显式写出的同名属性不覆盖）。
+- DTD：`readSubset` 末尾调用 `readAttlists`，扫描 `<!ATTLIST` 的元素、属性、类型（含 `NOTATION`/
+  枚举括号）与默认值（`#IMPLIED`/`#REQUIRED`/`#FIXED`/引号值）；默认值在使用处经 `expandAttribute`
+  展开，实体引用按当时已读到的声明解析。
+- 编码：`charsetFor` 换成 `chooseEncoding` + `pythonByteMap` + `declaredEncodingPos`；内置六个拼写之外
+  一律走 `Decoder.decode(0..255, name, "replace")`，建表后按 expat 的两遍规则复核（`remappableAscii`
+  给出 `BT_OTHER`/`BT_NONXML` 集合）；`feed` 增加 byteMap
+  分支，`advance`/`posAt` 对 byteMap 按字符数计字节。顺带把增量解码的尾部残字节留在 `state.raw`
+  等下一次 `Parse`，并按 expat 语义区分 code 4 与 code 6。
+- `MultibyteCodecModule`：`shift_jis_2004`/`shift_jisx0213` 走 JDK `x-SJIS_0213`，
+  `euc_jis_2004`/`euc_jisx0213` 走 `x-eucJP-Open`；`test_encoding` 的 `bxml()` 因此能产出字节，随后
+  expat 按多字节编码报 `ValueError`。两组 `*x0213` 名字在参考里是 2000 版表、JDK 是 2004 版表，
+  少数修订码点不同——这是本切片新登记的具名偏差（前 128 位 ASCII 与 0213 主体一致）。
+- 错误位置：`textRun` 顶层分支延迟判定并在 EOF 用 `contentStart`；`tokenize` 在 `<` 前检查
+  `contentStart`；`finish` 按是否见过根元素在 code 2/3 之间选择；`expandInto` 的外部实体分支前新增
+  `deliverPending`，让 `SkippedEntityHandler`/`DefaultHandler` 之前已完成的文本按文档序先交付。
+
+**判据与证据**（默认原生前端，`embedding/build/install/jy3`；参考 `/opt/homebrew/bin/python3.14`）：
+
+- `charmap_decode`/`charmap_encode` 25 例探针两边逐字节相同（含缺项、`None`、`0xFFFE`、多字符 str、
+  越界、非法类型、ignore/replace、256 项快路径）。
+- expat 探针：属性归一三种类型、ATTLIST 默认值与 `specified_attributes` 的 `ordered_attributes`
+  顺序、11 种错误位置、`inC14N4.xml` 的 canonicalize 输出、实体文本顺序，与参考逐字相同（EBCDIC
+  `cp037` 的 invalid token 位置 2、`cp864` 的 unknown encoding 位置 30 也一致）。
+- `test_xml_etree` 全套：233 例，**1 error + 7 skips**——唯一 error 是
+  `BugsTest.test_bug_xmltoolkit63`（`sys.getrefcount` 具名缺口）；`test_encoding`、`test_attlist_default`、
+  `test_bug_xmltoolkit62`、`test_error_position`、`test_expat224_utf8_bug_file`、`test_xml_c14n2` 两例全 ok。
+- `test_pyexpat` 的编码三组：`test_incompatible_encodings`（10 个 EBCDIC/`mac_*` 名）全 ok；
+  全套由 17 failures + 5 errors 降到 **15 failures + 5 errors**（余下均为 `NotStandaloneHandler`、
+  外部实体回调等既有缺口，不在本切片）。
+- 门禁：`:runtime:test` 758 / `:embedding:test` 610，均 0 失败。
+- 具名偏差（新登记）：① 错误优先级——参考边解码边扫描，流中更早的 syntax error 会先于更晚的非法
+  字节报出；本读取器一次 `Parse` 只先解码当前块，块内非法字节先报。② 上面 `*x0213` 表的 2000/2004
+  修订差异。
+
 
 

@@ -446,6 +446,14 @@ final class PyexpatModule {
 
         final ByteArrayOutputStream raw = new ByteArrayOutputStream();
         Charset charset;
+        /**
+         * The 256-entry table a non-built-in encoding is read through, or null for a {@link Charset}.
+         *
+         * <p>expat knows seven encodings itself and hands every other name to Python's codec
+         * registry, which answers with a table from the two hundred and fifty-six byte values. An
+         * entry of {@code -1} is the replacement character, which expat treats as an invalid token.
+         */
+        int[] byteMap;
         boolean charsetChosen;
 
         final StringBuilder buf = new StringBuilder();
@@ -466,6 +474,8 @@ final class PyexpatModule {
 
         boolean rootSeen;
         boolean rootClosed;
+        /** Where the first non-space text before the root element began, once there is one. */
+        Pos contentStart;
         boolean finished;
         boolean parsing;
         boolean sawContent;
@@ -482,6 +492,8 @@ final class PyexpatModule {
         final Deque<Map<String, String>> scopes = new ArrayDeque<>();
         final Map<String, String> entities = new LinkedHashMap<>();
         final Map<String, String> externalEntities = new LinkedHashMap<>();
+        /** The attribute declarations read from the internal subset, by element then attribute. */
+        final Map<String, Map<String, AttDecl>> attlists = new LinkedHashMap<>();
         final StringBuilder text = new StringBuilder();
         String base;
 
@@ -492,6 +504,15 @@ final class PyexpatModule {
     }
 
     private record Element(String rawName, String name, Map<String, String> declared) {
+    }
+
+    /**
+     * One {@code <!ATTLIST>} entry: the declared type, and the default value or null for none.
+     *
+     * <p>The type matters beyond documentation: only {@code CDATA} keeps its spaces, while the
+     * tokenised types trim and fold them, which is what {@code test_xml_c14n2} reads back.
+     */
+    private record AttDecl(String type, String defaultValue) {
     }
 
     private record Pos(int line, int column, long byteIndex) {
@@ -536,6 +557,20 @@ final class PyexpatModule {
         if (all.length == 0) {
             return;
         }
+        if (state.byteMap != null) {
+            // A table from Python's codec registry: one code point per octet, and an entry of -1 is
+            // the replacement character, which expat files as an invalid token rather than text.
+            StringBuilder mapped = new StringBuilder(all.length);
+            for (int i = 0; i < all.length; i++) {
+                int codepoint = state.byteMap[all[i] & 0xFF];
+                if (codepoint < 0) {
+                    fail(state, 4, new Pos(state.line, state.column, state.byteIndex + i));
+                }
+                mapped.append((char) codepoint);
+            }
+            state.buf.append(mapped);
+            return;
+        }
         CharsetDecoder decoder = state.charset.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT);
@@ -551,7 +586,19 @@ final class PyexpatModule {
                 continue;
             }
             if (result.isError()) {
-                fail(state, 6, new Pos(state.line, state.column, state.byteIndex));
+                // The position is where the undecodable octet sits in the stream: everything already
+                // tokenized, plus everything this chunk decoded before the failure.
+                String before = state.buf.substring(state.pos) + decoded;
+                Pos at = posAt(state, before, before.length());
+                // A byte that no sequence can start is an invalid token; a sequence cut short by the
+                // end of the input is a partial character, which is the distinction expat draws.
+                fail(state, isfinal && truncated(state.charset, in) ? 6 : 4, at);
+            }
+            if (result.isUnderflow() && !isfinal && in.hasRemaining()) {
+                // expat keeps the opening bytes of a character that the next Parse call completes.
+                byte[] tail = new byte[in.remaining()];
+                in.get(tail);
+                state.raw.write(tail, 0, tail.length);
             }
             break;
         }
@@ -570,12 +617,26 @@ final class PyexpatModule {
         }
     }
 
+    /**
+     * Whether the bytes left in {@code in} could be the first half of one character.
+     *
+     * <p>Java reports both a truncated character and an impossible one as malformed input; expat
+     * separates them, naming the first a partial character and the second an invalid token. A fresh
+     * decoder that is allowed to wait for more input answers underflow exactly when the tail is a
+     * legal prefix.
+     */
+    private static boolean truncated(Charset charset, ByteBuffer in) {
+        ByteBuffer rest = in.duplicate();
+        CharsetDecoder probe = charset.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT);
+        return probe.decode(rest, CharBuffer.allocate(Math.max(4, rest.remaining() + 4)), false)
+                .isUnderflow();
+    }
+
     private static boolean chooseCharset(State state, boolean isfinal) {
         if (state.forcedEncoding != null) {
-            state.charset = charsetFor(state.forcedEncoding);
-            if (state.charset == null) {
-                fail(state, 18, new Pos(1, 0, 0));
-            }
+            chooseEncoding(state, state.forcedEncoding, new Pos(1, 0, 0));
             if (state.charset == StandardCharsets.UTF_16) {
                 // A bare `utf-16` is two encodings, and the BOM is what picks one. Reading the
                 // stream without it would make a fresh decoder guess big-endian for every chunk it
@@ -629,12 +690,7 @@ final class PyexpatModule {
                 if (end > 0) {
                     String declared = declaredEncoding(head.substring(0, end));
                     if (declared != null) {
-                        Charset chosen = charsetFor(declared);
-                        if (chosen == null) {
-                            state.charset = StandardCharsets.UTF_8;
-                            fail(state, 18, new Pos(1, 0, 0));
-                        }
-                        state.charset = chosen;
+                        chooseEncoding(state, declared, declaredEncodingPos(head));
                     }
                 }
             }
@@ -669,40 +725,113 @@ final class PyexpatModule {
         return i < declaration.length() ? declaration.substring(start, i) : null;
     }
 
-    /** expat accepts ASCII-compatible names only; a Python codec that is not one is unknown here. */
-    private static Charset charsetFor(String name) {
-        String lower = name.toLowerCase(java.util.Locale.ROOT).replace('_', '-');
-        switch (lower) {
-            case "utf-8", "utf8", "u8", "ascii", "us-ascii":
-                return StandardCharsets.UTF_8;
-            case "latin-1", "latin1", "iso-8859-1", "iso8859-1", "8859", "iso8859", "iso-8859",
-                    "l1", "iso-ir-100", "csisolatin1", "ibm819", "cp819":
-                return StandardCharsets.ISO_8859_1;
-            case "utf-16", "utf16":
-                return StandardCharsets.UTF_16;
-            case "utf-16-le", "utf-16le":
-                return StandardCharsets.UTF_16LE;
-            case "utf-16-be", "utf-16be":
-                return StandardCharsets.UTF_16BE;
-            case "cp1250":
-            case "cp1251":
-            case "cp1252":
-            case "cp1253":
-            case "cp1254":
-            case "cp1255":
-            case "cp1256":
-            case "cp1257":
-            case "cp1258":
-                lower = "windows-" + lower.substring(2);
-                break;
-            default:
-                break;
+    /**
+     * The encodings expat reads itself, and every other name through Python's codec registry.
+     *
+     * <p>expat knows six spellings — the four Unicode ones and the ASCII-compatible pair — and hands
+     * anything else to an unknown-encoding handler. The reference's handler asks the codec registry
+     * to decode the two hundred and fifty-six byte values with {@code "replace"}, which answers one
+     * table that describes any single-byte encoding; a codec needing more than one octet per
+     * character cannot be described that way and is refused with a {@code ValueError}. A name no
+     * codec knows raises the registry's own {@code LookupError}, which is the reference's answer too.
+     */
+    private static void chooseEncoding(State state, String name, Pos at) {
+        String squashed = name.toLowerCase(java.util.Locale.ROOT).replace("-", "").replace("_", "");
+        switch (squashed) {
+            case "utf8", "u8", "ascii", "usascii" -> state.charset = StandardCharsets.UTF_8;
+            case "latin1", "iso88591", "8859", "iso8859", "l1", "isoir100", "csisolatin1",
+                    "ibm819", "cp819" -> state.charset = StandardCharsets.ISO_8859_1;
+            case "utf16" -> state.charset = StandardCharsets.UTF_16;
+            case "utf16le" -> state.charset = StandardCharsets.UTF_16LE;
+            case "utf16be" -> state.charset = StandardCharsets.UTF_16BE;
+            default -> {
+                int[] map = pythonByteMap(name);
+                if (map == null) {
+                    // expat refuses a table that renames an ASCII character, because the declaration
+                    // it is reading is written in ASCII: such a document cannot be parsed at all. The
+                    // position is the declared name, which is where expat reports it.
+                    fail(state, 18, at);
+                }
+                state.byteMap = map;
+                state.charset = StandardCharsets.ISO_8859_1;
+            }
         }
-        try {
-            return Charset.forName(lower);
-        } catch (RuntimeException e) {
-            return null;
+    }
+
+    /** Where the declared encoding's name begins, which is the position expat reports for it. */
+    private static Pos declaredEncodingPos(String head) {
+        int at = head.indexOf("encoding");
+        if (at < 0) {
+            return new Pos(1, 0, 0);
         }
+        at += "encoding".length();
+        while (at < head.length() && isSpace(head.charAt(at))) {
+            at++;
+        }
+        if (at < head.length() && head.charAt(at) == '=') {
+            at++;
+        }
+        while (at < head.length() && isSpace(head.charAt(at))) {
+            at++;
+        }
+        if (at < head.length() && (head.charAt(at) == '"' || head.charAt(at) == '\'')) {
+            at++;
+        }
+        return new Pos(1, at, at);
+    }
+
+    /**
+     * The 256-entry table {@code PyUnknownEncodingHandler} builds, or null if expat would reject it.
+     *
+     * <p>The reference decodes the two hundred and fifty-six byte values through the codec registry
+     * with {@code "replace"} and hands the answer to expat. {@code XmlInitUnknownEncoding} reads
+     * the table back through the ASCII type table and refuses it when a byte that carries markup
+     * has been renamed: for every entry, a value that lands in ASCII must be the byte itself unless
+     * it is one of the characters expat treats as {@code BT_OTHER} or {@code BT_NONXML}. A table
+     * that renames them cannot describe a document whose declaration is written in ASCII, so expat
+     * answers {@code XML_ERROR_UNKNOWN_ENCODING}; that is the {@code ParseError} an EBCDIC document
+     * draws.
+     */
+    private static int[] pythonByteMap(String name) {
+        byte[] template = new byte[256];
+        for (int i = 0; i < 256; i++) {
+            template[i] = (byte) i;
+        }
+        String decoded = Decoder.decode(template, name, "replace");
+        if (decoded.codePointCount(0, decoded.length()) != 256) {
+            throw Slots.valueError("multi-byte encodings are not supported");
+        }
+        int[] map = new int[256];
+        for (int i = 0, at = 0; i < decoded.length(); at++) {
+            int codepoint = decoded.codePointAt(i);
+            map[at] = codepoint == 0xFFFD ? -1 : codepoint;
+            i += Character.charCount(codepoint);
+        }
+        // expat reads the table back in two passes. The first refuses any ASCII byte that carries
+        // markup and no longer maps to itself, wherever it now points; the second refuses a byte
+        // whose value lands on anonymous markup, which covers the high half of a single-byte
+        // encoding. Both passes let BT_OTHER and BT_NONXML values be rewritten.
+        for (int i = 0; i < 0x80; i++) {
+            if (map[i] != i && !remappableAscii(i)) {
+                return null;
+            }
+        }
+        for (int i = 0; i < 256; i++) {
+            int c = map[i];
+            if (c >= 0 && c < 0x80 && c != i && !remappableAscii(c)) {
+                return null;
+            }
+        }
+        return map;
+    }
+
+    /** expat's {@code BT_OTHER} and {@code BT_NONXML} members: the ASCII values a codec may remap. */
+    private static boolean remappableAscii(int c) {
+        if (c <= 0x08 || c == 0x0B || c == 0x0C || (c >= 0x0E && c <= 0x1F) || c == 0x7F) {
+            return true;
+        }
+        return c == 0x24 || c == 0x40 || c == 0x5C || c == 0x5E || c == 0x60
+                || c == 0x7B || c == 0x7D || c == 0x7E;
     }
 
     // --- positions ----------------------------------------------------------------------------
@@ -734,8 +863,17 @@ final class PyexpatModule {
             }
         }
         String consumed = token.subSequence(0, Math.min(offset, token.length())).toString();
-        long bytes = consumed.getBytes(state.charset == null ? StandardCharsets.UTF_8 : state.charset).length;
-        return new Pos(line, column, state.byteIndex + bytes);
+        return new Pos(line, column, state.byteIndex + byteCount(state, consumed));
+    }
+
+    /** How many octets of the source a run of decoded characters came from. */
+    private static int byteCount(State state, CharSequence text) {
+        if (state.byteMap != null) {
+            // A table read one octet at a time: the producer of each character is that one octet.
+            return Character.codePointCount(text, 0, text.length());
+        }
+        return text.toString()
+                .getBytes(state.charset == null ? StandardCharsets.UTF_8 : state.charset).length;
     }
 
     private static void advance(State state, int chars) {
@@ -760,8 +898,7 @@ final class PyexpatModule {
             }
         }
         String consumed = state.buf.substring(state.pos, end);
-        state.byteIndex += consumed.getBytes(
-                state.charset == null ? StandardCharsets.UTF_8 : state.charset).length;
+        state.byteIndex += byteCount(state, consumed);
         state.pos = end;
     }
 
@@ -813,6 +950,11 @@ final class PyexpatModule {
                     break;
                 }
                 continue;
+            }
+            if (state.contentStart != null) {
+                // Plain text has already been seen before the root element, so this markup is the
+                // token the reference calls invalid — at its own `<`, not where the text began.
+                fail(state, 4, pos(state));
             }
             if (state.buf.length() - state.pos < 2) {
                 if (!isfinal) {
@@ -880,9 +1022,20 @@ final class PyexpatModule {
                 k++;
             }
             if (k < run.length()) {
-                char first = run.charAt(k);
-                int code = first == '&' ? 4 : state.rootClosed ? 9 : 2;
-                fail(state, code, posAt(state, run, k));
+                if (state.rootClosed) {
+                    fail(state, 9, posAt(state, run, k));
+                }
+                // Text before the root element is only refused once the scanner knows what came
+                // next: an ampersand the reference can see through (it begins the text, or follows a
+                // non-space character) is an invalid token right there, while plain text is
+                // remembered and blamed on whatever follows — the next `<`, or the end of the file.
+                int amp = run.indexOf('&', k);
+                if (amp >= 0 && (amp == k || !isSpace(run.charAt(amp - 1)))) {
+                    fail(state, 4, posAt(state, run, amp));
+                }
+                if (state.contentStart == null) {
+                    state.contentStart = posAt(state, run, k);
+                }
             }
             advance(state, run.length());
             return true;
@@ -1021,6 +1174,21 @@ final class PyexpatModule {
             valueOffsets.add(valueStart);
         }
         event(state, tokenPos);
+        // Defaulted attributes join the list expat reports, in declaration order, after the ones the
+        // document wrote. `specified_attributes` asks for only what the document wrote, so a parser
+        // with that switch sees neither these nor their values.
+        Map<String, AttDecl> declaredAttributes = state.attlists.get(rawName);
+        if (declaredAttributes != null && !flag(parser, "specified_attributes")) {
+            for (Map.Entry<String, AttDecl> entry : declaredAttributes.entrySet()) {
+                if (entry.getValue().defaultValue() == null || names.contains(entry.getKey())) {
+                    continue;
+                }
+                names.add(entry.getKey());
+                values.add(entry.getValue().defaultValue());
+                nameOffsets.add(limit);
+                valueOffsets.add(limit);
+            }
+        }
         Map<String, String> declared = new LinkedHashMap<>();
         // Namespace declarations apply to the element they are written on whatever their position
         // among the attributes, so every `xmlns` is read before the element's own prefix is expanded.
@@ -1030,7 +1198,8 @@ final class PyexpatModule {
                 if (!attribute.equals("xmlns") && !attribute.startsWith("xmlns:")) {
                     continue;
                 }
-                String value = expandAttribute(state, parser, values.get(k), token, valueOffsets.get(k));
+                String value = expandAttribute(state, parser, values.get(k), token, valueOffsets.get(k),
+                        isCdata(state, rawName, attribute));
                 if (attribute.equals("xmlns")) {
                     declared.put("", value.isEmpty() ? null : value);
                     continue;
@@ -1060,7 +1229,8 @@ final class PyexpatModule {
                     && (attribute.equals("xmlns") || attribute.startsWith("xmlns:"))) {
                 continue;
             }
-            String value = expandAttribute(state, parser, values.get(k), token, valueOffsets.get(k));
+            String value = expandAttribute(state, parser, values.get(k), token, valueOffsets.get(k),
+                    isCdata(state, rawName, attribute));
             qualified.add(qualify(state, parser, attribute, tokenPos, token, nameOffsets.get(k),
                     declared, true));
             qualifiedValues.add(value);
@@ -1084,6 +1254,18 @@ final class PyexpatModule {
         }
         advance(state, token.length());
         return true;
+    }
+
+    /**
+     * Whether an attribute keeps its spaces: true unless the internal subset declared a token type.
+     *
+     * <p>An attribute with no declaration is {@code CDATA}, which is what makes the difference
+     * invisible to every document that carries no {@code <!ATTLIST>}.
+     */
+    private static boolean isCdata(State state, String element, String attribute) {
+        Map<String, AttDecl> declared = state.attlists.get(element);
+        AttDecl declaration = declared == null ? null : declared.get(attribute);
+        return declaration == null || declaration.type().equals("CDATA");
     }
 
     private static PyObject attributeValue(
@@ -1564,6 +1746,151 @@ final class PyexpatModule {
             percent = semicolon + 1;
             state.unreadSubset = true;
         }
+        readAttlists(state, subset);
+    }
+
+    /**
+     * The {@code <!ATTLIST>} declarations: which attributes carry a type, and which carry a default.
+     *
+     * <p>Only two things about a declaration are visible through this reader. The type says whether a
+     * value is normalized as {@code CDATA} or as a token list, and the default says whether an
+     * attribute the document omitted is still reported. Both are recorded for every element, and the
+     * default is expanded where it is used, so a default holding an entity reference resolves
+     * against the declarations read at that point.
+     */
+    private static void readAttlists(State state, String subset) {
+        int at = 0;
+        while (true) {
+            int start = subset.indexOf("<!ATTLIST", at);
+            if (start < 0) {
+                return;
+            }
+            int close = subset.indexOf('>', start);
+            if (close < 0) {
+                return;
+            }
+            String declaration = subset.substring(start + 9, close);
+            at = close + 1;
+            int i = 0;
+            while (i < declaration.length() && isSpace(declaration.charAt(i))) {
+                i++;
+            }
+            if (i >= declaration.length() || !isNameStart(declaration.charAt(i))) {
+                continue;
+            }
+            int elementStart = i;
+            while (i < declaration.length() && isNameChar(declaration.charAt(i))) {
+                i++;
+            }
+            Map<String, AttDecl> declared =
+                    state.attlists.computeIfAbsent(
+                            declaration.substring(elementStart, i), key -> new LinkedHashMap<>());
+            while (true) {
+                while (i < declaration.length() && isSpace(declaration.charAt(i))) {
+                    i++;
+                }
+                if (i >= declaration.length() || !isNameStart(declaration.charAt(i))) {
+                    break;
+                }
+                int attributeStart = i;
+                while (i < declaration.length() && isNameChar(declaration.charAt(i))) {
+                    i++;
+                }
+                String attribute = declaration.substring(attributeStart, i);
+                while (i < declaration.length() && isSpace(declaration.charAt(i))) {
+                    i++;
+                }
+                String type = attributeType(declaration, i);
+                i = attributeTypeEnd(declaration, i);
+                while (i < declaration.length() && isSpace(declaration.charAt(i))) {
+                    i++;
+                }
+                String defaultValue = null;
+                if (declaration.startsWith("#REQUIRED", i)) {
+                    i += 9;
+                } else if (declaration.startsWith("#IMPLIED", i)) {
+                    i += 8;
+                } else {
+                    if (declaration.startsWith("#FIXED", i)) {
+                        i += 6;
+                    }
+                    while (i < declaration.length() && isSpace(declaration.charAt(i))) {
+                        i++;
+                    }
+                    if (i < declaration.length()
+                            && (declaration.charAt(i) == '"' || declaration.charAt(i) == '\'')) {
+                        char quote = declaration.charAt(i++);
+                        int end = declaration.indexOf(quote, i);
+                        if (end < 0) {
+                            defaultValue = declaration.substring(i);
+                            i = declaration.length();
+                        } else {
+                            defaultValue = declaration.substring(i, end);
+                            i = end + 1;
+                        }
+                    }
+                }
+                declared.put(attribute, new AttDecl(type, defaultValue));
+            }
+        }
+    }
+
+    /** The name of an attribute type at {@code at}, which is {@code CDATA} for an unknown spelling. */
+    private static String attributeType(String declaration, int at) {
+        for (String name : new String[] {
+                "CDATA", "IDREFS", "IDREF", "ID", "ENTITIES", "ENTITY", "NMTOKENS", "NMTOKEN"
+        }) {
+            if (declaration.startsWith(name, at)) {
+                return name;
+            }
+        }
+        if (declaration.startsWith("NOTATION", at)
+                || (at < declaration.length() && declaration.charAt(at) == '(')) {
+            return "NOTATION";
+        }
+        return "CDATA";
+    }
+
+    /** Where the attribute type at {@code at} ends: after the keyword, or after its parenthesised list. */
+    private static int attributeTypeEnd(String declaration, int at) {
+        if (declaration.startsWith("NOTATION", at)) {
+            at += 8;
+        } else if (at < declaration.length() && declaration.charAt(at) == '(') {
+            return skipParens(declaration, at);
+        } else {
+            for (String name : new String[] {
+                    "CDATA", "IDREFS", "IDREF", "ID", "ENTITIES", "ENTITY", "NMTOKENS", "NMTOKEN"
+            }) {
+                if (declaration.startsWith(name, at)) {
+                    return at + name.length();
+                }
+            }
+            return at;
+        }
+        int i = at;
+        while (i < declaration.length() && isSpace(declaration.charAt(i))) {
+            i++;
+        }
+        return i < declaration.length() && declaration.charAt(i) == '('
+                ? skipParens(declaration, i)
+                : i;
+    }
+
+    /** The position after the parenthesised list opening at {@code at}. */
+    private static int skipParens(String declaration, int at) {
+        int depth = 0;
+        for (int i = at; i < declaration.length(); i++) {
+            char c = declaration.charAt(i);
+            if (c == '(') {
+                depth++;
+            } else if (c == ')') {
+                depth--;
+                if (depth == 0) {
+                    return i + 1;
+                }
+            }
+        }
+        return declaration.length();
     }
 
     private static String quoted(String token, int at) {
@@ -1612,8 +1939,17 @@ final class PyexpatModule {
         for (int i = 0; i < run.length(); i++) {
             char c = run.charAt(i);
             if (c != '&') {
-                if (attribute && c == '<') {
-                    fail(state, 4, posAt(state, run, i));
+                if (attribute) {
+                    if (c == '<') {
+                        fail(state, 4, posAt(state, run, i));
+                    }
+                    // A literal tab, newline or carriage return in an attribute value is a space;
+                    // the same three as character references are the characters they name, which is
+                    // why the mapping sits here and not on the finished value.
+                    if (c == '\t' || c == '\n' || c == '\r') {
+                        out.append(' ');
+                        continue;
+                    }
                 }
                 out.append(c);
                 continue;
@@ -1640,6 +1976,7 @@ final class PyexpatModule {
                         if (attribute) {
                             fail(state, 16, at);
                         }
+                        deliverPending(state, parser, out);
                         externalEntity(state, parser, reference, at);
                     } else if (state.entities.containsKey(reference)) {
                         if (depth > 8) {
@@ -1648,6 +1985,9 @@ final class PyexpatModule {
                         expandInto(state, parser, state.entities.get(reference), at, attribute, out,
                                 depth + 1);
                     } else if (state.unreadSubset) {
+                        if (!attribute) {
+                            deliverPending(state, parser, out);
+                        }
                         skippedEntity(state, parser, reference, at);
                     } else {
                         fail(state, 11, at);
@@ -1706,6 +2046,21 @@ final class PyexpatModule {
         }
     }
 
+    /**
+     * Hands the text built so far to the character-data handler before an entity callback runs.
+     *
+     * <p>Without this the reference under test reports the entity's text first and the run it
+     * interrupted afterwards, because the run is only buffered when expansion finishes while the
+     * callback fires in the middle of it.
+     */
+    private static void deliverPending(State state, PyObject parser, StringBuilder out) {
+        if (out.length() > 0) {
+            state.text.append(out);
+            out.setLength(0);
+        }
+        flushText(state, parser);
+    }
+
     private static void skippedEntity(State state, PyObject parser, String name, Pos at) {
         state.errorCode = 11;
         state.errorLine = at.line();
@@ -1727,14 +2082,52 @@ final class PyexpatModule {
         Slots.call(fallback, new PyObject[] {PyStr.of("&" + name + ";")}, PyTuple.EMPTY);
     }
 
+    /**
+     * One attribute value, expanded and normalized for its declared type.
+     *
+     * <p>Literal whitespace became a space during expansion; what remains is the type's own rule.
+     * {@code CDATA} keeps every space, while a tokenised type ({@code ID}, {@code NMTOKENS} and the
+     * rest) trims the ends and folds each run of U+0020 into one. A character reference to #x9, #xa
+     * or #xd is the character it names by then, so it is not folded — the readings in
+     * {@code test_xml_c14n2} turn on exactly that difference.
+     */
     private static String expandAttribute(
-            State state, PyObject parser, String value, String token, int valueOffset) {
-        if (value.indexOf('&') < 0 && value.indexOf('\r') < 0) {
+            State state, PyObject parser, String value, String token, int valueOffset,
+            boolean cdata) {
+        if (cdata && value.indexOf('&') < 0 && value.indexOf('\r') < 0
+                && value.indexOf('\t') < 0 && value.indexOf('\n') < 0) {
             return value;
         }
         String normalized = normalize(value);
         StringBuilder out = new StringBuilder(normalized.length());
         expandInto(state, parser, normalized, posAt(state, token, valueOffset), true, out, 0);
+        return cdata ? out.toString() : collapse(out);
+    }
+
+    /** The non-CDATA half of attribute-value normalization: trim the ends, fold the middle. */
+    private static String collapse(CharSequence value) {
+        int start = 0;
+        int end = value.length();
+        while (start < end && value.charAt(start) == ' ') {
+            start++;
+        }
+        while (end > start && value.charAt(end - 1) == ' ') {
+            end--;
+        }
+        StringBuilder out = new StringBuilder(end - start);
+        boolean pending = false;
+        for (int i = start; i < end; i++) {
+            char c = value.charAt(i);
+            if (c == ' ') {
+                pending = true;
+                continue;
+            }
+            if (pending) {
+                out.append(' ');
+                pending = false;
+            }
+            out.append(c);
+        }
         return out.toString();
     }
 
@@ -1803,7 +2196,11 @@ final class PyexpatModule {
             return;
         }
         if (!state.rootSeen) {
-            fail(state, 3, pos(state));
+            // Text at the top level is only refused at the end of the file; the reference blames the
+            // first non-space character, not the position the scanner stopped at.
+            fail(state, state.contentStart != null ? 2 : 3, state.contentStart != null
+                    ? state.contentStart
+                    : pos(state));
         }
         if (!state.elements.isEmpty()) {
             fail(state, 3, pos(state));

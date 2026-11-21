@@ -173,6 +173,20 @@ final class CodecsModule {
             return charmapEncode(
                     text.getValue(), errors, args.length > 2 ? args[2] : PyNone.INSTANCE);
         }));
+        module.set("charmap_decode", PyNativeFunction.positional("charmap_decode", args -> {
+            Arguments.between("charmap_decode", args, null, 1, 3);
+            String errors = "strict";
+            if (args.length > 1 && args[1] != PyNone.INSTANCE) {
+                if (!(args[1] instanceof PyStr given)) {
+                    throw Slots.typeError(
+                            "charmap_decode() argument 2 must be str or None, not %s",
+                            args[1].getType().filedName());
+                }
+                errors = given.getValue();
+            }
+            return charmapDecode(
+                    octets(args[0]), errors, args.length > 2 ? args[2] : PyNone.INSTANCE);
+        }));
         return module;
     }
 
@@ -317,6 +331,97 @@ final class CodecsModule {
             unit += Character.charCount(text.codePointAt(unit));
         }
         return unit;
+    }
+
+    /**
+     * {@code _codecs.charmap_decode}: one octet at a time through a table.
+     *
+     * <p>With no table the answer is latin-1, which is the identity of the two hundred and fifty-six
+     * ordinals. A table is either the 256-character string the {@code encodings} modules carry — the
+     * reference's fast path, where octet {@code b} is simply the character at index {@code b} — or a
+     * mapping read one key at a time. There, {@code None} and {@code 0xFFFE} mean "no mapping", an
+     * integer is a code point, a one-character string is that character, and a longer string is
+     * spliced in whole, which is how a multi-octet spelling comes back out.
+     *
+     * <p>Unlike encoding, a refused octet is reported one at a time: the reference hands the handler
+     * {@code [at, at+1)} rather than the run, because a byte has no width to group by.
+     */
+    private static PyObject charmapDecode(byte[] data, String errors, PyObject mapping) {
+        StringBuilder out = new StringBuilder(data.length);
+        if (mapping == PyNone.INSTANCE) {
+            for (byte octet : data) {
+                out.append((char) (octet & 0xFF));
+            }
+            return PyTuple.of(PyStr.of(out.toString()), PyInt.of(data.length));
+        }
+        if (mapping instanceof PyStr table && table.getValue().length() >= 256) {
+            for (byte octet : data) {
+                out.append(table.getValue().charAt(octet & 0xFF));
+            }
+            return PyTuple.of(PyStr.of(out.toString()), PyInt.of(data.length));
+        }
+        int at = 0;
+        while (at < data.length) {
+            PyObject value;
+            if (mapping instanceof PyDict dict) {
+                value = dict.get(PyInt.of(data[at] & 0xFF));
+            } else {
+                try {
+                    value = Slots.getItem(mapping, PyInt.of(data[at] & 0xFF));
+                } catch (PyRaise missing) {
+                    if (!missing.value().exceptionType().matches(ExceptionTypes.LOOKUP_ERROR)) {
+                        throw missing;
+                    }
+                    value = null;
+                }
+            }
+            String spelt = charmapRead(value);
+            if (spelt != null) {
+                out.append(spelt);
+                at++;
+                continue;
+            }
+            PyRaise error =
+                    Slots.unicodeDecode("charmap", data, at, at + 1, "character maps to <undefined>");
+            PyObject answer = Slots.call(
+                    ErrorHandlers.lookup(errors), new PyObject[] {error.value()}, null);
+            PyObject[] pair = answer instanceof PyTuple tuple ? tuple.getArray() : null;
+            if (pair == null || pair.length != 2 || !(pair[0] instanceof PyStr replacement)) {
+                throw Slots.typeError("decoding error handler must return (str, int) tuple");
+            }
+            BigInteger resume = Numbers.asInteger(pair[1]);
+            if (resume == null) {
+                throw Slots.typeError("decoding error handler must return (str, int) tuple");
+            }
+            out.append(replacement.getValue());
+            at = resume.intValue();
+        }
+        return PyTuple.of(PyStr.of(out.toString()), PyInt.of(at));
+    }
+
+    /** What a table maps an octet to, or null when it refuses it. */
+    private static String charmapRead(PyObject value) {
+        if (value == null || value == PyNone.INSTANCE) {
+            return null;
+        }
+        if (value instanceof PyStr text) {
+            String spelt = text.getValue();
+            if (spelt.codePointCount(0, spelt.length()) == 1) {
+                return spelt.codePointAt(0) == 0xFFFE ? null : spelt;
+            }
+            return spelt;
+        }
+        BigInteger number = Numbers.asInteger(value);
+        if (number == null) {
+            throw Slots.typeError("character mapping must return integer, None or str");
+        }
+        if (number.longValue() == 0xFFFE) {
+            return null;
+        }
+        if (number.signum() < 0 || number.longValue() > 0x10FFFF) {
+            throw Slots.typeError("character mapping must be in range(0x110000)");
+        }
+        return new String(Character.toChars(number.intValue()));
     }
 
     // --- the registry --------------------------------------------------------------------------------
