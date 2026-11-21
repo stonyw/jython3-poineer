@@ -480,6 +480,9 @@ final class TypeDict {
     private static final String DEQUE_CLASS_GETITEM_DOC =
             "deques are generic over the type of their contents";
 
+    private static final String SIMPLE_QUEUE_CLASS_GETITEM_DOC =
+            "SimpleQueues are generic over the type of their contents";
+
     private static final String TUPLE_CLASS_GETITEM_DOC =
             "Tuples are generic over the types of their contents.\n"
                     + "\n"
@@ -900,6 +903,10 @@ final class TypeDict {
         }
         if (owner == PyType.DEQUE) {
             dequeTable(into);
+            return;
+        }
+        if (owner == PyType.SIMPLE_QUEUE) {
+            simpleQueueTable(into);
             return;
         }
         if (owner == PyType.TUPLE) {
@@ -2930,6 +2937,23 @@ final class TypeDict {
         table.value("__doc__", docValue(owner));
     }
 
+    /**
+     * {@code _queue.SimpleQueue}'s type dictionary: the six methods plus {@code __new__} and the
+     * generic subscription.
+     *
+     * <p>The reference's type has no {@code __len__}, no comparison and no {@code __iter__}, so a
+     * program asks {@code qsize}/{@code empty}; adding them would be a new surface rather than this
+     * type.
+     */
+    private static void simpleQueueTable(PyDict into) {
+        PyType owner = PyType.SIMPLE_QUEUE;
+        Table table = new Table(owner, into);
+        table.raw("__new__", NEW_DOC, TypeDict::simpleQueueNew);
+        table.named("put", "put_nowait", "get", "get_nowait", "empty", "qsize");
+        table.genericSubscript(SIMPLE_QUEUE_CLASS_GETITEM_DOC);
+        table.value("__doc__", docValue(owner));
+    }
+
     /** {@code deque.__lt__} and the rest: the contents' comparison, never the virtual slot again. */
     private static Method dequeComparing(CompareOp cmp) {
         return (args, kwNames, qualified) -> ((PyDeque) args[0]).baseCompare(cmp, args[1]);
@@ -4832,6 +4856,25 @@ final class TypeDict {
     private static PyObject dequesNew(PyObject[] args, String[] kwNames, String qualified) {
         PyType kind = declaredClass(PyType.DEQUE, args, kwNames);
         return kind == PyType.DEQUE ? new PyDeque() : new PyDequeSubclass(kind, -1);
+    }
+
+    /**
+     * {@code SimpleQueue.__new__}: allocate only, and take no arguments beyond the class.
+     *
+     * <p>{@code simplequeue_new} is clinic-parsed with one positional-only parameter, so the refusals
+     * are the constructor's: extra positionals say {@code SimpleQueue() takes no positional
+     * arguments}, and any keyword says {@code takes no keyword arguments}.
+     */
+    private static PyObject simpleQueueNew(PyObject[] args, String[] kwNames, String qualified) {
+        PyType kind = declaredClass(PyType.SIMPLE_QUEUE, args, kwNames);
+        String[] names = kwNames == null ? new String[0] : kwNames;
+        if (Arguments.positional(args, names) > 1) {
+            throw Slots.typeError("SimpleQueue() takes no positional arguments");
+        }
+        if (names.length > 0) {
+            throw Slots.typeError("SimpleQueue() takes no keyword arguments");
+        }
+        return new PySimpleQueue(kind);
     }
 
     /**

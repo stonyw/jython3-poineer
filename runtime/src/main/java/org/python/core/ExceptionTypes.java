@@ -286,6 +286,9 @@ public final class ExceptionTypes {
     /** {@code _csv.Error}: every refusal the CSV parser and writer make. */
     public static final PyType CSV_ERROR = child("Error", EXCEPTION).filedUnder("_csv.Error");
 
+    /** {@code _queue.Empty}: what a non-blocking or timed-out {@code get} raises. */
+    public static final PyType QUEUE_EMPTY = child("Empty", EXCEPTION).filedUnder("_queue.Empty");
+
     /** {@code _hashlib.UnsupportedDigestmodError}: {@code hmac} names an unknown digest. */
     public static final PyType UNSUPPORTED_DIGESTMOD_ERROR =
             child("UnsupportedDigestmodError", VALUE_ERROR).filedUnder("_hashlib.UnsupportedDigestmodError");

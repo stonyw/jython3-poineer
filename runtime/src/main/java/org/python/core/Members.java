@@ -61,6 +61,9 @@ final class Members {
             Map.entry(PyType.TUPLE, PyTuple.class),
             Map.entry(PyType.LIST, PyList.class),
             Map.entry(PyType.DICT, PyDict.class),
+            // `_queue.SimpleQueue` is built by its module before any value exists, but its members
+            // still have to answer through the type when the module dict is inspected.
+            Map.entry(PyType.SIMPLE_QUEUE, PySimpleQueue.class),
             // `frame.f_locals` is a mapping built from slots, and its `get`/`keys`/... are registered on
             // the proxy's own class rather than on the frame's.
             Map.entry(PyType.FRAME_LOCALS, PyFrameLocals.class),

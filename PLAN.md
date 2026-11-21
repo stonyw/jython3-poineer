@@ -78,7 +78,7 @@
 | M5.2 | 标准库分发与引导 | 187 个纯 Python 模块随发行版装配；`sys.prefix` 真值 | 安装产物自带 `Lib/`；清空 `PYTHONPATH` 后 `import os, json, pathlib, dataclasses, asyncio` 成功；`-S/-E/-I` 语义成立 | 切片 1 已完成（`Lib/` 187 模块/761 文件随安装进 `lib/python3.14`；安装与源码树两种布局的 `prefix`/`path` 与参考对拍；`-E`/`-I` 隔离；离线原生导入打通）；切片 2 已完成（启动顺序改为 `site` 先跑、首项后插；`site-packages`/`.pth` 交还 `site`，`-S` 真正隔离；`ensurepip.version()` 读出自带 wheel；补 `_sysconfigdata_*` 与 PEP 758 无括号 `except`）。判据 1–6 收口 | ② | 同上 §5.1–§5.2 |
 | M5.3 | 嵌入与 CLI 收口 | 默认装原生编译器；离线入口、`-cp` | 无 `python3.14` 时 `PythonInterpreter` 与 `jy3` 全部成立；`jy3 -cp` 可加载第三方 jar；`CompilerUnavailable` 只在显式回退时出现 | 切片 1（默认原生、可用性回退、两者皆缺一句话报错，判据 1/2/5；默认切换暴露的 10 处原生差异已修，语料 ok 101/102、err 26）、切片 2（`-cp`/`--class-path`：目录 + jar，判据 4，含无选项的失败对照）、切片 3（M5 总账：17 套 A/B 逐测试名对拍、297 名普查、真缺陷就地修；判据 3/6 兑现）与切片 4（`front-cpython314` 可选化：`runtimeOnly` + 反射装配，默认 classpath 去掉该 jar 仍运行，显式 stage-a 报一句话）已完成；判据 1–6 收口 | ③④⑥ | 同上 §6 |
 | M6-a | 扩展兼容 第 1 批 | async/await（纯 Python `asyncio`）、`re`、`posix`/`socket`/`select`、压缩/哈希 | `test_asyncio` 子集；`re` 差异清单成文并有回归用例；subprocess/socket demo；七判据余量只落在已具名硬墙 | ✅ 收口 2026-11-15，切片 1–39 | — | [extension-batches.md](docs/plan/extension-batches.md) |
-| M6-b | 扩展兼容 第 2 批 | `_elementtree`、`_queue`、`_datetime` C-API 胶囊 | `test_xml_etree_c` 可导入并通过；`test_types` 的 method_descriptor 与 capsule 两例转 ok | 进行中：切片 1 已完成（`_datetime.datetime_CAPI` 胶囊：新增 `PyCapsule` 值类型并在 `_datetime` 发布，`test_types.test_capsule_type` 转 ok）；切片从 1 起 | ⑤ | 同上 §3 |
+| M6-b | 扩展兼容 第 2 批 | `_elementtree`、`_queue`、`_datetime` C-API 胶囊 | `test_xml_etree_c` 可导入并通过；`test_types` 的 method_descriptor 与 capsule 两例转 ok | 进行中：切片 1–2 已完成（切片 1 `_datetime.datetime_CAPI` 胶囊：新增 `PyCapsule` 值类型；切片 2 `_queue`：`SimpleQueue` 值类型与 `Empty`，`queue` 加速面可用，`test_queue` 164 例通过）；接着 `_elementtree`；切片从 1 起 | ⑤ | 同上 §3 |
 | M6-c | 扩展兼容 第 3 批 | asyncgen hooks、`_hashlib` 家族类型身份、`_asyncio` 加速 | hooks 被实际调用；`type(_md5.md5())` 与参考同名；`_asyncio` 不改变可观察语义 | 未开始，切片从 1 起 | ⑤ | 同上 §3 |
 | M6-d | 扩展兼容 第 4 批（预留） | 以一次新普查为范围来源 | 缺口清单固定后再定 | 范围待定 | — | 同上 §3 |
 
@@ -142,13 +142,13 @@
   已完成；`runtime` 新增窄接口 `AstParser`，默认执行链未切换。
 - **下一步**：M5 已收口（§3.1 七条全部兑现）。清单外 1（`BufferedReader` 并发竞态）与清单外 2
   （发布产物移除 Stage A jar）均已修完（2026-11-21）。M6-b 已开始：切片 1（`_datetime` 的
-  `datetime_CAPI` 胶囊）已完成，接着按批次定义推进 `_queue` 与 `_elementtree`；M6-c/d 在其后。
+  `datetime_CAPI` 胶囊）与切片 2（`_queue`）已完成，接着按批次定义推进 `_elementtree`；M6-c/d 在其后。
   M5.1 已收口判据 1–7 的切片面；M5.2 判据 1–6 已由切片 1、2 兑现；M5.3 判据 1–6 已由
   切片 1–4 兑现。
 - **切片计数**：M3 1–106；M4 107–127；M6-a 1–39；M5 历史 1–80；
   M5.1 **4 + 5a + 5b-1 + 5b-2 + 5b-3a + 5b-3b + 5b-3c + 5b-4a + 5b-4b + 5c + 6 + 7a + 7b + 7c + 7d + 8a + 8b + 9 + 10**（切片 5 拆为
   5a/5b-1…5b-4/5c，5b-3 再拆为 5b-3a/5b-3b/5b-3c，5b-4 再拆为 5b-4a/5b-4b，切片 7 拆为 7a/7b/7c/7d）；
-  M5.2 **2**；M5.3 **4**；M6-b **1**。
+  M5.2 **2**；M5.3 **4**；M6-b **2**。
 - **最近实测**（2026-11-21）：
   - 安装目录含 `lib/python3.14`（187 个模块）；清空 `PYTHONPATH` 后 `sys.prefix` 为安装根，
     `sys.path` 为 `['', '<prefix>/lib/python3.14']`，`import os` 成功。
@@ -190,6 +190,12 @@
   - M6-b 切片 1（`_datetime` 胶囊）：`_datetime.datetime_CAPI` 的类型是 `builtins.PyCapsule`，
     `repr` 为 `<capsule object "datetime.datetime_CAPI" at 0x…>`，`gc.is_tracked` 为假；
     `datetime.datetime_CAPI` 与参考同名同值，`test_types.TypesTests.test_capsule_type` 转 ok。
+  - M6-b 切片 2（`_queue`）：`_queue.SimpleQueue` 的 `__module__`/`__name__` 与参考一致，类型字典
+    恰为九个名字，`Q[int]` 可用，`put` 取出后 `isinstance(..., types.BuiltinMethodType)` 为真；
+    `test_types` 的 method_descriptor 两例与 capsule 一例均 ok；`test_queue` 164 例通过
+    （10 例 `CSimpleQueueTest` 中 3 例 skip），含 `test_order` 的 1 生产者/1 消费者跨线程交接。
+  - 跨线程等待的锁序（切片 2 实现中修掉）：消费者在「已让出解释器锁」的区间内才碰队列锁，
+    且先释放队列锁再取回解释器锁；`Condition.awaitNanos` 超时返回的负值不再被当作「无截止时间」。
   - 七套测试终值与门禁计数（runtime / embedding）见
     [extension-batches.md](docs/plan/extension-batches.md) §2 与 [PLAN-progress.md](PLAN-progress.md)。
 

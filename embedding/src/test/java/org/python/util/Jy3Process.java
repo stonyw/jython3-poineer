@@ -61,6 +61,46 @@ public final class Jy3Process {
     }
 
     /**
+     * The same, with {@code sys.executable} naming a launcher that also has Stage A on its class path.
+     *
+     * <p>Stage A is an optional artifact: the installed launcher no longer carries its jar, so a corpus
+     * script that starts {@code sys.executable} would ask that launcher for a compiler it cannot find.
+     * This writes a launcher that runs this JVM's own class path instead — the documented way to use
+     * the optional jar — so the child measures the reference compiler the script's answers describe.
+     */
+    public static List<String> jy3CommandStageA(Path work) throws IOException {
+        Path launcher = work.resolve("stage-a-jy3");
+        String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        Files.writeString(
+                launcher,
+                "#!/bin/sh\nexec '"
+                        + java
+                        + "' -cp '"
+                        + classpath()
+                        + "' -Djy3.compiler=stage-a org.python.util.jy3 \"$@\"\n");
+        if (!launcher.toFile().setExecutable(true)) {
+            throw new IOException("cannot make " + launcher + " executable");
+        }
+        List<String> command = new ArrayList<>();
+        command.add(java);
+        command.add("-Djy3.executable=" + launcher);
+        command.add("-Djy3.compiler=stage-a");
+        command.add("-cp");
+        command.add(classpath());
+        command.add("org.python.util.jy3");
+        return List.copyOf(command);
+    }
+
+    private static String classpath() {
+        String classpath = System.getProperty("java.class.path");
+        if (classpath == null || classpath.isEmpty()) {
+            throw new IllegalStateException(
+                    "this test must run with the runtime classpath visible to java.class.path");
+        }
+        return classpath;
+    }
+
+    /**
      * The environment that carries {@link #jy3CommandStageA()}'s choice into a child process.
      *
      * <p>A {@code -D} property reaches a child only if the child is handed it, and a corpus script that

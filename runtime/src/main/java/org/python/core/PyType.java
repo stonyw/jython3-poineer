@@ -1649,6 +1649,17 @@ public class PyType extends PyObject {
                             + "A list-like sequence optimized for data accesses near its endpoints.");
 
     /**
+     * {@code _queue.SimpleQueue}: the unbounded FIFO {@code queue.SimpleQueue} is.
+     *
+     * <p>Its {@code put} never blocks, so the type declares no {@code __len__} and no sequence
+     * protocol: the reference gives a program {@code qsize} and {@code empty}, and the values behind
+     * them are snapshots.
+     */
+    public static final PyType SIMPLE_QUEUE =
+            builtin("SimpleQueue").filedUnder("_queue.SimpleQueue")
+                    .documented("Simple, unbounded, reentrant FIFO queue.");
+
+    /**
      * {@code codecs.CodecInfo}: the four-item tuple {@code _codecs.lookup} answers with.
      *
      * <p>{@code codecs.py} cannot be imported until tuple subclassing lands, so this type is built in

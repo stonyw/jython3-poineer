@@ -3513,5 +3513,60 @@ Stage A 与之仅两处不同：`test_io` 513→514 ok / 85→84 fail，`test_ss
   `gc.is_tracked` 为 `False`；`datetime.datetime_CAPI is _datetime.datetime_CAPI` 为真。
 - `test_types.TypesTests.test_capsule_type` 由 error 转 ok。
 
+## M6-b 切片 2：`_queue`（2026-11-21）
+
+**范围**：`runtime` 新增 `_queue` 模块与 `SimpleQueue` 值类型（`_queue.SimpleQueue` 名下）、
+`_queue.Empty` 异常；`queue.SimpleQueue` 与 `test_queue` 的加速面因此可用。
+
+**对照参考**（`refs/cpython/Modules/_queuemodule.c` + `_queuemodule.c.h` clinic 签名）：
+
+- `put(item, block=True, timeout=None)` 永不阻塞，`block`/`timeout` 完全忽略；`get(block=True,
+  timeout=None)` 只在 `block` 为真时等待；`block=False` 时忽略 `timeout`（含负值）。
+- `get(timeout=-1)` 报 `ValueError: timeout must be non-negative`；`timeout=0` 立即 `Empty`；
+  超时秒数按 `_PyTime_FromSecondsObject` 向上取整为纳秒；`timeout` 非数字报
+  `TypeError: 'str' object cannot be interpreted as an integer or float`。
+- 类型字典只有 `__new__`、`__class_getitem__`、`put`、`put_nowait`、`get`、`get_nowait`、
+  `empty`、`qsize`、`__doc__`；无 `__len__`/序列协议；`repr` 为
+  `<_queue.SimpleQueue object at 0x…>`；`__class_getitem__.__doc__` 为
+  `"SimpleQueues are generic over the type of their contents"`。
+- 参数错误逐条对齐实测：`SimpleQueue(1)`/`Q.__new__(Q,1)` → `takes no positional arguments`，
+  `Q(x=1)` → `takes no keyword arguments`，`put()`/`put(x=1)` →
+  `put() missing required argument 'item' (pos 1)`，`get_nowait(1)` → `takes no arguments`，
+  `empty(1)` → `SimpleQueue.empty() takes no arguments (1 given)`。
+
+**实现**：
+
+- `PySimpleQueue`：`ArrayDeque` + `ReentrantLock` + `Condition`；`Members` 表给出六个方法描述符；
+  `TypeDict` 给出类型字典与 `__new__`；`Constructors` 按类型身份分派；`Members.VALUE_CLASSES`
+  登记新值类；`QueueModule` 建模块并标内置，`PyRuntime` 注册进 `modules` 与
+  `BUILTIN_MODULE_NAMES`。
+- 跨线程等待的锁序：消费者先 `Gil.suspend()`，再取队列锁、在 `Condition` 上等待，**先释放队列锁
+  再 `Gil.resume`**。反过来（在原实现里）`Condition.await` 返回时会先拿回队列锁，随后
+  `Gil.blockingRun` 再取解释器锁，与「生产者持解释器锁去拿队列锁」形成死锁——`jstack` 实测
+  producer 等 `0x…c30`、consumer 等 `0x…070`，JVM 直接报 "Found one Java-level deadlock"。
+- `Condition.awaitNanos` 超时返回的是「小于等于 0 的估计值」，可能为负；原实现用 `nanos < 0`
+  表示「没有截止时间」，于是超时后转进无限等待。改为用独立的 `timed` 标志，负值只意味着
+  「截止时间已过」。
+
+**判据与证据**（默认原生前端，`embedding/build/install/jy3`）：
+
+- `test_queue` 全套 164 例通过（`CSimpleQueueTest` 10 例，其中 3 例 bigmem skip），含
+  `test_order`（1 生产者/1 消费者、100 项保序）与 `test_basic`/`test_is_default`/
+  `test_negative_timeout_raises_exception`/`test_nonblocking_ignores_timeout`。
+- `test_types` 3 例 ok：`test_method_descriptor_types`、`test_method_descriptor_crash`
+  （依赖 `_queue.SimpleQueue.put` 是 method descriptor）、`test_capsule_type`。
+- 行为探针：`sorted(Q.__dict__)` 为九个名字、`Q[int]` 可用、`q.put` 取出为
+  `builtin_function_or_method`、`q.get(timeout=0.2)` 约 0.2s 后 `Empty`、`q.get(timeout=0)`
+  立即 `Empty`、`_queue.Empty` 是 `Exception` 子类。
+- 新增 `SimpleQueueValueTest` 5 例（顺序/忽略可选参数、三个非阻塞调用、定时放弃、`put` 缺参措辞、
+  「消费者等待时不占生产者要的锁」的跨线程回归）；`:runtime:test` 758 例全绿。
+- 门禁：`:runtime:test` 758 / `:embedding:test` 610，均 0 失败。
+
+**门禁带出的发布面修补**：参考面 corpus 的 `10_compile_modes_and_optimize.py` 会启动
+`sys.executable` 去量 `-O`/`-OO`，子进程原先靠安装目录里的 Stage A jar 运行；清单外 2 把该 jar
+移出默认 classpath 后子进程只能 exit 70。测试改为把「本测试 classpath（含作为
+`testImplementation` 的 Stage A jar）」写成一个启动包装，交给 `-Djy3.executable`——即文档里
+「手工加 classpath」的可选附加物形态。`Jy3Process.jy3CommandStageA(Path)` 新增，其余调用点不变。
+
 
 

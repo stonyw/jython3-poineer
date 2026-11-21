@@ -1074,10 +1074,11 @@ class Jy3LauncherTest {
         boolean referenceSurface =
                 REFERENCE_COMPILE_SURFACE.contains(folder + "/" + scriptName);
         List<String> launcher = referenceSurface
-                ? Jy3Process.jy3CommandStageA()
+                ? Jy3Process.jy3CommandStageA(work)
                 : Jy3Process.jy3Command();
-        // `10_compile_modes_and_optimize.py` starts `sys.executable` to measure -O and -OO, and a
-        // child does not see this JVM's -D flags; the environment is what carries the choice there.
+        // `10_compile_modes_and_optimize.py` starts `sys.executable` to measure -O and -OO; the launcher
+        // above is the one that child names, and it carries the optional Stage A jar on its class path.
+        // `JY3_COMPILER` is still handed over because a child does not see this JVM's -D flags.
         Map<String, String> environment =
                 referenceSurface ? Jy3Process.stageAEnvironment() : null;
         answersExactlyAsCpython(folder, scriptName, cpythonCommand(), launcher, environment);

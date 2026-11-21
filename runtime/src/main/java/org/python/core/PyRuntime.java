@@ -51,7 +51,7 @@ public final class PyRuntime {
                 "_codecs_kr", "_codecs_tw", "_codecs_iso2022", "errno", "math", "time", "posix", "termios",
                 "_collections",
                 "unicodedata", "resource", "_typing", "_testinternalcapi", "_warnings", "_operator",
-                "_csv", "_stat", "_symtable", "_json", "_statistics", "_functools", "zxJDBC"};
+                "_csv", "_stat", "_symtable", "_json", "_statistics", "_functools", "_queue", "zxJDBC"};
 
     /** Whether {@code name} is one of the modules this runtime builds itself. */
     static boolean isBuiltinModuleName(String name) {
@@ -393,6 +393,8 @@ public final class PyRuntime {
         // `csv.py` imports `_csv` at module scope, and `csv` is imported by `test_csv` and by much of
         // the tooling the tests reach for.
         PyModule csvModule = CsvModule.newModule();
+        // `queue.py` takes `SimpleQueue` and `Empty` from `_queue`; the rest of `queue` is Python.
+        PyModule queueModule = QueueModule.newModule();
         // `json` takes `scanstring` and the two escapers from `_json` when it is importable and keeps
         // its Python scanner and encoder until `make_scanner` and `make_encoder` exist here.
         PyModule jsonModule = JsonModule.newModule();
@@ -447,6 +449,7 @@ public final class PyRuntime {
         modules.put(PyStr.interned("_typing"), typingModule);
         modules.put(PyStr.interned("_struct"), structModule);
         modules.put(PyStr.interned("_csv"), csvModule);
+        modules.put(PyStr.interned("_queue"), queueModule);
         modules.put(PyStr.interned("_json"), jsonModule);
         modules.put(PyStr.interned("_statistics"), statisticsModule);
         modules.put(PyStr.interned("binascii"), binasciiModule);
@@ -540,6 +543,7 @@ public final class PyRuntime {
         belongTo(contextvarsWrapper);
         belongTo(posixModule);
         belongTo(csvModule);
+        belongTo(queueModule);
         belongTo(jsonModule);
         belongTo(statisticsModule);
         belongTo(collectionsModule);

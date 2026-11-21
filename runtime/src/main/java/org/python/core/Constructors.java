@@ -117,6 +117,9 @@ final class Constructors {
         if (type == PyType.DEQUE) {
             return PyDeque.called(args, kwNames);
         }
+        if (type == PyType.SIMPLE_QUEUE) {
+            return PySimpleQueue.called(args, keywordNames);
+        }
         if (type == PyType.DEQUE_ITERATOR || type == PyType.DEQUE_REVERSE_ITERATOR) {
             return dequeCursor(type, args);
         }
