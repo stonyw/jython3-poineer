@@ -408,10 +408,11 @@ public final class PyStream extends PyIterator {
 
     /** The writing stream's opening path: the encoder's octets straight into the descriptor. */
     private void writeTextToDescriptor(String text) {
-        boolean sig = codec.equals("utf_8_sig");
-        if (text.isEmpty() && !sig) {
+        if (text.isEmpty() && !encoderWritesMark()) {
             // The one-byte and UTF-8 funcs answer the empty string with nothing at all, so no octet and no
-            // handler lookup; utf-8-sig is not one of those funcs, and its encoder writes its mark here.
+            // handler lookup. The three markful codecs do write one octet sequence for it: their encoder
+            // puts the mark out on its first call whatever the text is, so an empty first write moves
+            // them off the start exactly as a non-empty one does.
             return;
         }
         byte[] octets = Encoder.encode(text, encoderName(), errors).getValue();
@@ -420,9 +421,7 @@ public final class PyStream extends PyIterator {
         } catch (IOException refusal) {
             throw descriptorFailure(refusal);
         }
-        if (sig) {
-            encoderAtStart = false;
-        }
+        encoderAtStart = false;
     }
 
     /**
@@ -452,8 +451,7 @@ public final class PyStream extends PyIterator {
      * {@code write_through} stream leaves that call to the program.
      */
     private void writeTextToBuffer(String text) {
-        boolean sig = codec.equals("utf_8_sig");
-        if (text.isEmpty() && !sig) {
+        if (text.isEmpty() && !encoderWritesMark()) {
             return;
         }
         byte[] octets = Encoder.encode(text, encoderName(), errors).getValue();
@@ -461,9 +459,7 @@ public final class PyStream extends PyIterator {
             Slots.call(
                     Slots.getAttr(attached(), "write"), new PyObject[] {PyBytes.of(octets)}, null);
         }
-        if (sig) {
-            encoderAtStart = false;
-        }
+        encoderAtStart = false;
         if (lineBuffered && (text.indexOf('\n') >= 0 || text.indexOf('\r') >= 0)) {
             askBuffer("flush", new PyObject[0]);
         }
@@ -476,12 +472,35 @@ public final class PyStream extends PyIterator {
             // has been moved off the start does not.
             return encoderAtStart ? "utf_8_sig" : "utf_8";
         }
-        if (codec.equals("utf_16")) {
-            // `utf16_encode` writes a mark only when the stream's window is open, and only a seekable
-            // buffer at position zero opens it: every other stream writes native-order units.
-            return seekableLayer && encoderAtStart ? "utf_16" : "utf_16_le";
+        if (codec.equals("utf_16") || codec.equals("utf_32")) {
+            // `utf16_encode` and `utf32_encode` write a mark only when the stream's window is open, and
+            // only a seekable buffer at position zero opens it: every other stream writes native-order
+            // units. The marked name is asked for on the first write only; the unmarked one carries the
+            // text after it.
+            if (seekableLayer && encoderAtStart) {
+                return codec;
+            }
+            return codec + "_le";
         }
         return codec;
+    }
+
+    /**
+     * Whether the encoder this write goes through emits its mark before the text.
+     *
+     * <p>This is what keeps an empty first write from being dropped: the incremental encoders of
+     * {@code utf-16}, {@code utf-32} and {@code utf-8-sig} emit the mark on their first call whatever
+     * the text is, so {@code stream.write("")} on a fresh seekable utf-16 stream still writes
+     * {@code ff fe}. After any write, including that one, the stream is off the start.
+     */
+    private boolean encoderWritesMark() {
+        if (codec.equals("utf_8_sig")) {
+            return encoderAtStart;
+        }
+        if (codec.equals("utf_16") || codec.equals("utf_32")) {
+            return seekableLayer && encoderAtStart;
+        }
+        return false;
     }
 
     public void flush() {
@@ -608,8 +627,11 @@ public final class PyStream extends PyIterator {
         }
         if (newEncoding != null || newErrors != null || newlineGiven) {
             // `textiowrapper_change_encoding` builds both halves of the pair over again unless all three
-            // are None, so even a newline alone leaves a fresh encoder behind, mark and all.
+            // are None, so even a newline alone leaves a fresh encoder behind, mark and all. It then
+            // re-runs `_textiowrapper_fix_encoder_state`, which is what keeps a stream that is already
+            // past its start from writing a second mark.
             encoderAtStart = true;
+            fixEncoderState();
         }
         if (newLineBuffering != null) {
             lineBuffered = newLineBuffering;
@@ -696,7 +718,10 @@ public final class PyStream extends PyIterator {
         }
         seekableLayer = Slots.truth(askBuffer("seekable", new PyObject[0]));
         hasRead1 = hasAttribute(buffer, "read1");
-        encoderAtStart = false;
+        // A fresh encoder starts at the beginning of its stream. That matters even when the stream is not
+        // seekable, because `utf-8-sig` always writes its mark; `fixEncoderState` only moves it off the
+        // start when it can ask the position.
+        encoderAtStart = true;
         fixEncoderState();
         initialized = true;
         return PyNone.INSTANCE;

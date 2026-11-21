@@ -3621,5 +3621,52 @@ Stage A 与之仅两处不同：`test_io` 513→514 ok / 85→84 fail，`test_ss
   具名拒绝）。
 - 门禁：`:runtime:test` 758 / `:embedding:test` 610，均 0 失败。
 
+## M6-b 切片 4：codecs 的 `charmap_encode` 与增量编码的单次 BOM（2026-11-21）
+
+**范围**：补 `_codecs.charmap_encode`（`charmap_build` 随之改成以 code point 为键），并修正
+`TextIOWrapper` 在 UTF-16/32 与 utf-8-sig 上每个写块都带 BOM 的偏差。前者是
+`ElementTreeTest.test_encoding` 的 error 根因（`ET.XML` 回写时走 `charmap_encode`），后者是
+`IOTest` 里 5 例 BOM 断言的根因。
+
+**参考对照（CPython 3.14.10，`Objects/unicodeobject.c` 与 `Modules/_io/textio.c`）**：
+
+- `charmapencode_lookup`：键是 code point；`PyMapping_GetOptionalItem` 返回缺失或抛
+  `LookupError`（`KeyError`/`IndexError`）都算「无映射」；`None` 也算无映射；值可为 int（0..255）
+  或 bytes，其它类型报 `character mapping must return integer, bytes or None, not X`，越界报
+  `character mapping must be in range(256)`。
+- 无表的路径是 latin-1 身份，错误以 `'latin-1' ... ordinal not in range(256)` 报；有表缺项以
+  `'charmap' ... character maps to <undefined>` 报，且连续缺项合成一个区间交给错误处理器。
+- 错误处理器返回的替换文本要按同一张表再编码一遍；返回 `(bytes, newpos)` 或 `(str, newpos)`，
+  消耗量按字符（code point）计。
+- `TextIOWrapper`：utf-16/utf-32 只在 seekable 且位于流首时写 BOM，且首次写（含空串）就写，
+  之后不再写；非 seekable 完全不写。utf-8-sig 无论是否 seekable 都在首写写 BOM，只在重新配置后
+  按 `tell()` 决定是否再写一次。
+
+**实现**：
+
+- `CodecsModule.charmap_build`：键由 `PyStr` 改为 `PyInt`（code point），值仍是序号；重复字符保留
+  首个序号，与参考一致。
+- `CodecsModule.charmap_encode`：新增注册与 `charmapEncode`/`latin1`/`charmapLookup`/
+  `charmapSubstitute`/`unitOf`。逐 code point 走表；`PyDict` 直接取值，其它映射用
+  `Slots.getItem` 并吞掉 `LookupError`；替换文本经 `ErrorHandlers.lookup` 调用后按同一张表再映射，
+  映射失败抛回原错误；返回 `(bytes, 消耗字符数)`。
+- `PyStream`：新增 `encoderWritesMark()`；`encoderName()` 增加 `utf_32`/`utf_32_le` 分支；两个写路径
+  的空串短路改为仅在该次写不产 BOM 时生效，写后无条件 `encoderAtStart = false`；`reconfigure`
+  重建编码器后补跑 `fixEncoderState()`（按 `tell()` 定位），构造路径把 `encoderAtStart` 先置真再
+  `fixEncoderState()`，使非 seekable 的 utf-8-sig 仍写 BOM。
+
+**判据与证据**（默认原生前端，`embedding/build/install/jy3`；参考 `/opt/homebrew/bin/python3.14`）：
+
+- 19 项探针（`charmap_encode` 12 项 + BOM 9 项，含 seekable/非 seekable/空串首写/reconfigure 与
+  补充字符计数）在两边输出逐字节相同。
+- `test.test_xml_etree.IOTest` 19 例全 ok；`IOTest.test_write_to_binary_file_with_bom` 与
+  `test_write_to_user_binary_writer_with_bom` ok。`ElementTreeTest.test_encoding` 的 charmap 段已过，
+  余下失败点是 expat 不认 `mac-roman` 等编码名，归切片 5。
+- `test_xml_etree` 全套：233 例，6 failures + 2 errors + 7 skips（切片 3 后是 11 + 2）。余项：
+  `test_encoding`（expat 编码表）、`test_attlist_default`、`test_bug_xmltoolkit62`、
+  `test_error_position`、`test_expat224_utf8_bug_file`、`test_xml_c14n2` 两例——均归切片 5；
+  `test_bug_xmltoolkit63` 仍是 `sys.getrefcount` 的具名缺口。
+- 门禁：`:runtime:test` 758 / `:embedding:test` 610，均 0 失败。
+
 
 

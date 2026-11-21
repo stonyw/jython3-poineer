@@ -1,5 +1,7 @@
 package org.python.core;
 
+import java.io.ByteArrayOutputStream;
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -141,15 +143,180 @@ final class CodecsModule {
                 throw Slots.typeError("charmap_build() argument must be a string");
             }
             PyDict mapping = PyDict.empty();
-            for (int at = 0; at < text.getValue().length(); at++) {
-                String character = text.getValue().substring(at, at + 1);
-                if (mapping.get(PyStr.of(character)) == null) {
-                    mapping.put(PyStr.of(character), PyInt.of(at));
+            int unit = 0;
+            int at = 0;
+            while (unit < text.getValue().length()) {
+                int codePoint = text.getValue().codePointAt(unit);
+                unit += Character.charCount(codePoint);
+                if (mapping.get(PyInt.of(codePoint)) == null) {
+                    mapping.put(PyInt.of(codePoint), PyInt.of(at));
                 }
+                at++;
             }
             return mapping;
         }));
+        module.set("charmap_encode", PyNativeFunction.positional("charmap_encode", args -> {
+            Arguments.between("charmap_encode", args, null, 1, 3);
+            if (!(args[0] instanceof PyStr text)) {
+                throw Slots.typeError("charmap_encode() argument 1 must be str, not %s",
+                        args[0].getType().filedName());
+            }
+            String errors = "strict";
+            if (args.length > 1 && args[1] != PyNone.INSTANCE) {
+                if (!(args[1] instanceof PyStr given)) {
+                    throw Slots.typeError(
+                            "charmap_encode() argument 2 must be str or None, not %s",
+                            args[1].getType().filedName());
+                }
+                errors = given.getValue();
+            }
+            return charmapEncode(
+                    text.getValue(), errors, args.length > 2 ? args[2] : PyNone.INSTANCE);
+        }));
         return module;
+    }
+
+    /**
+     * {@code _codecs.charmap_encode}: one character at a time through a table.
+     *
+     * <p>The table is either the one {@code charmap_build} made — code point to one octet, or to the
+     * bytes a multi-octet spelling needs — or the identity the reference falls back on when no table
+     * is given, which is why that path's errors name {@code latin-1} and say {@code ordinal not in
+     * range(256)} rather than naming {@code charmap}. A name the table has no entry for, or maps to
+     * {@code None}, is a run of refused characters, and the error handler gets the whole run the way
+     * {@code PyUnicode_EncodeCharmap} hands it over.
+     *
+     * <p>The second item of the answer is the number of <em>characters</em> consumed, not the number
+     * of UTF-16 units: a supplementary character the table spells in bytes still counts once.
+     */
+    private static PyObject charmapEncode(String text, String errors, PyObject mapping) {
+        boolean latin1 = mapping == PyNone.INSTANCE;
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        int unit = 0;
+        int at = 0;
+        while (unit < text.length()) {
+            int codePoint = text.codePointAt(unit);
+            byte[] direct = latin1 ? latin1(codePoint) : charmapLookup(mapping, codePoint);
+            if (direct != null) {
+                out.writeBytes(direct);
+                unit += Character.charCount(codePoint);
+                at++;
+                continue;
+            }
+            int stopUnit = unit + Character.charCount(codePoint);
+            int stopAt = at + 1;
+            while (stopUnit < text.length()) {
+                int following = text.codePointAt(stopUnit);
+                byte[] again = latin1 ? latin1(following) : charmapLookup(mapping, following);
+                if (again != null) {
+                    break;
+                }
+                stopUnit += Character.charCount(following);
+                stopAt++;
+            }
+            int resumed = charmapSubstitute(
+                    text, errors, mapping, latin1, at, stopAt, out);
+            at = resumed;
+            unit = unitOf(text, at);
+        }
+        return PyTuple.of(PyBytes.wrap(out.toByteArray()), PyInt.of(at));
+    }
+
+    /** The identity the no-table path stands for: one octet, or nothing for a wider character. */
+    private static byte[] latin1(int codePoint) {
+        return codePoint <= 0xFF ? new byte[] {(byte) codePoint} : null;
+    }
+
+    /** What the table spells {@code codePoint} as, or null when it refuses it. */
+    private static byte[] charmapLookup(PyObject mapping, int codePoint) {
+        PyObject value;
+        if (mapping instanceof PyDict dict) {
+            value = dict.get(PyInt.of(codePoint));
+        } else {
+            try {
+                value = Slots.getItem(mapping, PyInt.of(codePoint));
+            } catch (PyRaise missing) {
+                // `charmapencode_lookup` reads a `LookupError` — `KeyError` for a dict, `IndexError` for
+                // a sequence — as "no mapping found"; anything else is the mapping's own failure.
+                if (!missing.value().exceptionType().matches(ExceptionTypes.LOOKUP_ERROR)) {
+                    throw missing;
+                }
+                value = null;
+            }
+        }
+        if (value == null || value == PyNone.INSTANCE) {
+            return null;
+        }
+        if (value instanceof PyBytes octets) {
+            return octets.getValue();
+        }
+        BigInteger number = Numbers.asInteger(value);
+        if (number == null) {
+            throw Slots.typeError(
+                    "character mapping must return integer, bytes or None, not %s",
+                    value.getType().filedName());
+        }
+        if (number.signum() < 0 || number.bitLength() > 8) {
+            throw Slots.typeError("character mapping must be in range(256)");
+        }
+        return new byte[] {(byte) number.intValue()};
+    }
+
+    /**
+     * Ask the error handler for the run at {@code [from, to)} and write what it answers; return the
+     * character index the walk resumes at.
+     *
+     * <p>{@code replace} and the three escapes answer text, and the reference maps that text back
+     * through the same table — so a table that cannot spell {@code ?} or {@code &#8364;} raises the
+     * original {@code character maps to <undefined>} complaint rather than falling back to ASCII.
+     */
+    private static int charmapSubstitute(
+            String text,
+            String errors,
+            PyObject mapping,
+            boolean latin1,
+            int from,
+            int to,
+            ByteArrayOutputStream out) {
+        String reported = latin1 ? "latin-1" : "charmap";
+        String reason = latin1 ? "ordinal not in range(256)" : "character maps to <undefined>";
+        PyRaise error = Slots.unicodeEncode(reported, text, from, to, reason);
+        PyObject answer = Slots.call(
+                ErrorHandlers.lookup(errors), new PyObject[] {error.value()}, null);
+        PyObject[] pair = answer instanceof PyTuple tuple ? tuple.getArray() : null;
+        if (pair == null || pair.length != 2) {
+            throw Slots.typeError("encoding error handler must return (str, bytes) tuple");
+        }
+        if (pair[0] instanceof PyBytes octets) {
+            out.writeBytes(octets.getValue());
+        } else if (pair[0] instanceof PyStr replacement) {
+            int unit = 0;
+            while (unit < replacement.getValue().length()) {
+                int codePoint = replacement.getValue().codePointAt(unit);
+                byte[] spelt = latin1 ? latin1(codePoint) : charmapLookup(mapping, codePoint);
+                if (spelt == null) {
+                    throw error;
+                }
+                out.writeBytes(spelt);
+                unit += Character.charCount(codePoint);
+            }
+        } else {
+            throw Slots.typeError("encoding error handler must return (str, bytes) tuple");
+        }
+        BigInteger resume = Numbers.asInteger(pair[1]);
+        if (resume == null) {
+            throw Slots.typeError("encoding error handler must return a (str, int) tuple");
+        }
+        return resume.intValue();
+    }
+
+    /** The UTF-16 offset of the {@code codePoints}-th character of {@code text}. */
+    private static int unitOf(String text, int codePoints) {
+        int unit = 0;
+        for (int at = 0; at < codePoints; at++) {
+            unit += Character.charCount(text.codePointAt(unit));
+        }
+        return unit;
     }
 
     // --- the registry --------------------------------------------------------------------------------
