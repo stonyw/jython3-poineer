@@ -509,6 +509,41 @@ public final class Slots {
     }
 
     /**
+     * The iterator of Python's older sequence protocol: index from zero and stop at the first
+     * {@code IndexError}.
+     *
+     * <p>This is what a class with {@code __getitem__} and no {@code __iter__} iterates by, whichever
+     * Java value it is: {@link PyInstance} and an exception class that also inherits a sequence base
+     * ask through the same name, so the loop lives here rather than in either of them.
+     */
+    static PyIterator indexed(PyObject source) {
+        return new Indexed(source);
+    }
+
+    private static final class Indexed extends PyIterator {
+
+        private final PyObject source;
+
+        private int at;
+
+        Indexed(PyObject source) {
+            this.source = source;
+        }
+
+        @Override
+        public PyObject nextOrNull() {
+            try {
+                return Slots.getItem(source, PyInt.of(at++));
+            } catch (PyRaise past) {
+                if (!past.value().exceptionType().matches(ExceptionTypes.INDEX_ERROR)) {
+                    throw past;
+                }
+                return null;
+            }
+        }
+    }
+
+    /**
      * The iterator an object answers with, or null when it is not one.
      *
      * <p>CPython's test is {@code PyIter_Check}: the type has to have an iteration slot, and for a class

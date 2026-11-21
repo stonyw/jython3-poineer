@@ -473,14 +473,60 @@ public class PyBaseException extends PyObject {
         if (declared == null) {
             return System.identityHashCode(this);
         }
-        if (!(declared instanceof PyFunction function)) {
+        // `__hash__ = object.__hash__` files the built-in's unbound descriptor under the name;
+        // `slot_tp_hash` calls it rather than requiring a function.
+        PyObject answer;
+        if (declared instanceof PyFunction function) {
+            answer = function.call(new PyObject[] {this}, null);
+        } else if (declared == PyNone.INSTANCE) {
             throw Slots.typeError("unhashable type: '%s'", exceptionType.name());
+        } else {
+            answer = Slots.call(Descriptors.get(declared, this, exceptionType), new PyObject[0], null);
         }
-        BigInteger value = Numbers.asInteger(function.call(new PyObject[] {this}, null));
+        BigInteger value = Numbers.asInteger(answer);
         if (value == null) {
             throw Slots.typeError("__hash__ method should return an integer");
         }
         return value.longValue();
+    }
+
+    // --- container protocol --------------------------------------------------------------
+    //
+    // An exception class can inherit a sequence base: `class MyElement(Element, ValueError)` is
+    // both raisable and indexable in CPython, because its layout comes from BaseException but the
+    // slots come from the first class in its line that files them. The layout here is the exception
+    // one for the same reason, so the operations have to be asked of the class the way PyInstance
+    // asks them.
+
+    @Override
+    public PyObject getItem(PyObject key) {
+        return Specials.invoke(this, "__getitem__", key);
+    }
+
+    @Override
+    public PyObject setItem(PyObject key, PyObject value) {
+        return Specials.invoke(this, "__setitem__", key, value);
+    }
+
+    @Override
+    public PyObject delItem(PyObject key) {
+        return Specials.invoke(this, "__delitem__", key);
+    }
+
+    @Override
+    public PyObject contains(PyObject item) {
+        return Specials.invoke(this, "__contains__", item);
+    }
+
+    @Override
+    public PyObject iterator() {
+        PyObject walking = Specials.invoke(this, "__iter__");
+        if (!Slots.declined(walking)) {
+            return walking;
+        }
+        return Specials.lookUp(exceptionType, "__getitem__") == null
+                ? Slots.DECLINED
+                : Slots.indexed(this);
     }
 
     /**

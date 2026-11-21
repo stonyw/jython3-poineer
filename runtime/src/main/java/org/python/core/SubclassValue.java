@@ -145,10 +145,18 @@ final class SubclassValue {
                 }
                 continue;
             }
-            if (!(declared instanceof PyFunction function)) {
+            // A class Python wrote is not the only thing that can stand under the name: `__hash__ =
+            // str.__hash__` files the built-in's unbound descriptor, and `slot_tp_hash` calls whatever
+            // is there rather than insisting on a function.
+            PyObject answer;
+            if (declared instanceof PyFunction function) {
+                answer = function.call(new PyObject[] {self}, null);
+            } else if (declared == PyNone.INSTANCE) {
                 throw Slots.typeError("unhashable type: '%s'", type.name());
+            } else {
+                answer = Slots.call(Descriptors.get(declared, self, type), new PyObject[0], null);
             }
-            BigInteger value = Numbers.asInteger(function.call(new PyObject[] {self}, null));
+            BigInteger value = Numbers.asInteger(answer);
             if (value == null) {
                 throw Slots.typeError("__hash__ method should return an integer");
             }

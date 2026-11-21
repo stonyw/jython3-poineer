@@ -15,8 +15,9 @@ import java.util.List;
  * pruned whenever the list is read, which is enough for {@code getweakrefcount} and
  * {@code getweakrefs} to agree with the reference's answers.
  *
- * <p>Callbacks are stored on the reference and never invoked; Java has no hook that runs at the moment
- * a referent is collected. That is the named deviation this module carries.
+ * <p>Callbacks are stored on the reference and run when a collection is observed — after the
+ * {@code System.gc()} that {@code gc.collect()} issues, not at the instant the referent dies as the
+ * reference does. That timing is the named deviation this module carries.
  */
 final class Weakref {
 
@@ -33,10 +34,53 @@ final class Weakref {
         default PyObject callback() {
             return null;
         }
+
+        /**
+         * Whether this reference owes a callback, claiming it so that it runs at most once.
+         *
+         * <p>Only a reference that carries a callback answers true, and only until the first claim.
+         */
+        default boolean claimDeath() {
+            return false;
+        }
     }
 
     /** Newest first, which is the order the reference lists a type's weak references in. */
     private static final List<WeakReference<Holder>> LIVE = new ArrayList<>();
+
+    /**
+     * Run the callbacks of the references whose referents Java has collected.
+     *
+     * <p>CPython runs the callback at the moment the referent's count reaches zero. A JVM has no such
+     * moment to hook, so the callback runs when the collection that cleared the reference is
+     * observed: this is called after the {@code System.gc()} that {@code gc.collect()} issues, and
+     * {@link Holder#target()} being null is the evidence that the referent is gone. Between the
+     * clearing and the drain the reference answers {@code None} without having called its callback,
+     * so a program that never collects sees the same answer but a later callback.
+     *
+     * <p>The scan runs over {@link #LIVE} rather than a {@code ReferenceQueue} because Java enqueues
+     * a cleared reference from a separate thread, and a callback owed by a collection must be owed
+     * by the time that collection returns. A reference the program no longer holds has no entry left
+     * to scan and so calls nothing, which is CPython's answer too: the callback belongs to the
+     * reference object.
+     */
+    static void drainDeaths() {
+        for (Holder holder : live()) {
+            if (holder.target() != null || !holder.claimDeath()) {
+                continue;
+            }
+            PyObject callback = holder.callback();
+            if (callback == null) {
+                continue;
+            }
+            PyObject reference = (PyObject) holder;
+            try {
+                Slots.call(callback, new PyObject[] {reference}, null);
+            } catch (PyRaise raised) {
+                Unraisable.report(reference, "Exception ignored in weakref callback", raised.value());
+            }
+        }
+    }
 
     private static final String DOC = "Weak-reference support module.";
 

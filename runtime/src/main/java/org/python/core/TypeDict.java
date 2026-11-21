@@ -2801,7 +2801,10 @@ final class TypeDict {
         // keeps `__str__ = str.__str__` (which `enum` writes onto `StrEnum`) from calling back into
         // the subclass's own `__str__` for ever.
         table.wrapper("__repr__", REPR_DOC, args -> PyStr.of(textOf(args[0]).repr()));
-        table.wrapper("__hash__", HASH_DOC, args -> PyInt.of(args[0].hash()));
+        // `unicode_hash` reads the text field, so `str.__hash__` of a subclass hashes the text it
+        // carries rather than asking the class, which is what keeps `__hash__ = str.__hash__` from
+        // calling back into itself.
+        table.wrapper("__hash__", HASH_DOC, args -> PyInt.of(textOf(args[0]).hash()));
         table.wrapper("__str__", STR_DOC, args -> textStripped(args[0]));
         table.wrapper("__lt__", LT_DOC, comparing(CompareOp.LT));
         table.wrapper("__le__", LE_DOC, comparing(CompareOp.LE));

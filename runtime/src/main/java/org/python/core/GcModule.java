@@ -182,6 +182,9 @@ final class GcModule {
                     "invalid collection generation: %d (must be in the range 0..2)", generation);
         }
         System.gc();
+        // A weak reference's callback is owed at the moment its referent dies; the collection just
+        // asked for is where that moment becomes observable here.
+        Weakref.drainDeaths();
         return PyInt.of(0);
     }
 

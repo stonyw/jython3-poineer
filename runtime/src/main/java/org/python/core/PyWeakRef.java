@@ -5,11 +5,11 @@ import java.lang.ref.WeakReference;
 /**
  * {@code _weakref.ReferenceType}: a reference to an object that does not keep it alive.
  *
- * <p>Java's own {@link WeakReference} is the whole mechanism. There is no clearing callback here —
- * CPython runs a program's callback at the moment the referent dies, which needs a death hook this
- * runtime does not have — so a reference whose referent has been collected simply answers
- * {@code None}, and the callback, if any, is remembered and never called. That is the one deviation
- * the corpus in this slice does not exercise.
+ * <p>Java's own {@link WeakReference} is the mechanism, and the callback is run by
+ * {@link Weakref#drainDeaths} once the collection that cleared the referent is observed — CPython
+ * runs it at the instant the count reaches zero, which a JVM does not offer a hook for. Between the
+ * clearing and the drain the reference answers {@code None} without having called its callback, so
+ * a program that reads a reference without collecting sees the same answer but a later callback.
  *
  * <p>A class Python writes over this one is a {@link PyWeakRefSubclass}, which carries the same
  * referent and callback in a value that also has a class's dictionary; the five bodies below are
@@ -28,10 +28,22 @@ final class PyWeakRef extends PyObject implements Weakref.Holder {
 
     private final PyObject callback;
 
+    /** Whether {@link Weakref#drainDeaths} has claimed this reference's callback. */
+    private boolean notified;
+
     PyWeakRef(PyObject referent, PyObject callback) {
         super(PyType.WEAK_REFERENCE);
         this.referent = new WeakReference<>(referent);
         this.callback = callback;
+    }
+
+    @Override
+    public boolean claimDeath() {
+        if (callback == null || notified) {
+            return false;
+        }
+        notified = true;
+        return true;
     }
 
     /** The live referent, or null once it has been collected. */
@@ -82,10 +94,10 @@ final class PyWeakRef extends PyObject implements Weakref.Holder {
      * <p>A container that holds references — {@code weakref.WeakSet}'s {@code data} — hashes each
      * one when it is put in, and hashes them again when the container is copied. CPython never
      * copies a reference whose subject is already gone, because the reference's callback removes it
-     * at that moment; this runtime has no such callback (see the class comment on {@link PyWeakRef}),
-     * so a dead reference stays in the container and the copy would raise. Freezing the first
-     * answer keeps the copy working while {@code hash(ref)} itself still refuses once gone, which is
-     * the answer a program sees.
+     * at that moment; here the callback waits for a collection, so a dead reference can still be in
+     * the container when it is copied and the copy would raise. Freezing the first answer keeps the
+     * copy working while {@code hash(ref)} itself still refuses once gone, which is the answer a
+     * program sees.
      */
     @Override
     public int hashCode() {

@@ -611,7 +611,7 @@ public class PyInstance extends PyObject {
         }
         return Specials.lookUp(type, "__getitem__") == null
                 ? Slots.DECLINED
-                : new Indexed();
+                : Slots.indexed(this);
     }
 
     /**
@@ -656,24 +656,6 @@ public class PyInstance extends PyObject {
         }
     }
 
-    /** The sequence protocol: index from zero up, and let the first {@code IndexError} end it. */
-    private final class Indexed extends PyIterator {
-
-        private int at;
-
-        @Override
-        public PyObject nextOrNull() {
-            try {
-                return Slots.getItem(PyInstance.this, PyInt.of(at++));
-            } catch (PyRaise past) {
-                if (!past.value().exceptionType().matches(ExceptionTypes.INDEX_ERROR)) {
-                    throw past;
-                }
-                return null;
-            }
-        }
-    }
-
     // --- identity ------------------------------------------------------------------------
 
     /**
@@ -713,10 +695,16 @@ public class PyInstance extends PyObject {
             }
             return System.identityHashCode(PyInstance.this);
         }
-        if (!(declared instanceof PyFunction function)) {
+        // The name may file a built-in descriptor rather than a function — `__hash__ =
+        // object.__hash__` is one — and `slot_tp_hash` calls whatever stands there.
+        PyObject answer;
+        if (declared instanceof PyFunction function) {
+            answer = function.call(new PyObject[] {PyInstance.this}, null);
+        } else if (declared == PyNone.INSTANCE) {
             throw Slots.typeError("unhashable type: '%s'", type.name());
+        } else {
+            answer = Slots.call(Descriptors.get(declared, this, type), new PyObject[0], null);
         }
-        PyObject answer = function.call(new PyObject[] {PyInstance.this}, null);
         BigInteger value = Numbers.asInteger(answer);
         if (value == null) {
             throw Slots.typeError("__hash__ method should return an integer");

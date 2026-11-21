@@ -3568,5 +3568,58 @@ Stage A 与之仅两处不同：`test_io` 513→514 ok / 85→84 fail，`test_ss
 `testImplementation` 的 Stage A jar）」写成一个启动包装，交给 `-Djy3.executable`——即文档里
 「手工加 classpath」的可选附加物形态。`Jy3Process.jy3CommandStageA(Path)` 新增，其余调用点不变。
 
+## M6-b 切片 3：`test_xml_etree` 前置缺口（2026-11-21）
+
+**范围**：str 子类的 `__hash__`、Python 子类对 `__iter__`/序列协议的继承（含异常基类与序列基类
+并存的情形）、Python 类的 weakref 回调，以及 `sys.getrefcount` 的去留。四项都不是 etree 自己的
+代码，它们是 `test_xml_etree` 里 12 个 `BadElementPathTest` error、`test_element_factory_pure_python_subclass`
+与 `test_weakref` 的共同根因。
+
+**参考对照（CPython 3.14.10）**：
+
+- `str.__hash__` 是 `wrapper_descriptor`，其底层是 `unicode_hash`，读的是文本字段；`slot_tp_hash`
+  在子类里查 `__hash__` 并调用查到的任何可调用项，不要求它是 `PyFunction`。
+- `class MyElement(Element, ValueError)` 的 layout 取自 `BaseException`（best base），但槽位按 MRO
+  取第一个有 `__getitem__` 的类，所以实例既能 `raise` 又能 `m[0]`/`list(m)`。
+- `weakref.ref(e, cb)` 的回调在引用计数归零时运行；`gc.collect()` 只是让这个时刻可被观察到。
+- `sys.getrefcount` 是 CPython 专有接口，回答的是对象头的引用计数；JVM 没有这个头。
+
+**实现**：
+
+- `SubclassValue.hash`、`PyInstance.hash`、`PyBaseException.hash`：`__hash__` 查到
+  `wrapper_descriptor` 一类非 `PyFunction` 的值时，用 `Descriptors.get` 绑定后 `Slots.call`；
+  `__hash__ = None` 仍按 `unhashable type` 拒绝，非整数返回值仍报
+  `__hash__ method should return an integer`。
+- `TypeDict` 的 `str` 表里 `__hash__` 改为读底层文本（`textOf(args[0]).hash()`），使
+  `str.__hash__(子类实例)` 与 `hash(文本)` 同值，不再回到「接收者自己再分派」的递归。
+- `Slots.indexed(PyObject)`：把原来 `PyInstance.Indexed` 的序列协议迭代器提取成共享实现；
+  `PyInstance.iterator` 改用它。
+- `PyBaseException` 新增 `getItem`/`setItem`/`delItem`/`contains`/`iterator`，均先问
+  `Specials`（`__getitem__` 等），没有则交回 `Slots.DECLINED`。于是异常基类与序列基类并存时，
+  layout 仍是异常、操作仍走 MRO。
+- `Weakref.drainDeaths()`：扫描 `LIVE` 里程序仍持有的引用，`target()` 为 null 且
+  `Holder.claimDeath()` 首次成功时运行回调（`Slots.call`），异常走 `Unraisable`。`GcModule.collect`
+  在 `System.gc()` 之后调用它。**语义声明**：回调在「观察到的那次回收」之后运行，而不是计数归零
+  的瞬间；这是 JVM 上没有死亡钩子的具名偏差，先 `del` 再 `gc.collect()` 的程序看到与参考相同的
+  回调与 `None`。
+- `sys.getrefcount`：**如实拒绝**。JVM 没有引用计数，任何常数（包括 1 或复制 None 的 immortality
+  值）都只能喂绿断言而不回答任何问题；因此不加这个名字，`hasattr(sys, "getrefcount")` 保持假。
+
+**判据与证据**（默认原生前端，`embedding/build/install/jy3`）：
+
+- `test_xml_etree.BadElementPathTest` 9 例全 ok（此前 12 个 error 的来源）；三个探针：
+  `class S(str): __hash__ = str.__hash__` 的 `hash(S("abc")) == hash("abc")` 且
+  `str.__hash__(S("abc"))` 同值；`class E: __hash__ = object.__hash__` 两次 `hash` 相同；
+  `class NoHash`（只定义 `__eq__`）仍 `unhashable type: 'NoHash'`。
+- `TreeBuilderTest.test_element_factory_pure_python_subclass` ok：
+  `class MyElement(ET._Element_Py, ValueError)` 的实例 `m[0]`、`len(m)`、`list(m)` 与 `raise m`
+  均成立。
+- `BasicElementTest.test_weakref` ok：`del e` + `gc_collect()` 后回调把 `flag` 置 `True`，`wref()`
+  为 `None`。
+- `test_xml_etree` 全套：233 例，11 failures + 2 errors + 7 skips。余项逐条归属：5 例
+  charmap/BOM（切片 4）、6 例 expat（切片 5）、`test_bug_xmltoolkit63`（`sys.getrefcount`，本切片
+  具名拒绝）。
+- 门禁：`:runtime:test` 758 / `:embedding:test` 610，均 0 失败。
+
 
 

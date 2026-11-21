@@ -29,10 +29,22 @@ final class PyWeakRefSubclass extends PyInstance implements Weakref.Holder {
 
     private final PyObject callback;
 
+    /** Whether {@link Weakref#drainDeaths} has claimed this reference's callback. */
+    private boolean notified;
+
     PyWeakRefSubclass(PyType kind, PyObject referent, PyObject callback) {
         super(kind);
         this.referent = new WeakReference<>(referent);
         this.callback = callback;
+    }
+
+    @Override
+    public boolean claimDeath() {
+        if (callback == null || notified) {
+            return false;
+        }
+        notified = true;
+        return true;
     }
 
     @Override
