@@ -3852,5 +3852,66 @@ children 时的行为、`_parse_whole` 对 str/bytes 两种源的处理。
 交回的对象是同一 engine 上的新包装对象，与参考「交回原对象」在 identity 上不同；
 `firstiter` 之后的 `_asyncgens` 登记与 `shutdown_asyncgens()` 的关闭行为不受影响。
 
+## M6-c 切片 2：`_hashlib` 家族的类型身份（2026-11-22）
+
+**范围**：让 `_md5`/`_sha1`/`_sha2`/`_sha3`/`_blake2` 各自导出参考那套类型身份——实例的
+`type()`、`__module__`、`repr`、参数错误前缀带本族类型名；`_sha3` 的六个类型本身就是构造器；
+`_blake2` 的两个类型带参数块类属性与 `string=` 别名；`_hashlib._constructors` 为
+mappingproxy。`_asyncio` 加速面已不在本片范围（见 M6-e）。
+
+**参考实测**（3.14.10）：
+- `_md5.md5`/`_sha1.sha1`/`_sha2.sha224..sha512` 是 builtin function，实例类型分别为
+  `_md5.md5`、`_sha1.sha1`、`_sha2.SHA224Type`…`SHA512Type`；各模块另导出
+  `MD5Type`/`SHA1Type`/`SHA224Type`…，均不可实例化（`cannot create '_md5.md5' instances`）。
+- `_sha3.sha3_224..512`、`_sha3.shake_128/256`、`_blake2.blake2b/blake2s` 本身就是类型且可构造
+  （`maker is type(obj)` 为真）。
+- `_sha3` 实例另有 `_rate_bits`（block_size×8）、`_capacity_bits`（1600−rate×8）、`_suffix`
+  （sha3 为 `b'\x06'`，shake 为 `b'\x1f'`）；`_blake2` 类属性 `SALT_SIZE`/`PERSON_SIZE`/
+  `MAX_DIGEST_SIZE`/`MAX_KEY_SIZE` 为 16/16/64/64（b）与 8/8/32/32（s）。
+- 报错顺序为 clinic 的顺序：重复参数（`argument for X() given by name ('data') and position (1)`）
+  → 未知关键字 → `data`/`string` 互斥；blake2 越界：`leaf_size` 超宽 OverflowError
+  `leaf_size is too large`，b 侧 `node_offset` 超宽 `Python int too large for C unsigned long long`，
+  s 侧 `node_offset is too large`，负值 ValueError `Cannot convert negative int`。
+- `_hashlib.openssl_*` 与 `_hashlib.new('md5')` 仍返回 `_hashlib.HASH`/`HASHXOF`；
+  `isinstance(_md5.md5(), _hashlib.HASH)` 为 False。
+
+**实现**：
+- `PyType`：MD5、SHA1、SHA224_TYPE…SHA512_256_TYPE、SHA3_224…SHAKE_256、BLAKE2B/BLAKE2S
+  各自建类型，`filedUnder` 到参考的模块与名字；SHA-2 与 `_md5`/`_sha1` 用 `withoutNew()`，
+  SHA-3 与 BLAKE2 保留构造能力。
+- `Constructors`：静态类型调用若命中 `HashlibModule.constructs(type)`，转到
+  `constructWithType(type, args, keywordNames)`，让 `_sha3.sha3_256(...)` 与
+  `_blake2.blake2b(...)` 走与 `hashlib` 相同的 clinic 解析。
+- `HashlibModule`：`members()` 把 `update`/`digest`/`hexdigest`/`copy` 逐类型注册
+  （XOF 方法同时挂到 `HASHXOF` 与 `shake_128/256`），BLAKE2 类型附加四个类属性；
+  `getAttr` 对 SHA-3 实例答三个位属性；`repr` 与 arity 前缀改用实例类型名；
+  `newHash` 增加可选 `PyType` 形参，`_hashlib` 面保持 `HASH`/`HASHXOF`；
+  `octets` 改用 `PyMemoryView.bufferIfAny`（`array` 等任意 exporter）；
+  blake2 解析改为「先校验（重复 → 未知 → 冲突）再取值」，新增 `string=` 别名与
+  `unsigned(...)` 越界检查；`newModules` 建立 `_constructors` mappingproxy 与
+  `MD5Type`/`SHA1Type`/`SHA*Type` 别名。
+- 注意：`Members.of(type)` 会重建该方法表，因此同一类型的注册必须在一条链上完成。
+
+**判据与证据**（`embedding/build/install/jy3`，参考 `/opt/homebrew/bin/python3.14`）：
+- 差分探针 `/tmp/probe_hash_identity.py` 覆盖 16 个算法的构造器身份、`is_type`、实例类型名与
+  `__module__`、`name`/`digest_size`/`block_size`、别名不可实例化、`_hashlib` 面、repr
+  （地址归一化）、arity 报错、SHA-3 三个位属性、BLAKE2 四个类属性、`_constructors` 类型与成员
+  判断、摘要。两解释器输出 `diff` 仅剩 3 行块：`_sha2.sha512_224/256` 参考缺失而我方存在
+  （超集）、类型 `__doc__` 我方不是 str、sha512_224 摘要行随超集多出一行。
+- `test_hashlib`：90 例，**1 failure + 60 errors + 6 skipped**（切片前 3F/75E/6S）。60 个 error
+  中 52 个是既有 kw-only 默认值缺陷、8 个是 `_scproxy` 缺失导致的上游向量下载失败；唯一
+  failure 是既有的 `test_blake2_update_over_4gb`。类型身份相关用例（`test_clinic_signature`、
+  `test_clinic_signature_errors`、`test_disallow_instantiation`、`test_extra_sha3`、
+  `test_readonly_types`、`test_name_attribute`、`test_hash_array` 等）均已不再因类型面报错。
+- `test_hmac`/`test_gzip`/`test_zipfile` 合跑 610 例：7F/26E/134S。抽查到的
+  `_sha2._GIL_MINSIZE` 缺失、`<HMAC object at …>` repr、`hmac_new` 对非法 digestmod 的报错类型
+  均为既有缺口（未建立改动前基线，不计入本片判据）。
+- 门禁：`:runtime:test` **758** / `:embedding:test` **610**，均 0 failures / 0 errors。
+
+**具名偏差/未修**：类型对象的 `__doc__` 不是 str；`_sha2.sha512_224/256` 与
+`SHA512_224Type`/`SHA512_256Type` 是我方超集；`test_blake2_update_over_4gb` 的 4GB 以上摘要
+与类体内嵌套函数 keyword-only 默认值不绑定均为本片之前既有、本片未修的缺陷。
+
+
 
 

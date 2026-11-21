@@ -46,7 +46,7 @@ M6 整体 = Python 扩展模块的兼容。批次按**对目标的实际价值**
 |---|---|---|---|---|
 | M6-a | async/await 运行时；`re`（`java.util.regex` + 差异清单）；free-threading 语义文档；`posix`/`_posixsubprocess`/`_socket`/`select`；压缩/哈希 | §2 七判据终值；`docs/re-java-regex-divergences.md` 成文并有回归 | 无（Stage A 可测） | ✅ 收口 2026-11-15，切片 1–39 |
 | M6-b | `_elementtree`（C 类型身份 + 加速）；`_queue`；`_datetime` 的 C-API 胶囊 | `test_xml_etree_c` 可导入并通过；`queue` 加速面可用；`test_types` 的 method_descriptor 与 capsule 两例转 ok | Stage A 或 M5.1 编译；`Lib/` 由 M5.2 提供 | ✅ 收口 2026-11-22，切片 1–6：1（`datetime_CAPI` 胶囊）、2（`_queue`）、3（`test_xml_etree` 前置缺口，含 `getrefcount` 具名拒绝）、4（codecs）、5（expat）、6（`_elementtree`：类型身份/不可变/`remove`/`__deepcopy__`/惰性迭代器/未初始化解析器；`test_xml_etree` 1 error、`test_xml_etree_c` 250 例 0 failures + 4 个具名硬墙 error + 7 个上游 skip） |
-| M6-c | asyncgen hooks 真调用；`_hashlib` 家族类型身份（`_md5.md5` 等） | hooks 在 `test_asyncio` 子集被实际调用；`type(_md5.md5())` 与参考同名 | 依赖 M6-a 的 async 运行时 | 进行中（切片从 1 起） |
+| M6-c | asyncgen hooks 真调用；`_hashlib` 家族类型身份（`_md5.md5` 等） | hooks 在 `test_asyncio` 子集被实际调用；`type(_md5.md5())` 与参考同名 | 依赖 M6-a 的 async 运行时 | ✅ 收口 2026-11-22，切片 1–2：1（asyncgen hooks 真调用；`test_asyncgen_finalization_by_gc` 两例 fail→ok）、2（`_hashlib` 家族类型身份：`_md5.md5`/`_sha1.sha1`/`_sha2.SHA*Type`/`_sha3.*`/`_blake2.*` 各自 PyType，clinic 报错顺序、sha3 位属性、`_constructors`；16 个算法差分探针仅余 3 处具名差异） |
 | M6-d | 预留：以一次新的 297 名普查为范围来源，挑「缺一个模块丢一整族」的项 | 普查数字更新、缺口清单固定后再定 | 依赖 M5.2 的 `Lib/` 口径 | 范围待定 |
 | M6-e | `_asyncio` 的 `_CTask`/`_CFuture` 加速面（从 M6-c 摘出，单列一批） | `asyncio.Task`/`Future` 的 C 加速类型与参考同名；纯 Python 回退的可观察语义不变，`test_asyncio` 子集不回归 | 依赖 M6-a 的 async 运行时 | 未开始（切片从 1 起） |
 

@@ -79,7 +79,7 @@
 | M5.3 | 嵌入与 CLI 收口 | 默认装原生编译器；离线入口、`-cp` | 无 `python3.14` 时 `PythonInterpreter` 与 `jy3` 全部成立；`jy3 -cp` 可加载第三方 jar；`CompilerUnavailable` 只在显式回退时出现 | 切片 1（默认原生、可用性回退、两者皆缺一句话报错，判据 1/2/5；默认切换暴露的 10 处原生差异已修，语料 ok 101/102、err 26）、切片 2（`-cp`/`--class-path`：目录 + jar，判据 4，含无选项的失败对照）、切片 3（M5 总账：17 套 A/B 逐测试名对拍、297 名普查、真缺陷就地修；判据 3/6 兑现）与切片 4（`front-cpython314` 可选化：`runtimeOnly` + 反射装配，默认 classpath 去掉该 jar 仍运行，显式 stage-a 报一句话）已完成；判据 1–6 收口 | ③④⑥ | 同上 §6 |
 | M6-a | 扩展兼容 第 1 批 | async/await（纯 Python `asyncio`）、`re`、`posix`/`socket`/`select`、压缩/哈希 | `test_asyncio` 子集；`re` 差异清单成文并有回归用例；subprocess/socket demo；七判据余量只落在已具名硬墙 | ✅ 收口 2026-11-15，切片 1–39 | — | [extension-batches.md](docs/plan/extension-batches.md) |
 | M6-b | 扩展兼容 第 2 批 | `_elementtree`、`_queue`、`_datetime` C-API 胶囊 | `test_xml_etree_c` 可导入并通过；`test_types` 的 method_descriptor 与 capsule 两例转 ok | ✅ 切片 1–6 完成（2026-11-22）：切片 1 `_datetime.datetime_CAPI` 胶囊；切片 2 `_queue`；切片 3 `test_xml_etree` 前置缺口；切片 4 codecs；切片 5 expat；切片 6 `_elementtree` 类型身份与加速面。`test_xml_etree` 233 例仅 `getrefcount` 1 error；`test_xml_etree_c` 250 例 0 failures、4 个已具名硬墙 error、7 个上游平台 skip；切片从 1 起 | ⑤ | 同上 §3 |
-| M6-c | 扩展兼容 第 3 批 | asyncgen hooks、`_hashlib` 家族类型身份 | hooks 被实际调用；`type(_md5.md5())` 与参考同名 | 进行中：切片 1–2（切片 1 asyncgen hooks 真调用）；切片从 1 起 | ⑤ | 同上 §3 |
+| M6-c | 扩展兼容 第 3 批 | asyncgen hooks、`_hashlib` 家族类型身份 | hooks 被实际调用；`type(_md5.md5())` 与参考同名 | ✅ 切片 1–2 完成（2026-11-22）：切片 1 asyncgen hooks 真调用（`test_asyncgen_finalization_by_gc` 两例 fail→ok）；切片 2 `_hashlib` 家族类型身份（16 个算法差分探针仅余 3 处具名差异）。`test_hashlib` 90 例 1F/60E/6S，余项均为既有缺陷（kw-only 默认值 52、`_scproxy` 缺失 8、blake2 >4GB 1） | ⑤ | 同上 §3 |
 | M6-d | 扩展兼容 第 4 批（预留） | 以一次新普查为范围来源 | 缺口清单固定后再定 | 范围待定 | — | 同上 §3 |
 | M6-e | 扩展兼容 第 5 批 | `_asyncio` 的 `_CTask`/`_CFuture` 加速面（从 M6-c 摘出，单列一批） | `asyncio.Task`/`Future` 的 C 加速类型与参考同名；纯 Python 回退的可观察语义不变，`test_asyncio` 子集不回归 | 未开始，切片从 1 起 | ⑤ | 同上 §3 |
 
@@ -144,14 +144,15 @@
 - **下一步**：M5 已收口（§3.1 七条全部兑现）。清单外 1（`BufferedReader` 并发竞态）与清单外 2
   （发布产物移除 Stage A jar）均已修完（2026-11-21）。M6-b 已开始：切片 1（`_datetime` 的
   `datetime_CAPI` 胶囊）、切片 2（`_queue`）、切片 3（`test_xml_etree` 前置缺口）、切片 4
-  （codecs 的 `charmap_encode` 与增量编码的单次 BOM）与切片 5（expat 六项）已完成，接着按批次
-  定义推进切片 6（`_elementtree`）；M6-c/d 在其后。
+  （codecs 的 `charmap_encode` 与增量编码的单次 BOM）与切片 5（expat）已完成，接着按批次
+  定义推进切片 6（`_elementtree`）；M6-b、M6-c 均已收口（2026-11-22），M6-d 预留，
+  M6-e（`_asyncio` 加速面）待排。
   M5.1 已收口判据 1–7 的切片面；M5.2 判据 1–6 已由切片 1、2 兑现；M5.3 判据 1–6 已由
   切片 1–4 兑现。
 - **切片计数**：M3 1–106；M4 107–127；M6-a 1–39；M5 历史 1–80；
   M5.1 **4 + 5a + 5b-1 + 5b-2 + 5b-3a + 5b-3b + 5b-3c + 5b-4a + 5b-4b + 5c + 6 + 7a + 7b + 7c + 7d + 8a + 8b + 9 + 10**（切片 5 拆为
   5a/5b-1…5b-4/5c，5b-3 再拆为 5b-3a/5b-3b/5b-3c，5b-4 再拆为 5b-4a/5b-4b，切片 7 拆为 7a/7b/7c/7d）；
-  M5.2 **2**；M5.3 **4**；M6-b **5**。
+  M5.2 **2**；M5.3 **4**；M6-b **6**；M6-c **2**。
 - **最近实测**（2026-11-21）：
   - 安装目录含 `lib/python3.14`（187 个模块）；清空 `PYTHONPATH` 后 `sys.prefix` 为安装根，
     `sys.path` 为 `['', '<prefix>/lib/python3.14']`，`import os` 成功。
@@ -267,8 +268,10 @@
 6. `chmod` 的 SUID／SGID／sticky
 7. `st_blksize`／`st_blocks`／`st_gen`
 8. `zlib` 的 windowBits
-9. `_md5._md5.md5` 一类的独立 PyType
-10. `asyncio` 的 asyncgen hooks 只存不调
+9. `_md5.md5` 等哈希族类型身份——已实现（M6-c 切片 2）；余下具名偏差：类型无 `__doc__`，
+   `_sha2.sha512_224/256` 为我方超集
+10. asyncgen hooks 真调用——已实现（M6-c 切片 1）；余下具名偏差：finalizer 只在显式
+    `gc.collect()` 兑现，交回的是同一 engine 上的新包装对象
 11. 没有 `_asyncio` 加速面
 12. C 扩展模块面（兜底条；后续变化见该文件 §2：`_ssl`/`_csv`/`_symtable`/`_statistics` 已落地，
     `_sqlite3` 改走 `zxJDBC`，仍空的是 `_elementtree`/`_queue`/`_datetime` 胶囊/子解释器）
@@ -298,7 +301,7 @@ M6 整体 = **Python 扩展模块的兼容**。批次按对目标的实际价值
 |---|---|---|---|---|
 | M6-a | async/await（纯 Python `asyncio`）；`re`（`java.util.regex` + 差异清单）；free-threading 语义文档；`posix`/`_posixsubprocess`/`_socket`/`select`；压缩/哈希 | `test_asyncio` 子集；`re` 差异清单成文并有回归用例；subprocess/socket demo；七判据余量只落在已具名硬墙 | 无（Stage A 可测） | ✅ 收口 2026-11-15，切片 1–39 |
 | M6-b | `_elementtree`（C 类型身份 + 加速）；`_queue`；`_datetime` 的 C-API 胶囊 | `test_xml_etree_c` 可导入并通过；`queue` 加速面可用；`test_types` 的 method_descriptor 与 capsule 两例转 ok | Stage A 或 M5.1 编译；`Lib/` 由 M5.2 提供 | ✅ 切片 1–6 完成（2026-11-22）：`test_xml_etree` 233 例仅 `getrefcount` 1 error；`test_xml_etree_c` 250 例 0 failures、4 个具名硬墙 error（getrefcount ×1、`SizeofTest` 需 `sys.getsizeof` ×3）、7 个上游平台 skip；门禁 758 / 610 全绿 |
-| M6-c | asyncgen hooks 真调用；`_hashlib` 家族类型身份（`_md5.md5` 等） | hooks 在 `test_asyncio` 子集被实际调用；`type(_md5.md5())` 与参考同名 | 依赖 M6-a 的 async 运行时 | 进行中（切片从 1 起） |
+| M6-c | asyncgen hooks 真调用；`_hashlib` 家族类型身份（`_md5.md5` 等） | hooks 在 `test_asyncio` 子集被实际调用；`type(_md5.md5())` 与参考同名 | 依赖 M6-a 的 async 运行时 | ✅ 切片 1–2 完成（2026-11-22）：asyncgen 终结两例 fail→ok；16 算法身份探针对拍 3 处具名差异；门禁 758 / 610 全绿 |
 | M6-d | 预留：以一次新的 297 名普查为范围来源 | 普查数字更新、缺口清单固定后再定 | 依赖 M5.2 的 `Lib/` 口径 | 范围待定 |
 | M6-e | `_asyncio` 的 `_CTask`/`_CFuture` 加速面（从 M6-c 摘出，单列一批） | `asyncio.Task`/`Future` 的 C 加速类型与参考同名；纯 Python 回退的可观察语义不变，`test_asyncio` 子集不回归 | 依赖 M6-a 的 async 运行时 | 未开始（切片从 1 起） |
 

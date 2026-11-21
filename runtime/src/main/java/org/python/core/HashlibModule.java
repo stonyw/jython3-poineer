@@ -527,17 +527,49 @@ final class HashlibModule {
                     .add("digest", (self, args, kw) -> ((HashObject) self).digestXof(args, kw))
                     .add("hexdigest", (self, args, kw) -> ((HashObject) self).hexdigestXof(args, kw))
                     .add("copy", (self, args, kw) -> ((HashObject) self).copy(args, kw));
-            for (PyType type : new PyType[] {PyType.BLAKE2B, PyType.BLAKE2S, PyType.HMAC}) {
+            for (PyType type : new PyType[] {PyType.SHAKE_128, PyType.SHAKE_256}) {
                 Members.of(type)
+                        .add("update", (self, args, kw) -> ((HashObject) self).update(args, kw))
+                        .add("digest", (self, args, kw) -> ((HashObject) self).digestXof(args, kw))
+                        .add("hexdigest", (self, args, kw) -> ((HashObject) self).hexdigestXof(args, kw))
+                        .add("copy", (self, args, kw) -> ((HashObject) self).copy(args, kw));
+            }
+            for (PyType type : FIXED_TYPES) {
+                Members table = Members.of(type)
                         .add("update", (self, args, kw) -> ((HashObject) self).update(args, kw))
                         .add("digest", (self, args, kw) -> ((HashObject) self).digest(args, kw))
                         .add("hexdigest", (self, args, kw) -> ((HashObject) self).hexdigest(args, kw))
                         .add("copy", (self, args, kw) -> ((HashObject) self).copy(args, kw));
+                // The reference's BLAKE2 types are their own constructors, so their parameter bounds
+                // are class attributes rather than module constants.
+                if (type == PyType.BLAKE2B) {
+                    table.addValue("SALT_SIZE", PyInt.of(16))
+                            .addValue("PERSON_SIZE", PyInt.of(16))
+                            .addValue("MAX_DIGEST_SIZE", PyInt.of(64))
+                            .addValue("MAX_KEY_SIZE", PyInt.of(64));
+                } else if (type == PyType.BLAKE2S) {
+                    table.addValue("SALT_SIZE", PyInt.of(8))
+                            .addValue("PERSON_SIZE", PyInt.of(8))
+                            .addValue("MAX_DIGEST_SIZE", PyInt.of(32))
+                            .addValue("MAX_KEY_SIZE", PyInt.of(32));
+                }
             }
         }
 
         @Override
         public PyObject getAttr(String name) {
+            if (isSha3Type(getType())) {
+                switch (name) {
+                    case "_rate_bits":
+                        return PyInt.of(blockSize * 8);
+                    case "_capacity_bits":
+                        return PyInt.of(1600 - blockSize * 8);
+                    case "_suffix":
+                        return PyBytes.of(new byte[] {(byte) (isShake(getType()) ? 0x1F : 0x06)});
+                    default:
+                        break;
+                }
+            }
             switch (name) {
                 case "name":
                     return PyStr.of(this.name);
@@ -561,7 +593,7 @@ final class HashlibModule {
             if (getType() == PyType.HMAC) {
                 return "HMAC";
             }
-            return name;
+            return getType().name();
         }
 
         private PyObject update(PyObject[] args, String[] kwNames) {
@@ -615,7 +647,7 @@ final class HashlibModule {
                 return "<" + name + " " + (getType() == PyType.HASH ? "_hashlib.HASH" : "_hashlib.HASHXOF")
                         + " object @ 0x" + address + ">";
             }
-            return "<_blake2." + name + " object at 0x" + address + ">";
+            return "<" + getType().filedName() + " object at 0x" + address + ">";
         }
     }
 
@@ -654,7 +686,138 @@ final class HashlibModule {
         "sha3_224", "sha3_256", "sha3_384", "sha3_512", "shake_128", "shake_256", "blake2b", "blake2s"
     };
 
+    /** The types whose objects share the fixed-length {@code digest} and {@code hexdigest}. */
+    private static final PyType[] FIXED_TYPES = {
+        PyType.BLAKE2B, PyType.BLAKE2S, PyType.HMAC,
+        PyType.MD5, PyType.SHA1,
+        PyType.SHA224_TYPE, PyType.SHA256_TYPE, PyType.SHA384_TYPE, PyType.SHA512_TYPE,
+        PyType.SHA512_224_TYPE, PyType.SHA512_256_TYPE,
+        PyType.SHA3_224, PyType.SHA3_256, PyType.SHA3_384, PyType.SHA3_512
+    };
+
+    private static boolean isSha3Type(PyType type) {
+        return type == PyType.SHA3_224 || type == PyType.SHA3_256 || type == PyType.SHA3_384
+                || type == PyType.SHA3_512 || isShake(type);
+    }
+
+    private static boolean isShake(PyType type) {
+        return type == PyType.SHAKE_128 || type == PyType.SHAKE_256;
+    }
+
+    /** The instance type one of the algorithm modules' own constructors makes. */
+    private static PyType algorithmType(String name) {
+        switch (name) {
+            case "md5":
+                return PyType.MD5;
+            case "sha1":
+                return PyType.SHA1;
+            case "sha224":
+                return PyType.SHA224_TYPE;
+            case "sha256":
+                return PyType.SHA256_TYPE;
+            case "sha384":
+                return PyType.SHA384_TYPE;
+            case "sha512":
+                return PyType.SHA512_TYPE;
+            case "sha512_224":
+                return PyType.SHA512_224_TYPE;
+            case "sha512_256":
+                return PyType.SHA512_256_TYPE;
+            case "sha3_224":
+                return PyType.SHA3_224;
+            case "sha3_256":
+                return PyType.SHA3_256;
+            case "sha3_384":
+                return PyType.SHA3_384;
+            case "sha3_512":
+                return PyType.SHA3_512;
+            case "shake_128":
+                return PyType.SHAKE_128;
+            case "shake_256":
+                return PyType.SHAKE_256;
+            case "blake2b":
+                return PyType.BLAKE2B;
+            case "blake2s":
+                return PyType.BLAKE2S;
+            default:
+                throw unsupportedDigest();
+        }
+    }
+
+    /**
+     * Whether {@code type} is one of the constructors that {@code _sha3} and {@code _blake2} spell as
+     * types, which the reference calls directly through {@code tp_new}.
+     */
+    static boolean constructs(PyType type) {
+        return isSha3Type(type) || type == PyType.BLAKE2B || type == PyType.BLAKE2S;
+    }
+
+    /** Calls one of those constructors; {@code type} itself is the module attribute. */
+    static PyObject constructWithType(PyType type, PyObject[] args, String[] kwNames) {
+        if (type == PyType.BLAKE2B) {
+            return blake2("blake2b", args, kwNames);
+        }
+        if (type == PyType.BLAKE2S) {
+            return blake2("blake2s", args, kwNames);
+        }
+        String name = type.name();
+        return construct(name, args, kwNames, name, type);
+    }
+
+    private static boolean blake2Keyword(String keyword) {
+        switch (keyword) {
+            case "data":
+            case "string":
+            case "digest_size":
+            case "key":
+            case "salt":
+            case "person":
+            case "fanout":
+            case "depth":
+            case "leaf_size":
+            case "node_offset":
+            case "node_depth":
+            case "inner_size":
+            case "last_node":
+            case "usedforsecurity":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * Clinic's duplicate-argument refusal: a parameter given by both position and name.
+     *
+     * <p>{@code dataPosition} is 1 where {@code data} is the first parameter, 2 for {@code new}, whose
+     * first is {@code name}. The reference checks this before unknown keywords, which it in turn checks
+     * before the {@code data}/{@code string} conflict.
+     */
+    private static void refuseDuplicateData(
+            String function, PyObject[] args, String[] kwNames, int dataPosition) {
+        if (kwNames == null) {
+            return;
+        }
+        int positional = Arguments.positional(args, kwNames);
+        if (positional < dataPosition) {
+            return;
+        }
+        for (String keyword : kwNames) {
+            if (keyword.equals("data")) {
+                throw Slots.typeError(
+                        "argument for %s() given by name ('data') and position (%d)",
+                        function, positional);
+            }
+        }
+    }
+
     private static PyObject construct(String name, PyObject[] args, String[] kwNames, String function) {
+        return construct(name, args, kwNames, function, null);
+    }
+
+    private static PyObject construct(
+            String name, PyObject[] args, String[] kwNames, String function, PyType type) {
+        refuseDuplicateData(function, args, kwNames, 1);
         // `usedforsecurity` and `string` are keyword-only: only `data` — and, for `new`, `name` — may
         // arrive positionally, so `sha256(b'x', b'y')` is an arity complaint rather than a second value.
         int limit = function.equals("new") ? 2 : 1;
@@ -670,17 +833,18 @@ final class HashlibModule {
                 kwNames,
                 new String[] {"data", "usedforsecurity", "string"},
                 new PyObject[] {PyNone.INSTANCE, PyBool.TRUE, PyNone.INSTANCE});
-        return construct(name, values[0], values[2], function);
+        return construct(name, values[0], values[2], function, type);
     }
 
     /**
      * {@code name(data=b'', *, usedforsecurity=True, string=<deprecated>)}.
      *
      * <p>The reference still accepts {@code string} and refuses it only when {@code data} was given too;
-     * the two are otherwise the same argument under two names.
+     * the two are otherwise the same argument under two names. {@code type} is the instance type to
+     * make, or {@code null} for {@code _hashlib}'s own {@code HASH}/{@code HASHXOF}.
      */
     private static PyObject construct(
-            String name, PyObject data, PyObject string, String function) {
+            String name, PyObject data, PyObject string, String function, PyType type) {
         if (string != null && string != PyNone.INSTANCE) {
             if (data != null && data != PyNone.INSTANCE) {
                 throw Slots.typeError(
@@ -689,7 +853,7 @@ final class HashlibModule {
             }
             data = string;
         }
-        HashObject object = newHash(name);
+        HashObject object = newHash(name, type);
         if (data != null && data != PyNone.INSTANCE) {
             object.engine.update(octets(data));
         }
@@ -701,10 +865,11 @@ final class HashlibModule {
         if (value instanceof PyStr) {
             throw Slots.typeError("Strings must be encoded before hashing");
         }
-        if (!(value instanceof PyBytes || value instanceof PyByteArray || value instanceof PyMemoryView)) {
+        byte[] octets = PyMemoryView.bufferIfAny(value);
+        if (octets == null) {
             throw Slots.typeError("object supporting the buffer API required");
         }
-        return PyMemoryView.bufferOctets(value);
+        return octets;
     }
 
     /**
@@ -727,35 +892,45 @@ final class HashlibModule {
     }
 
     static HashObject newHash(String name) {
+        return newHash(name, null);
+    }
+
+    /**
+     * One algorithm's object, typed {@code type} when the module-specific constructor asked for it and
+     * {@code HASH}/{@code HASHXOF} otherwise, which is what {@code _hashlib}'s own entry points make.
+     */
+    private static HashObject newHash(String name, PyType type) {
+        PyType fixed = type == null ? PyType.HASH : type;
+        PyType extendable = type == null ? PyType.HASHXOF : type;
         switch (name) {
             case "md5":
-                return new HashObject(PyType.HASH, "md5", 16, 64, new DigestEngine("MD5"));
+                return new HashObject(fixed, "md5", 16, 64, new DigestEngine("MD5"));
             case "sha1":
-                return new HashObject(PyType.HASH, "sha1", 20, 64, new DigestEngine("SHA-1"));
+                return new HashObject(fixed, "sha1", 20, 64, new DigestEngine("SHA-1"));
             case "sha224":
-                return new HashObject(PyType.HASH, "sha224", 28, 64, new DigestEngine("SHA-224"));
+                return new HashObject(fixed, "sha224", 28, 64, new DigestEngine("SHA-224"));
             case "sha256":
-                return new HashObject(PyType.HASH, "sha256", 32, 64, new DigestEngine("SHA-256"));
+                return new HashObject(fixed, "sha256", 32, 64, new DigestEngine("SHA-256"));
             case "sha384":
-                return new HashObject(PyType.HASH, "sha384", 48, 128, new DigestEngine("SHA-384"));
+                return new HashObject(fixed, "sha384", 48, 128, new DigestEngine("SHA-384"));
             case "sha512":
-                return new HashObject(PyType.HASH, "sha512", 64, 128, new DigestEngine("SHA-512"));
+                return new HashObject(fixed, "sha512", 64, 128, new DigestEngine("SHA-512"));
             case "sha512_224":
-                return new HashObject(PyType.HASH, "sha512_224", 28, 128, new DigestEngine("SHA-512/224"));
+                return new HashObject(fixed, "sha512_224", 28, 128, new DigestEngine("SHA-512/224"));
             case "sha512_256":
-                return new HashObject(PyType.HASH, "sha512_256", 32, 128, new DigestEngine("SHA-512/256"));
+                return new HashObject(fixed, "sha512_256", 32, 128, new DigestEngine("SHA-512/256"));
             case "sha3_224":
-                return new HashObject(PyType.HASH, "sha3_224", 28, 144, new DigestEngine("SHA3-224"));
+                return new HashObject(fixed, "sha3_224", 28, 144, new DigestEngine("SHA3-224"));
             case "sha3_256":
-                return new HashObject(PyType.HASH, "sha3_256", 32, 136, new DigestEngine("SHA3-256"));
+                return new HashObject(fixed, "sha3_256", 32, 136, new DigestEngine("SHA3-256"));
             case "sha3_384":
-                return new HashObject(PyType.HASH, "sha3_384", 48, 104, new DigestEngine("SHA3-384"));
+                return new HashObject(fixed, "sha3_384", 48, 104, new DigestEngine("SHA3-384"));
             case "sha3_512":
-                return new HashObject(PyType.HASH, "sha3_512", 64, 72, new DigestEngine("SHA3-512"));
+                return new HashObject(fixed, "sha3_512", 64, 72, new DigestEngine("SHA3-512"));
             case "shake_128":
-                return new HashObject(PyType.HASHXOF, "shake_128", 0, 168, new ShakeEngine(168));
+                return new HashObject(extendable, "shake_128", 0, 168, new ShakeEngine(168));
             case "shake_256":
-                return new HashObject(PyType.HASHXOF, "shake_256", 0, 136, new ShakeEngine(136));
+                return new HashObject(extendable, "shake_256", 0, 136, new ShakeEngine(136));
             case "blake2b":
                 return new HashObject(PyType.BLAKE2B, "blake2b", 64, 128,
                         new Blake2Engine(true, 64, 0, new byte[16], new byte[16], 1, 1, 0, 0, 0, 0, false));
@@ -767,6 +942,25 @@ final class HashlibModule {
         }
     }
 
+    /**
+     * BLAKE2's unsigned parameters: a negative value is a {@code ValueError}, one too wide for the
+     * parameter an {@code OverflowError}, in the words the reference uses for each.
+     */
+    private static long unsigned(String parameter, PyObject value, int bits) {
+        java.math.BigInteger number = Numbers.asIndex(value);
+        if (number.signum() < 0) {
+            throw Slots.valueError("Cannot convert negative int");
+        }
+        if (number.bitLength() > bits) {
+            throw PyRaise.raise(
+                    ExceptionTypes.OVERFLOW_ERROR,
+                    parameter.equals("leaf_size") || bits == 48
+                            ? parameter + " is too large"
+                            : "Python int too large for C unsigned long long");
+        }
+        return number.longValue();
+    }
+
     private static PyObject blake2(String name, PyObject[] args, String[] kwNames) {
         boolean wide = name.equals("blake2b");
         int maxDigest = wide ? 64 : 32;
@@ -774,6 +968,30 @@ final class HashlibModule {
         int positional = Arguments.positional(args, kwNames);
         if (positional > 1) {
             throw Slots.typeError("%s() takes at most 1 positional argument (%d given)", name, positional);
+        }
+        // Clinic validates in this order: a duplicated `data` first, then unknown keywords, then the
+        // `data`/`string` conflict, and only then the parameter values themselves.
+        boolean stringGiven = false;
+        boolean dataInKeywords = false;
+        if (kwNames != null) {
+            for (String keyword : kwNames) {
+                if (keyword.equals("data")) {
+                    if (positional == 1) {
+                        throw Slots.typeError(
+                                "argument for %s() given by name ('data') and position (1)", name);
+                    }
+                    dataInKeywords = true;
+                } else if (keyword.equals("string")) {
+                    stringGiven = true;
+                } else if (!blake2Keyword(keyword)) {
+                    throw Slots.typeError("%s() got an unexpected keyword argument '%s'", name, keyword);
+                }
+            }
+        }
+        if (stringGiven && (positional == 1 || dataInKeywords)) {
+            throw Slots.typeError(
+                    "'data' and 'string' are mutually exclusive and support for 'string' keyword"
+                            + " parameter is slated for removal in a future version.");
         }
         byte[] data = positional == 1 ? octets(args[0]) : new byte[0];
         int digestSize = maxDigest;
@@ -792,6 +1010,9 @@ final class HashlibModule {
                 PyObject value = args[positional + i];
                 switch (kwNames[i]) {
                     case "data":
+                        data = octets(value);
+                        break;
+                    case "string":
                         data = octets(value);
                         break;
                     case "digest_size":
@@ -813,10 +1034,10 @@ final class HashlibModule {
                         depth = (int) Numbers.clipped(value);
                         break;
                     case "leaf_size":
-                        leafSize = Numbers.clipped(value);
+                        leafSize = unsigned("leaf_size", value, 32);
                         break;
                     case "node_offset":
-                        nodeOffset = Numbers.clipped(value);
+                        nodeOffset = unsigned("node_offset", value, wide ? 64 : 48);
                         break;
                     case "node_depth":
                         nodeDepth = (int) Numbers.clipped(value);
@@ -841,9 +1062,6 @@ final class HashlibModule {
         }
         if (key.length > maxDigest) {
             throw Slots.valueError("maximum key length is %d bytes", maxDigest);
-        }
-        if (leafSize < 0) {
-            throw Slots.valueError("Cannot convert negative int");
         }
         if (depth < 1 || depth > 255) {
             throw Slots.valueError("depth must be between 1 and 255");
@@ -1038,22 +1256,44 @@ final class HashlibModule {
         hashlib.set("compare_digest", new PyNativeFunction("compare_digest", HashlibModule::compareDigest));
         hashlib.set("get_fips_mode", new PyNativeFunction("get_fips_mode", (a, k) -> PyInt.of(0)));
         List<PyObject> names = new ArrayList<>();
+        PyDict constructors = PyDict.empty();
         for (String name : NAMES) {
-            hashlib.set("openssl_" + name, new PyNativeFunction(
+            PyNativeFunction openssl = new PyNativeFunction(
                     "openssl_" + name,
-                    (args, kwNames) -> construct(name, args, kwNames, "openssl_" + name)));
+                    (args, kwNames) -> construct(name, args, kwNames, "openssl_" + name));
+            hashlib.set("openssl_" + name, openssl);
+            constructors.setItem(openssl, PyStr.of(name));
             names.add(PyStr.of(name));
         }
+        // The reference files its own constructors as a read-only {constructor: name} mapping; the
+        // `hashlib` wrapper and its tests ask whether a constructor is one of them.
+        hashlib.set("_constructors", PyMappingProxy.of(constructors));
         hashlib.set("openssl_md_meth_names", PyFrozenSet.of(names.toArray(new PyObject[0])));
 
         PyModule md5 = alphabet("_md5", "md5");
+        md5.set("MD5Type", PyType.MD5);
         PyModule sha1 = alphabet("_sha1", "sha1");
+        sha1.set("SHA1Type", PyType.SHA1);
         PyModule sha2 = alphabet("_sha2", "sha224", "sha256", "sha384", "sha512", "sha512_224", "sha512_256");
-        PyModule sha3 = alphabet("_sha3", "sha3_224", "sha3_256", "sha3_384", "sha3_512", "shake_128", "shake_256");
+        sha2.set("SHA224Type", PyType.SHA224_TYPE);
+        sha2.set("SHA256Type", PyType.SHA256_TYPE);
+        sha2.set("SHA384Type", PyType.SHA384_TYPE);
+        sha2.set("SHA512Type", PyType.SHA512_TYPE);
+        // The reference's `_sha2` has no SHA-512/t constructors; ours does, so their types come too.
+        sha2.set("SHA512_224Type", PyType.SHA512_224_TYPE);
+        sha2.set("SHA512_256Type", PyType.SHA512_256_TYPE);
+        PyModule sha3 = new PyModule("_sha3");
+        PyRuntime.markBuiltIn(sha3, "_sha3");
+        sha3.set("sha3_224", PyType.SHA3_224);
+        sha3.set("sha3_256", PyType.SHA3_256);
+        sha3.set("sha3_384", PyType.SHA3_384);
+        sha3.set("sha3_512", PyType.SHA3_512);
+        sha3.set("shake_128", PyType.SHAKE_128);
+        sha3.set("shake_256", PyType.SHAKE_256);
         PyModule blake2 = new PyModule("_blake2");
         PyRuntime.markBuiltIn(blake2, "_blake2");
-        blake2.set("blake2b", new PyNativeFunction("blake2b", (args, kw) -> blake2("blake2b", args, kw)));
-        blake2.set("blake2s", new PyNativeFunction("blake2s", (args, kw) -> blake2("blake2s", args, kw)));
+        blake2.set("blake2b", PyType.BLAKE2B);
+        blake2.set("blake2s", PyType.BLAKE2S);
         return new PyModule[] {hashlib, md5, sha1, sha2, sha3, blake2};
     }
 
@@ -1061,12 +1301,14 @@ final class HashlibModule {
         PyModule module = new PyModule(moduleName);
         PyRuntime.markBuiltIn(module, moduleName);
         for (String name : names) {
-            module.set(name, new PyNativeFunction(name, (args, kw) -> construct(name, args, kw, name)));
+            module.set(name, new PyNativeFunction(
+                    name, (args, kw) -> construct(name, args, kw, name, algorithmType(name))));
         }
         return module;
     }
 
     private static PyObject newHash(PyObject[] args, String[] kwNames) {
+        refuseDuplicateData("new", args, kwNames, 2);
         int positional = Arguments.positional(args, kwNames);
         if (positional > 2) {
             throw Slots.typeError(
@@ -1084,7 +1326,7 @@ final class HashlibModule {
                     "new() argument 'name' must be str, not %s", Slots.argumentName(values[0]));
         }
         String name = ((PyStr) values[0]).getValue();
-        return construct(name, values[1], values[3], "new");
+        return construct(name, values[1], values[3], "new", null);
     }
 
     private static PyObject compareDigest(PyObject[] args, String[] kwNames) {

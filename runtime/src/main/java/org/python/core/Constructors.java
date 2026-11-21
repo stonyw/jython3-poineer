@@ -64,6 +64,9 @@ final class Constructors {
         if (type == PyType.TOKENIZER_ITER) {
             return PyTokenizerIter.called(args, keywordNames);
         }
+        if (HashlibModule.constructs(type)) {
+            return HashlibModule.constructWithType(type, args, keywordNames);
+        }
         if (type == PyType.FLOAT) {
             return floating(args, keywordNames);
         }

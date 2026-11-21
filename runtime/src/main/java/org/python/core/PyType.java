@@ -1837,13 +1837,67 @@ public class PyType extends PyObject {
     /** {@code _hashlib.HMAC}: the keyed digest {@code hmac.new} wraps. */
     public static final PyType HMAC = builtin("HMAC").filedUnder("_hashlib.HMAC").withoutNew();
 
-    /** {@code _blake2.blake2b}: the 64-bit BLAKE2 value type. */
-    public static final PyType BLAKE2B =
-            builtin("blake2b").filedUnder("_blake2.blake2b").withoutNew();
+    /** {@code _md5.md5}: the type of what {@code _md5.md5()} makes. */
+    public static final PyType MD5 = builtin("md5").filedUnder("_md5.md5").withoutNew();
 
-    /** {@code _blake2.blake2s}: the 32-bit BLAKE2 value type. */
-    public static final PyType BLAKE2S =
-            builtin("blake2s").filedUnder("_blake2.blake2s").withoutNew();
+    /** {@code _sha1.sha1}: the type of what {@code _sha1.sha1()} makes. */
+    public static final PyType SHA1 = builtin("sha1").filedUnder("_sha1.sha1").withoutNew();
+
+    /** {@code _sha2.SHA224Type}: the type of what {@code _sha2.sha224()} makes. */
+    public static final PyType SHA224_TYPE =
+            builtin("SHA224Type").filedUnder("_sha2.SHA224Type").withoutNew();
+
+    /** {@code _sha2.SHA256Type}: the type of what {@code _sha2.sha256()} makes. */
+    public static final PyType SHA256_TYPE =
+            builtin("SHA256Type").filedUnder("_sha2.SHA256Type").withoutNew();
+
+    /** {@code _sha2.SHA384Type}: the type of what {@code _sha2.sha384()} makes. */
+    public static final PyType SHA384_TYPE =
+            builtin("SHA384Type").filedUnder("_sha2.SHA384Type").withoutNew();
+
+    /** {@code _sha2.SHA512Type}: the type of what {@code _sha2.sha512()} makes. */
+    public static final PyType SHA512_TYPE =
+            builtin("SHA512Type").filedUnder("_sha2.SHA512Type").withoutNew();
+
+    /**
+     * The type of what this runtime's {@code _sha2.sha512_224} makes.
+     *
+     * <p>The reference's {@code _sha2} has no constructor for the two SHA-512/t digests at all, so this
+     * pair of types is an addition rather than a copy; the naming follows its four siblings.
+     */
+    public static final PyType SHA512_224_TYPE =
+            builtin("SHA512_224Type").filedUnder("_sha2.SHA512_224Type").withoutNew();
+
+    /** The type of what this runtime's {@code _sha2.sha512_256} makes; see {@link #SHA512_224_TYPE}. */
+    public static final PyType SHA512_256_TYPE =
+            builtin("SHA512_256Type").filedUnder("_sha2.SHA512_256Type").withoutNew();
+
+    /**
+     * {@code _sha3.sha3_224}: this one is the constructor and its own instance type, as the reference's
+     * HACL modules write them.
+     */
+    public static final PyType SHA3_224 = builtin("sha3_224").filedUnder("_sha3.sha3_224");
+
+    /** {@code _sha3.sha3_256}; see {@link #SHA3_224}. */
+    public static final PyType SHA3_256 = builtin("sha3_256").filedUnder("_sha3.sha3_256");
+
+    /** {@code _sha3.sha3_384}; see {@link #SHA3_224}. */
+    public static final PyType SHA3_384 = builtin("sha3_384").filedUnder("_sha3.sha3_384");
+
+    /** {@code _sha3.sha3_512}; see {@link #SHA3_224}. */
+    public static final PyType SHA3_512 = builtin("sha3_512").filedUnder("_sha3.sha3_512");
+
+    /** {@code _sha3.shake_128}: the extendable-output constructor; see {@link #SHA3_224}. */
+    public static final PyType SHAKE_128 = builtin("shake_128").filedUnder("_sha3.shake_128");
+
+    /** {@code _sha3.shake_256}; see {@link #SHAKE_128}. */
+    public static final PyType SHAKE_256 = builtin("shake_256").filedUnder("_sha3.shake_256");
+
+    /** {@code _blake2.blake2b}: the 64-bit BLAKE2 type, which is its own constructor. */
+    public static final PyType BLAKE2B = builtin("blake2b").filedUnder("_blake2.blake2b");
+
+    /** {@code _blake2.blake2s}: the 32-bit BLAKE2 type, which is its own constructor. */
+    public static final PyType BLAKE2S = builtin("blake2s").filedUnder("_blake2.blake2s");
 
     /**
      * The name this type is written down with, which is CPython's {@code tp_name}.
