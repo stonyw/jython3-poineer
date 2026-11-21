@@ -48,6 +48,10 @@ final class DatetimeModule {
         // `_datetime.date.__module__` reads "datetime" in the reference too. The module's own name is
         // `_datetime`, and that is what `import` and `__name__` have to answer, so it goes back now.
         built.set("__name__", PyStr.interned("_datetime"));
+        // `_datetimemodule.c` ends by publishing its C API under a capsule, and `datetime` re-exports
+        // the name because `from _datetime import *` takes it. No C extension here opens it, but the
+        // name is part of the module's surface and `test_types` asks for its type.
+        built.set("datetime_CAPI", new PyCapsule("datetime.datetime_CAPI", new Object()));
         PyRuntime.registerBuiltInModule("_datetime", built);
         module = built;
         return built;

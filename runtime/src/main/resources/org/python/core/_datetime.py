@@ -12,7 +12,7 @@
 #     name back once this file has run.
 
 __all__ = ("date", "datetime", "time", "timedelta", "timezone", "tzinfo",
-           "MINYEAR", "MAXYEAR", "UTC")
+           "MINYEAR", "MAXYEAR", "UTC", "datetime_CAPI")
 
 __name__ = "datetime"
 

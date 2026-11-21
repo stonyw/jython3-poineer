@@ -3486,5 +3486,32 @@ Stage A 与之仅两处不同：`test_io` 513→514 ok / 85→84 fail，`test_ss
   `-c "print(1+1)"` → `2`，exit 0。
 - 门禁：`:embedding:test` 610 例全绿（子进程走测试 class path，Stage A 用例不受影响）。
 
+## M6-b 切片 1：`_datetime` 的 `datetime_CAPI` 胶囊（2026-11-21）
+
+**范围**：`runtime` 新增 `PyCapsule` 值类型（`types.CapsuleType` 名下），`_datetime` 模块在源码
+跑完后发布 `datetime_CAPI`；`_datetime.py` 资源文件的 `__all__` 补上该名字，使
+`Lib/datetime.py` 的 `from _datetime import *` 与参考一样把它带进 `datetime` 命名空间。
+
+**对照参考**：
+
+- `_datetimemodule.c` 末尾用 `PyCapsule_New(capi, "datetime.datetime_CAPI", NULL)` 建胶囊并
+  `PyModule_Add(module, "datetime_CAPI", capsule)`；`Include/datetime.h` 的
+  `PyDateTime_CAPSULE_NAME` 就是这一串。
+- 参考 `_datetime` 没有 `__all__`；本运行时用纯 Python 源实现，源里自带 `__all__`，因此把它补进
+  该元组而不是删掉——否则 `import sys` 会以 `datetime.sys` 泄漏进命名空间。最终 `dir(datetime)`
+  的公开名与 3.14.10 的十项逐项相同。
+
+**实现**：`PyCapsule(String name, Object pointer)` 持有名字与指针占位；`repr`/`str` 为
+`<capsule object "…" at 0x…>`；`hash()` 用身份哈希；`PyType.CAPSULE` 仍 `withoutNew()`，
+构造语句照旧报 `TypeError: cannot create 'PyCapsule' instances`。
+
+**判据与证据**（默认原生前端，`embedding/build/install/jy3`）：
+
+- `PyCapsule` 单元测试 2 例（类型/名字/显示/身份哈希；类型拒绝构造）通过；`:runtime:test`
+  全绿。
+- 发布产物：`type(_datetime.datetime_CAPI)` 为 `builtins.PyCapsule`，`repr` 形状与参考一致，
+  `gc.is_tracked` 为 `False`；`datetime.datetime_CAPI is _datetime.datetime_CAPI` 为真。
+- `test_types.TypesTests.test_capsule_type` 由 error 转 ok。
+
 
 
