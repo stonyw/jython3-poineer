@@ -51,7 +51,8 @@ public final class PyRuntime {
                 "_codecs_kr", "_codecs_tw", "_codecs_iso2022", "errno", "math", "time", "posix", "termios",
                 "_collections",
                 "unicodedata", "resource", "_typing", "_testinternalcapi", "_warnings", "_operator",
-                "_csv", "_stat", "_symtable", "_json", "_statistics", "_functools", "_queue", "zxJDBC"};
+                "_csv", "_stat", "_symtable", "_json", "_statistics", "_functools", "_queue", "zxJDBC",
+                "_elementtree"};
 
     /** Whether {@code name} is one of the modules this runtime builds itself. */
     static boolean isBuiltinModuleName(String name) {
@@ -977,6 +978,12 @@ public final class PyRuntime {
         }
         if (name.equals("pyexpat")) {
             return keep(PyexpatModule.install(), name);
+        }
+        // `_elementtree` is built on first import and only then: its classes stand in for CPython's C
+        // types, so they are declared as subclasses of the ones `xml.etree.ElementTree` has just
+        // written, which does not exist until that module is halfway through executing.
+        if (name.equals("_elementtree")) {
+            return keep(ElementTreeModule.newModule(), name);
         }
         // `array` is built on first import for the same reason, one step further: its module exec
         // registers the type with `collections.abc.MutableSequence` (gh-153210 in 3.14 has no

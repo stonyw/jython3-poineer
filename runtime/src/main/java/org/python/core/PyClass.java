@@ -46,6 +46,18 @@ public class PyClass extends PyType {
     private boolean weakRefs;
 
     /**
+     * Whether this class refuses every attempt to write into its dictionary, which is CPython's
+     * {@code Py_TPFLAGS_IMMUTABLETYPE}.
+     *
+     * <p>A class Python wrote is mutable, and that is the default. The exception is a class a built-in
+     * module publishes to stand in for a C type: CPython's static types are immutable, so
+     * {@code _elementtree.Element.foo = 1} raises {@code TypeError} there and has to raise it here for
+     * the same class to answer the same way. {@link #immutable()} turns the flag on once the class is
+     * fully built.
+     */
+    private boolean immutable;
+
+    /**
      * CPython's {@code tp_basicsize}, as far as this runtime needs it: the shape a class's values
      * occupy, which is what two bases are compared by when one replaces the other.
      *
@@ -337,6 +349,7 @@ public class PyClass extends PyType {
      */
     @Override
     public PyObject setAttr(String attribute, PyObject value) {
+        refuseIfImmutable(attribute);
         PyObject hook = Specials.lookUp(getType(), "__setattr__");
         if (hook instanceof PyFunction function) {
             return function.call(new PyObject[] {this, PyStr.of(attribute), value}, null);
@@ -348,12 +361,35 @@ public class PyClass extends PyType {
     /** {@code del Point.kind}, which only removes what this class's own dictionary holds. */
     @Override
     public PyObject delAttr(String attribute) {
+        refuseIfImmutable(attribute);
         PyObject hook = Specials.lookUp(getType(), "__delattr__");
         if (hook instanceof PyFunction function) {
             return function.call(new PyObject[] {this, PyStr.of(attribute)}, null);
         }
         write(attribute, null);
         return PyNone.INSTANCE;
+    }
+
+    /**
+     * Turn this class into the stand-in for a C type, refusing every later write; see {@link #immutable}.
+     *
+     * <p>Called once, after the class is fully built and every member it publishes has been filed.
+     */
+    void immutable() {
+        immutable = true;
+    }
+
+    /**
+     * CPython's {@code type_setattro} refusal for a static type, before any metatype hook runs:
+     * {@code cannot set 'foo' attribute of immutable type 'xml.etree.ElementTree.Element'}.
+     */
+    private void refuseIfImmutable(String attribute) {
+        if (!immutable) {
+            return;
+        }
+        PyObject module = namespace.get(PyStr.interned("__module__"));
+        String owner = module instanceof PyStr text ? text.getValue() + "." + name() : name();
+        throw Slots.typeError("cannot set '%s' attribute of immutable type '%s'", attribute, owner);
     }
 
     /**

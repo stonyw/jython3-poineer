@@ -228,6 +228,17 @@
     `unknown encoding` 于声明名处）。`charmap_decode`/`charmap_encode` 25 例探针与 3.14.10 逐字相同；
     `test_xml_etree` 233 例由 6 failures + 2 errors 变为 **仅 1 error**（`test_bug_xmltoolkit63` 的
     `sys.getrefcount` 具名缺口）；门禁 runtime 758 / embedding 610 全绿。
+  - M6-b 切片 6（`_elementtree` 身份层与加速面）：`PyClass` 加 `immutable`（等价
+    `Py_TPFLAGS_IMMUTABLETYPE`），`PyRuntime` 登记 `_elementtree` 并新增包内 `moduleTable()`；
+    新文件 `ElementTreeModule` 以 Lib 的 Python 类为基类声明 heap 类型，补 `Element`/`SubElement`
+    的 C 语义（positional-only tag、`attrib` 关键字绑定与复制）、`__delattr__` 拒绝、不可变、
+    `remove`/`__deepcopy__` 在子元素比较期改动 children 时的行为、`_element_iterator` 惰性 DFS
+    且拒绝实例化、`XMLParser` 的四个方法在未初始化时统一报 `ValueError` 且 `_parse_whole` 同时接收
+    str/bytes。`import_fresh_module` 先导 `_elementtree` 的情形用「占位模块 + 引导导入 ET + 回写
+    加速名」处理。`test_xml_etree` 233 例仍 **1 error + 7 skips**（getrefcount 具名缺口）；
+    `test_xml_etree_c` 250 例 **0 failures + 4 errors + 7 skips**：此前因 `cET is None` 跳过的 18 例
+    加速器用例全部真实执行并通过，4 个 error 均为已登记硬墙（1 个 getrefcount，3 个 `SizeofTest`
+    需要 `sys.getsizeof`，§8 明确不做、不造结构体尺寸）；门禁 runtime 758 / embedding 610 全绿。
   - 七套测试终值与门禁计数（runtime / embedding）见
     [extension-batches.md](docs/plan/extension-batches.md) §2 与 [PLAN-progress.md](PLAN-progress.md)。
 
@@ -285,7 +296,7 @@ M6 整体 = **Python 扩展模块的兼容**。批次按对目标的实际价值
 | 批次 | 覆盖模块/能力 | 验收判据 | 依赖 | 状态 |
 |---|---|---|---|---|
 | M6-a | async/await（纯 Python `asyncio`）；`re`（`java.util.regex` + 差异清单）；free-threading 语义文档；`posix`/`_posixsubprocess`/`_socket`/`select`；压缩/哈希 | `test_asyncio` 子集；`re` 差异清单成文并有回归用例；subprocess/socket demo；七判据余量只落在已具名硬墙 | 无（Stage A 可测） | ✅ 收口 2026-11-15，切片 1–39 |
-| M6-b | `_elementtree`（C 类型身份 + 加速）；`_queue`；`_datetime` 的 C-API 胶囊 | `test_xml_etree_c` 可导入并通过；`queue` 加速面可用；`test_types` 的 method_descriptor 与 capsule 两例转 ok | Stage A 或 M5.1 编译；`Lib/` 由 M5.2 提供 | 进行中：切片 1–5 已完成，接着切片 6（`_elementtree`） |
+| M6-b | `_elementtree`（C 类型身份 + 加速）；`_queue`；`_datetime` 的 C-API 胶囊 | `test_xml_etree_c` 可导入并通过；`queue` 加速面可用；`test_types` 的 method_descriptor 与 capsule 两例转 ok | Stage A 或 M5.1 编译；`Lib/` 由 M5.2 提供 | ✅ 切片 1–6 完成（2026-11-22）：`test_xml_etree` 233 例仅 `getrefcount` 1 error；`test_xml_etree_c` 250 例 0 failures、4 个具名硬墙 error（getrefcount ×1、`SizeofTest` 需 `sys.getsizeof` ×3）、7 个上游平台 skip；门禁 758 / 610 全绿 |
 | M6-c | asyncgen hooks 真调用；`_hashlib` 家族类型身份（`_md5.md5` 等）；`_asyncio` 加速面 | hooks 在 `test_asyncio` 子集被实际调用；`type(_md5.md5())` 与参考同名；`_asyncio` 不改变纯 Python 回退的可观察语义 | 依赖 M6-a 的 async 运行时 | 未开始（切片从 1 起） |
 | M6-d | 预留：以一次新的 297 名普查为范围来源 | 普查数字更新、缺口清单固定后再定 | 依赖 M5.2 的 `Lib/` 口径 | 范围待定 |
 

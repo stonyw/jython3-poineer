@@ -3744,5 +3744,63 @@ Stage A 与之仅两处不同：`test_io` 513→514 ok / 85→84 fail，`test_ss
   字节报出；本读取器一次 `Parse` 只先解码当前块，块内非法字节先报。② 上面 `*x0213` 表的 2000/2004
   修订差异。
 
+## M6-b 切片 6：`_elementtree` 的类型身份与加速面（2026-11-21）
+
+**范围**：让 `import _elementtree` 成立，并把 `test_xml_etree_c` 的加速器断言全部真实跑起来：
+类型身份、不可变类型、`del` 元素属性被拒、迭代器自有类型且不可实例化、未初始化解析器、
+`Element`/`SubElement` 的关键字与 attrib 语义、`remove`/`__deepcopy__` 在子元素比较期改动
+children 时的行为、`_parse_whole` 对 str/bytes 两种源的处理。
+
+**参考对照（CPython 3.14.10，`Modules/_elementtree.c`）**：
+- 身份：`Element`/`TreeBuilder`/`XMLParser`/`ParseError` 的 `__module__` 是
+  `xml.etree.ElementTree`，`SubElement.__module__` 是 `_elementtree`；`iter(e)` 的类型名为
+  `_elementtree._element_iterator`，但**不**出现在模块属性中。
+- `Element(tag, /, attrib=None, **extra)`：在第二个位置参数出现之前，`attrib=` 绑定 attrib 参数；
+  出现第二个位置参数后，`attrib=` 变成名为 attrib 的普通属性。非 dict 时位置参数报
+  `Element() argument 2 must be dict, not X`，关键字报 `attrib must be dict, not X`。
+- `SubElement(parent, tag, attrib={}, **extra)`：第三个位置参数存在时关键字 attrib 变普通属性。
+- `Element.remove(x)`：循环条件 `self->extra && i < length`；比较返回真后再查一次，数组已被
+  `clear()` 置空（`extra == NULL`）或被 `del root[:]` 截短时返回 None 而非删除。
+- `Element.__deepcopy__(memo)`：每轮重读子元素个数；`clear()` 让 extra 消失时立即停止；
+  子元素仍必须是 Element，否则 `TypeError`。
+- `_parse_whole(file)`：按 65536 字节读；str 与 bytes 都喂给 `feed`；空块或非 str/bytes 结束。
+- 未初始化 `XMLParser`：`close`/`feed`/`_parse_whole`/`_setevents` 报
+  `ValueError("XMLParser.__init__() wasn't called")`，`entity`/`target` 为 None。
+- `_set_factories` 返回被替换的旧工厂二元组。
+
+**实现**：
+- `PyClass`：新增 `immutable`（等价 `Py_TPFLAGS_IMMUTABLETYPE`），`setAttr`/`delAttr` 前置
+  `refuseIfImmutable`，沿用参考的 `cannot set '%s' attribute of immutable type '%s'`。
+- `PyRuntime`：`BUILTIN_MODULE_NAMES` 加 `_elementtree`，`builtinModule` 特判到
+  `ElementTreeModule.newModule()`；新增包内 `moduleTable()`，让模块在首次导入中途登记的条目与
+  `importModule` 读的是同一张表。
+- `ElementTreeModule`（新文件）：以 Lib 的 Python 类为基类声明 heap 类型。`Element` 用 native
+  `__init__`/`__delattr__`/`__setstate__`/`remove`/`__deepcopy__`/`iter`；`SubElement` 是模块级
+  native 函数；`XMLParser` 用 native `__getattr__`/`feed`/`close`/`_parse_whole`/`_setevents`
+  并委托父类；`_element_iterator` 用惰性 DFS 遍历 `(element, index, yielded)` 栈，`__new__` 拒绝
+  实例化，`__reduce__` 拒绝复制/序列化。
+- 独立导入 `_elementtree`（`import_fresh_module` 先导 fresh 名）：先把只含 `_set_factories` 的
+  模块登记进 `sys.modules`，引导导入 `xml.etree.ElementTree`，再把加速名回写到它的 globals——
+  等价于它自己的 star import。若引导导入失败，占位条目被撤回。
+
+**判据与证据**（默认原生前端，`embedding/build/install/jy3`；参考 `/opt/homebrew/bin/python3.14`）：
+- `test_xml_etree`：**233 例，1 error + 7 skips**；唯一 error 仍是
+  `BugsTest.test_bug_xmltoolkit63`（`sys.getrefcount` 具名缺口，按约定不造返回值、不改断言）。
+- `test_xml_etree_c`：**250 例，0 failures + 4 errors + 7 skips**。此前 `cET is None` 导致的
+  18 例 "requires _elementtree" 跳过已消失；`MiscTests`（含不可变类型、拒绝实例化、未初始化
+  解析器、trashcan、`remove`/`clear` 竞态）、`TestAliasWorking`、`TestAcceleratorImported`
+  全部真实执行并通过。4 个 error 均落在已登记硬墙：1 个 `test_bug_xmltoolkit63`；
+  3 个 `SizeofTest`（断言 C 结构体 `5P`/`PnnP4P`/`8P` 尺寸，依赖 §8 明确不做的
+  `sys.getsizeof`，不造 `__sizeof__` 数字喂绿）。7 个 skip 全部是上游平台跳过：
+  c14n 的 QName/重复命名空间 4 例、`test_large_input` 需 6GB、`NoAcceleratorTest` 仅 Python 版、
+  expat 2.5 不支持 reparse deferral。
+- 门禁：`:runtime:test` **758** / `:embedding:test` **610**，均 0 failures / 0 errors
+  （首次并行跑两套时 embedding worker 出现一次 `java.io.EOFException`，单独重跑通过；
+  runtime 结果未被重跑）。
+
+**具名偏差**：JVM 无 C ABI，`_elementtree` 的类型体继承
+`Lib/xml/etree/ElementTree.py` 的类并补 C 可观察契约，而非独立的 C 结构；因此单独
+`import _elementtree` 会顺带导入 `xml.etree.ElementTree`（参考不会），这是类型定义的来源。
+
 
 
