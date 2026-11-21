@@ -185,6 +185,8 @@ final class GcModule {
         // A weak reference's callback is owed at the moment its referent dies; the collection just
         // asked for is where that moment becomes observable here.
         Weakref.drainDeaths();
+        // An async generator's finalizer is owed the same way, and for the same reason.
+        PyAsyncGenerator.drainDeaths();
         return PyInt.of(0);
     }
 

@@ -3802,5 +3802,55 @@ children 时的行为、`_parse_whole` 对 str/bytes 两种源的处理。
 `Lib/xml/etree/ElementTree.py` 的类并补 C 可观察契约，而非独立的 C 结构；因此单独
 `import _elementtree` 会顺带导入 `xml.etree.ElementTree`（参考不会），这是类型定义的来源。
 
+## M6-c 切片 1：asyncgen hooks 真调用（2026-11-22）
+
+**范围**：把 `sys.get/set_asyncgen_hooks` 保存的两个钩子从「只存不调」改为在参考的两个调用点
+真实调用——`firstiter` 在异步生成器 hooks 首次初始化时（`asend`/`athrow`/`aclose` 入口），
+`finalizer` 在对象死亡时。`_asyncio` 的 `_CTask`/`_CFuture` 同日起从 M6-c 判据摘出，单列为
+**M6-e**（不与预留的 M6-d 撞号）。
+
+**参考对照**（`refs/cpython/Objects/genobject.c`）：
+- `async_gen_init_hooks`：先置 `ag_hooks_inited`，把当前 `async_gen_finalizer` 记到对象上，
+  再调 `firstiter`；`firstiter` 抛错时调用点返回 NULL（`asend` 因此失败）。
+- `_PyGen_Finalize`：未完成的身体若带 finalizer，就把对象交给它并返回（由它安排 close）；
+  没有 finalizer 就地 `gen_close`；失败按 `Exception ignored while finalizing/closing generator %R`
+  走 `sys.unraisablehook`。
+- `ag_closed` 在正常完成或 aclose 走完时置位。
+
+**实现**：
+- `PyAsyncGenerator`：新增 `hooksInitialized`（`ag_hooks_inited`）与逐对象 `finalizer`；
+  `asend`/`athrow`/`aclose` 先 `initHooks()`。`initHooks` 在调用 `firstiter` 前登记死亡记录，
+  保证 firstiter 抛错或对象当场死亡时 finalizer 仍被欠着。
+- 死亡记录 `Death`：弱引用指向生成器对象（死亡即事件），强引用指向它的 `PyGenerator` engine
+  （finalizer 的职责就是关这个身体，而 JVM 不能把已回收对象交回）。engine 不回指包装对象，
+  所以持有 engine 不会让程序丢弃的那个对象活着。
+- `PyAsyncGenerator.drainDeaths()`：在 `gc.collect()` 的 `System.gc()` 之后调用，扫已死的弱引用，
+  未完成的身体按参考走 finalizer 或就地 close；钩子收到的是同一 engine 上的新包装对象
+  （同一身体/帧、不同 identity），失败按参考措辞报 unraisable，不逃进 `gc.collect()`。
+- `Weakref.isWeakrefable` 收录 `PyAsyncGenerator`（参考的 `async_generator` 有 weaklist，
+  `asyncio` 的 `_asyncgens` WeakSet 靠它登记）；`PyRuntime` 增加包内钩子读取口。
+- 参照 `gc.collect` 的既有约定：`Weakref.drainDeaths()` 之后接
+  `PyAsyncGenerator.drainDeaths()`。
+
+**判据与证据**（默认原生前端，`embedding/build/install/jy3`；参考 `/opt/homebrew/bin/python3.14`）：
+- `test_asyncio.test_base_events` 的两例目标用例
+  `BaseEventLoopTests.test_asyncgen_finalization_by_gc` 与
+  `..._in_other_thread`：切片前均因 `status['finalized']` 为假而 fail，切片后均 ok（2/2）。
+  线程池变体证明 finalizer 在 `gc.collect` 的调用线程上触发后，`call_soon_threadsafe` 的
+  `agen.aclose()` 仍能在 loop 上跑完。
+- 差分探针（with-finalizer / no-finalizer / firstiter 抛错）在 jy3 与 3.14.10 下输出逐字节一致：
+  顺序为 `before-iter → first:async_generator → body-start → after-iter → final → after-gc →
+  after-sleep → body-finally`；无 finalizer 时 `body-finally` 发生在 `after-gc` 之前；
+  firstiter 抛错时 `__anext__` 以该异常失败。
+- `test_asyncio.test_base_events` 全文件：**115 例，5 failures + 4 errors + 1 skip**。剩余失败
+  全是 socket/SSL/getnameinfo 与异常处理显示项（`test_create_connection_*`、
+  `test_default_exc_handler_*`、`test_set_exc_handler_*`），与 hooks 无关；asyncgen 相关两例
+  已在其中转 ok。
+- 门禁：`:runtime:test` **758** / `:embedding:test` **610**，均 0 failures / 0 errors。
+
+**具名偏差**：finalizer 只能在显式 `gc.collect()` 的安全点兑现（没有参考的自动触发）；
+交回的对象是同一 engine 上的新包装对象，与参考「交回原对象」在 identity 上不同；
+`firstiter` 之后的 `_asyncgens` 登记与 `shutdown_asyncgens()` 的关闭行为不受影响。
+
 
 

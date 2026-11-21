@@ -1,5 +1,9 @@
 package org.python.core;
 
+import java.lang.ref.WeakReference;
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * An async generator: the object an {@code async def} body with a {@code yield} answers with.
  *
@@ -38,26 +42,137 @@ final class PyAsyncGenerator extends PyObject {
             .addNoArgument(
                     "__anext__", self -> ((PyAsyncGenerator) self).asend(PyNone.INSTANCE));
 
+    /**
+     * One async generator that may still owe its finalizer.
+     *
+     * <p>The wrapper is held weakly because its death is the event, while the engine it left behind is
+     * held strongly because the finalizer's whole job is to close that body — and a JVM cannot hand a
+     * collected object back. The engine does not point at the wrapper, so holding it keeps the body
+     * reachable without keeping the object the program dropped alive.
+     */
+    private static final class Death {
+        final WeakReference<PyAsyncGenerator> viewer;
+        final PyGenerator engine;
+        final PyObject finalizer;
+        boolean delivered;
+
+        Death(PyAsyncGenerator viewer, PyGenerator engine, PyObject finalizer) {
+            this.viewer = new WeakReference<>(viewer);
+            this.engine = engine;
+            this.finalizer = finalizer;
+        }
+    }
+
+    /** The rows {@link #drainDeaths()} has to look at, in the order they were started. */
+    private static final List<Death> DEATHS = new ArrayList<>();
+
     private final PyGenerator engine;
+
+    /** {@code ag_hooks_inited}: the firstiter hook is owed once, at the first entry. */
+    private boolean hooksInitialized;
+
+    /** {@code ag_origin_or_finalizer}: the finalizer captured when the hooks were initialized. */
+    private PyObject finalizer = PyNone.INSTANCE;
 
     PyAsyncGenerator(Frame frame) {
         super(PyType.ASYNC_GENERATOR);
         this.engine = new PyGenerator(frame, PyGenerator.Kind.ASYNC_GENERATOR);
     }
 
+    /**
+     * A wrapper over an engine whose own object is gone, made when that object's finalizer is owed.
+     *
+     * <p>Its hooks were initialized by the object it stands in for, so it must not report itself to
+     * firstiter a second time.
+     */
+    private PyAsyncGenerator(PyGenerator engine) {
+        super(PyType.ASYNC_GENERATOR);
+        this.engine = engine;
+        this.hooksInitialized = true;
+    }
+
     /** {@code async_gen_asend}, which is also {@code async_gen_anext} with a None to send. */
     PyObject asend(PyObject value) {
+        initHooks();
         return new PyAsyncGenASend(this, value);
     }
 
     /** {@code async_gen_athrow}: the awaitable that throws the arguments in when it is stepped. */
     PyObject athrow(PyObject[] arguments) {
+        initHooks();
         return new PyAsyncGenAThrow(this, arguments);
     }
 
     /** {@code async_gen_aclose}: the awaitable that asks the body to exit. */
     PyObject aclose() {
+        initHooks();
         return new PyAsyncGenAThrow(this, null);
+    }
+
+    /**
+     * {@code async_gen_init_hooks}: capture the finalizer this object will owe, then let firstiter
+     * know the body is about to run.
+     *
+     * <p>The reference records the finalizer before it calls firstiter, so a firstiter that raises
+     * still leaves the object a finalizer to owe. The row is filed before the call for the same
+     * reason: the object can die while the hook is running.
+     */
+    private void initHooks() {
+        if (hooksInitialized) {
+            return;
+        }
+        hooksInitialized = true;
+        finalizer = PyRuntime.asyncgenFinalizer();
+        Death death = new Death(this, engine, finalizer);
+        synchronized (DEATHS) {
+            DEATHS.add(death);
+        }
+        PyObject firstiter = PyRuntime.asyncgenFirstiter();
+        if (firstiter != PyNone.INSTANCE) {
+            Slots.call(firstiter, new PyObject[] {this}, null);
+        }
+    }
+
+    /**
+     * Deliver the finalizers the collection {@code gc.collect()} just ran now owes.
+     *
+     * <p>This is {@code _PyGen_Finalize}: an unfinished body with a finalizer hands that finalizer the
+     * object and lets it schedule the close; a body without one is closed on the spot. The JVM cannot
+     * hand a collected object back, so the hook receives a fresh wrapper over the engine that outlived
+     * it — the same body and frame, a different identity. A finalizer that fails is reported through
+     * {@code sys.unraisablehook} with the reference's own wording, and the failure does not escape
+     * into {@code gc.collect()}.
+     */
+    static void drainDeaths() {
+        List<Death> dead = new ArrayList<>();
+        synchronized (DEATHS) {
+            for (Death death : DEATHS) {
+                if (!death.delivered && death.viewer.get() == null) {
+                    death.delivered = true;
+                    dead.add(death);
+                }
+            }
+            DEATHS.removeIf(death -> death.delivered);
+        }
+        for (Death death : dead) {
+            if (death.engine.state() == PyGenerator.State.COMPLETED) {
+                continue;
+            }
+            PyAsyncGenerator resurrected = new PyAsyncGenerator(death.engine);
+            try {
+                if (death.finalizer != PyNone.INSTANCE) {
+                    Slots.call(death.finalizer, new PyObject[] {resurrected}, null);
+                } else {
+                    resurrected.close();
+                }
+            } catch (PyRaise raised) {
+                String what = death.finalizer != PyNone.INSTANCE ? "finalizing" : "closing";
+                Unraisable.report(
+                        resurrected,
+                        "Exception ignored while " + what + " generator " + resurrected.repr(),
+                        raised.value());
+            }
+        }
     }
 
     /**

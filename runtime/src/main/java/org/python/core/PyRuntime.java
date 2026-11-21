@@ -167,15 +167,24 @@ public final class PyRuntime {
      * The pair {@code sys.get_asyncgen_hooks} answers and {@code sys.set_asyncgen_hooks} replaces.
      *
      * <p>{@code asyncio.base_events} saves these around {@code run_forever} and restores them after, and
-     * {@code asyncio.runners} reads them to decide whether it is the owner of the hooks. This runtime has
-     * no async-generator finalization protocol — an async generator is a frame this runtime steps, not a
-     * C object with a finalizer — so the pair is kept and handed back faithfully and never invoked. The
-     * one visible consequence is that {@code loop.shutdown_asyncgens()} has nothing registered to close;
-     * the milestone notes record that gap rather than pretend a finalizer ran.
+     * {@code asyncio.runners} reads them to decide whether it is the owner of the hooks. They are read
+     * at the two moments the reference reads them: {@link PyAsyncGenerator} reports a body to
+     * {@code firstiter} when the hooks are initialized, and captures {@code finalizer} then so the
+     * object can owe it at collection time.
      */
     private static PyObject asyncgenFirstiter = PyNone.INSTANCE;
 
     private static PyObject asyncgenFinalizer = PyNone.INSTANCE;
+
+    /** The firstiter hook a new async generator reports itself to, or {@code None}. */
+    static PyObject asyncgenFirstiter() {
+        return asyncgenFirstiter;
+    }
+
+    /** The finalizer an async generator captures when its hooks are first initialized, or {@code None}. */
+    static PyObject asyncgenFinalizer() {
+        return asyncgenFinalizer;
+    }
 
     /**
      * What {@code sys.get_coroutine_origin_tracking_depth} answers and {@code

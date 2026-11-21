@@ -119,6 +119,9 @@ final class Weakref {
                 || value instanceof PyMemoryView
                 || value instanceof PyMmap
                 || value instanceof PyGenerator
+                // `async_generator` carries a weak list in the reference, which is what lets
+                // `asyncio`'s `_asyncgens` WeakSet hold one without keeping it alive.
+                || value instanceof PyAsyncGenerator
                 || value instanceof PyIOStream
                 // Every `_io` type carries a weak list in the reference — the four abstract bases too —
                 // which is what lets `gzip.GzipFile`, whose base is `io.BufferedIOBase`, be the target
