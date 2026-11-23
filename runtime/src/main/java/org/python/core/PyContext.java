@@ -1,5 +1,6 @@
 package org.python.core;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -46,6 +47,10 @@ final class PyContext extends PyObject {
     /** The context of the call running on this thread; a fresh one until something enters a context. */
     private static final ThreadLocal<PyContext> CURRENT = ThreadLocal.withInitial(PyContext::new);
 
+    /** The contexts {@link #enterContext} pushed aside, so {@link #exitContext} can restore them. */
+    private static final ThreadLocal<java.util.ArrayDeque<PyContext>> PREVIOUS =
+            ThreadLocal.withInitial(java.util.ArrayDeque::new);
+
     final LinkedHashMap<PyContextVar, PyObject> values = new LinkedHashMap<>();
 
     /** True while {@link #run} is executing, which is what refuses a second entry of the same context. */
@@ -65,6 +70,33 @@ final class PyContext extends PyObject {
 
     static PyContext current() {
         return CURRENT.get();
+    }
+
+    /**
+     * {@code PyContext_Enter}: make this the context calls run in, remembering the one it displaces.
+     *
+     * <p>An already-entered context is refused, which is the same sentence {@link #run} gives; the two
+     * differ only in that {@code run} unwinds itself and this pair is unwound by its caller.
+     */
+    static void enterContext(PyContext context) {
+        if (context.entered) {
+            throw Slots.runtimeError(
+                    "cannot enter context: " + context.repr() + " is already entered");
+        }
+        context.entered = true;
+        PREVIOUS.get().push(CURRENT.get());
+        CURRENT.set(context);
+    }
+
+    /** {@code PyContext_Exit}: restore the context this one displaced. */
+    static void exitContext(PyContext context) {
+        if (!context.entered) {
+            throw Slots.runtimeError(
+                    "cannot exit context: " + context.repr() + " has not been entered");
+        }
+        ArrayDeque<PyContext> previous = PREVIOUS.get();
+        CURRENT.set(previous.isEmpty() ? new PyContext() : previous.pop());
+        context.entered = false;
     }
 
     PyContext copy() {

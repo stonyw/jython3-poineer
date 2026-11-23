@@ -451,7 +451,13 @@ final class Classes {
                 || base == PyType.BUFFERED_READER
                 || base == PyType.BUFFERED_WRITER
                 || base == PyType.BUFFERED_RANDOM
-                || base == PyType.BUFFERED_RW_PAIR;
+                || base == PyType.BUFFERED_RW_PAIR
+                // `_asyncio.Future` and `_asyncio.Task` carry `Py_TPFLAGS_BASETYPE`, and the reference's
+                // own tests write `class CSubFuture(futures._CFuture)` and `class CSubTask(tasks._CTask)`,
+                // so a Python class has to sit over either one and keep its dictionary beside the
+                // future's fields.
+                || base == PyType.ASYNC_FUTURE
+                || base == PyType.ASYNC_TASK;
     }
 
     /**
@@ -1791,6 +1797,15 @@ final class Classes {
         // dictionary beside an empty list; `list.__init__` then fills that list from the argument.
         if (kind.matches(PyType.LIST)) {
             return new PyListInstance(kind);
+        }
+        // A class written over `_asyncio.Task` or `_asyncio.Future` gets the native value with the
+        // class's dictionary beside it; `__init__` then runs from the future's own table (Task first,
+        // because a Task is also a Future).
+        if (kind.matches(PyType.ASYNC_TASK)) {
+            return AsyncioModule.newTaskSubclass(kind);
+        }
+        if (kind.matches(PyType.ASYNC_FUTURE)) {
+            return AsyncioModule.newFutureSubclass(kind);
         }
         return new PyInstance(kind);
     }

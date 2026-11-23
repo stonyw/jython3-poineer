@@ -230,7 +230,13 @@ final class Members {
             // `os.walk` asks a DirEntry for its methods before a cursor has handed one out, and
             // `os.scandir` is itself a name `os` takes from `posix`.
             Map.entry(PyType.DIR_ENTRY, Scandir.class),
-            Map.entry(PyType.SCANDIR_ITERATOR, Scandir.class));
+            Map.entry(PyType.SCANDIR_ITERATOR, Scandir.class),
+            // The three `_asyncio` types file their rows from the module that makes them, so a question
+            // asked of the type — `Task.get_name`, `Future._state` — is answerable before any value
+            // exists and without the module having been registered.
+            Map.entry(PyType.ASYNC_FUTURE, AsyncioModule.class),
+            Map.entry(PyType.ASYNC_TASK, AsyncioModule.class),
+            Map.entry(PyType.ASYNC_FUTURE_ITER, AsyncioModule.class));
 
     private final PyType owner;
 

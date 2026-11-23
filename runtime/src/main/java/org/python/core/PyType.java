@@ -996,6 +996,24 @@ public class PyType extends PyObject {
     public static final PyType ASYNC_GENERATOR_ATHROW =
             builtin("async_generator_athrow").withoutNew();
 
+    /**
+     * The accelerated pair {@code _asyncio} declares. They are filed under the module's dotted names
+     * even though nothing registers the module yet: the type table has to be answerable the moment a
+     * value exists, and `Task` is a subclass of `Future` for the same reason CPython makes it one —
+     * `asyncio.futures.Future` is `_CFuture` and every `_CTask` has to answer `isinstance(_, Future)`.
+     */
+    public static final PyType ASYNC_FUTURE =
+            builtin("Future").filedUnder("_asyncio.Future").documented(
+                    "The Future class, from the C accelerator.");
+
+    public static final PyType ASYNC_TASK =
+            subclass("Task", ASYNC_FUTURE).filedUnder("_asyncio.Task").documented(
+                    "The Task class, from the C accelerator.");
+
+    /** The iterator {@code Future.__await__} hands out; it is made only by that call. */
+    public static final PyType ASYNC_FUTURE_ITER =
+            builtin("FutureIter").filedUnder("_asyncio.FutureIter").withoutNew();
+
 
     public static final PyType CAPSULE = builtin("PyCapsule").documented(CAPSULE_DOC).withoutNew();
 

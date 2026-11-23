@@ -43,6 +43,12 @@ final class Constructors {
         if (type instanceof PyClass kind) {
             return Classes.construct(kind, args, kwNames);
         }
+        if (type == PyType.ASYNC_TASK) {
+            return AsyncioModule.taskCalled(args, keywordNames);
+        }
+        if (type == PyType.ASYNC_FUTURE) {
+            return AsyncioModule.futureCalled(args, keywordNames);
+        }
         if (type == PyType.BOOL) {
             return booleanValue(args, keywordNames);
         }

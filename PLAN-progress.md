@@ -4451,3 +4451,52 @@ runtime 759（上片 758 + 1）/ embedding 619 / front-native314 574，0 failure
 
 
 
+
+---
+
+## M6-e 切片 1：`_asyncio` 类型层（不注册模块）（2026-11-24）
+
+**范围**：按方案 A 的第一步，只声明类型与成员，不写入 `PyRuntime` 的模块表。动机是
+`Lib/asyncio/futures.py` L471-481 与 `tasks.py` L380-386 的 `try: from _asyncio import ...`：
+一旦 `_asyncio` 可导入而 `Future`/`Task` 不齐，`import asyncio` 就 AttributeError；只上
+`_CFuture` 而 `Task` 仍是纯 Python 时，`test_graph` 的 `isinstance(future, futures.Future)`
+会因类型不同抛 TypeError。故本片把两者一起备好，注册留到下一片原子完成。
+
+**实现**：
+- `PyType` 新增 `ASYNC_FUTURE`/`ASYNC_TASK`/`ASYNC_FUTURE_ITER`（`filedUnder("_asyncio.*")`，
+  `Task` 以 `subclass` 继承 `Future`，`FutureIter` `withoutNew()`）；均未进模块表。
+- `AsyncioModule`（新文件）逐条转写 `Modules/_asynciomodule.c`：Future/Task 全部字段、`FutureIter`、
+  三张成员表、`future_init`/`task_step`/`task_step_impl`/`task_step_handle_result_impl`/
+  `task_wakeup`/`schedule_callbacks`、`register_task`/`unregister_task`、`enter_task`/`leave_task`、
+  `_asyncio_awaited_by`、`uncancel`/`cancelling` 与全部 getset（可写项的删除拒绝文案按 clinic
+  wrapper 的 "attribute '%s' of '%s' objects cannot be deleted"）。
+- 载体设计：Java 单继承下用 `AsyncFuture`/`AsyncTask`（精确值）与 `AsyncFuture.Subclass`/
+  `AsyncTaskSubclass`（Python 子类，`inherited` 回落 `Members.find`/`TypeDict.read`）共享同一个
+  `FutureFields`/`TaskFields`。`Constructors.instantiate`、`Classes.canDeriveFrom`/`allocate`、
+  `Members.VALUE_CLASSES` 各加对应入口；`PyContext` 补 `enterContext`/`exitContext`。
+- 修正参考对读时的两处：`Task.cancel` 的顺序与 `num_cancels_requested` 递增（先判 PENDING、
+  再计数、再看 `fut_waiter`、最后置 `must_cancel`）；`OptionalKeyword` 在有关键字时按尾部偏移取
+  值（`args[positional + i]`）。
+- 调用用户对象一律走 `Slots.getAttr` + `Slots.call`（`Specials.invoke` 只认 `PyClass`，对内置类型
+  返回 `DECLINED`，会把 `coro.send`/`throw` 静默丢掉）。
+
+**主动驱动证据**（`embedding/src/test/java/org/python/core/AsyncioNativeTaskTest.java`，3 例）：
+在 `_asyncio` 不可导入的前提下，用参考编译器编出真实协程，显式构造 Java `Task`/`Future`，
+交给**纯 Python `asyncio` 事件循环**（`new_event_loop` + `run_forever`，done callback 里 `stop`）：
+1. `async def body(): return 42` 跑完，`_state` PENDING→FINISHED、`result()==42`、注册表清空；
+2. Java Task `await` Java Future，首步挂起后由 `loop.call_soon` 里的 `set_result(99)` 唤醒，
+   `awaited_by` 在 wakeup 后被丢弃；
+3. 首步前 `cancel()`，`cancelling()==1`、协程体未进入、`result()` 抛 `CancelledError`、
+   `uncancel()` 归零。
+测试按 `jy3.root` 手工设置 `sys.path` 到 `Lib` 并在结束后还原。
+
+**基线不变**（`env -i` + `Lib:lib-python/3.14:test`）：
+`test_futures` 186（3F/2E/123S）、`test_tasks` 1110（6F/4E/802S）、`test_graph` 28（0F/1E/14S）、
+`test_free_threading` 24（0F/0E/12S）、`test_futures2` 与 `test_eager_task_factory` 整模块
+ImportError——与切片前逐项相同。
+
+**门禁**：`:runtime:test :embedding:test :front-native314:test --no-parallel` 全绿，
+runtime 759 / embedding 619+3（新增 3 例）/ front-native314 574，0 failure、0 error。
+
+**未改的具名缺口**：模块注册（切片 2）；`all_tasks` 对非原生 Task 的可见性、跨实现混用矩阵
+（切片 3）；`Lib/asyncio/tools.py` L7 的 `_remote_debugging` 具名不做；`Lib/` 未改动（逐字节一致）。
