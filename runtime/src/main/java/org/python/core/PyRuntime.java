@@ -52,7 +52,7 @@ public final class PyRuntime {
                 "_collections",
                 "unicodedata", "resource", "_typing", "_testinternalcapi", "_warnings", "_operator",
                 "_csv", "_stat", "_symtable", "_json", "_statistics", "_functools", "_queue", "zxJDBC",
-                "_elementtree", "_sysconfig", "_suggestions", "cmath", "_bisect", "_heapq"};
+                "_elementtree", "_sysconfig", "_suggestions", "cmath", "_bisect", "_heapq", "_uuid", "_hmac"};
 
     /** Whether {@code name} is one of the modules this runtime builds itself. */
     static boolean isBuiltinModuleName(String name) {
@@ -420,6 +420,9 @@ public final class PyRuntime {
         // The C accelerators `bisect` and `heapq` import when they are available.
         PyModule bisectModule = BisectModule.newModule();
         PyModule heapqModule = HeapqModule.newModule();
+        // The built-in halves `uuid` and `hmac` probe before their pure-Python fallbacks.
+        PyModule uuidModule = UuidModule.newModule();
+        PyModule hmacModule = HmacModule.newModule();
         // The two modules `subprocess` imports: the C fork/exec half, which this runtime answers over
         // ProcessBuilder, and the readiness call `selectors` needs before `communicate` can loop.
         PyModule posixSubprocessModule = PosixSubprocessModule.newModule();
@@ -476,6 +479,8 @@ public final class PyRuntime {
         modules.put(PyStr.interned("cmath"), cmathModule);
         modules.put(PyStr.interned("_bisect"), bisectModule);
         modules.put(PyStr.interned("_heapq"), heapqModule);
+        modules.put(PyStr.interned("_uuid"), uuidModule);
+        modules.put(PyStr.interned("_hmac"), hmacModule);
         modules.put(PyStr.interned("binascii"), binasciiModule);
         modules.put(PyStr.interned("zlib"), zlibModule);
         for (PyModule hashlibModule : hashlibModules) {
@@ -572,6 +577,8 @@ public final class PyRuntime {
         belongTo(statisticsModule);
         belongTo(bisectModule);
         belongTo(heapqModule);
+        belongTo(uuidModule);
+        belongTo(hmacModule);
         belongTo(collectionsModule);
         belongTo(gcModule);
     }

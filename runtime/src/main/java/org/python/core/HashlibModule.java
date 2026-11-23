@@ -590,7 +590,7 @@ final class HashlibModule {
             if (getType() == PyType.HASHXOF) {
                 return "HASHXOF";
             }
-            if (getType() == PyType.HMAC) {
+            if (getType() == PyType.HMAC || getType() == PyType.HMAC_BUILTIN) {
                 return "HMAC";
             }
             return getType().name();
@@ -605,6 +605,11 @@ final class HashlibModule {
         private PyObject digest(PyObject[] args, String[] kwNames) {
             Arguments.none(qualifier() + ".digest()", args, kwNames);
             return PyBytes.of(engine.digest(0));
+        }
+
+        /** The digest as it stands, for a one-shot caller that never hands the object out. */
+        byte[] snapshot() {
+            return engine.digest(0);
         }
 
         private PyObject hexdigest(PyObject[] args, String[] kwNames) {
@@ -640,7 +645,7 @@ final class HashlibModule {
         @Override
         public String repr() {
             String address = Integer.toHexString(System.identityHashCode(this));
-            if (getType() == PyType.HMAC) {
+            if (getType() == PyType.HMAC || getType() == PyType.HMAC_BUILTIN) {
                 return "<" + name.substring("hmac-".length()) + " HMAC object @ 0x" + address + ">";
             }
             if (getType() == PyType.HASH || getType() == PyType.HASHXOF) {
@@ -688,7 +693,7 @@ final class HashlibModule {
 
     /** The types whose objects share the fixed-length {@code digest} and {@code hexdigest}. */
     private static final PyType[] FIXED_TYPES = {
-        PyType.BLAKE2B, PyType.BLAKE2S, PyType.HMAC,
+        PyType.BLAKE2B, PyType.BLAKE2S, PyType.HMAC, PyType.HMAC_BUILTIN,
         PyType.MD5, PyType.SHA1,
         PyType.SHA224_TYPE, PyType.SHA256_TYPE, PyType.SHA384_TYPE, PyType.SHA512_TYPE,
         PyType.SHA512_224_TYPE, PyType.SHA512_256_TYPE,
@@ -860,8 +865,8 @@ final class HashlibModule {
         return object;
     }
 
-    /** The buffer an argument exports, in the two refusals {@code _hashlib} gives. */
-    private static byte[] octets(PyObject value) {
+    /** The buffer an argument exports, in the two refusals {@code _hashlib} and {@code _hmac} give. */
+    static byte[] octets(PyObject value) {
         if (value instanceof PyStr) {
             throw Slots.typeError("Strings must be encoded before hashing");
         }
@@ -1215,6 +1220,25 @@ final class HashlibModule {
                 new HmacEngine(prototype, octets(values[0])));
         if (values[1] != PyNone.INSTANCE) {
             object.engine.update(octets(values[1]));
+        }
+        return object;
+    }
+
+    /**
+     * The keyed digest {@code _hmac.new} hands out: the same engine, filed under {@code _hmac.HMAC}.
+     *
+     * <p>The key and message arrive as buffer contents rather than values because {@code _hmac} checks the
+     * digest name before either, which {@code _hashlib.hmac_new} does not do.
+     */
+    static HashObject hmac(HashObject prototype, byte[] key, byte[] message) {
+        HashObject object = new HashObject(
+                PyType.HMAC_BUILTIN,
+                "hmac-" + prototype.name,
+                prototype.digestSize,
+                prototype.blockSize,
+                new HmacEngine(prototype, key));
+        if (message != null) {
+            object.engine.update(message);
         }
         return object;
     }

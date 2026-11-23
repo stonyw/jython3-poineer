@@ -4072,10 +4072,10 @@ class K:
 | 1 | 297 名普查与范围（本片，只测量） | 242/53/2，Stage A 逐行相同，53 缺五类归因 | 低（已完成） |
 | 2 | `_sysconfig` + `_suggestions`（数据/元信息面，已完成） | `_sysconfig` 与参考逐字节对拍、并与 `sysconfig.get_config_var` 互校；`_suggestions._generate_suggestions` 与参考同输入同输出；`test_sysconfig` 39 例受既有 `os.uname_result` 缺口所限（35 error 具名，见下节） | 低 |
 | 3 | `cmath`（复数数学，已完成） | `test_cmath` 33 例 0F/0E（余 1 error 为既有 `os.uname` 缺口，具名于下节） | 低 |
-| 4 | `_bisect` + `_heapq` | `test_bisect` 46 例、`test_heapq` 69 例均 0F/0E | 低 |
-| 5 | `_uuid` + `_hmac`（哈希/UUID 加速面） | `test_uuid` skip 70→≤16、`test_hmac` skip 31→≤3；余项按上表具名 | 低—中 |
-| 6 | `_locale` | `test_locale` 66 例 0F/0E | 中 |
-| 7 | `_zoneinfo`（CZoneInfo + pickle 路径） | `test_zoneinfo` 277 例；先清 `CZoneInfoPickleTest` 的 99 error | 高 |
+| 4 | `_bisect` + `_heapq`（已完成） | `test_bisect` 46 例、`test_heapq` 69 例均 0F/0E | 低 |
+| 5 | `_uuid` + `_hmac`（哈希/UUID 加速面，已完成） | `test_uuid` 120 例 0F/4E（余 4 error 为既有缺口）/16 skipped、`test_hmac` 146 例 3F/8E/3 skipped（`Builtin*` 全绿，余项具名） | 低—中 |
+| 6 | `_locale`（待推进） | `test_locale` 66 例 0F/0E | 中 |
+| 7 | `_zoneinfo`（CZoneInfo + pickle 路径，待推进） | `test_zoneinfo` 277 例；先清 `CZoneInfoPickleTest` 的 99 error | 高 |
 
 不列入 M6-d：`_asyncio`（M6-e）、`_queue`/`_elementtree`（M6-b 已完成）、`_pickle`/`_decimal`
 （成本高且当前套无新增收益）、JNI/系统库面 24、Windows 7、运行时硬墙 9、ctypes 2。
@@ -4233,6 +4233,85 @@ runtime 758 / embedding 615（上片 614 + 1）/ front-native314 574，0 failure
 **未改的具名缺口**：`_heapq.__about__`（参考的模块级 4718 字符说明）未实现，`Lib/heapq.py` 自行
 提供 `heapq.__about__`，不受影响；`_heapq` 的 `heappushpop` 之外未再发现与 C 的差异；
 `os.uname` 等切片 2/3 的既有缺口不变。
+
+## M6-d 切片 5：`_uuid` 与 `_hmac`（2026-11-23）
+
+**实现**：新增 `runtime/.../UuidModule.java` 与 `runtime/.../HmacModule.java`，在
+`PyRuntime.BUILTIN_MODULE_NAMES` 与建模块的 `modules.put` 各登记 `_uuid`、`_hmac`，并用
+`belongTo` 让函数与异常的 `__module__` 报 `_uuid`/`_hmac`。
+
+- `_uuid`：配置面按本机参考构建（3.14.10，Homebrew）取值——`has_uuid_generate_time_safe = 0`、
+  `has_stable_extractable_node = 0`；`generate_time_safe()` 无参（clinic `($self, /)`，`__doc__`
+  为 None），返回 `(16 字节 v1 UUID 的 bytes, None)`。v1 字段按大端写入：60 位 100ns 时间戳
+  （`System.currentTimeMillis()` + `UNIX_EPOCH_OFFSET = 0x01B21DD213814000L`（122192928000000000），
+  经 `AtomicLong.updateAndGet(max(now, previous + 1))` 单调化）、14 位随机 `clock_seq`
+  （`ThreadLocalRandom`，写出时置 RFC 4122 变体位 0x80）、48 位节点。节点首次使用时从
+  `NetworkInterface` 按 index 排序取第一个硬件地址的 6 字节；取不到则随机 6 字节并置多播位
+  （`node[0] |= 0x01`），对应 C 的 `uuid_generate_time` 回落。
+- `_hmac`：`HMAC`（`PyType.HMAC_BUILTIN`，filed under `_hmac.HMAC`，不可实例化）、
+  `UnknownHashError`（`ValueError` 子类）、`_GIL_MINSIZE = 2048`、`new`、`compute_digest` 与
+  12 个 one-shot（`compute_md5`/`sha1`/`sha224`/`sha256`/`sha384`/`sha512`/`sha3_224`/`sha3_256`/
+  `sha3_384`/`sha3_512`/`blake2s_32`/`blake2b_32`）。文档与 `__text_signature__` 逐字复刻
+  （`new` 为 `($module, /, key, msg=None, digestmod=None)`、`compute_digest` 为
+  `($module, /, key, msg, digest)`、one-shot 为 `($module, key, msg, /)`，`new` 的 `__doc__`
+  为 "Return a new HMAC object."，其余 `__doc__` 为 None）。参数顺序与 C 一致：
+  `new` 先补参/解析关键字 → `digestmod` 转换（失败即 `UnknownHashError`）→ key buffer → msg
+  buffer（`new` 的 msg 缺省或 None 允许，`compute_digest`/one-shot 的 None 报
+  `object supporting the buffer API required`、str 报 `Strings must be encoded before hashing`）。
+  缺参消息：`new() missing required argument 'key' (pos 1)`、
+  `new() missing 1 required argument 'digestmod'`、
+  `compute_digest() missing required argument 'digest' (pos 3)`；one-shot 参数数报
+  `compute_sha256 expected 2 arguments, got N`、关键字报
+  `_hmac.compute_sha256() takes no keyword arguments`。
+- 计算共享：`_hmac.new` 复用 `HashlibModule.HashObject` + `HmacEngine`（RFC 2104 的 ipad/opad
+  与超块长 key 的预哈希），对象类型为 `PyType.HMAC_BUILTIN`，`repr` 与 `_hashlib` 同为
+  `<sha256 HMAC object @ 0x...>`，`copy()` 保留类型。
+
+**抄来的常量表（来源、生成方式与漂移校验）**：
+
+| 表 | 来源 | 生成方式 | 漂移校验 |
+|---|---|---|---|
+| `HmacModule.ALGORITHMS`（18 行） | 参考的 `Modules/_hmacmodule.c` 中 `HMAC_ALGORITHMS` 表（`sha2_224`/`sha224` 等同义拼写、`blake2s_32`/`blake2b_32` 的 32 字节摘要别名） | 手工逐行誊写，类注释写明来源与「精确匹配 + `toLowerCase(Locale.ROOT)` 重试」的查找规则 | `HmacModuleTest.theNameTableAndRefusalsMatchTheReference`：同一脚本在 jy3 与 3.14.10 下各跑一遍并逐字比较——每行的 12 个算法名、全部别名拼写、`Sha256`/`SHA256` 可而 `SHA2_256`/`sha2-256` 不可、以及 18 组错误消息 |
+| `HmacModule.ONE_SHOT`（12 行） | 同上 C 表中的 one-shot 段落 | 手工逐行誊写 | 同上测试逐名核对 `dir()`、`__doc__`、`__text_signature__` 与消息 |
+| `_GIL_MINSIZE = 2048` | 参考的 `Modules/_hmacmodule.c` | 常量誊写 | 同上测试断言 `_hmac._GIL_MINSIZE == 2048` |
+| `UuidModule.UNIX_EPOCH_OFFSET` | 参考的 `Modules/_uuidmodule.c`（格里高利历 1582-10-15 起算的 100ns 计数） | 常量誊写并附十进制注释 | `HmacModuleTest.uuidReportsTheConfigurationTheReferenceBuildHas` 以 500 次连续 `generate_time_safe()` 断言版本位/变体位/单调性与 16 字节长度，配置面三属性逐字对拍 |
+
+两张表都不是「没人知道怎么更新」的死表：改表即改测试脚本的期望输入，测试会在 jy3 与参考之间
+报出第一处不一致（与 `sync_lib.py --check` 同一种「跑一遍对比、不一致即失败」的机制）。
+
+**对拍结果**（同一脚本在 `env -i` 清空的环境下分别跑 jy3 与 `python3.14` 3.14.10，共 123 行）：
+- `_uuid`：模块 `dir()`、`__doc__`、三个配置属性、`generate_time_safe` 的
+  `__doc__`/`__text_signature__`/`__module__`、返回类型与长度、`uuid.uuid1()` 的
+  `.version`/`.variant`/`.is_safe`（`SafeUUID.unknown`）、连续 500 次的时间戳单调性与节点一致性。
+- `_hmac`：`dir()`、模块 `__doc__`、`new`/`compute_digest`/12 个 one-shot 的
+  `__doc__`/`__text_signature__`/`__module__`、18 个名称 ×（`new` + one-shot）的摘要与
+  `name`/`digest_size`/`block_size`、全部别名、约 36 个参数/错误用例（缺参、过多参数、关键字、
+  None/int/bytes digestmod、大小写拼写、str msg、不可 buffer 的 msg）。
+- 结果：**diff 1 行**，唯一差异是 `object()` 的 `repr` 地址为十进制（既有运行时缺口，
+  已在 `M6-c` 具名清单里），与 `_uuid`/`_hmac` 无关。
+
+**测试套数字**：
+- `test_hmac`：**146 例，3 failures，8 errors，3 skipped**。`Builtin*` 前缀的 `_hmac` 专属用例
+  （`BuiltinConstructorTestCase`、`BuiltinHMACDigestTestCase`、`BuiltinCompareDigestTestCase`
+  等）全部通过。余项均为既有缺口：`_hashlib.hmac_digest` 对非字符串 digestmod 报 `TypeError`
+  而非 `UnsupportedDigestmodError`（3F + 3E）、`_hashlib._GIL_MINSIZE`/`_sha2._GIL_MINSIZE`
+  缺失（2E）、`_hashlib.compare_digest` 未对非 bytes-like 抛 `TypeError`（2F）、纯 Python
+  `hmac.HMAC` 的默认 `repr` 缺模块名/`0x`/十六进制（1F）。
+- `test_uuid`：**120 例，0 failure，4 errors，16 skipped**（普查基线 2E/70S）。4 个 error 全部是
+  既有缺口：3 个 `os.uname`（`support.requires_...` 的 `platform.mac_ver()` 与
+  `test_uuid1_safe`）与 1 个 `codecs.escape_decode`（`test_unpickle_previous_python_versions`）。
+- `test_hashlib`：90 例，1 failure，11 errors，6 skipped（与上片持平，均为网络向量、>4GB
+  与上述 `_hashlib` 具名缺口）。
+- 新增嵌入测试 2 例：`HmacModuleTest.theNameTableAndRefusalsMatchTheReference`（名称表/文档/
+  错误逐字对拍）与 `uuidReportsTheConfigurationTheReferenceBuildHas`（固定期望输出 + 单调性）。
+
+**门禁**：`:runtime:test :embedding:test :front-native314:test --no-parallel` 全绿，
+runtime 758 / embedding 617（上片 615 + 2）/ front-native314 574，0 failure、0 error。
+
+**未改的具名缺口**：`_hashlib.hmac_digest` 的错误类型、`_hashlib`/`_sha2` 的 `_GIL_MINSIZE`、
+`_hashlib.compare_digest` 的 `TypeError`、纯 Python `hmac.HMAC` 的 repr、`os.uname`、
+`codecs.escape_decode`、`object()` 的 repr 地址格式，均与上片一致，未在本片改动。
+
 
 
 

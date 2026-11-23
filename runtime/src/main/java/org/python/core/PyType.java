@@ -1837,6 +1837,10 @@ public class PyType extends PyObject {
     /** {@code _hashlib.HMAC}: the keyed digest {@code hmac.new} wraps. */
     public static final PyType HMAC = builtin("HMAC").filedUnder("_hashlib.HMAC").withoutNew();
 
+    /** {@code _hmac.HMAC}: the same keyed digest as {@code _hmac.new} answers, a class of its own. */
+    public static final PyType HMAC_BUILTIN =
+            builtin("HMAC").filedUnder("_hmac.HMAC").withoutNew();
+
     /** {@code _md5.md5}: the type of what {@code _md5.md5()} makes. */
     public static final PyType MD5 = builtin("md5").filedUnder("_md5.md5").withoutNew();
 

@@ -293,6 +293,10 @@ public final class ExceptionTypes {
     public static final PyType UNSUPPORTED_DIGESTMOD_ERROR =
             child("UnsupportedDigestmodError", VALUE_ERROR).filedUnder("_hashlib.UnsupportedDigestmodError");
 
+    /** {@code _hmac.UnknownHashError}: the digest name {@code _hmac.new} does not know. */
+    public static final PyType UNKNOWN_HASH_ERROR =
+            child("UnknownHashError", VALUE_ERROR).filedUnder("_hmac.UnknownHashError");
+
     /** {@code socket.gaierror}: the address lookup family, filed under {@code socket} beside the module. */
     public static final PyType GAI_ERROR = child("gaierror", OS_ERROR).filedUnder("socket.gaierror");
 
