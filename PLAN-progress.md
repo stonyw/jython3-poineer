@@ -4027,6 +4027,59 @@ class K:
 `openssl_blake2b/blake2s` 超集；SHAKE digest 长度未检宽；`blake2` 4GB 以上摘要；隐藏
 `.native_return` 会出现在 `co_varnames`（已记录在 native-frontend 的参考编译器面清单）。
 
+## M6-d 切片 1：297 名标准库普查与 M6-d 范围（2026-11-23，只测量）
+
+**口径**（与切片 68/75 相同）：同一名单取参考 3.14.10 的 `sorted(sys.stdlib_module_names)`
+（297 名），单进程按名单顺序逐个 `__import__(name)`，跳过 `this`/`antigravity`（导入即执行演示）。
+原生前端以 `PYTHONPATH=$STD:$PWD` 跑；Stage A 用同一安装加 `front-cpython314` jar 与
+`-Djy3.compiler=stage-a` 跑同一探针。
+
+**结果**：原生 **242 OK / 53 缺 / 2 skip / 0 其它异常**；Stage A 逐行相同（242/53/2）。
+与上次 **240/55/2** 的逐名差异只有 `_queue`、`_elementtree` 由缺转 OK（M6-b 切片 2/6），
+其余名字不变、无 OK→缺回退（旧逐名快照未落盘，此结论按总数与 M6-b 的模块注册核对）。
+
+**53 个缺失的根因归类**（条数相加 = 53；无「其它异常」，故「纯 Python 依赖缺失」为 0 条；
+9 个纯 Python 包装层——`bz2`、`cProfile`、`ctypes`、`curses`、`lzma`、`sqlite3`、`tkinter`、
+`tracemalloc`、`turtle`——失败只因底层 `_` 扩展缺失，已计入下表对应类别）：
+
+| 根因 | 条数 | 模块 |
+|---|---|---|
+| 缺内建/加速模块，纯 Java 可实现 | 11 | `_asyncio`、`_bisect`、`_decimal`、`_heapq`、`_hmac`、`_pickle`、`_suggestions`、`_sysconfig`、`_uuid`、`_zoneinfo`、`cmath` |
+| 缺 C 扩展面（需 JNI/系统库或 POSIX 绑定） | 24 | `_bz2`/`bz2`、`_lzma`/`lzma`、`_zstd`、`_dbm`、`_gdbm`、`_sqlite3`/`sqlite3`、`_tkinter`/`tkinter`/`turtle`、`_curses`/`_curses_panel`/`curses`、`_posixshmem`、`_multiprocessing`、`_scproxy`、`_locale`、`fcntl`、`grp`、`pwd`、`readline`、`syslog` |
+| 缺运行时能力（结构性硬墙） | 9 | `_lsprof`/`cProfile`、`_tracemalloc`/`tracemalloc`、`_remote_debugging`、`faulthandler`、`_interpreters`、`_interpchannels`、`_interpqueues` |
+| 平台专用（Windows，本平台不适用） | 7 | `msvcrt`、`nt`、`winreg`、`winsound`、`_winapi`、`_wmi`、`_overlapped` |
+| C ABI 硬墙（ctypes） | 2 | `_ctypes`/`ctypes` |
+
+`getsizeof`/`getrefcount` 这类运行时硬墙不体现在导入结果里，仍按 §6 单列，不混入上表。
+
+**候选套的现状与目标**（jy3 基线为本次实测；参考为 `python3.14 -m unittest test.test_*`）：
+
+| 套 | jy3 现状 | 参考 | 目标 |
+|---|---|---|---|
+| `test_sysconfig` | 导入 `_sysconfig` 失败（1 个 loader error） | 39 例，2 failures / 4 skipped（homebrew 布局） | 39 例，error 0；failure ≤2 且与参考同因 |
+| `test_cmath` | 模块缺失，导入即失败 | 33 例，0F/0E | 33 例，0F/0E |
+| `test_bisect` | 46 例，23 errors（`_bisect` 半边） | 46 例，0F/0E | 46 例，0F/0E |
+| `test_heapq` | 69 例，34 skipped（`_heapq` 半边） | 69 例，0F/0E | 69 例，0F/0E |
+| `test_uuid` | 120 例，2 errors / 70 skipped | 120 例，16 skipped | 120 例，skip ≤16；余 error 具名（旧 pickle 兼容） |
+| `test_hmac` | 146 例，3F/8E/31 skipped | 146 例，3 skipped | 146 例，skip ≤3；余 3F/8E 归 M6-c 2 的 OpenSSL 具名差异 |
+| `test_locale` | 43 例，3F/9E/2 skipped | 66 例，1 skipped | 66 例，0F/0E |
+| `test_zoneinfo` | 24 例，99 errors / 1 skipped | 277 例，30 skipped | 277 例；先解 `CZoneInfoPickleTest` 的 pickle 依赖 |
+
+**M6-d 切片清单与排序**（切片 1 只测量；2 起为实现，待确认）：
+
+| 切片 | 内容 | 判据 | 预期成本 |
+|---|---|---|---|
+| 1 | 297 名普查与范围（本片，只测量） | 242/53/2，Stage A 逐行相同，53 缺五类归因 | 低（已完成） |
+| 2 | `_sysconfig` + `_suggestions`（数据/元信息面） | `test_sysconfig` 39 例 error 0；`_suggestions._generate_suggestions` 与参考同输入同输出 | 低 |
+| 3 | `cmath`（复数数学） | `test_cmath` 33 例 0F/0E | 低 |
+| 4 | `_bisect` + `_heapq` | `test_bisect` 46 例、`test_heapq` 69 例均 0F/0E | 低 |
+| 5 | `_uuid` + `_hmac`（哈希/UUID 加速面） | `test_uuid` skip 70→≤16、`test_hmac` skip 31→≤3；余项按上表具名 | 低—中 |
+| 6 | `_locale` | `test_locale` 66 例 0F/0E | 中 |
+| 7 | `_zoneinfo`（CZoneInfo + pickle 路径） | `test_zoneinfo` 277 例；先清 `CZoneInfoPickleTest` 的 99 error | 高 |
+
+不列入 M6-d：`_asyncio`（M6-e）、`_queue`/`_elementtree`（M6-b 已完成）、`_pickle`/`_decimal`
+（成本高且当前套无新增收益）、JNI/系统库面 24、Windows 7、运行时硬墙 9、ctypes 2。
+
 
 
 
