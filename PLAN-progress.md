@@ -4177,6 +4177,63 @@ runtime 758 / embedding 614（上片 613 + 1）/ front-native314 574，0 failure
 **未改的具名缺口**：`os.uname`（`test_cmath.test_specific_values` 受其所限）；`test_complex` 的
 complex 算术与构造缺口；`cmath` 未实现的 clinic `__text_signature__` 之外的自省（无）。
 
+## M6-d 切片 4：`_bisect` 与 `_heapq`（2026-11-23）
+
+**实现**：新增 `runtime/.../BisectModule.java` 与 `runtime/.../HeapqModule.java`，在
+`PyRuntime.BUILTIN_MODULE_NAMES` 与建模块的 `modules.put` 各登记 `_bisect`、`_heapq`，并用
+`belongTo` 让函数的 `__module__` 报 `_bisect`/`_heapq`（`test_heapq.test_c_functions` 直接断言）。
+
+- `_bisect`：`bisect_left`/`bisect_right`/`insort_left`/`insort_right`，参数 clinic 为
+  `($module, /, a, x, lo=0, hi=None, *, key=None)`，模块与函数文档逐字节取自 3.14.10。`lo` 用
+  `Numbers.size`、`hi` 用 `Numbers.optionalSize(v, -1)`，故 `lo=2**63` 报
+  `Python int too large to convert to C ssize_t`、`hi=2**63` 报 `cannot fit 'int' into an
+  index-sized integer`。检查顺序与 C 一致：`lo<0` → `ValueError: lo must be non-negative`，再取
+  `len`（因此 `bisect_left({}, 1)` 能先拿到长度、报 `dict is not a sequence`，而 `bisect_left(3, 1)`
+  先报 `object of type 'int' has no len()`），最后查 `sq_item`。`bisect_*` 不把 `key` 应用到 `x`
+  （文档写法是 `bisect_left(a, key(x), key=key)`），`insort_*` 先 key `x`。`insort` 的快路径只认
+  精确 list（对应 `PyList_CheckExact`），索引按 `PyList_Insert` 截断；其余对象走真正的
+  `getattr(a, "insert")`。
+- `_heapq`：`heappush`/`heappop`/`heapreplace`/`heappushpop`/`heapify` 与五个 `_max` 变体。
+  `siftdown` 负责上浮（push/replace/pushpop），`siftup` 下潜后调 `siftdown`（pop/heapify）；
+  `siftup` 的子节点选择在 `cmp==0` 时选右（min 用 `arr[child] < arr[child+1]`，max 用
+  `arr[right] < arr[left]`）。`siftdown`/`siftup` 每次比较后重新核对长度，长度变化报
+  `RuntimeError: list changed size during iteration`；`heappushpop` **不**做该核对，比较把堆清空时
+  直接报 `IndexError: index out of range`（`test_comparison_operator_modifying_heap` 要求）。
+  两参函数的参数拒绝顺序按 C：先 `_heapq.heappush() takes no keyword arguments`，再
+  `heappush expected 2 arguments, got N`；类型错报 `heappush() argument 1 must be list, not tuple`。
+
+**抄来的常量表**：本片没有从参考解释器或构建环境抄来的常量表（`_heapq` 无表，`_bisect` 无表）；
+逐字复刻的只有模块/函数文档与 clinic 签名，由下面的对拍与 `test_bisect`/`test_heapq` 直接覆盖，
+不存在需要额外漂移校验的死表。
+
+**对拍结果**（同一脚本在 `env -i` 清空的环境下分别跑 jy3 与 `python3.14` 3.14.10，共 2328 行）：
+- `_bisect`：12 组随机有序表 × 全部 `lo`（0..n+1）× `hi`（None/0/n/2/n/n+2）× 四函数，含 key；
+  `lo` 越过 `hi`、`hi` 越界、负 `lo`、非整数与超大整数、缺失/多余参数、关键字调用、`UserList`、
+  只有 `__getitem__` 的类、只有 `__len__` 的类、tuple/str 上的 `insort`、dict。
+- `_heapq`：240 步随机 push/pop/replace/pushpop/heapify/max 操作流，两次 `heapify` + 全部弹出，
+  60 步 max 混合操作，`heappushpop` 的空堆/相等 float/上下界四例，空堆与类型错误、比较器改堆、
+  比较器抛错。
+- 结果：**diff 0 行**。对拍过程中修掉两处实现偏差：`insort` 快路径未截断索引（`lo > len` 时
+  `ArrayList.add` 抛 Java `IndexOutOfBoundsException`，参考按 `PyList_Insert` 追加到末尾），以及
+  慢路径用 `Specials.invoke` 在缺少 `insert` 时静默返回（参考的真 `getattr` 报
+  `'tuple' object has no attribute 'insert'`）。
+- 文档对拍（模块 `__doc__`、每个函数的 `__doc__` 与 `__text_signature__`）同样 **diff 0 行**；
+  修掉两处抄写偏差：`_heapq` 模块 `__doc__` 多写了一行 `heappushpop` 用法（3.14.10 的模块说明
+  里没有），`heappushpop_max` 缺少 "The combined action runs more efficiently..." 两行说明。
+
+**测试套数字**：
+- `test_bisect`：**46 例，0 failure，0 error**；参考同套 46 例全绿。
+- `test_heapq`：**69 例，0 failure，0 error**；参考同套 69 例全绿。
+- 新增嵌入测试 1 例：`BisectModuleTest` 用同一段脚本对拍 jy3 与参考，覆盖标准套件测不到的
+  截断与缺 `insert` 边界。
+
+**门禁**：`:runtime:test :embedding:test :front-native314:test --no-parallel` 全绿，
+runtime 758 / embedding 615（上片 614 + 1）/ front-native314 574，0 failure、0 error。
+
+**未改的具名缺口**：`_heapq.__about__`（参考的模块级 4718 字符说明）未实现，`Lib/heapq.py` 自行
+提供 `heapq.__about__`，不受影响；`_heapq` 的 `heappushpop` 之外未再发现与 C 的差异；
+`os.uname` 等切片 2/3 的既有缺口不变。
+
 
 
 
