@@ -54,6 +54,21 @@ public class PyInt extends PyObject {
         return new PyInt(v);
     }
 
+    /**
+     * Whether this is one of the shared -5..256 instances.
+     *
+     * <p>The cache lives for the process lifetime, so these values are this runtime's immortal
+     * objects in the PEP 683 sense, and {@code sys.getrefcount} answers them with the reference's
+     * immortality sentinel rather than a count.
+     */
+    public boolean isImmortal() {
+        if (value.bitLength() >= 32) {
+            return false;
+        }
+        long v = value.longValue();
+        return v >= CACHE_MIN && v <= CACHE_MAX && this == CACHE[(int) (v - CACHE_MIN)];
+    }
+
     public BigInteger getValue() {
         return value;
     }

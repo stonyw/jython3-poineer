@@ -1,6 +1,7 @@
 # 硬墙与具名偏差总清单
 
-> §1 是 `PLAN.md` §3.2.1 的原文（M6-a 汇总，12 条），编号与措辞未改。
+> §1 是 `PLAN.md` §3.2.1 的原文（M6-a 汇总，12 条），编号与措辞未改；第 1 条按 M6-c 切片 3 的
+> 最终处置改写。
 > 每条三问：参考怎么做／我方为什么做不到／影响哪些用例。
 
 ## 1. 硬墙 12 条（§3.2.1 原文）
@@ -9,7 +10,7 @@
 
 > 每条三问：参考怎么做／我方为什么做不到／影响哪些用例。以后问「为什么这个用例不绿」，答案应在这张表里。
 
-1. **引用计数与 `sys.getrefcount`／`gettotalrefcount`**——参考：每个对象头有 `ob_refcnt`，`Py_INCREF`／`DECREF` 在多处 +1／−1，debug build 的 `gettotalrefcount` 再加一层统计；测试据此断言「此刻有几个人持有它」。我方：JVM 托管内存，对象没有计数字段，GC 也不承诺何时回收；`sys.getrefcount` 只能给一个常量式答复，`gettotalrefcount` 在有 `sys` 模块的 debug 语义下无从实现。影响：`test_builtin.ImmortalTests`（801 条 subTest）、`test_types.UnionTests.test_or_type_operator_reference_cycle`、`test_generators.__test__.refleaks`。
+1. **引用计数与 `sys.getrefcount`／`gettotalrefcount`**——参考：每个对象头有 `ob_refcnt`，`Py_INCREF`／`DECREF` 在多处 +1／−1，debug build 的 `gettotalrefcount` 再加一层统计；测试据此断言「此刻有几个人持有它」。我方：JVM 托管内存，对象没有计数字段，GC 也不承诺何时回收，对普通对象没有真实计数可答。**最终处置（M6-c 切片 3，2026-11-23）**：`sys.getrefcount` 只在运行时确实活到进程结束的对象上作答——`None`、`True`、`False`、`Ellipsis`、`NotImplemented`、`-5..256` 缓存整数、已 intern 的字符串——返回 3.14 对 immortal 对象给出的哨兵 `3 << 30`（参考自己也不把它当计数；3.12 起这些对象即 immortal，故 `test_bug_xmltoolkit63` 在参考上本来就恒真）；其余对象以 `NotImplementedError` 明确拒绝，消息点明 JVM 没有引用计数，不给任何编造的计数。`gettotalrefcount` 仍缺席。影响：`test_xml_etree`／`test_xml_etree_c` 的 `test_bug_xmltoolkit63` 与 `test_builtin.ImmortalTests`（3 例）已转 ok；仍如实留 err 的是需要真实计数的用例——`test_memoryview` 的引用计数断言、`test_generators.FinalizationTest.test_refcycle`、`test_types.UnionTests.test_or_type_operator_reference_cycle`、`test_pyexpat` 的引用计数检查；`test_sys.test_refcount` 本体（无参 TypeError + `None` 稳定）已可满足，但该模块因其它缺失项无法导入。
 2. **`__del__` 的确定性终结**——参考：`ob_refcnt` 归零立即走 `tp_finalize`（GC 收环时也调），因此「对象在这个赋值之后、下一个语句之前消失」是可观察的。我方：没有归零时点，Java 的 `finalize`／`Cleaner` 既不合语义也不承诺时机，不伪造。影响：`test_class` 1 fail、`test_descr` 的 `test_delete_hook`／`test_remove_subclass`／`test_slots`／`test_subtype_resurrection`、`test_generators` 的 4 fail＋2 err、`test_exceptions.test_unraisable`（`__del__` 站点不运行，故 `unraisable` 钩子永远看不到东西）、`test_builtin.ShutdownTest.test_cleanup`。
 3. **`getsizeof`**——参考：`sys.getsizeof(x)` 返回 `tp_basicsize` 加变长部分与 GC 头，数值由对象头布局决定。我方：`__basicsize__` 是内联常量（切片 31），没有真实对象头，给不出同值；`sys.getsizeof` 因此缺席。影响：`test_descr` 的 `test_special_method_lookup`、`SharedKeyTests.test_subclasses`（2 err）。
 4. **`gettrace`／`settrace`**——参考：解释器逐行／逐调用／逐返回触发 Python 层钩子，`f_trace` 与 `f_trace_lines` 控制粒度，`sys.gettrace()` 交出当前钩子。我方：执行体是 Java 指令循环，没有等价钩子面，`sys.gettrace()` 恒 `None`；用 JVM 的 `Monitoring` 造假不可接受（那是另一套事件模型）。影响：`test_builtin` 早期 14 条 doctest 噪声（全部落在 `doctest.py:1552` 的 `sys.gettrace()`）与 `test_generators` 早期 9 条；七判据里这些条目已被其他断点先挡下，故终值表不再单列，但任何用 `settrace` 观察帧生命周期的用例都不可能通过。

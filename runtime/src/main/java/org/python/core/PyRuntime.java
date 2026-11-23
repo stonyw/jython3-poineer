@@ -2439,9 +2439,34 @@ public final class PyRuntime {
                         + "Private function for clearing certain descriptors from a type's dictionary.\n"
                         + "\n"
                         + "See gh-135228 for context."));
-        // `sys.getrefcount` is deliberately absent: the JVM keeps no reference counts, so there is no
-        // observable number to answer and a constant would only feed assertions a value. Code that
-        // reads it sees AttributeError, and the milestone notes record the gap.
+        // The JVM keeps no reference counts, so there is no number to answer for an ordinary object.
+        // The reference's immortal objects are the one case where its answer is not a count either:
+        // 3.14 reports `_Py_IMMORTAL_REFCNT` (3 << 30) for them however the program uses them. This
+        // runtime keeps the same singleton set for the process lifetime, so reporting the same
+        // sentinel says exactly what it says in the reference — "this object is never collected".
+        // Every other object is refused rather than given an invented count.
+        sys.set("getrefcount", new PyNativeFunction(
+                        "getrefcount",
+                        (args, kwNames) -> {
+                            Arguments.exactlyOne("getrefcount", args, kwNames);
+                            if (!isImmortal(args[0])) {
+                                throw Slots.notImplemented("sys.getrefcount of a mortal object"
+                                        + " (the JVM keeps no reference counts)");
+                            }
+                            return PyInt.of(IMMORTAL_REFCNT);
+                        })
+                .documented("getrefcount($module, object, /)\n"
+                        + "--\n"
+                        + "\n"
+                        + "Return the reference count of object.\n"
+                        + "\n"
+                        + "The count returned is generally one higher than you might expect,\n"
+                        + "because it includes the (temporary) reference as an argument to\n"
+                        + "getrefcount().\n"
+                        + "\n"
+                        + "The JVM keeps no reference counts.  Only objects this runtime keeps for\n"
+                        + "the process lifetime are answered, with the reference's immortal\n"
+                        + "sentinel; every other object is refused with NotImplementedError."));
         // `inspect.unwrap` reads this while `dataclasses` builds a class, which is the first thing
         // `unittest` imports that asks. The interpreter's stack is Java's, so the number is bookkeeping:
         // a program that raises it may still overflow where the reference would not, and the milestone
@@ -3021,6 +3046,20 @@ public final class PyRuntime {
                             return body.get();
                         })
                 .documented(internal);
+    }
+
+    /** The saturated refcount 3.14 reports for an immortal object — a sentinel, not a count. */
+    private static final long IMMORTAL_REFCNT = 3L << 30;
+
+    /** Whether this runtime keeps {@code value} for the whole process lifetime, as 3.14 does. */
+    private static boolean isImmortal(PyObject value) {
+        return value == PyNone.INSTANCE
+                || value == PyBool.TRUE
+                || value == PyBool.FALSE
+                || value == PyEllipsis.INSTANCE
+                || value == PyNotImplemented.INSTANCE
+                || (value instanceof PyInt number && number.isImmortal())
+                || (value instanceof PyStr text && text.isInterned());
     }
 
     /**

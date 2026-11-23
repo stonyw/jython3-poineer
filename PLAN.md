@@ -78,8 +78,8 @@
 | M5.2 | 标准库分发与引导 | 187 个纯 Python 模块随发行版装配；`sys.prefix` 真值 | 安装产物自带 `Lib/`；清空 `PYTHONPATH` 后 `import os, json, pathlib, dataclasses, asyncio` 成功；`-S/-E/-I` 语义成立 | 切片 1 已完成（`Lib/` 187 模块/761 文件随安装进 `lib/python3.14`；安装与源码树两种布局的 `prefix`/`path` 与参考对拍；`-E`/`-I` 隔离；离线原生导入打通）；切片 2 已完成（启动顺序改为 `site` 先跑、首项后插；`site-packages`/`.pth` 交还 `site`，`-S` 真正隔离；`ensurepip.version()` 读出自带 wheel；补 `_sysconfigdata_*` 与 PEP 758 无括号 `except`）。判据 1–6 收口 | ② | 同上 §5.1–§5.2 |
 | M5.3 | 嵌入与 CLI 收口 | 默认装原生编译器；离线入口、`-cp` | 无 `python3.14` 时 `PythonInterpreter` 与 `jy3` 全部成立；`jy3 -cp` 可加载第三方 jar；`CompilerUnavailable` 只在显式回退时出现 | 切片 1（默认原生、可用性回退、两者皆缺一句话报错，判据 1/2/5；默认切换暴露的 10 处原生差异已修，语料 ok 101/102、err 26）、切片 2（`-cp`/`--class-path`：目录 + jar，判据 4，含无选项的失败对照）、切片 3（M5 总账：17 套 A/B 逐测试名对拍、297 名普查、真缺陷就地修；判据 3/6 兑现）与切片 4（`front-cpython314` 可选化：`runtimeOnly` + 反射装配，默认 classpath 去掉该 jar 仍运行，显式 stage-a 报一句话）已完成；判据 1–6 收口 | ③④⑥ | 同上 §6 |
 | M6-a | 扩展兼容 第 1 批 | async/await（纯 Python `asyncio`）、`re`、`posix`/`socket`/`select`、压缩/哈希 | `test_asyncio` 子集；`re` 差异清单成文并有回归用例；subprocess/socket demo；七判据余量只落在已具名硬墙 | ✅ 收口 2026-11-15，切片 1–39 | — | [extension-batches.md](docs/plan/extension-batches.md) |
-| M6-b | 扩展兼容 第 2 批 | `_elementtree`、`_queue`、`_datetime` C-API 胶囊 | `test_xml_etree_c` 可导入并通过；`test_types` 的 method_descriptor 与 capsule 两例转 ok | ✅ 切片 1–6 完成（2026-11-22）：切片 1 `_datetime.datetime_CAPI` 胶囊；切片 2 `_queue`；切片 3 `test_xml_etree` 前置缺口；切片 4 codecs；切片 5 expat；切片 6 `_elementtree` 类型身份与加速面。`test_xml_etree` 233 例仅 `getrefcount` 1 error；`test_xml_etree_c` 250 例 0 failures、4 个已具名硬墙 error、7 个上游平台 skip；切片从 1 起 | ⑤ | 同上 §3 |
-| M6-c | 扩展兼容 第 3 批 | asyncgen hooks、`_hashlib` 家族类型身份 | hooks 被实际调用；`type(_md5.md5())` 与参考同名 | ✅ 切片 1–2 完成（2026-11-22）：切片 1 asyncgen hooks 真调用（`test_asyncgen_finalization_by_gc` 两例 fail→ok）；切片 2 `_hashlib` 家族类型身份（16 个算法差分探针仅余 3 处具名差异）。`test_hashlib` 90 例 1F/60E/6S，余项均为既有缺陷（kw-only 默认值 52、`_scproxy` 缺失 8、blake2 >4GB 1） | ⑤ | 同上 §3 |
+| M6-b | 扩展兼容 第 2 批 | `_elementtree`、`_queue`、`_datetime` C-API 胶囊 | `test_xml_etree_c` 可导入并通过；`test_types` 的 method_descriptor 与 capsule 两例转 ok | ✅ 切片 1–6 完成（2026-11-22）：切片 1 `_datetime.datetime_CAPI` 胶囊；切片 2 `_queue`；切片 3 `test_xml_etree` 前置缺口；切片 4 codecs；切片 5 expat；切片 6 `_elementtree` 类型身份与加速面。`test_xml_etree` 233 例仅 `getrefcount` 1 error（M6-c 切片 3 已收口，现 0F/0E/7S）；`test_xml_etree_c` 250 例 0 failures、4 个已具名硬墙 error（getrefcount ×1 已在 M6-c 切片 3 收口，余 3 个 `SizeofTest`）、7 个上游平台 skip；切片从 1 起 | ⑤ | 同上 §3 |
+| M6-c | 扩展兼容 第 3 批 | asyncgen hooks、`_hashlib` 家族类型身份、`sys.getrefcount` 最终处置 | hooks 被实际调用；`type(_md5.md5())` 与参考同名；`test_bug_xmltoolkit63` 不再是裸 error | ✅ 切片 1–3 完成（2026-11-23）：切片 1 asyncgen hooks 真调用（`test_asyncgen_finalization_by_gc` 两例 fail→ok）；切片 2 `_hashlib` 家族类型身份（16 个算法差分探针仅余 3 处具名差异；`test_hashlib` 90 例 1F/60E/6S，余项均为既有缺陷：kw-only 默认值 52、`_scproxy` 缺失 8、blake2 >4GB 1）；切片 3 `sys.getrefcount` 只为长生对象回 3.14 的 immortality 哨兵 `3 << 30`、其余对象 `NotImplementedError`（`test_xml_etree` 233 例 0F/0E/7S，`test_xml_etree_c` 余 3 个 `SizeofTest` error） | ⑤ | 同上 §3 |
 | M6-d | 扩展兼容 第 4 批（预留） | 以一次新普查为范围来源 | 缺口清单固定后再定 | 范围待定 | — | 同上 §3 |
 | M6-e | 扩展兼容 第 5 批 | `_asyncio` 的 `_CTask`/`_CFuture` 加速面（从 M6-c 摘出，单列一批） | `asyncio.Task`/`Future` 的 C 加速类型与参考同名；纯 Python 回退的可观察语义不变，`test_asyncio` 子集不回归 | 未开始，切片从 1 起 | ⑤ | 同上 §3 |
 
@@ -152,7 +152,7 @@
 - **切片计数**：M3 1–106；M4 107–127；M6-a 1–39；M5 历史 1–80；
   M5.1 **4 + 5a + 5b-1 + 5b-2 + 5b-3a + 5b-3b + 5b-3c + 5b-4a + 5b-4b + 5c + 6 + 7a + 7b + 7c + 7d + 8a + 8b + 9 + 10**（切片 5 拆为
   5a/5b-1…5b-4/5c，5b-3 再拆为 5b-3a/5b-3b/5b-3c，5b-4 再拆为 5b-4a/5b-4b，切片 7 拆为 7a/7b/7c/7d）；
-  M5.2 **2**；M5.3 **4**；M6-b **6**；M6-c **2**。
+  M5.2 **2**；M5.3 **4**；M6-b **6**；M6-c **3**。
 - **最近实测**（2026-11-21）：
   - 安装目录含 `lib/python3.14`（187 个模块）；清空 `PYTHONPATH` 后 `sys.prefix` 为安装根，
     `sys.path` 为 `['', '<prefix>/lib/python3.14']`，`import os` 成功。
@@ -204,8 +204,9 @@
     与 `hash("abc")` 相等，`str.__hash__(S("abc"))` 同值（不再回落到「接收者自己再分派」的递归）；
     `class E: __hash__ = object.__hash__` 的两次 `hash` 相同；`class MyElement(Element, ValueError)`
     的实例可 `m[0]`/`list(m)`/`raise`；`weakref.ref(e, cb)` 在 `del e` + `gc.collect()` 后回调到
-    `True`。`sys.getrefcount` 仍缺席：JVM 没有引用计数，拒绝提供一个只能返回常数的名字，因此
-    `test_bug_xmltoolkit63`（唯一量引用计数的用例）保持具名缺口。`test_xml_etree` 233 例中余
+    `True`。`sys.getrefcount` 当时仍缺席：JVM 没有引用计数，拒绝提供一个只能返回常数的名字，因此
+    `test_bug_xmltoolkit63`（唯一量引用计数的用例）保持具名缺口（M6-c 切片 3 已改为只答长生对象、
+    其余明确拒绝，该用例转 ok）。`test_xml_etree` 233 例中余
     11 failures + 2 errors，全部落在切片 4（charmap/BOM）与切片 5（expat 六项）及上述 getrefcount。
   - M6-b 切片 4（codecs）：`_codecs.charmap_encode` 与参考逐字对拍（`charmap_build` 的键为
     code point；缺表走 latin-1 并以 `latin-1`/`ordinal not in range(256)` 报错；有表缺项以
@@ -260,7 +261,11 @@
 
 12 条硬墙（全文与影响用例见 [hard-walls-and-deviations.md](docs/plan/hard-walls-and-deviations.md)）：
 
-1. 引用计数与 `sys.getrefcount`／`gettotalrefcount`
+1. 引用计数与 `sys.getrefcount`／`gettotalrefcount`——最终形态（M6-c 切片 3）：`getrefcount`
+   只在本运行时确实活到进程结束的对象上作答（`None`/`True`/`False`/`Ellipsis`/`NotImplemented`、
+   `-5..256` 缓存整数、已 intern 的字符串），返回 3.14 对 immortal 对象给出的哨兵 `3 << 30`
+   （那不是计数，参考自己也不拿它当计数）；其余对象以 `NotImplementedError` 明确拒绝。
+   `gettotalrefcount` 仍缺席
 2. `__del__` 的确定性终结
 3. `getsizeof`
 4. `gettrace`／`settrace`
@@ -288,8 +293,9 @@
 5. 无效字符串转义（`\400`、`b'\777'`）不发射 `SyntaxWarning`；取值与参考一致。
 6. `os.SF_NODISKIO` 缺失 → `test_flags` skip。
 
-**边界（明确不做）**：见 §8。三处 JVM 结构性硬墙是 `sys.getrefcount`、weakref 回调时刻、
-引用计数驱动的导出拒绝——不造值、不垫常量。
+**边界（明确不做）**：见 §8。三处 JVM 结构性硬墙是 `sys.getrefcount` 对普通对象（任何需要真实计数的
+对象）的拒绝、weakref 回调时刻、引用计数驱动的导出拒绝——不造值、不垫常量；`getrefcount` 对
+长生对象所答的 `3 << 30` 是参考自己的 immortality 哨兵，不是计数。
 
 ## 7. M6 批次表
 
@@ -300,8 +306,8 @@ M6 整体 = **Python 扩展模块的兼容**。批次按对目标的实际价值
 | 批次 | 覆盖模块/能力 | 验收判据 | 依赖 | 状态 |
 |---|---|---|---|---|
 | M6-a | async/await（纯 Python `asyncio`）；`re`（`java.util.regex` + 差异清单）；free-threading 语义文档；`posix`/`_posixsubprocess`/`_socket`/`select`；压缩/哈希 | `test_asyncio` 子集；`re` 差异清单成文并有回归用例；subprocess/socket demo；七判据余量只落在已具名硬墙 | 无（Stage A 可测） | ✅ 收口 2026-11-15，切片 1–39 |
-| M6-b | `_elementtree`（C 类型身份 + 加速）；`_queue`；`_datetime` 的 C-API 胶囊 | `test_xml_etree_c` 可导入并通过；`queue` 加速面可用；`test_types` 的 method_descriptor 与 capsule 两例转 ok | Stage A 或 M5.1 编译；`Lib/` 由 M5.2 提供 | ✅ 切片 1–6 完成（2026-11-22）：`test_xml_etree` 233 例仅 `getrefcount` 1 error；`test_xml_etree_c` 250 例 0 failures、4 个具名硬墙 error（getrefcount ×1、`SizeofTest` 需 `sys.getsizeof` ×3）、7 个上游平台 skip；门禁 758 / 610 全绿 |
-| M6-c | asyncgen hooks 真调用；`_hashlib` 家族类型身份（`_md5.md5` 等） | hooks 在 `test_asyncio` 子集被实际调用；`type(_md5.md5())` 与参考同名 | 依赖 M6-a 的 async 运行时 | ✅ 切片 1–2 完成（2026-11-22）：asyncgen 终结两例 fail→ok；16 算法身份探针对拍 3 处具名差异；门禁 758 / 610 全绿 |
+| M6-b | `_elementtree`（C 类型身份 + 加速）；`_queue`；`_datetime` 的 C-API 胶囊 | `test_xml_etree_c` 可导入并通过；`queue` 加速面可用；`test_types` 的 method_descriptor 与 capsule 两例转 ok | Stage A 或 M5.1 编译；`Lib/` 由 M5.2 提供 | ✅ 切片 1–6 完成（2026-11-22）：`test_xml_etree` 233 例仅 `getrefcount` 1 error；`test_xml_etree_c` 250 例 0 failures、4 个具名硬墙 error（getrefcount ×1、`SizeofTest` 需 `sys.getsizeof` ×3）、7 个上游平台 skip；getrefcount ×1 已在 M6-c 切片 3 收口（现 `test_xml_etree` 0F/0E/7S、`test_xml_etree_c` 余 3 个 `SizeofTest`）；门禁 758 / 610 全绿 |
+| M6-c | asyncgen hooks 真调用；`_hashlib` 家族类型身份（`_md5.md5` 等）；`sys.getrefcount` 最终处置 | hooks 在 `test_asyncio` 子集被实际调用；`type(_md5.md5())` 与参考同名；`test_bug_xmltoolkit63` 不再是一条裸 error | 依赖 M6-a 的 async 运行时 | ✅ 切片 1–3 完成（2026-11-23）：asyncgen 终结两例 fail→ok；16 算法身份探针对拍 3 处具名差异；`getrefcount` 只答长生对象、其余明确拒绝，`test_xml_etree` 233 例 0F/0E/7S；门禁 758 / 610 全绿 |
 | M6-d | 预留：以一次新的 297 名普查为范围来源 | 普查数字更新、缺口清单固定后再定 | 依赖 M5.2 的 `Lib/` 口径 | 范围待定 |
 | M6-e | `_asyncio` 的 `_CTask`/`_CFuture` 加速面（从 M6-c 摘出，单列一批） | `asyncio.Task`/`Future` 的 C 加速类型与参考同名；纯 Python 回退的可观察语义不变，`test_asyncio` 子集不回归 | 依赖 M6-a 的 async 运行时 | 未开始（切片从 1 起） |
 
@@ -325,8 +331,10 @@ Python 子类化 Java / JavaAdapter、`.class` 导出（D3 后置）；CPython C
 `docs/sqlite3-inventory.md`，实现与实测见 [m5-legacy-slices.md](docs/plan/m5-legacy-slices.md)
 （切片 65–67）；不写 `_sqlite3`，也不内置任何驱动或假对象。
 
-三处 JVM 结构性硬墙，不造值、不垫常量：**`sys.getrefcount`**（JVM 无引用计数，切片 64 曾以常量 1
-试过并撤回；`test_memoryview` 的 20 例引用计数断言如实留 err）；**weakref 回调时刻**（`WeakReference`
+三处 JVM 结构性硬墙，不造值、不垫常量：**`sys.getrefcount`**（JVM 无引用计数；最终形态见 §6 第 1 条
+与 hard-walls 第 1 条——只对长生对象回 3.14 的哨兵 `3 << 30`，其余对象明确拒绝；`test_memoryview`
+的 20 例引用计数断言如实留 err，`test_generators.FinalizationTest.test_refcycle` 同理）；
+**weakref 回调时刻**（`WeakReference`
 的回收时机由 GC 决定，`del` 后回调无法保证触发；`test_memoryview` 6 例留 err）；**引用计数驱动的
 导出拒绝**（`memoryview` 的导出数由自己维护，能对齐 `BufferError` 的句子，但没有“多少个引用”可读）。
 

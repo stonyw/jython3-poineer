@@ -3912,6 +3912,60 @@ mappingproxy。`_asyncio` 加速面已不在本片范围（见 M6-e）。
 `SHA512_224Type`/`SHA512_256Type` 是我方超集；`test_blake2_update_over_4gb` 的 4GB 以上摘要
 与类体内嵌套函数 keyword-only 默认值不绑定均为本片之前既有、本片未修的缺陷。
 
+## M6-c 切片 3：`sys.getrefcount` 的最终处置（2026-11-23）
+
+**依赖点核清**：`test_xml_etree.BugsTest.test_bug_xmltoolkit63` 的全文只有三件事——
+`sys.getrefcount(None)` 能被调用并返回一个整数、再调一次、两次相等：
+
+```python
+def xmltoolkit63():
+    tree = ET.TreeBuilder()
+    tree.start("tag", {})
+    tree.data("text")
+    tree.end("tag")
+
+xmltoolkit63()
+count = sys.getrefcount(None)
+for i in range(1000):
+    xmltoolkit63()
+self.assertEqual(sys.getrefcount(None), count)
+```
+
+它不检查具体数值，不依赖 GC 交互，只把「一千次 TreeBuilder 之后 `None` 的计数没有增长」当作
+「没有泄漏对 `None` 的引用」的代理。参考 3.14 里 `None` 自 3.12 起是 immortal，`getrefcount(None)`
+恒为 `3 << 30`，所以这条断言在参考上本来就恒真——它量的是 CPython 的对象头，而不是 JVM 的可观察事实。
+
+**最终形态**（`PyRuntime` 的 `getrefcount` + `PyInt.isImmortal()`）：
+- 只在运行时确实活到进程结束的对象上作答：`None`、`True`、`False`、`Ellipsis`、`NotImplemented`、
+  `-5..256` 缓存整数（按缓存实例的 identity 判定）、已 intern 的字符串。答案取 3.14 对这些对象
+  给出的同一个 immortal 哨兵 `3 << 30`（`IMMORTAL_REFCNT`）——它是参考的「永生」编码，不是计数。
+- 其余对象一律 `NotImplementedError`，消息点明「the JVM keeps no reference counts」，不返回任何数字。
+- 参数面为 `exactlyOne`：无参、两参、关键字都按运行时的 `TypeError` 口径拒绝（参考同样是
+  positional-only）。
+- `gettotalrefcount` 继续缺席；没有为它造 debug-build 语义。
+
+**判据与证据**（`embedding/build/install/jy3`）：
+- `None`/`True`/`False`/`Ellipsis`/`NotImplemented`/`5`/`-5`/`256`/`sys.intern("abc")` 均回
+  `3221225472`；`257`、动态拼接的 `"abc"`、`object()`、`[]` 均为
+  `NotImplementedError: sys.getrefcount of a mortal object (the JVM keeps no reference counts) is not implemented`；
+  `getrefcount()`/`getrefcount(1, 2)`/`getrefcount(object=1)` 均为 `TypeError`。
+- `test_bug_xmltoolkit63`：error → **ok**。
+- `test_builtin.ImmortalTests`：**3/3 ok**（此前 3 error）。
+- `test_xml_etree`：233 例，**0 failures / 0 errors / 7 skips**（此前 1 error）。
+- `test_xml_etree_c`：250 例，**0 failures / 3 errors / 7 skips**（此前 4 error；余 3 个均为
+  `SizeofTest` 需要 `sys.getsizeof` 的既有硬墙）。
+- 需要真实计数、应如实留 err 的用例：`test_generators.FinalizationTest.test_refcycle`（现在报
+  `NotImplementedError`，账目仍是 error）、`test_memoryview` 的引用计数断言、`test_pyexpat` /
+  `test_types` 的同类检查。
+- `test_sys.test_refcount` 本体（无参 `TypeError` + `None` 稳定）现在本可满足，但整个
+  `test_sys` 仍因 `sys.is_remote_debug_enabled` 缺失无法导入（既有缺口）。
+- 门禁：`:runtime:test` **758** / `:embedding:test` **610**，均 0 failures / 0 errors。
+
+**具名边界**：JVM 上没有引用计数，普通对象的计数一律拒绝；对长生对象所答的 `3 << 30` 是参考自己的
+immortality 哨兵，不代表任何 JVM 引用数。`test_memoryview` 的 20 例引用计数断言与 weakref 回调时刻
+仍按 §6 的硬墙留 err。
+
+
 
 
 
