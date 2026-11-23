@@ -713,6 +713,18 @@ final class PosixModule {
                     return PyInt.of(ProcessHandle.current().pid());
                 }));
         module.set("terminal_size", PyType.TERMINAL_SIZE);
+        module.set("uname_result", PyType.UNAME_RESULT);
+        module.set("uname", function(
+                "uname",
+                "uname($module, /)\n--\n\n"
+                        + "Return an object identifying the current operating system.\n"
+                        + "\n"
+                        + "The object behaves like a named tuple with the following fields:\n"
+                        + "  (sysname, nodename, release, version, machine)",
+                (args, kwNames) -> {
+                    Arguments.none("posix.uname()", args, kwNames);
+                    return PyUnameResult.current();
+                }));
         module.set("urandom", function(
                 "urandom",
                 "urandom($module, size, /)\n--\n\n"

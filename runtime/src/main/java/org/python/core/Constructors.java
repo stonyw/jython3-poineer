@@ -261,6 +261,9 @@ final class Constructors {
         if (type == PyType.TERMINAL_SIZE) {
             return PyTerminalSize.called(args, keywordNames);
         }
+        if (type == PyType.UNAME_RESULT) {
+            return PyUnameResult.called(args, keywordNames);
+        }
         if (type == PyType.OBJECT) {
             // `object()` is the one value with nothing at all to say, and it says the same thing for a
             // keyword as for a position: `object_new` counts neither differently.

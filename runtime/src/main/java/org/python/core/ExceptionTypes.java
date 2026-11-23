@@ -297,6 +297,9 @@ public final class ExceptionTypes {
     public static final PyType UNKNOWN_HASH_ERROR =
             child("UnknownHashError", VALUE_ERROR).filedUnder("_hmac.UnknownHashError");
 
+    /** {@code locale.Error}: what {@code _locale.setlocale} raises for a name or category it refuses. */
+    public static final PyType LOCALE_ERROR = child("Error", EXCEPTION).filedUnder("locale.Error");
+
     /** {@code socket.gaierror}: the address lookup family, filed under {@code socket} beside the module. */
     public static final PyType GAI_ERROR = child("gaierror", OS_ERROR).filedUnder("socket.gaierror");
 

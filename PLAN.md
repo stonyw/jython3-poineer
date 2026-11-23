@@ -80,7 +80,7 @@
 | M6-a | 扩展兼容 第 1 批 | async/await（纯 Python `asyncio`）、`re`、`posix`/`socket`/`select`、压缩/哈希 | `test_asyncio` 子集；`re` 差异清单成文并有回归用例；subprocess/socket demo；七判据余量只落在已具名硬墙 | ✅ 收口 2026-11-15，切片 1–39 | — | [extension-batches.md](docs/plan/extension-batches.md) |
 | M6-b | 扩展兼容 第 2 批 | `_elementtree`、`_queue`、`_datetime` C-API 胶囊 | `test_xml_etree_c` 可导入并通过；`test_types` 的 method_descriptor 与 capsule 两例转 ok | ✅ 切片 1–6 完成（2026-11-22）：切片 1 `_datetime.datetime_CAPI` 胶囊；切片 2 `_queue`；切片 3 `test_xml_etree` 前置缺口；切片 4 codecs；切片 5 expat；切片 6 `_elementtree` 类型身份与加速面。`test_xml_etree` 233 例仅 `getrefcount` 1 error（M6-c 切片 3 已收口，现 0F/0E/7S）；`test_xml_etree_c` 250 例 0 failures、4 个已具名硬墙 error（getrefcount ×1 已在 M6-c 切片 3 收口，余 3 个 `SizeofTest`）、7 个上游平台 skip；切片从 1 起 | ⑤ | 同上 §3 |
 | M6-c | 扩展兼容 第 3 批 | asyncgen hooks、`_hashlib` 家族类型身份、`sys.getrefcount` 最终处置 | hooks 被实际调用；`type(_md5.md5())` 与参考同名；`test_bug_xmltoolkit63` 不再是裸 error | ✅ 切片 1–4 完成（2026-11-23）：切片 1 asyncgen hooks 真调用（`test_asyncgen_finalization_by_gc` 两例 fail→ok）；切片 2 `_hashlib` 家族类型身份（16 个算法差分探针仅余 3 处具名差异；`test_hashlib` 90 例 1F/60E/6S，余项均为既有缺陷：kw-only 默认值 52、`_scproxy` 缺失 8、blake2 >4GB 1）；切片 3 `sys.getrefcount` 只为长生对象回 3.14 的 immortality 哨兵 `3 << 30`、其余对象 `NotImplementedError`（`test_xml_etree` 233 例 0F/0E/7S，`test_xml_etree_c` 余 3 个 `SizeofTest` error）；切片 4 类作用域 keyword-only 默认值的 mangle（`Compiler` 的 kwdefaults/注解键统一 mangle、泛型函数沿用类上下文；`test_hashlib` 52 个 kw-only error 清零，余 1F/11E/6S；新语料 113 覆盖纯函数体/方法/方法内嵌/闭包/lambda/泛型方法，逐字节一致） | ⑤ | 同上 §3 |
-| M6-d | 扩展兼容 第 4 批 | 297 名普查（242 OK / 53 缺 / 2 skip）后挑纯 Java 可实现面：`_sysconfig`/`_suggestions`、`cmath`、`_bisect`/`_heapq`、`_uuid`/`_hmac`、`_locale`；`_zoneinfo` 视成本后排 | 每片以对应测试套的例数/失败数收口（明细见 `PLAN-progress.md` 的 M6-d 切片 1–5） | 切片 1（普查）、切片 2（`_sysconfig`+`_suggestions`）、切片 3（`cmath`）、切片 4（`_bisect`+`_heapq`）与切片 5（`_uuid`+`_hmac`）已完成；切片 6 起待推进 | ⑤ | 同上 §3 |
+| M6-d | 扩展兼容 第 4 批 | 297 名普查（242 OK / 53 缺 / 2 skip）后挑纯 Java 可实现面：`_sysconfig`/`_suggestions`、`cmath`、`_bisect`/`_heapq`、`_uuid`/`_hmac`、`_locale`；`_zoneinfo` 视成本后排 | 每片以对应测试套的例数/失败数收口（明细见 `PLAN-progress.md` 的 M6-d 切片 1–6） | 切片 1（普查）、切片 2（`_sysconfig`+`_suggestions`）、切片 3（`cmath`）、切片 4（`_bisect`+`_heapq`）、切片 5（`_uuid`+`_hmac`）与切片 6（`_locale`+`posix.uname`）已完成；切片 7 起待推进 | ⑤ | 同上 §3 |
 | M6-e | 扩展兼容 第 5 批 | `_asyncio` 的 `_CTask`/`_CFuture` 加速面（从 M6-c 摘出，单列一批） | `asyncio.Task`/`Future` 的 C 加速类型与参考同名；纯 Python 回退的可观察语义不变，`test_asyncio` 子集不回归 | 未开始，切片从 1 起 | ⑤ | 同上 §3 |
 
 ### 3.1 M5 总判据（可执行）
@@ -147,14 +147,15 @@
   （codecs 的 `charmap_encode` 与增量编码的单次 BOM）与切片 5（expat）已完成，接着按批次
   定义推进切片 6（`_elementtree`）；M6-b 已收口（2026-11-22），M6-c 切片 1–4 已收口
   （2026-11-23），M6-d 切片 1（普查）、切片 2（`_sysconfig` + `_suggestions`）、切片 3（`cmath`）、
-  切片 4（`_bisect` + `_heapq`）与切片 5（`_uuid` + `_hmac`）已完成，切片 6（`_locale`）起按「实现 →
+  切片 4（`_bisect` + `_heapq`）、切片 5（`_uuid` + `_hmac`）与切片 6（`_locale` + `posix.uname`）
+  已完成，切片 7（`_zoneinfo`）起按「实现 →
   对拍 → 测试套数字 → 门禁 → 计划同步」逐片推进，M6-e（`_asyncio` 加速面）待排。
   M5.1 已收口判据 1–7 的切片面；M5.2 判据 1–6 已由切片 1、2 兑现；M5.3 判据 1–6 已由
   切片 1–4 兑现。
 - **切片计数**：M3 1–106；M4 107–127；M6-a 1–39；M5 历史 1–80；
   M5.1 **4 + 5a + 5b-1 + 5b-2 + 5b-3a + 5b-3b + 5b-3c + 5b-4a + 5b-4b + 5c + 6 + 7a + 7b + 7c + 7d + 8a + 8b + 9 + 10**（切片 5 拆为
   5a/5b-1…5b-4/5c，5b-3 再拆为 5b-3a/5b-3b/5b-3c，5b-4 再拆为 5b-4a/5b-4b，切片 7 拆为 7a/7b/7c/7d）；
-  M5.2 **2**；M5.3 **4**；M6-b **6**；M6-c **4**；M6-d **5**。
+  M5.2 **2**；M5.3 **4**；M6-b **6**；M6-c **4**；M6-d **6**。
 - **最近实测**（2026-11-21）：
   - 安装目录含 `lib/python3.14`（187 个模块）；清空 `PYTHONPATH` 后 `sys.prefix` 为安装根，
     `sys.path` 为 `['', '<prefix>/lib/python3.14']`，`import os` 成功。
@@ -285,6 +286,23 @@
     120 例 0F/4E/16S（3 个 `os.uname` + 1 个 `codecs.escape_decode` 既有缺口）；`test_hashlib`
     90 例 1F/11E/6S（网络向量与 >4GB 既有缺口）。新增嵌入测试 2 例。门禁 runtime 758 /
     embedding 617 / front-native314 574 全绿。
+  - M6-d 切片 6（`_locale` + `posix.uname`）：新增 `LocaleModule.java`（70 个公开名：63 个常量、
+    `Error`、6 个函数，签名与文档逐字复刻；`setlocale` 的名称校验按 macOS libc 的实测规则——`locale -a`
+    列表大小写不敏感、非 `LC_CTYPE` 类别接受任意 `C.` 前缀、`LC_ALL` 的斜杠分段列表（不足六段重复末段、
+    超出六段忽略、整表原子校验）；`getencoding` 按当前 CTYPE 名推导；`nl_langinfo` 的 C 表 0..56 与
+    `localeconv` 的 C/en_US 参数表均抄自本机参考构建，类注释写明来源，`strcoll` 在 C 类别下按码点差
+    复刻 `wcscoll`（`strcoll('', 'a')` 为 -97）），并补 `PyUnameResult.java` 与 `posix.uname`/
+    `posix.uname_result`（读 `/usr/bin/uname -snrvm`，失败回落 `os.name`/主机名/`os.version`/`os.arch`；
+    structseq 的 `__match_args__`、`n_fields`、`__reduce__` 与只读属性逐项对齐）。222 行差分探针对拍
+    **零差异**（含 dir 面、全部常量、6 函数文档/签名、setlocale 查询/设置/复合名/大小写别名/错误文本、
+    getencoding、nl_langinfo 全键、localeconv 两种 locale、strcoll/strxfrm、`os.uname()` 五字段与
+    构造器拒绝）。`test_locale` 66 例 **0F/0E/1S**（参考同数），此前 43 例 3F/9E/2S 的 9 个 class-level
+    error 全部关闭；`test_cmath` 33 例 0F/0E/1S（`os.uname` 缺口关闭）、`test_uuid` 120 例 0F/2E/18S
+    （原 4E，仅剩 `codecs.escape_decode`）、`test_sysconfig` 39 例 5F/2E/5S（原 1F/35E，剩余均为
+    安装布局缺口：`Makefile`/`config.h`/scheme 名/`sysconfigdata.json`/`library`）。新增
+    `LocaleModuleTest` 2 例：一例用同一脚本在 jy3 与参考下逐字对拍（抄来的常量表漂移校验），一例在
+    无参考二进制时守住 `nl_langinfo` 57 槽形状与 `localeconv` 键集。门禁 runtime 758 / embedding 619 /
+    front-native314 574 全绿。
   - 七套测试终值与门禁计数（runtime / embedding）见
     [extension-batches.md](docs/plan/extension-batches.md) §2 与 [PLAN-progress.md](PLAN-progress.md)。
 

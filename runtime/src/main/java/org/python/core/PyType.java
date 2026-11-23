@@ -1637,6 +1637,21 @@ public class PyType extends PyObject {
                     .documented("A tuple of (columns, lines) for holding terminal window size");
 
     /**
+     * {@code posix.uname_result}: the five fields {@code os.uname()} answers with.
+     *
+     * <p>{@code os} gets it through {@code from posix import *}, and {@code platform} reads
+     * {@code .machine} and {@code .release} off it; {@link Constructors#instantiate} sends the call to
+     * {@link PyUnameResult#called}.
+     */
+    public static final PyType UNAME_RESULT =
+            sequence("posix.uname_result")
+                    .documented("uname_result: Result from os.uname().\n\n"
+                            + "This object may be accessed either as a tuple of\n"
+                            + "  (sysname, nodename, release, version, machine),\n"
+                            + "or via the attributes sysname, nodename, release, version, and machine.\n\n"
+                            + "See os.uname for more information.");
+
+    /**
      * {@code collections.deque}: the double-ended queue {@code _collections.deque} builds.
      *
      * <p>{@code collections} imports the name from the built-in module and registers it with

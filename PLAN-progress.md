@@ -4312,6 +4312,87 @@ runtime 758 / embedding 617（上片 615 + 2）/ front-native314 574，0 failure
 `_hashlib.compare_digest` 的 `TypeError`、纯 Python `hmac.HMAC` 的 repr、`os.uname`、
 `codecs.escape_decode`、`object()` 的 repr 地址格式，均与上片一致，未在本片改动。
 
+---
+
+## M6-d 切片 6：`_locale` 与 `posix.uname`（2026-11-23）
+
+**实现**：新增 `runtime/.../LocaleModule.java`（`_locale`）、`runtime/.../PyUnameResult.java`
+（`posix.uname_result`）与 `posix.uname`；`PyType.UNAME_RESULT`、`Constructors` 的 structseq 分派、
+`ExceptionTypes.LOCALE_ERROR`（filed under `locale.Error`）、`PyRuntime` 的 `_locale` 登记同步补齐。
+
+- `_locale` 面：63 个常量（`LC_*` 0..6、`CODESET`..`NOEXPR` 0..53、`CRNCYSTR=56`、`CHAR_MAX=127`）、
+  `Error`、6 个函数，`__doc__` 为 `'Support for POSIX locales.'`，函数签名/文档逐字复刻
+  （`setlocale($module, category, locale=None, /)` 等，均拒绝关键字）。
+- `setlocale`：`None`/缺省查询、`""` 读环境、`LC_ALL` 合并返回 `'C.UTF-8/C/C/C/C/C'` 形状；
+  名称校验按本机 libc 实测规则——`locale -a` 列表**大小写不敏感**（`EN_us.UTF-8` 可）、
+  非 `LC_CTYPE` 类别接受任意 `C.` 前缀（`setlocale(LC_COLLATE, 'C.bogus')` 可、
+  `setlocale(LC_CTYPE, 'C.bogus')` 与 `LC_ALL` 不可）；`LC_ALL` 接受斜杠分段列表
+  （不足六段重复末段、超出六段不读、任一段非法则整表不生效），复刻 libc 的
+  `setlocale(LC_ALL, "C/C.UTF-8/C/C/C/C")` 语义——`test_locale` 的 `addCleanup` 正依赖它。
+- `getencoding`：CTYPE 名含 `.` 取点后编码（`en_US.ISO8859-1` → `ISO8859-1`），`C`/`POSIX` →
+  `US-ASCII`，其余无编码名 → `utf-8`。
+- `nl_langinfo`：C 表 0..56（0 由 CODESET 动态；54/55 未定义），非法键与 54/55 抛
+  `ValueError('unsupported langinfo constant')`。
+- `localeconv`：数字段按 `LC_NUMERIC`、货币段按 `LC_MONETARY` 选 C/en_US 表，键序与 C 的
+  `fill_localeconv` 相同（货币段在前），整数项 C 为 `CHAR_MAX`。
+- `strcoll`：C 类别下复刻 `wcscoll` 的**码点差**（`strcoll('', 'a') == -97`、`('A','a') == -32`），
+  其他 locale 走 `java.text.Collator`（只保证符号，`test_locale` 断言亦只看符号）；
+  `strxfrm` 与内嵌 NUL 的 `ValueError('embedded null character')` 逐字对齐。
+- `posix.uname`：读 `/usr/bin/uname -snrvm`（`/bin/uname` 兜底），`split("\\s+")` 后末 token 为
+  machine、`[3, last)` 拼回 version（版本串含空格）；执行失败才回落 JVM 属性
+  （`os.name`/主机名/`os.version`/`os.arch` 映射），不会用 `os.version`（产品版本 `26.5.1`）
+  冒充内核 `release`。`uname_result` 的 `__match_args__`、五字段文档、`n_fields` 系列、
+  `__reduce__`、只读属性与 `posix.uname_result() takes a 5-sequence (N-sequence given)` 等拒绝逐项对齐。
+
+**抄来的常量表（来源、生成方式与漂移校验）**：
+
+| 表 | 来源 | 生成方式 | 漂移校验 |
+|---|---|---|---|
+| `LocaleModule.C_LANGINFO`（57 槽） | 本机参考构建 3.14.10（`/opt/homebrew/bin/python3.14`，macOS 26 / Darwin 25.5.0 / arm64）在 `LC_ALL=C` 下的 `nl_langinfo(0..56)` 输出；对应 CPython 的 `Modules/_localemodule.c` 内 C 表 | 对 0..56 逐键调用参考并手工誊写进 Java 数组（54/55 留 `null`，0 运行时由 CODESET 生成） | `LocaleModuleTest.theCopiedTablesAndRefusalsMatchTheReference`：同一脚本在 jy3 与参考下逐键对拍；`theLanginfoTableHasTheReferenceShape` 在无参考二进制时守住 57 槽形状、54/55 与越界拒绝、`RADIXCHAR`/`YESEXPR`/`NOEXPR` 三值 |
+| `localeconv()` 的 C 表与 en_US 表 | 同上参考构建在 `LC_ALL=C` 与 `LC_NUMERIC/LC_MONETARY=en_US.UTF-8` 下的 18 个键 | 手工誊写为两个分支；键序照 `fill_localeconv`（货币 15 项在前、数字 3 项在后） | 同上测试逐键对拍两个 locale 的 18 键；形状测试断言 C 下键集/`grouping`/`int_frac_digits` |
+| 常量值与 6 个函数的签名/文档 | 同上参考构建的 `dir(_locale)`、`getattr` 与 `__text_signature__`/`__doc__` | 逐项誊写 | 同上测试打印 `dir()`、全部大写常量、6 个函数的 `__doc__`/`__text_signature__` 并逐字比较 |
+| 接受名称的规则 | 本机 libc（`locale -a` 输出与 `setlocale` 实测别名） | 规则写成 `supported(name, category)`，类/方法注释写明实测结论 | 同上测试覆盖 `C.utf8`（非 CTYPE 可 / CTYPE 与 LC_ALL 不可）、`utf8`、`UTF-8`、`en_US.utf8`、`en_US.utf-8`、`EN_us.UTF-8` 与三种复合列表 |
+
+这些表都不是「没人知道怎么更新」的死表：参考侧任何一项变化都会让逐行对拍报出第一处不一致
+（与 `sync_lib.py --check` 同一种机制），而无参考二进制时仍有形状测试防止表被改坏。
+
+**对拍结果**（同一脚本在 `env -i` 清空的环境下分别跑 jy3 与 `python3.14` 3.14.10，共 222 行）：
+- 模块 `__doc__`、`dir()` 全名单、`Error` 的模块/文档、全部大写常量、
+  6 个函数的 `__doc__`/`__text_signature__`。
+- `setlocale`：初始查询、缺参/过多/关键字/非 int 类别/超大类别、非法类别查询与设置、
+  bytes/int 名字、六组拼写别名、`""` 读环境、`LC_ALL` 设置与逐类别回读、三种复合列表与
+  非法段（含设置失败后状态不变）。
+- `getencoding`（C / en_US.UTF-8 / ISO8859-1 / 裸 en_US / 回 C）、`nl_langinfo` 0..59 与
+  -2/127/缺参/两参/关键字/float/str/`2**70`、`localeconv`（C 与 en_US.UTF-8，键序与全部值）、
+  `localeconv(1)`/`getencoding(1)`。
+- `strcoll`（六组 C 类别码点差、缺参/过多/类型/关键字/NUL）、`strxfrm`（空串/缺参/过多/None/
+  关键字/NUL）。
+- `os.uname()` 的模块/类型/repr/五字段/三项计数/`__match_args__`/类型与字段文档/`__reduce__`，
+  `uname_result` 的 5 项构造、4 项/6 项/关键字/None/str/dict/int，字段赋值与新增属性拒绝，
+  `os.uname(1)`/`os.uname(x=1)`。
+- 结果：**diff 0 行**。
+
+**测试套数字**：
+- `test_locale`：**66 例，0 failures，0 errors，1 skipped**（参考同数）。此前为 43 例、
+  3F/9E/2S，9 个 class-level error 全部来自 `_locale` 缺失与 `os.uname` 缺失。
+- `test_cmath`：33 例，0F/0E/1S（上片 1E 的 `os.uname`/`platform.mac_ver` 缺口关闭）。
+- `test_uuid`：120 例，0F/**2E**/18S（上片 4E/16S，两个 `os.uname` error 关闭，余
+  `codecs.escape_decode` 与相应 skip）。
+- `test_sysconfig`：39 例，5F/2E/5S（上片 1F/35E/4S：`os.uname_result` 缺口关闭后多数用例转
+  真实执行，失败项为安装布局缺口——无 `Makefile`/`config.h`、scheme 名、`sysconfigdata.json`、
+  `library`、`srcdir`，与 `_locale` 无关）。
+- `test_hmac`：146 例 3F/8E/3S，与上片持平（本片未触碰 `_hmac`）。
+- 新增嵌入测试 2 例：`LocaleModuleTest.theCopiedTablesAndRefusalsMatchTheReference`
+  （逐字对拍）与 `theLanginfoTableHasTheReferenceShape`（无参考时的表形状自检）。
+
+**门禁**：`:runtime:test :embedding:test :front-native314:test --no-parallel` 全绿，
+runtime 758 / embedding 619（上片 617 + 2）/ front-native314 574，0 failure、0 error。
+
+**未改的具名缺口**：`_locale` 对 C/en_US 之外的 locale 只回落 C 的 langinfo/localeconv 数据
+（`test_locale` 的 en_US 与 C 两组全绿，未新增失败）；`codecs.escape_decode`、
+`_hashlib` 的 `hmac_digest`/`_GIL_MINSIZE`/`compare_digest`、`object()` 的 repr 地址格式与
+`test_sysconfig` 的安装布局缺口均与上片一致，未在本片改动。
+
 
 
 
