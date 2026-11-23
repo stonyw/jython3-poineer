@@ -1034,13 +1034,22 @@ final class Constructors {
         // complains about the second argument and not about what the first one's __float__ raised.
         refuseNonReal("real", real);
         refuseNonReal("imag", imag);
+        boolean hasImag = positional > 1 || keyword(kwNames, args, positional, "imag") != null;
         double realPart = real instanceof PyComplex taken ? taken.real() : Numbers.floatOf(real);
-        double realCross = real instanceof PyComplex taken ? taken.imaginary() : 0.0;
-        double imagPart = imag instanceof PyComplex taken ? taken.real() : Numbers.floatOf(imag);
-        double imagCross = imag instanceof PyComplex taken ? taken.imaginary() : 0.0;
+        double imagPart = hasImag
+                ? (imag instanceof PyComplex taken ? taken.real() : Numbers.floatOf(imag))
+                : (real instanceof PyComplex taken ? taken.imaginary() : 0.0);
         // A part that is itself a complex crosses over rather than being taken at face value:
         // complex(1, 2j) is 1 + 2j*i, which is -1, because CPython multiplies the second argument by i.
-        return PyComplex.of(realPart - imagCross, imagPart + realCross);
+        // The crossing happens only for the part that really is complex, which is what keeps
+        // complex(2.0, -0.0) a negative zero instead of adding 0.0 to it.
+        if (imag instanceof PyComplex crossed) {
+            realPart -= crossed.imaginary();
+        }
+        if (hasImag && real instanceof PyComplex crossed) {
+            imagPart += crossed.imaginary();
+        }
+        return PyComplex.of(realPart, imagPart);
     }
 
     /**

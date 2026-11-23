@@ -4071,7 +4071,7 @@ class K:
 |---|---|---|---|
 | 1 | 297 名普查与范围（本片，只测量） | 242/53/2，Stage A 逐行相同，53 缺五类归因 | 低（已完成） |
 | 2 | `_sysconfig` + `_suggestions`（数据/元信息面，已完成） | `_sysconfig` 与参考逐字节对拍、并与 `sysconfig.get_config_var` 互校；`_suggestions._generate_suggestions` 与参考同输入同输出；`test_sysconfig` 39 例受既有 `os.uname_result` 缺口所限（35 error 具名，见下节） | 低 |
-| 3 | `cmath`（复数数学） | `test_cmath` 33 例 0F/0E | 低 |
+| 3 | `cmath`（复数数学，已完成） | `test_cmath` 33 例 0F/0E（余 1 error 为既有 `os.uname` 缺口，具名于下节） | 低 |
 | 4 | `_bisect` + `_heapq` | `test_bisect` 46 例、`test_heapq` 69 例均 0F/0E | 低 |
 | 5 | `_uuid` + `_hmac`（哈希/UUID 加速面） | `test_uuid` skip 70→≤16、`test_hmac` skip 31→≤3；余项按上表具名 | 低—中 |
 | 6 | `_locale` | `test_locale` 66 例 0F/0E | 中 |
@@ -4126,6 +4126,57 @@ runtime 758 / embedding 613（上片 610 + 3）/ front-native314 574，0 failure
 
 **未改的具名缺口**：`os.uname`/`os.uname_result`（上条）；`_sysconfig` 的 Windows 两键不实现
 （本运行时不在 Windows 构建）。
+
+## M6-d 切片 3：`cmath`（2026-11-23）
+
+**实现**：新增 `runtime/.../CmathModule.java`，在 `PyRuntime.BUILTIN_MODULE_NAMES` 与建模块的
+`modules.put` 各登记 `cmath`；新增 `Numbers.complexOf`（`PyComplex_AsCComplex` 的移植：complex
+直取、`__complex__`、否则 `floatOf`），供 `cmath` 与 `complex()` 共用。模块含 15 个一元函数
+（`acos`、`acosh`、`asin`、`asinh`、`atan`、`atanh`、`cos`、`cosh`、`exp`、`log10`、`sin`、`sinh`、
+`sqrt`、`tan`、`tanh`）与 `log`、`phase`、`polar`、`rect`、`isclose`、`isfinite`、`isnan`、`isinf`
+及 7 个常量（`pi`/`e`/`tau`/`inf`/`infj`/`nan`/`nanj`）；`__doc__`、每个函数的
+`__text_signature__` 与 clinic 参数拒绝消息均按 3.14.10 逐字节复刻。`errno` 保留为进程级静态
+字段，以复刻 `log(z, base)` 第二次 `c_log` 覆盖第一次 `EDOM` 的怪癖（`cmath.log(0, 2)` 返回
+`(-inf+nanj)`，而 `cmath.log(0)` 抛 `ValueError: math domain error`）。
+
+**常量来源、生成方式与漂移校验**（本片的核心「抄来的表」）：
+
+| 项 | 来源 | 生成方式 | 漂移校验 |
+|---|---|---|---|
+| 11 张 7×7 特殊值表 `acos/acosh/asinh/atanh/cosh/exp/log/sinh/sqrt/tanh/rect_special_values` | `refs/cpython/Modules/cmathmodule.c`（CPython 3.14.10） | `/tmp/insert_cmath_tables.py` 解析 C 源里 11 个 `static Py_complex *_special_values[7][7]`，把原子（`P`/`P14`/`P12`/`P34`/`INF`/`N`/`U`/`0.`/`-0.`/`1.`/`-1.`/`2.`/`-INF`）映射为 Java 常量，校验每张恰好 49 格后替换 `CmathModule.java` 的 `// @@TABLES@@` 标记；生成物带 `{@code xxx_special_values} from cmathmodule.c.` 注释，类注释写明换参考版本时重新生成 | `CmathModuleTest.theSpecialValueTablesMatchTheReference`：16 个函数 × 49 个相位组合（`-inf,-2,-0.0,0.0,2,inf,nan`）在 jy3 与 `python3.14` 各跑一遍，**33 个触表组合逐字节相等**（值或异常），16 个有限组合按 `test_cmath.rAssertAlmostEqual` 的 2e-15/5e-323 容差比较并校验零符号；表被手改、或换参考版本后没重新生成，都会红 |
+| 平台常量 `LARGE`/`SQRT_LARGE`/`LOG_LARGE`/`SQRT_MIN`/`SCALE_UP`/`SCALE_DOWN` | 同上的 `cmathmodule.c` 宏（`CM_LARGE_DOUBLE`、`DP_MIN` 等） | 运行时由 `Double.MAX_VALUE`/`MIN_NORMAL` 计算，不抄字面量；`SCALE_UP = 2*(53/2)+1` 与 C 同式 | 同上；另有 `test_cmath` 的 `test_specific_values` 读取上游 `cmath_testcases.txt`（本套当前受 `os.uname` 缺口阻断，见测试数字） |
+| 模块常量 `pi`/`e`/`tau` 与 `inf`/`infj`/`nan`/`nanj` | `cmathmodule.c` 的 `PyModule_AddObject` 段 | `pi = Math.PI`、`tau = 2*pi`，四个复数常量由 `PyComplex.of`/`PyFloat.of` 构造 | 同一测试的前两行：`repr` 逐字节与参考比较（含 `nan` 的正号与 `-0j` 的符号） |
+
+**对拍中发现并修掉的两处实现偏差**（都在共享的数值路径上，不只是 cmath 内部）：
+1. `Constructors.complexing` 无条件把两部分的虚部跨加，`-0.0 + 0.0` 变成 `+0.0`，使
+   `complex(2.0, -0.0)` 丢掉虚部负零、`cmath` 查表落到 `PZERO` 而非 `NZERO`。按
+   `complex_new_impl` 改为「只有对应部分是 complex 时才跨界」。
+2. `Numeric.complexAbs` 对 `hypot` 溢出直接返回 `inf`；参考 `complex_abs`（complexobject.c:780）
+   把 `ERANGE` 变成 `OverflowError: absolute value too large`。`abs(complex(1.4e308, 1.4e308))`
+   现按参考抛错。
+
+**对拍结果**（`env -i` 清空环境，`PYTHONPATH=Lib:lib-python/3.14` 对 `python3.14` 3.14.10）：
+- 特殊值：16 函数 × 49 相位 = 784 组，**结构差异 0**（inf/nan/符号零/异常类型与文本全同），
+  36 处仅为末位 1–2 ulp 的有限值差异，落在 `test_cmath` 的容差内。
+- 文档/签名：模块 `__doc__`、15 个一元函数的 `__text_signature__` 与一元/`rect`/`log`/`isclose`
+  的参数拒绝文本逐字节相同（如 `cmath.sin() takes exactly one argument (0 given)`、
+  `rect expected 2 arguments, got N`、`isclose() missing required argument 'b' (pos 2)`）。
+
+**测试套数字**：
+- `test_cmath`：**33 例，0 failure，1 error，1 skip**。唯一 error 是
+  `test_specific_values` 在 `platform.mac_ver()` → `os.uname()` 处 `AttributeError`，属既有
+  posix 面缺口（与切片 2 的 `os.uname_result` 同源）；`test_abs_overflows` 由 1 failure 转 ok。
+  参考同套：33 例全绿。
+- 新增嵌入测试 1 例：`CmathModuleTest`（11 张表 + 常量的漂移校验）。
+- `test_complex` 的 20F/4E 与 `test_math` 的导入 error 都是本片之前就存在的具名缺口（complex
+  乘除的 nan/inf 传播、`__complex__` 构造、字符串解析、`complex.__format__`），本片未触碰。
+
+**门禁**：`:runtime:test :embedding:test :front-native314:test --no-parallel` 全绿，
+runtime 758 / embedding 614（上片 613 + 1）/ front-native314 574，0 failure、0 error。
+
+**未改的具名缺口**：`os.uname`（`test_cmath.test_specific_values` 受其所限）；`test_complex` 的
+complex 算术与构造缺口；`cmath` 未实现的 clinic `__text_signature__` 之外的自省（无）。
+
 
 
 

@@ -52,7 +52,7 @@ public final class PyRuntime {
                 "_collections",
                 "unicodedata", "resource", "_typing", "_testinternalcapi", "_warnings", "_operator",
                 "_csv", "_stat", "_symtable", "_json", "_statistics", "_functools", "_queue", "zxJDBC",
-                "_elementtree", "_sysconfig", "_suggestions"};
+                "_elementtree", "_sysconfig", "_suggestions", "cmath"};
 
     /** Whether {@code name} is one of the modules this runtime builds itself. */
     static boolean isBuiltinModuleName(String name) {
@@ -415,6 +415,8 @@ public final class PyRuntime {
         // runtime already uses for its own suggestions.
         PyModule sysconfigModule = SysconfigModule.newModule();
         PyModule suggestionsModule = SuggestionsModule.newModule();
+        // `cmath` is written in C in the reference; here it is a transcription of the same tables.
+        PyModule cmathModule = CmathModule.newModule();
         // The two modules `subprocess` imports: the C fork/exec half, which this runtime answers over
         // ProcessBuilder, and the readiness call `selectors` needs before `communicate` can loop.
         PyModule posixSubprocessModule = PosixSubprocessModule.newModule();
@@ -468,6 +470,7 @@ public final class PyRuntime {
         modules.put(PyStr.interned("_statistics"), statisticsModule);
         modules.put(PyStr.interned("_sysconfig"), sysconfigModule);
         modules.put(PyStr.interned("_suggestions"), suggestionsModule);
+        modules.put(PyStr.interned("cmath"), cmathModule);
         modules.put(PyStr.interned("binascii"), binasciiModule);
         modules.put(PyStr.interned("zlib"), zlibModule);
         for (PyModule hashlibModule : hashlibModules) {

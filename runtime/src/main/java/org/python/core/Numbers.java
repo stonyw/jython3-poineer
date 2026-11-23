@@ -177,6 +177,33 @@ final class Numbers {
     }
 
     /**
+     * {@code PyComplex_AsCComplex}'s answer, which is what every {@code cmath} function takes.
+     *
+     * <p>A {@code complex} is itself; anything else with {@code __complex__} is asked it and must answer
+     * with a complex; otherwise the value is read as a real through {@link #floatOf} and lifted to
+     * {@code real + 0j}. The refusal is {@code PyFloat_AsDouble}'s own sentence, which is why
+     * {@code cmath.sin("1+2j")} complains about a str rather than parsing one.
+     */
+    static PyComplex complexOf(PyObject value) {
+        if (value instanceof PyComplex complex) {
+            return complex;
+        }
+        if (Specials.member(value.getType(), "__complex__") != null) {
+            PyObject answer = asked(value, "__complex__");
+            if (answer instanceof PyComplex complex) {
+                return complex;
+            }
+            throw Slots.typeError(
+                    "__complex__ returned non-complex (type %s)", answer.getType().name());
+        }
+        Double real = floatOf(value);
+        if (real == null) {
+            throw Slots.typeError("must be real number, not %s", value.getType().name());
+        }
+        return PyComplex.of(real, 0.0);
+    }
+
+    /**
      * Whether {@code complex()} reads {@code value} as one of its two parts.
      *
      * <p>The gate is {@code nb_float} or {@code nb_index} or the name {@code complex} itself, and

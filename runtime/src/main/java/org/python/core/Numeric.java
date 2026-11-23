@@ -712,7 +712,13 @@ final class Numeric {
         if (Double.isNaN(z.real()) || Double.isNaN(z.imaginary())) {
             return Double.NaN;
         }
-        return Math.hypot(z.real(), z.imaginary());
+        double modulus = Math.hypot(z.real(), z.imaginary());
+        // `complex_abs` (complexobject.c:780) turns the ERANGE of an overflowing hypot into an
+        // OverflowError rather than answering an infinity.
+        if (Double.isInfinite(modulus)) {
+            throw Slots.overflowError("absolute value too large");
+        }
+        return modulus;
     }
 
     /**
