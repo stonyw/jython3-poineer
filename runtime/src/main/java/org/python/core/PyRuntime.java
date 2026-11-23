@@ -53,7 +53,7 @@ public final class PyRuntime {
                 "unicodedata", "resource", "_typing", "_testinternalcapi", "_warnings", "_operator",
                 "_csv", "_stat", "_symtable", "_json", "_statistics", "_functools", "_queue", "zxJDBC",
                 "_elementtree", "_sysconfig", "_suggestions", "cmath", "_bisect", "_heapq", "_uuid", "_hmac",
-                "_locale"};
+                "_locale", "_asyncio"};
 
     /** Whether {@code name} is one of the modules this runtime builds itself. */
     static boolean isBuiltinModuleName(String name) {
@@ -440,6 +440,10 @@ public final class PyRuntime {
         // name, and none of the rest of the reference's internal C API: see `InternalCapiModule` for
         // why each absent name is absent.
         PyModule internalCapiModule = InternalCapiModule.newModule();
+        // The accelerated Future and Task `asyncio` swaps in when the module imports. `futures.py` and
+        // `tasks.py` each take every name they need in one `from _asyncio import ...`, so the module has
+        // to be complete: the two types and the module functions are filed together here.
+        PyModule asyncioModule = AsyncioModule.newModule();
         modules.put(PyStr.interned("sys"), sysModule);
         modules.put(PyStr.interned("builtins"), home);
         modules.put(PyStr.interned("_functools"), functoolsModule);
@@ -515,6 +519,7 @@ public final class PyRuntime {
         modules.put(PyStr.interned("gc"), gcModule);
         modules.put(PyStr.interned("marshal"), marshalModule);
         modules.put(PyStr.interned("_testinternalcapi"), internalCapiModule);
+        modules.put(PyStr.interned("_asyncio"), asyncioModule);
         // `_imp.create_builtin` answers from a table of its own rather than from `sys.modules`, so a
         // program that evicts a name — `import_fresh_module` does exactly that with
         // `del sys.modules['_types']` — does not unbuild the module; the next `create_module` still
@@ -586,6 +591,7 @@ public final class PyRuntime {
         belongTo(localeModule);
         belongTo(collectionsModule);
         belongTo(gcModule);
+        belongTo(asyncioModule);
     }
 
     /**

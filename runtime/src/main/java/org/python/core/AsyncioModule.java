@@ -1,6 +1,7 @@
 package org.python.core;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -41,9 +42,19 @@ final class AsyncioModule {
     private static final ThreadLocal<Map<PyObject, PyObject>> CURRENT_TASKS =
             ThreadLocal.withInitial(IdentityHashMap::new);
 
-    /** {@code tasks}: every task registered with a loop, in registration order. */
-    private static final ThreadLocal<Set<PyObject>> TASKS =
-            ThreadLocal.withInitial(LinkedHashSet::new);
+    /**
+     * {@code tasks}: every task registered with a loop.
+     *
+     * <p>The reference keeps a linked list per thread and walks all of them for {@code all_tasks}; one
+     * identity set answers the same question, and its being shared is what lets a loop on another thread
+     * see a task this one made.
+     */
+    private static final Set<PyObject> TASKS =
+            Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
+
+    /** {@code non_asyncio_eager_tasks}: Python tasks that have not blocked yet. */
+    private static final Set<PyObject> EAGER_TASKS =
+            Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
 
     private static long taskNameCounter;
 
@@ -136,6 +147,15 @@ final class AsyncioModule {
             return identityHash();
         }
 
+        /**
+         * {@code Py_tp_iter}: a future iterates itself, whatever its state — the reference's
+         * {@code future_new_iter} makes the same wrapper and leaves the check to {@code __next__}.
+         */
+        @Override
+        public PyObject iterator() {
+            return new FutureIter(this);
+        }
+
         static class Subclass extends PyInstance implements FutureLike {
 
             final FutureFields fields = new FutureFields();
@@ -153,6 +173,25 @@ final class AsyncioModule {
             @Override
             public PyObject self() {
                 return this;
+            }
+
+            /**
+             * A Python subclass inherits the iteration slot, so a class that does not write
+             * {@code __iter__} iterates as the future it is; one that does wins.
+             */
+            @Override
+            public PyObject iterator() {
+                PyObject walking = Specials.invoke(this, "__iter__");
+                if (walking != Slots.DECLINED) {
+                    return walking;
+                }
+                return new FutureIter(this);
+            }
+
+            /** {@code tp_repr} is inherited too: a subclass without {@code __repr__} prints as a future. */
+            @Override
+            String defaultDisplay() {
+                return reprFuture(this);
             }
 
             /**
@@ -208,6 +247,12 @@ final class AsyncioModule {
         public String repr() {
             return reprTask(this);
         }
+
+        /** {@code tp_repr} is inherited from the future, but a task prints its own way. */
+        @Override
+        String defaultDisplay() {
+            return reprTask(this);
+        }
     }
 
     /** The iterator {@code Future.__await__} hands out and the driver advances by sending. */
@@ -259,21 +304,53 @@ final class AsyncioModule {
         }
 
         PyObject throwInto(PyObject[] args, String[] kwNames) {
-            if (args.length == 0) {
-                throw Slots.typeError("throw() takes at least 1 argument");
+            int nargs = Arguments.positional(args, kwNames);
+            if (nargs < 1 || nargs > 3) {
+                throw Slots.typeError(
+                        "throw() takes from 1 to 3 positional arguments but %d were given", nargs);
+            }
+            if (nargs > 1) {
+                // Deprecated at the call site, before anything is normalized, so a warning promoted to
+                // an error stops the throw where the reference stops it.
+                PyObject warnings = PyRuntime.importModule("warnings");
+                Slots.call(
+                        Slots.getAttr(warnings, "warn"),
+                        new PyObject[] {
+                            PyStr.of("the (type, exc, tb) signature of throw() is deprecated, "
+                                    + "use the single-arg signature instead."),
+                            ExceptionTypes.DEPRECATION_WARNING
+                        },
+                        null);
             }
             PyObject type = args[0];
-            PyObject value = args.length > 1 ? args[1] : null;
+            PyObject value = nargs >= 2 ? args[1] : null;
+            PyObject trace = nargs == 3 ? args[2] : null;
+            if (value == PyNone.INSTANCE) {
+                value = null;
+            }
+            if (trace == PyNone.INSTANCE) {
+                trace = null;
+            } else if (trace != null && !(trace instanceof PyTraceback)) {
+                throw Slots.typeError("throw() third argument must be a traceback");
+            }
             PyBaseException bean;
             if (type instanceof PyType cls && cls.matches(ExceptionTypes.BASE_EXCEPTION)) {
                 bean = (PyBaseException) Constructors.instantiate(
                         cls, value == null ? NO_ARGS : new PyObject[]{value}, null);
             } else if (type instanceof PyBaseException instance) {
+                if (value != null) {
+                    throw Slots.typeError("instance exception may not have a separate value");
+                }
                 bean = instance;
+                if (trace == null && bean.traceback() instanceof PyTraceback carried) {
+                    trace = carried;
+                }
             } else {
                 throw Slots.typeError(
-                        "exceptions must be classes or instances deriving from BaseException, not %s",
-                        type.getType().filedName());
+                        "exceptions must be classes deriving BaseException or instances of such a class");
+            }
+            if (trace != null) {
+                bean.setTraceback(trace);
             }
             future = null;
             throw PyRaise.of(bean);
@@ -290,6 +367,27 @@ final class AsyncioModule {
     // ------------------------------------------------------------------
 
     static final Members FUTURE_MEMBERS = Members.of(PyType.ASYNC_FUTURE)
+            .addStatic("__new__", (args, kwNames) -> {
+                if (args.length < 1 || !(args[0] instanceof PyType type)) {
+                    throw Slots.typeError("__new__(): not enough arguments");
+                }
+                if (type instanceof PyClass kind) {
+                    return kind.matches(PyType.ASYNC_TASK)
+                            ? newTaskSubclass(kind) : newFutureSubclass(kind);
+                }
+                if (type.matches(PyType.ASYNC_TASK)) {
+                    return new AsyncTask();
+                }
+                if (type.matches(PyType.ASYNC_FUTURE)) {
+                    return new AsyncFuture();
+                }
+                throw Slots.typeError("__new__(): not a Future type");
+            })
+            .addClassNamed("__class_getitem__", (type, args, kwNames) -> {
+                Arguments.positional(args, kwNames);
+                PyObject key = args.length == 1 ? args[0] : PyTuple.of(args);
+                return PyGenericAlias.of((PyType) type, key);
+            })
             .add("__init__", (self, args, kwNames) -> {
                 if (Arguments.positional(args, kwNames) != 0) {
                     throw Slots.typeError("Future() takes no positional arguments");
@@ -356,7 +454,11 @@ final class AsyncioModule {
             })
             .add("get_loop", (self, args, kwNames) -> {
                 Arguments.none("get_loop", args, kwNames);
-                return selfOf(self).loop;
+                FutureFields f = selfOf(self);
+                if (f.loop == null) {
+                    throw Slots.runtimeError("Future object is not initialized.");
+                }
+                return f.loop;
             })
             .add("_make_cancelled_error", (self, args, kwNames) -> {
                 Arguments.none("_make_cancelled_error", args, kwNames);
@@ -381,7 +483,7 @@ final class AsyncioModule {
             .addValue("_loop", futureGetSet("_loop", false,
                     self -> orNone(selfOf(self).loop), null))
             .addValue("_callbacks", futureGetSet("_callbacks", false,
-                    self -> callbackListCopy(selfOf(self)), null))
+                    self -> orNone(callbackListCopy(selfOf(self))), null))
             .addValue("_result", futureGetSet("_result", false, self -> {
                 FutureFields f = selfOf(self);
                 ensureAlive(f);
@@ -421,6 +523,13 @@ final class AsyncioModule {
             .add("__repr__", (self, args, kwNames) -> {
                 Arguments.none("__repr__", args, kwNames);
                 return PyStr.of(reprTask(self));
+            })
+            .add("__step", (self, args, kwNames) -> {
+                // `task_step` arrives as `task.__step(wrapper)`: the argument says whether the awaited
+                // future raised, and the step throws that in rather than sending a value.
+                Arguments.exactlyOne("__step", args, kwNames);
+                PyBaseException raised = args[0] == PyNone.INSTANCE ? null : (PyBaseException) args[0];
+                return taskStep(asTask(self), raised);
             })
             .add("get_name", (self, args, kwNames) -> {
                 Arguments.none("get_name", args, kwNames);
@@ -464,6 +573,11 @@ final class AsyncioModule {
                 TaskFields t = asTask(self).task();
                 if (t.numCancelsRequested > 0) {
                     t.numCancelsRequested--;
+                    if (t.numCancelsRequested == 0) {
+                        // `task_uncancel_impl` clears the flag with the last request, which is what makes
+                        // a coroutine that catches and uncancels run past the throw instead of cancelling.
+                        t.mustCancel = false;
+                    }
                 }
                 return PyInt.of(t.numCancelsRequested);
             })
@@ -840,15 +954,12 @@ final class AsyncioModule {
     // ------------------------------------------------------------------
 
     private static void callStepSoon(TaskLike task, PyBaseException exc) {
-        PyObject argument = exc == null ? null : exc;
-        PyNativeFunction wrapper = PyNativeFunction.method("TaskStepMethWrapper",
-                (args, kwNames) -> {
-                    PyBaseException raised = args.length > 0 && args[0] != PyNone.INSTANCE
-                            ? (PyBaseException) args[0]
-                            : null;
-                    return taskStep(task, raised);
-                });
-        callSoon(task.future().loop, wrapper, argument, null);
+        // `task_call_step_soon` schedules `task.__step` itself, so the handle's callback answers
+        // `isinstance(cb.__self__, asyncio.Task)` and the slow-callback log prints the task rather than
+        // the handle. The argument is what a step arrives with: the exception the awaited future raised,
+        // or nothing.
+        PyObject step = Slots.getAttr(task.self(), "__step");
+        callSoon(task.future().loop, step, exc == null ? PyNone.INSTANCE : exc, task.task().context);
     }
 
     private static PyObject taskStep(TaskLike task, PyBaseException exc) {
@@ -943,7 +1054,7 @@ final class AsyncioModule {
                 return errorSoon(task, "yield was used instead of yield from in task "
                         + f.owner.repr() + " with " + result.repr());
             }
-            addAwaitedBy(w, task);
+            addAwaitedBy(w, task.self());
             w.blocking = false;
             addDoneCallbackAs(w, wakeup(task), t.context);
             t.futWaiter = result;
@@ -965,7 +1076,7 @@ final class AsyncioModule {
                         + f.owner.repr() + " with " + result.repr());
             }
             if (result instanceof FutureLike like) {
-                addAwaitedBy(like.future(), task);
+                addAwaitedBy(like.future(), task.self());
             }
             Slots.setAttr(result, "_asyncio_future_blocking", PyBool.FALSE);
             PyObject addCallback = Slots.getAttr(result, "add_done_callback");
@@ -1049,11 +1160,27 @@ final class AsyncioModule {
     // ------------------------------------------------------------------
 
     private static void registerTask(PyObject task) {
-        TASKS.get().add(task);
+        TASKS.add(task);
+    }
+
+    private static void registerEagerTask(PyObject task) {
+        if (task instanceof TaskLike) {
+            TASKS.add(task);
+        } else {
+            EAGER_TASKS.add(task);
+        }
     }
 
     private static void unregisterTask(PyObject task) {
-        TASKS.get().remove(task);
+        TASKS.remove(task);
+    }
+
+    private static void unregisterEagerTask(PyObject task) {
+        if (task instanceof TaskLike) {
+            TASKS.remove(task);
+        } else {
+            EAGER_TASKS.remove(task);
+        }
     }
 
     private static void enterTask(PyObject loop, PyObject task) {
@@ -1081,16 +1208,18 @@ final class AsyncioModule {
         CURRENT_TASKS.get().remove(loop, task);
     }
 
+    /**
+     * {@code swap_current_task}: put {@code task} in the slot and answer what was there.
+     *
+     * <p>{@code None} clears the slot. {@code eagerStart} restores a loop's previous task with exactly
+     * that value when it had answered {@code None} before the eager task took the slot.
+     */
     private static PyObject swapCurrentTask(PyObject loop, PyObject task) {
         Map<PyObject, PyObject> current = CURRENT_TASKS.get();
         PyObject previous = current.get(loop);
-        if (task == null) {
+        if (task == null || task == PyNone.INSTANCE) {
             current.remove(loop);
         } else {
-            if (previous != null && previous != task) {
-                throw Slots.runtimeError("Cannot enter into task " + task.repr()
-                        + " while another task " + previous.repr() + " is being executed.");
-            }
             current.put(loop, task);
         }
         return previous == null ? PyNone.INSTANCE : previous;
@@ -1114,7 +1243,11 @@ final class AsyncioModule {
 
     static PyObject allTasks(PyObject loop) {
         PySet answer = PySet.empty();
-        for (PyObject task : new ArrayList<>(TASKS.get())) {
+        // Eager tasks first, as the reference does: a task that graduates while this list is being
+        // copied would otherwise be visible in neither container.
+        List<PyObject> candidates = new ArrayList<>(EAGER_TASKS);
+        candidates.addAll(new ArrayList<>(TASKS));
+        for (PyObject task : candidates) {
             if (task instanceof TaskLike nativeTask) {
                 TaskFields t = nativeTask.task();
                 FutureFields f = nativeTask.future();
@@ -1178,9 +1311,11 @@ final class AsyncioModule {
         if (loop != PyNone.INSTANCE) {
             return loop;
         }
-        PyObject asyncio = PyRuntime.importModule("asyncio");
+        // `_get_event_loop_policy`, the private spelling: the public one warns, and the reference's C
+        // body reaches the policy the same private way.
+        PyObject events = PyRuntime.importModule("asyncio.events");
         PyObject policy = Slots.call(
-                Slots.getAttr(asyncio, "get_event_loop_policy"), NO_ARGS, NO_KEYWORDS);
+                Slots.getAttr(events, "_get_event_loop_policy"), NO_ARGS, NO_KEYWORDS);
         return invokeOn(policy, "get_event_loop");
     }
 
@@ -1270,8 +1405,7 @@ final class AsyncioModule {
         return value != null && Slots.truth(value);
     }
 
-    private static void addAwaitedBy(FutureFields f, TaskLike task) {
-        PyObject thing = task.self();
+    private static void addAwaitedBy(FutureFields f, PyObject thing) {
         if (f.awaitedBy == null) {
             f.awaitedBy = thing;
             f.awaitedByIsSet = false;
@@ -1386,5 +1520,179 @@ final class AsyncioModule {
 
     private static PyObject orNone(PyObject value) {
         return value == null ? PyNone.INSTANCE : value;
+    }
+
+    // ------------------------------------------------------------------
+    // The module
+    // ------------------------------------------------------------------
+
+    private static final String MODULE_DOC = "Accelerator module for asyncio";
+
+    /**
+     * {@code PyInit__asyncio}: the two types and the module functions {@code asyncio} reaches for.
+     *
+     * <p>Every name here is one {@code Lib/asyncio} imports in its {@code try: from _asyncio import ...}
+     * block at the bottom of {@code futures.py}, {@code tasks.py} and {@code events.py}. The block is a
+     * single import, so the module has to answer all of them at once — a half-filled module would turn
+     * that import into an {@code ImportError} and make {@code import asyncio} fail outright.
+     */
+    static PyModule newModule() {
+        PyModule module = new PyModule("_asyncio");
+        module.set("__doc__", PyStr.of(MODULE_DOC));
+        PyRuntime.markBuiltIn(module, "_asyncio");
+        module.set("current_task", function(
+                "current_task", "($module, /, loop=None)",
+                "Return a currently executed task.", AsyncioModule::currentTaskCalled));
+        module.set("get_event_loop", function(
+                "get_event_loop", "($module, /)",
+                "Return an asyncio event loop.\n\n"
+                        + "When called from a coroutine or a callback (e.g. scheduled with call_soon\n"
+                        + "or similar API), this function will always return the running event loop.\n\n"
+                        + "If there is no running event loop set, the function will return\n"
+                        + "the result of the `get_event_loop_policy().get_event_loop()` call.",
+                AsyncioModule::getEventLoopCalled));
+        module.set("get_running_loop", function(
+                "get_running_loop", "($module, /)",
+                "Return the running event loop or None.\n\n"
+                        + "This is a low-level function intended to be used by event loops.\n"
+                        + "This function is thread-specific.",
+                AsyncioModule::getRunningLoopCalled));
+        module.set("_get_running_loop", function(
+                "_get_running_loop", "($module, /)",
+                "Return the running event loop or None.\n\n"
+                        + "This is a low-level function intended to be used by event loops.\n"
+                        + "This function is thread-specific.",
+                AsyncioModule::getRunningLoopOrNoneCalled));
+        module.set("_set_running_loop", function(
+                "_set_running_loop", "($module, loop, /)",
+                "Set the running event loop.\n\n"
+                        + "This is a low-level function intended to be used by event loops.\n"
+                        + "This function is thread-specific.",
+                AsyncioModule::setRunningLoopCalled));
+        module.set("_register_task", function(
+                "_register_task", "($module, task, /)",
+                "Register a new task in asyncio as executed by loop.\n\nReturns None.",
+                (args, kwNames) -> oneTask("_register_task", args, kwNames, AsyncioModule::registerTask)));
+        module.set("_register_eager_task", function(
+                "_register_eager_task", "($module, task, /)",
+                "Register a new task in asyncio as executed by loop.\n\nReturns None.",
+                (args, kwNames) ->
+                        oneTask("_register_eager_task", args, kwNames, AsyncioModule::registerEagerTask)));
+        module.set("_unregister_task", function(
+                "_unregister_task", "($module, task, /)",
+                "Unregister a task.\n\nReturns None.",
+                (args, kwNames) -> oneTask("_unregister_task", args, kwNames, AsyncioModule::unregisterTask)));
+        module.set("_unregister_eager_task", function(
+                "_unregister_eager_task", "($module, task, /)",
+                "Unregister a task.\n\nReturns None.",
+                (args, kwNames) ->
+                        oneTask("_unregister_eager_task", args, kwNames, AsyncioModule::unregisterEagerTask)));
+        module.set("_enter_task", function(
+                "_enter_task", "($module, loop, task, /)",
+                "Enter into task execution or resume suspended task.\n\n"
+                        + "Task belongs to loop.\n\nReturns None.",
+                (args, kwNames) -> {
+                    Arguments.onlyPositional("_enter_task", args, kwNames, 2);
+                    enterTask(args[0], args[1]);
+                    return PyNone.INSTANCE;
+                }));
+        module.set("_leave_task", function(
+                "_leave_task", "($module, loop, task, /)",
+                "Leave task execution or suspend a task.\n\n"
+                        + "Task belongs to loop.\n\nReturns None.",
+                (args, kwNames) -> {
+                    Arguments.onlyPositional("_leave_task", args, kwNames, 2);
+                    leaveTask(args[0], args[1]);
+                    return PyNone.INSTANCE;
+                }));
+        module.set("_swap_current_task", function(
+                "_swap_current_task", "($module, /, loop, task)",
+                "Temporarily swap in the supplied task and return the original one (or None).\n\n"
+                        + "This is intended for use during eager coroutine execution.",
+                (args, kwNames) -> {
+                    PyObject[] values = Arguments.parameters(
+                            "_swap_current_task", args, kwNames,
+                            new String[]{"loop", "task"}, NO_ARGS, 2);
+                    return swapCurrentTask(values[0], values[1]);
+                }));
+        module.set("all_tasks", function(
+                "all_tasks", "($module, /, loop=None)",
+                "Return a set of all tasks for an event loop.\n\n"
+                        + "By default all tasks for the current event loop are returned.",
+                AsyncioModule::allTasksCalled));
+        module.set("future_add_to_awaited_by", function(
+                "future_add_to_awaited_by", "($module, fut, waiter, /)",
+                "Add a future to the ``_asyncio_awaited_by`` set of another future.\n\n"
+                        + "This is a low-level function intended to be used by event loops.",
+                (args, kwNames) -> {
+                    Arguments.onlyPositional("future_add_to_awaited_by", args, kwNames, 2);
+                    FutureFields f = fieldsOf(args[0]);
+                    if (f != null && fieldsOf(args[1]) != null) {
+                        addAwaitedBy(f, args[1]);
+                    }
+                    return PyNone.INSTANCE;
+                }));
+        module.set("future_discard_from_awaited_by", function(
+                "future_discard_from_awaited_by", "($module, fut, waiter, /)",
+                "Discard a future from the ``_asyncio_awaited_by`` set of another future.\n\n"
+                        + "This is a low-level function intended to be used by event loops.",
+                (args, kwNames) -> {
+                    Arguments.onlyPositional("future_discard_from_awaited_by", args, kwNames, 2);
+                    discardAwaitedBy(fieldsOf(args[0]), args[1]);
+                    return PyNone.INSTANCE;
+                }));
+        module.set("Future", PyType.ASYNC_FUTURE);
+        module.set("Task", PyType.ASYNC_TASK);
+        return module;
+    }
+
+    private static PyNativeFunction function(
+            String name, String signature, String doc, PyNativeFunction.Body body) {
+        return new PyNativeFunction(name, body).documented(name + signature + "\n--\n\n" + doc);
+    }
+
+    private static PyObject currentTaskCalled(PyObject[] args, String[] kwNames) {
+        PyObject[] values = Arguments.parameters(
+                "current_task", args, kwNames,
+                new String[]{"loop"}, new PyObject[]{PyNone.INSTANCE}, 0);
+        PyObject loop = values[0];
+        return currentTask(loop == PyNone.INSTANCE ? runningLoop() : loop);
+    }
+
+    private static PyObject allTasksCalled(PyObject[] args, String[] kwNames) {
+        PyObject[] values = Arguments.parameters(
+                "all_tasks", args, kwNames,
+                new String[]{"loop"}, new PyObject[]{PyNone.INSTANCE}, 0);
+        PyObject loop = values[0];
+        return allTasks(loop == PyNone.INSTANCE ? runningLoop() : loop);
+    }
+
+    private static PyObject getEventLoopCalled(PyObject[] args, String[] kwNames) {
+        Arguments.none("get_event_loop()", args, kwNames);
+        return getEventLoop();
+    }
+
+    private static PyObject getRunningLoopCalled(PyObject[] args, String[] kwNames) {
+        Arguments.none("get_running_loop()", args, kwNames);
+        return runningLoop();
+    }
+
+    private static PyObject getRunningLoopOrNoneCalled(PyObject[] args, String[] kwNames) {
+        Arguments.none("_get_running_loop()", args, kwNames);
+        return RUNNING_LOOP.get();
+    }
+
+    private static PyObject setRunningLoopCalled(PyObject[] args, String[] kwNames) {
+        Arguments.onlyPositional("_set_running_loop", args, kwNames, 1);
+        setRunningLoop(args[0]);
+        return PyNone.INSTANCE;
+    }
+
+    private static PyObject oneTask(
+            String name, PyObject[] args, String[] kwNames,
+            java.util.function.Consumer<PyObject> registry) {
+        Arguments.onlyPositional(name, args, kwNames, 1);
+        registry.accept(args[0]);
+        return PyNone.INSTANCE;
     }
 }

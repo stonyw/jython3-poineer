@@ -119,6 +119,9 @@ final class Weakref {
                 || value instanceof PyMemoryView
                 || value instanceof PyMmap
                 || value instanceof PyGenerator
+                // `_asyncio`'s Future and Task carry a weak list in the reference, which is what lets
+                // `asyncio`'s weak sets of tasks, and `test_free_threading`, hold one weakly.
+                || value instanceof AsyncioModule.AsyncFuture
                 // `async_generator` carries a weak list in the reference, which is what lets
                 // `asyncio`'s `_asyncgens` WeakSet hold one without keeping it alive.
                 || value instanceof PyAsyncGenerator

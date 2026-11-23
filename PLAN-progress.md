@@ -4500,3 +4500,53 @@ runtime 759 / embedding 619+3（新增 3 例）/ front-native314 574，0 failure
 
 **未改的具名缺口**：模块注册（切片 2）；`all_tasks` 对非原生 Task 的可见性、跨实现混用矩阵
 （切片 3）；`Lib/asyncio/tools.py` L7 的 `_remote_debugging` 具名不做；`Lib/` 未改动（逐字节一致）。
+
+### M6-e 切片 2：`_asyncio` 模块注册（2026-11-24）
+
+**做了什么**：`AsyncioModule.newModule()` 在 `PyRuntime` 里一次装好，`_asyncio` 进
+`BUILTIN_MODULE_NAMES`、`modules` 表与 `belongTo`。导出面与 `PyInit__asyncio` 一致：`Future`/`Task`
+两个类型，加 `current_task`、`get_event_loop`、`get_running_loop`、`_get_running_loop`、
+`_set_running_loop`、`_register_task`、`_register_eager_task`、`_unregister_task`、
+`_unregister_eager_task`、`_enter_task`、`_leave_task`、`_swap_current_task`、`all_tasks`、
+`future_add_to_awaited_by`、`future_discard_from_awaited_by`；不导出 `FutureIter`。**`Lib/` 未改**。
+
+- 任务注册表从 per-thread 链表换成全局 identity 集 `TASKS` + `EAGER_TASKS`；`_register_eager_task`
+  只把非原生 task 放进 eager 集，`_unregister_eager_task` 只从 eager 集删，避免合并集误删。
+- `Future.__new__`（`PyType_GenericNew` 语义，按 `type` 分派到 C 子类）、`__class_getitem__`
+  （`Py_GenericAlias`）、`get_loop` 未初始化抛 `RuntimeError`、`_callbacks` 空时返回 `None`；
+  `AsyncFuture`/`Subclass` 覆写 `iterator()` 以给出 `future_new_iter` 的可迭代性；`FutureIter.throw`
+  按 C 归一化（1–3 参、`DeprecationWarning`、`tb` 类型检查、实例+value 拒绝）。
+- `uncancel()` 在 `num_cancels_requested` 归零时清 `must_cancel`（C 不清 `cancel_msg`）。
+- `callStepSoon` 改为调度 `task.__step(exc_or_None)` 并把 **task 自己的 context** 交给 `call_soon`，
+  对齐 `task_call_step_soon`：既让 `Handle` 的慢回调日志打印 task，也让 step 在创建时捕获的上下文里跑。
+- `AsyncTaskSubclass` 补 `defaultDisplay()`，不再退回 `_future_repr` 的 `<Task pending>`。
+- `_asyncio` 的 Future/Task 可被 `weakref.ref` 持有（`Weakref.isWeakrefable` 放行
+  `AsyncioModule.AsyncFuture`），解锁 `test_free_threading` 的 C 变体与 `asyncio` 的弱任务集合。
+- `PyMethodDescriptor` 改为绑定**描述符自己所属类型**的行，而不是按接收者 MRO 重查：C 的
+  `method_descriptor` 持有函数指针，故 `_asyncio.Future.set_result(task, v)` 必须走 Future 的实现
+  （Task 自己那行才拒绝），这正是 `test_set_result_causes_invalid_state` 的前提。
+
+**测量**（`env -i` + `Lib:lib-python/3.14:test`）：
+
+| 套件 | 切片前 | 现在 | 归因 |
+| --- | --- | --- | --- |
+| `test_tasks` | 1110（6F/4E/802S） | 1110（25F/16E/2S） | 解锁 800 例；余项五类（`shield_cancel_outer_exception_never_retrieved`、`log_destroyed_pending_task`、`error_in_call_soon`、`proper_refcounts`、`as_completed_async_iterator_cancelled_anext`）× 8 组合，与 `_PyTask_PyFuture` 基线同种；另 1 例 `test_task_created_during_thread_state_clear` 依赖 `PyThreadState_Clear` 时终结 |
+| `test_futures` | 186（3F/2E/123S） | 186（9F/6E） | 三类实现（C/C 子类/纯 Python）各 3F/2E，同种 |
+| `test_graph` | 28（0F/1E/14S） | 28（0F/2E） | `async_generator.ag_code` 缺失，C/Py 同种 |
+| `test_futures2` | 整模块 ImportError | 7（3F） | 解锁 |
+| `test_eager_task_factory` | 整模块 ImportError | 48（0F/0E） | 解锁 |
+| `test_free_threading` | 24（0F/0E/12S） | 24（0F/0E/0S） | C 变体解锁并通过（weakref 补齐后） |
+
+其余 `test_asyncio` 模块：`test_pep492` 11、`test_context`/`test_protocols`/`test_queues`/
+`test_eager_task_factory`/`test_buffered_proto` 全绿；`test_base_events` 余 5F/4E、
+`test_selector_events` 2F、`test_runners` 2F、`test_server` 2F、`test_sendfile` 1F/4E、
+`test_proactor_events` 1F 均为既有网络/SSL/`MockPattern` 评测差异。`test_events`、`test_sock_lowlevel`、
+`test_ssl` 在 SSL 建连处挂起（环境）；`test_locks` 的 `test_cancelled_error_re_aquire` 用
+`_PyTask` 任务工厂重跑**同样挂起**，证明是解释器层 `await` 重入既有缺口，非本切片引入。
+
+**门禁**：`:runtime:test :embedding:test :front-native314:test` 全绿，
+runtime 759 / embedding 622 / front-native314 574，0 failure、0 error。
+
+**未改的具名缺口**：跨实现混用矩阵（切片 3）；`test_task_created_during_thread_state_clear` 的线程态
+清理终结（JVM 层）；`test_locks` 的取消重入（解释器层）；`Lib/asyncio/tools.py` L7 的
+`_remote_debugging` 具名不做；`Lib/` 未改动（逐字节一致）。

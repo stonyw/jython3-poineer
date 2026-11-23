@@ -94,6 +94,16 @@ public final class PyMethodDescriptor extends PyObject implements Descriptors.Pr
      * row no table declares, which is where a refusal already lives.
      */
     private PyObject implementationOf(PyObject self) {
+        // The descriptor names its own type's row, the way `method_descriptor` holds a function pointer:
+        // `_asyncio.Future.set_result(task, value)` runs Future's body even though `task.set_result` is
+        // Task's own refusal. A row the owner's table does not declare still falls back to the search.
+        Members methods = Members.tableOf(owner);
+        if (methods != null) {
+            PyObject bound = methods.bind(self, name);
+            if (bound != Slots.DECLINED) {
+                return bound;
+            }
+        }
         PyObject method = Members.find(self, name);
         return method != Slots.DECLINED ? method : Slots.getAttr(self, name);
     }
