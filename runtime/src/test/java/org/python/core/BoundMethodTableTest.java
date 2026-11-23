@@ -447,4 +447,50 @@ class BoundMethodTableTest {
                 "TypeError: cannot create 'builtin_function_or_method' instances",
                 () -> PyType.BUILTIN_FUNCTION.call(new PyObject[0], null));
     }
+
+    /**
+     * {@code method_reduce}: the receiver and the <em>function's</em> name, for {@code getattr} to find
+     * the method again.
+     *
+     * <p>The row belongs to {@code method}, the kind a function Python wrote binds into, and not to the
+     * {@code builtin_function_or_method} of the tests above: {@code methodobject.c} files it as
+     * {@code {"__reduce__", method_reduce, METH_NOARGS}} with no sentence, so the descriptor answers
+     * {@code None} for {@code __doc__} and {@code ($self, /)} for {@code __text_signature__}, cut from
+     * the flag. The answer is {@code (getattr, (self.__self__, self.__func__.__name__))} — read off
+     * {@code __func__} rather than {@code __name__}, so a callable whose two names disagree reduces under
+     * the function's own. Without the row a bound method has no {@code __reduce__} of its own and
+     * {@code object.__reduce_ex__} refuses it as un-reducible, which is what kept {@code zoneinfo}'s
+     * {@code __class__._unpickle} path from being exercised at all.
+     */
+    @Test
+    void theMethodTypeReducesThroughGetattrAndTheFunctionsOwnName() {
+        PyObject row = TypeDict.declared(PyType.METHOD).get(PyStr.interned("__reduce__"));
+
+        assertThat(row).isNotNull();
+        assertThat(row.getType().name()).isEqualTo("method_descriptor");
+        assertThat(Slots.getAttr(row, "__doc__")).isSameAs(PyNone.INSTANCE);
+        assertThat(Slots.getAttr(row, "__text_signature__")).isEqualTo(PyStr.of("($self, /)"));
+
+        PyObject receiver = PyInt.of(1);
+        PyObject callable = builtin("len");
+        PyObject method =
+                new PyBoundMethod(
+                        receiver, callable, (self, args, kwNames) -> PyNone.INSTANCE);
+        PyTuple reduced = (PyTuple) Slots.call(Slots.getAttr(method, "__reduce__"), new PyObject[0], null);
+
+        assertThat(reduced.size()).isEqualTo(2);
+        assertThat(reduced.at(0)).isSameAs(builtin("getattr"));
+        assertThat(reduced.at(1)).isEqualTo(PyTuple.of(receiver, PyStr.of("len")));
+
+        // `METH_NOARGS` is the flag the table comes from, so the row refuses like every other one.
+        refuses(
+                "TypeError: method.__reduce__() takes no arguments (1 given)",
+                () -> Slots.call(Slots.getAttr(method, "__reduce__"), new PyObject[] {receiver}, null));
+        refuses(
+                "TypeError: method.__reduce__() takes no keyword arguments",
+                () -> Slots.call(
+                        Slots.getAttr(method, "__reduce__"),
+                        new PyObject[0],
+                        PyTuple.of(PyStr.interned("x"))));
+    }
 }

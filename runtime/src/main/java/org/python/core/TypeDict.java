@@ -5806,13 +5806,20 @@ final class TypeDict {
     }
 
     /**
-     * {@code method}'s own dictionary: the slot wrapper `tp_call` files.
+     * {@code method}'s own dictionary: the slot wrapper `tp_call` files and the one method
+     * {@code method_methods} adds beside it.
      *
      * <p>A bound method is callable through {@code tp_call} like every other callable, so CPython's
      * {@code type_ready_fill_dict} copies that slot into the dictionary as a {@code wrapper_descriptor}.
      * A read of {@code m.__call__} therefore hands out a method-wrapper bound to {@code m} itself, and
      * {@code hasattr(m, '__call__')} is true — which is what {@code ThreadableTest} in the socket tests
      * asks before it waits for a worker thread's result.
+     *
+     * <p>{@code __reduce__} is {@code method_reduce}, which is what makes a bound method picklable at
+     * all: {@code pickle} reads it before {@code object.__reduce_ex__} can answer with a
+     * {@code __newobj__} recipe that no unpickler can apply to a method. A classmethod read off its
+     * class is the case that matters in practice — {@code zoneinfo.ZoneInfo.__reduce__} names
+     * {@code self.__class__._unpickle}, and every {@code test_zoneinfo} pickle test goes through it.
      */
     private static void methodObjectTable(PyDict into) {
         Table table = new Table(PyType.METHOD, into);
@@ -5822,6 +5829,25 @@ final class TypeDict {
                 CALL_DOC,
                 (args, kwNames, qualified) ->
                         args[0].call(tail(args, kwNames), PyBoundMethod.keywordTuple(kwNames)));
+        table.method("__reduce__", null, TypeDict::methodReduce, METH_NOARGS);
+    }
+
+    /**
+     * {@code method_reduce}: the receiver and the function's own name, rebuilt through {@code getattr}.
+     *
+     * <p>The reference answers {@code (getattr, (self.__self__, self.__func__.__name__))} and not
+     * {@code (getattr, (self.__self__, self.__name__))}: the receiver is what {@code getattr} is handed,
+     * so a name that was rebound after the method was taken reduces under the name the object answers
+     * now, as {@code method_reduce} reads it off {@code im_func}. The row is a {@code METH_NOARGS}, so
+     * the argument check is the one {@code signature_from_flags} already describes: no keywords, and
+     * nothing past the receiver.
+     */
+    private static PyObject methodReduce(PyObject[] args, String[] kwNames, String qualified) {
+        Arguments.none(qualified + "()", tail(args, kwNames), kwNames);
+        PyObject owner = args[0].getAttr("__self__");
+        PyObject name = args[0].getAttr("__func__").getAttr("__name__");
+        PyObject getattr = PyRuntime.builtins().get(PyStr.interned("getattr"));
+        return PyTuple.of(getattr, PyTuple.of(owner, name));
     }
 
     /**

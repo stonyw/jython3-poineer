@@ -4393,6 +4393,57 @@ runtime 758 / embedding 619（上片 617 + 2）/ front-native314 574，0 failure
 `_hashlib` 的 `hmac_digest`/`_GIL_MINSIZE`/`compare_digest`、`object()` 的 repr 地址格式与
 `test_sysconfig` 的安装布局缺口均与上片一致，未在本片改动。
 
+---
+
+## M6-d 切片 7：`method.__reduce__` 与 `_zoneinfo` 的成本判断（2026-11-23）
+
+**实现**：`TypeDict.methodObjectTable` 为 `method` 类型补 `__reduce__` 一行，等价于
+`Objects/classobject.c` 的 `{"__reduce__", method_reduce, METH_NOARGS}`（无 `ml_doc`）：
+返回 `(getattr, (self.__self__, self.__func__.__name__))`，名字从 `__func__` 读、不是绑定方法
+自己的 `__name__`；参数校验走其它 `METH_NOARGS` 行同一条 `Arguments.none`，多给参数报
+`method.__reduce__() takes no arguments (1 given)`、关键字报
+`method.__reduce__() takes no keyword arguments`（未绑定的直接调用仍先报
+`unbound method method.__reduce__() needs an argument`）。
+
+**为什么是本片**：补这一行之前 `test_zoneinfo` 的 24 例报 **99 errors**，根因是
+`copyreg._reduce_ex` 对绑定方法抛 `TypeError: cannot pickle 'method' object`——`zoneinfo` 的
+`ZoneInfo.__class__._unpickle` 依赖「绑定方法本身可 pickle 成 `(getattr, (owner, name))`」
+这条 CPython 契约。补后同套 24 例 0F/0E/1S。
+
+**对拍结果**（25 行探针，同一脚本在 `env -i` 下分别跑 jy3 与参考 3.14.10）：
+类型名、`method.__dict__["__reduce__"]` 的类型/`__qualname__`/`__doc__`/`__text_signature__`/
+`__objclass__`、直接读行与 `__reduce_ex__(2)` 的返回、`__self__` 同一性、classmethod 绑定方法
+与 `types.MethodType(len, 1)` 的 reduce、缺 receiver/两参/关键字/非方法 receiver 四种拒绝、
+proto 2/4 的绑定方法与 classmethod pickle 往返（`__func__` 同一性、`__self__` 类型、调用结果）。
+**diff 仅 1 行**：`method.__dict__` 的成员布置——参考 16 项，本运行时的 `__func__`/`__self__`/
+比较与 `__get__` 由 `PyBoundMethod` 的槽与 Java 读承担，字典只装 `__call__`/`__doc__`/`__reduce__`；
+这是既有的类型布置差异，本片不改（转入具名缺口）。
+
+**测试套数字**：
+- `test_zoneinfo`：jy3 **24 例 0F/0E/1S**（此前 99E）；参考同套 277 例 0F/0E/30S。差距来自
+  `lib-python/3.14/test/test_zoneinfo.py` 模块级 `lzma = import_module('lzma')`：jy3 无 `_lzma`，
+  整个文件被 `ModuleSkipped`，只留下同文件内两套 property 测试。
+- `test_pickle`：471 例 68F/**209E**/34S；同一构建暂存本行后为 68F/**377E**/34S，即关闭
+  **168 个 error**，failure 数不变。余项是既有缺口（`test_reduce_copying` 的
+  `functools.partial.__new__` 安全校验、`object.__reduce__` 被子类覆盖时的递归等）。
+- `test_descr`：163 例 4F/6E/8S，与 M5.3 记录的 163/145/4/6/8 逐项相同，无回归。
+- 新增 runtime 测试 1 例：`BoundMethodTableTest.theMethodTypeReducesThroughGetattrAndTheFunctionsOwnName`
+  （行形状/文档/签名、`(getattr, (owner, name))`、多余参数与关键字两种拒绝）。
+
+**原生 `_zoneinfo` 的处置（hold）**：不做，理由两条。
+1. 验收天花板被 `_lzma` 挡住：本机只能跑 24/277 例，原生加速面无法用同一套数字证明。
+2. 本运行时的 `datetime`/`datetime.tzinfo` 是纯 Python，原生 `ZoneInfo` 需以 Python 类为基类
+   并重写整套 tzinfo 协议（约 2000 行 C 的等价工作量）；而 `Lib/zoneinfo/_zoneinfo.py` 已是参考
+   的回退实现且在本机可用，收益与成本不匹配。
+
+**门禁**：`:runtime:test :embedding:test :front-native314:test --no-parallel` 全绿，
+runtime 759（上片 758 + 1）/ embedding 619 / front-native314 574，0 failure、0 error。
+
+**未改的具名缺口**：`method.__dict__` 的成员布置（见上）；`_lzma` 缺失（`test_zoneinfo`/
+`test_lzma` 的模块级 skip）；`functools.partial.__new__` 的安全校验与 `object.__reduce__`
+被覆盖时的递归（`test_pickle`）；`codecs.escape_decode`、`_hashlib` 三处、
+`object()` 的 repr 地址与上片一致。
+
 
 
 
