@@ -4550,3 +4550,29 @@ runtime 759 / embedding 622 / front-native314 574，0 failure、0 error。
 **未改的具名缺口**：跨实现混用矩阵（切片 3）；`test_task_created_during_thread_state_clear` 的线程态
 清理终结（JVM 层）；`test_locks` 的取消重入（解释器层）；`Lib/asyncio/tools.py` L7 的
 `_remote_debugging` 具名不做；`Lib/` 未改动（逐字节一致）。
+
+### M6-e 切片 3：混用矩阵（2026-11-24）
+
+**做了什么**：新增语料 `embedding/src/test/resources/m6a/corpus/33_asyncio_mixing.py`（列入
+`Jy3LauncherTest.m6aCorpus()`，33 例逐字节对拍）与 `embedding/src/test/java/org/python/core/
+AsyncioMixingTest.java`（4 例，真实事件循环主动驱动）。**未改 runtime，`Lib/` 未改动**。
+
+覆盖的跨实现行为（两边一致，参考 3.14.10）：
+
+- 原生 Task await 纯 Python `_PyFuture`；纯 Python `_PyTask` await 原生 `_CFuture`（含 `_fut_waiter`
+  指向对方、结果唤醒）。
+- `all_tasks` 的可见范围：C 版只看原生注册表、`_py_all_tasks` 只看 Python `_scheduled_tasks`，
+  两者互不可见；完成后各自清空。
+- `awaited_by` 只在两端都原生时记录：跨实现两侧都保持 `None`。
+- `gather`/`wait`/`TaskGroup` 混入两种 Task；`TaskGroup` 用一次性 task factory 造出「一原生一纯 Python」
+  的组并正常收口。
+- `current_task` 是原生实现，认原生 Task、对纯 Python Task 回 `None`。
+- 取消跨实现传播：原生 Task 取消会 `cancel()` 它停靠的 `_PyFuture`；反之亦然，两侧 Future 都进入
+  `CANCELLED`。
+
+**门禁**：`:runtime:test :embedding:test :front-native314:test` 全绿，
+runtime 759 / embedding 627 / front-native314 574，0 failure、0 error。
+
+**未改的具名缺口**：`test_task_created_during_thread_state_clear` 的线程态清理终结（JVM 层）；
+`test_locks` 的取消重入（解释器层）；`Lib/asyncio/tools.py` L7 的 `_remote_debugging` 具名不做；
+`Lib/` 未改动（逐字节一致）。
