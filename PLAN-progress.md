@@ -4070,7 +4070,7 @@ class K:
 | 切片 | 内容 | 判据 | 预期成本 |
 |---|---|---|---|
 | 1 | 297 名普查与范围（本片，只测量） | 242/53/2，Stage A 逐行相同，53 缺五类归因 | 低（已完成） |
-| 2 | `_sysconfig` + `_suggestions`（数据/元信息面） | `test_sysconfig` 39 例 error 0；`_suggestions._generate_suggestions` 与参考同输入同输出 | 低 |
+| 2 | `_sysconfig` + `_suggestions`（数据/元信息面，已完成） | `_sysconfig` 与参考逐字节对拍、并与 `sysconfig.get_config_var` 互校；`_suggestions._generate_suggestions` 与参考同输入同输出；`test_sysconfig` 39 例受既有 `os.uname_result` 缺口所限（35 error 具名，见下节） | 低 |
 | 3 | `cmath`（复数数学） | `test_cmath` 33 例 0F/0E | 低 |
 | 4 | `_bisect` + `_heapq` | `test_bisect` 46 例、`test_heapq` 69 例均 0F/0E | 低 |
 | 5 | `_uuid` + `_hmac`（哈希/UUID 加速面） | `test_uuid` skip 70→≤16、`test_hmac` skip 31→≤3；余项按上表具名 | 低—中 |
@@ -4079,6 +4079,54 @@ class K:
 
 不列入 M6-d：`_asyncio`（M6-e）、`_queue`/`_elementtree`（M6-b 已完成）、`_pickle`/`_decimal`
 （成本高且当前套无新增收益）、JNI/系统库面 24、Windows 7、运行时硬墙 9、ctypes 2。
+
+## M6-d 切片 2：`_sysconfig` + `_suggestions`（2026-11-23）
+
+**实现**：新增 `runtime/.../SysconfigModule.java`、`SuggestionsModule.java`，在
+`PyRuntime.BUILTIN_MODULE_NAMES` 与建模块的 `modules.put` 各登记两个名字；两个模块都不依赖
+前端，Stage A 与原生下行为相同。
+
+**常量来源、生成方式与漂移校验**（本片没有从参考解释器或构建环境抄来的常量表，
+下面把两处「看起来像表」的东西逐个说明，避免以后变成没人知道怎么更新的死表）：
+
+| 项 | 来源 | 生成方式 | 漂移校验 |
+|---|---|---|---|
+| `_sysconfig.config_vars()` 的 `Py_GIL_DISABLED` / `Py_DEBUG` | `refs/cpython/Modules/_sysconfig.c`；POSIX 构建只暴露这两个宏，Windows 另加 `EXT_SUFFIX`/`SOABI`（本运行时不在 Windows 构建，不实现） | 不是抄参考表：值来自构建宏。本运行时对应 `SysconfigModule.DEBUG_BUILD`/`GIL_DISABLED` 两个常量（当前均 `false`），是改构建属性时唯一要动的地方 | `SysconfigModuleTest` ① 与 `python3.14` 逐字节比较字典/文档/签名；② 逐键断言等于 `sysconfig.get_config_var(key)`——后者读的是 `sync_lib.py` 从参考构建复制来的 `_sysconfigdata_*.py`，所以参考构建换成 debug/free-threaded、或本文件常量与安装的 `sysconfig` 不一致，测试都会红 |
+| `_suggestions._generate_suggestions` 的候选排序 | `refs/cpython/Modules/_suggestions.c` 的包装 + `Python/suggestions.c` 的选择器 | 无表。复用已经为 traceback 移植好的 `Suggestions.closest(List<String>, String)`（UTF-8 字节距离、≥750 候选拒绝、first-wins），模块只补 clinic 的参数拒绝与 `None` 映射 | `SuggestionsModuleTest` 与 `python3.14` 逐字节对拍 9 组结果（空列表、近似/无匹配、大小写并列、非 ASCII、40/41 字节、749/750 上限）与 6 组错误调用；任何选择器或参数检查改动都会在这里显形 |
+
+上表第二列的路径就是更新入口：换参考构建时 `sync_lib.py --dest Lib` 会重写
+`_sysconfigdata_*.py`，随后 `SysconfigModuleTest` 会告诉你要不要改两个常量；`_suggestions`
+没有可更新的表，只有 `Suggestions.closest` 这一份实现。
+
+**对拍中发现并修掉的两处实现偏差**（不是参考差异，是首版代码的错）：
+1. 取值用了 `PyStr.toString()`，它返回的是 `repr`（带引号），导致返回 `"'abc'"`；
+   `closest` 的距离计算与返回对象都错。改用 `PyStr.getValue()`。
+2. clinic 转换器的消息只带函数名：`_generate_suggestions() argument 2 must be str, not int`，
+   首版多写了 `_suggestions.` 前缀。
+
+**对拍结果**（`env -i` 清空环境，`PYTHONPATH=Lib:lib-python/3.14` 对 `python3.14` 3.14.10）：
+- `_sysconfig`：`__doc__`、`config_vars.__doc__`、`__text_signature__`、`sorted(config_vars().items())`
+  与 `config_vars(1)` / `config_vars(x=1)` 的 `TypeError` 文本全部逐字节相同。
+- `_suggestions`：`__doc__`/`__text_signature__`、9 组结果、6 组错误调用逐字节相同
+  （含 0/1/3 个位置参数、非 str 的 `item` 先于 list 检查、非 list、非 str 元素、关键字拒绝）。
+
+**测试套数字**：
+- 297 名普查：**244 OK / 51 ModuleNotFoundError / 2 skip**（上片 242/53/2；新增 OK 恰为
+  `_sysconfig`、`_suggestions`，无回退）。
+- `test_sysconfig`：**39 例，1 failure + 35 error**；35 个 error 全为
+  `AttributeError: module 'os' has no attribute 'uname_result'`（`TestSysConfig.setUp` 的
+  `_set_uname`），属既有 posix 面缺口，与本片两个模块无关；1 个 failure 为
+  `test_get_makefile_filename`（安装布局没有 `Makefile`）。参考同套：39 例 2 failures
+  （homebrew `srcdir` 路径）+ 4 skipped。**判据修正**：`test_sysconfig` 要 error 0，先得有
+  `os.uname_result`；该项记入后续 posix 面，本片以「字典与错误消息逐字节对拍 + 嵌入测试」收口。
+- 新增嵌入测试 3 例全绿：`SysconfigModuleTest` 2、`SuggestionsModuleTest` 1。
+
+**门禁**：`:runtime:test :embedding:test :front-native314:test --no-parallel` 全绿，
+runtime 758 / embedding 613（上片 610 + 3）/ front-native314 574，0 failure、0 error。
+
+**未改的具名缺口**：`os.uname`/`os.uname_result`（上条）；`_sysconfig` 的 Windows 两键不实现
+（本运行时不在 Windows 构建）。
+
 
 
 
