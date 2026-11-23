@@ -1,0 +1,15 @@
+{"probe":"plain_value","repr":"1"}
+{"probe":"plain_kw","repr":"{'__x': 1}"}
+{"probe":"outer_value","repr":"1"}
+{"probe":"outer_kw","repr":"{'__a': 1}"}
+{"probe":"method_value","repr":"2"}
+{"probe":"method_kw","repr":"{'_C__y': 2}"}
+{"probe":"method_annotations","repr":"{'_C__y': <class 'int'>}"}
+{"probe":"nested_value","repr":"3"}
+{"probe":"nested_kw","repr":"{'_C__z': 3}"}
+{"probe":"closure_value","repr":"6"}
+{"probe":"closure_kw","repr":"{'_C__w': 6}"}
+{"probe":"lambda_value","repr":"4"}
+{"probe":"lambda_kw","repr":"{'_C__q': 4}"}
+{"probe":"generic_value","repr":"5"}
+{"probe":"generic_kw","repr":"{'_C__g': 5}"}

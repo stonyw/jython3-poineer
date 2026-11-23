@@ -2940,7 +2940,7 @@ public final class Compiler {
         List<Object> values = new ArrayList<>();
         for (int i = 0; i < kwDefaults.size(); i++) {
             if (kwDefaults.get(i) != null) {
-                names.add(str(ast(seq(arguments.field("kwonlyargs")).get(i)).field("arg")));
+                names.add(mangle(str(ast(seq(arguments.field("kwonlyargs")).get(i)).field("arg"))));
                 values.add(kwDefaults.get(i));
             }
         }
@@ -3617,7 +3617,7 @@ public final class Compiler {
         if (argument.field("annotation") == null) {
             return;
         }
-        keys.add(str(argument.field("arg")));
+        keys.add(mangle(str(argument.field("arg"))));
         values.add(ast(argument.field("annotation")));
     }
 
@@ -3821,7 +3821,7 @@ public final class Compiler {
                 if (value == null) {
                     continue;
                 }
-                String parameter = str(ast(kwonly.get(i)).field("arg"));
+                String parameter = mangle(str(ast(kwonly.get(i)).field("arg")));
                 builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyStr.of(parameter)));
                 exprDepth = mapDepth + 1;
                 expression(ast(value));

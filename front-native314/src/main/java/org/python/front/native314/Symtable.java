@@ -891,9 +891,9 @@ public final class Symtable {
         List<Object> typeParams = seq(s.field("type_params"));
         boolean generic = !typeParams.isEmpty();
         if (generic) {
-            priv = name;
-            // The reference tests `args->defaults != NULL`, and the parser always allocates the
-            // sequence, so a generic function always exposes `.defaults`.
+            // The type-parameter block inherits the enclosing private name; the reference does not
+            // switch it to the function's name, so the function's parameters and body keep the
+            // mangling of the class they are written in.
             enterTypeParamBlock(name, true, hasKwonlyDefaults(args), s.kind(), Loc.of(s));
             visitSeqTypeParam(typeParams);
         }

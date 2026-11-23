@@ -1509,6 +1509,9 @@ wheel；顺带把判据 6（替换 `Lib/` 不需要重建 jar）变成有测试�
    收（`01_ast_nodes_and_parse.py` 因此从「解析失败」变成「只差 `func_type` 模式」）。
 2. 私有名 mangling：`Compiler.mangle` 在类体编译期间改写名字、属性、`import ... as` 绑定、
    `IMPORT_FROM` 与注解 key，`__x__` 形式不变；`co_name` 保持原文（13_slots、32_descriptor_protocol）。
+   `__kwdefaults__` 的键也按同一规则 mangle（M6-c 切片 4：`class K: def m(self, *, __x=9)` 参考给
+   `{'_K__x': 9}`）；泛型函数（PEP 695）不把私有上下文切到函数名，形参与函数体沿用所在类的
+   mangle 上下文（`Symtable` 与参考一致；语料 113）。
 3. `super()`：新增 `LOAD_SUPER_ATTR`（`name<<2 | twoArg<<1 | methodForm`）。门禁照参考实测：
    模块符号表里出现过 `super`（哪怕只读）就整个模块不用该指令；无参形式要求 `__class__` 是 FREE
    且 `co_varnames` 非空（10_super、11_super_attribute_form、121_super_book）。

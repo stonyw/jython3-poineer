@@ -3965,6 +3965,68 @@ self.assertEqual(sys.getrefcount(None), count)
 immortality 哨兵，不代表任何 JVM 引用数。`test_memoryview` 的 20 例引用计数断言与 weakref 回调时刻
 仍按 §6 的硬墙留 err。
 
+## M6-c 切片 4：类作用域 keyword-only 默认值的 mangle（2026-11-23）
+
+**缺陷与最小复现**（`/tmp/kwonly_scope.py`）：
+
+```python
+class K:
+    def m(self, *, __x=9):
+        return __x
+```
+
+参考 3.14：`K.m.__kwdefaults__` 为 `{'_K__x': 9}`、`co_varnames` 为 `('self', '_K__x')`；
+修复前的 jy3 在同一位置给出 `{'__x': 9}`，于是 `K().m()` 抛
+`TypeError: K.m() missing 1 required keyword-only argument: '_K__x'`。
+
+**根因（前端编译期的键，而非运行时绑定顺序）**：`Symtable` 在类体作用域里把参数名 mangle 成
+`_K__x`（`co_varnames` 已是这个拼写），而 `Compiler` 构造 `__kwdefaults__` 时用的是 AST 里的原始
+参数名 `__x`。差分证据是同一份函数上两者拼写不一致：varnames 已 mangled、kwdefaults 键没有；
+运行时按已 mangled 的形参名去查 dict，自然查不到默认值。`__annotations__` 的键走同一条路径，
+同样漏了 mangle。
+
+**修复**（`Compiler.java` 三处统一走 `mangle(...)`）：
+- `emitFunctionDefaults`：`SET_FUNCTION_KWDEFAULTS` 用的键；
+- `emitFunctionValue`：建函数值时的 kwdefaults 键；
+- `addSignatureAnnotation`：签名注解的 key。
+
+另修 `Symtable.visitFunctionDef` 的泛型分支：删掉 `priv = name`。参考的
+`symtable_visit_stmt(FunctionDef_kind)` 不把私有上下文切到函数名（只有泛型类会），泛型函数的
+形参和函数体沿用所在类的 mangle 上下文；此前我方给出 `_gmethod__h`，与 `Compiler` 按类名算出的
+`_C__h` 对不上，泛型方法与类内其它方法行为不一致。泛型类分支保持原样。
+
+**差分证据**（`embedding/build/install/jy3` vs `/opt/homebrew/bin/python3.14`，stdout 逐字节）：
+- `/tmp/kwonly_scope.py`：模块级 `def plain(*, __x=7)`、纯函数体内嵌 `def inner(*, __x=8)`、
+  方法 `def method(self, *, __x=9)`、方法内嵌 `def inner(*, __x=10)`、闭包默认值
+  `def inner(*, __x=value)` 五种形态全部 `SAME`；修复前全部报缺 `'_K__x'` / `'_C__x'`。
+- `/tmp/kw_annot.py`：`K.m.__annotations__`、`K.m.__kwdefaults__`、模块级 `plain` 的注解与
+  默认值键全部与参考一致。
+- `/tmp/kw_generic.py`：模块级 `def generic[T](*, __g=5)` 的键 `__g`、类内
+  `def gmethod[T](self, *, __h=6)` 的键 `_C__h`，与参考相同；`co_varnames` 只差已具名的隐藏
+  快变量 `.native_return`。
+- `/tmp/kw_generic2.py`：`def g[__T]` 仍报 `no slot for '__T'`；参考不 mangle 类型参数名。
+  这是本片之前既有、与本缺陷无关的独立缺口（具名记录，不阻塞）。
+
+**语料（原生前端差分集）**：`front-native314/src/test/resources/code/corpus/ok/`
+`113_kwonly_defaults_in_class.py` + 对应 `expected/ok`，15 个探针覆盖纯函数体（模块级 `plain`、
+`outer` 内嵌 `inner`）、类体内嵌套函数（`C.method`、`C.nested.inner`）、方法内闭包
+（`C.closure.inner`）、类体内 lambda 与泛型方法 `C.gmethod[T]`，判据仍是与参考逐字节相同。
+`generate_code_expected.py --check`：140 份参考文件 0 stale；
+`NativeCodeDifferentialTest`：146 例 0 failures / 0 errors。
+
+**`test_hashlib`**：90 例，**1 failure / 11 errors / 6 skipped**（切片 2 之后为 1F/60E/6S）。
+52 个 keyword-only 默认值 error 全部清零。余项均为既有、已具名的缺口：8 个 `_scproxy` 缺失导致
+上游向量下载失败；2 个 `_hashlib.openssl_blake2b/blake2s`（我方超集，不接受 `digest_size`）；
+1 个 `test_digest_length_overflow`（SHAKE 的 `digest()` 未做宽度检查，`SystemError: Negative size`）；
+1 个 failure `test_blake2_update_over_4gb`（4GB 以上摘要不符）。
+
+**门禁**：`:runtime:test` **758** / `:embedding:test` **610**，均 0 failures / 0 errors；
+`:front-native314:test` **146** 例 0 failures / 0 errors。
+
+**具名既有缺口**（本片均未改）：私有类型参数名 `def g[__T]` 的 `no slot`；`_scproxy`；
+`openssl_blake2b/blake2s` 超集；SHAKE digest 长度未检宽；`blake2` 4GB 以上摘要；隐藏
+`.native_return` 会出现在 `co_varnames`（已记录在 native-frontend 的参考编译器面清单）。
+
 
 
 
