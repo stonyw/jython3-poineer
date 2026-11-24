@@ -4576,3 +4576,19 @@ runtime 759 / embedding 627 / front-native314 574，0 failure、0 error。
 **未改的具名缺口**：`test_task_created_during_thread_state_clear` 的线程态清理终结（JVM 层）；
 `test_locks` 的取消重入（解释器层）；`Lib/asyncio/tools.py` L7 的 `_remote_debugging` 具名不做；
 `Lib/` 未改动（逐字节一致）。
+
+### M6-e 切片 3 补记：`_CFuture.result()` 的 traceback 一次性移交（2026-11-25）
+
+**根因**：参考 `future_get_result`（`Modules/_asynciomodule.c`）在抛存储异常前把
+`exc.__traceback__` 显式设为 `fut_exception_tb`，随后 `Py_CLEAR(fut_exception_tb)`；因此首次取结果
+带任务内的帧，**之后每次**从空 traceback 起、只长本次抛出的帧。我方原先直接 `throw PyRaise.of(
+f.exception)`，复用异常对象上被上一次抛出污染过的 traceback，第二次 `await` 就把调用者帧记了两遍，
+`tb.count("await future") == 2`。
+
+**改动**：`AsyncioModule.futureResult` 在抛异常前 `setTraceback(exceptionTb or None)` 并清空
+`exceptionTb`，与 `future_get_result` 逐点一致。`test_futures2` 实测由 7 例 3F 变为
+**7 例 2F / ok 5**：`CFutureTests.test_future_traceback` 转 ok，其余 2F 是
+`test_task_exc_handler_correct_context` 在 C 与 Py 两个类上同样失败（运行时级缺口，非 C 特有）。
+
+**另一条具名项**：`CTask_CFuture_Tests.test_task_created_during_thread_state_clear` 不改代码，
+已按三问格式记入 `docs/plan/hard-walls-and-deviations.md` §3.1。

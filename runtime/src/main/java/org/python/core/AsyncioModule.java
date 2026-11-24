@@ -715,6 +715,11 @@ final class AsyncioModule {
         }
         f.logTb = false;
         if (f.exception != null) {
+            // `future_get_result` hands the stored traceback to the exception and then clears it,
+            // so only the first retrieval re-raises with the frames from the task. Every later one
+            // starts from none and grows just the frames it is raised through.
+            f.exception.setTraceback(f.exceptionTb == null ? PyNone.INSTANCE : f.exceptionTb);
+            f.exceptionTb = null;
             throw PyRaise.of(f.exception);
         }
         return orNone(f.result);
