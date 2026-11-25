@@ -5306,3 +5306,66 @@ commons-io 2.20.0／commons-lang3 3.18.0；只用其 bzip2 编码器）。两库
 (b) 前端行归属仍有近似：`try` 正常路径的 `JUMP_FORWARD`、`POP_EXCEPT`/清理尾巴、`except` 处理器
 内部若干指令的行号与参考不同（例：`TraceTestCase.test_try_in_try` 在返回后多出
 `(2,'line')/(1,'line')/(0,'line')`），以及 `f_trace_opcodes` 尚未投递 `'opcode'` 事件。
+
+## trace 收口（M6-e 13 后续）③：行事件按 code location 投递（2026-11-26）
+
+**参考语义**（`instr314.c` 的 `_Py_call_instrumentation_line` 与 `gen314.h` 的
+`INSTRUMENTED_LINE`）：`'line'` 事件挂在**行起始指令**上，是否发看「上一条**已执行**指令」——
+除非它是同一行的另一个行起始且不是 `RESUME`；因此循环回到单行函数体、`for` 回跳等都会再发，
+而同一条链上连续的同行起始只发一次。非行起始单元的行记为 `-1`，它们既不吞掉下一行、也不成为
+跳转目标。帧入口的 `RESUME` 永不插桩（行存着但不触发）。`f_trace_opcodes` 为真时每条指令前发
+`'opcode'`，从它写 `f_lineno` 按参考拒绝（`can only jump from a 'line' trace event`）。
+
+**实现**：
+- `Tracing.line(frame, index, previous)`：改答「本指令是否改派」——`line>0` 且是行起始、已过
+  prologue，且不满足「上一条也是同行的行起始、其 opcode 不是 `RESUME`」才发；
+  `Tracing.opcode(frame, index)` 在每条指令前发 `'opcode'`（回调事件记为 RETURN，跳转被拒）。
+- `Interpreter` 循环头记 `previous = frame.tracePrevious(); frame.setTracePrevious(index);`
+  再依次问 `line`/`opcode`；`PyFrame` 去掉 `traceLine`/`beginTrace`，保留 `f_trace_lines` 并新
+  支持 `f_trace_opcodes`；`Frame` 持 `tracePrevious`。
+- 前端行归属对齐参考，使 code location 与参考一致：
+  - **隐式 `return None` 按落空路径就地生成**：`statements(body,start,tail)`/`block(body,tail)`/
+    `statement(node,tail)`。`if`（两臂都返回、无 `else` 时假路径在 `if` 行返回）、`try`（无
+    `finally` 时 try/else 与每个处理器各自返回；有 `finally` 时经 finally 体返回）。这样每条
+    实际走到的路径返回行就是该路径最后一条语句的行（`ireturn` 6、`test_raise` 4/2、裸
+    `except` 7 等）。
+  - `try` 正常路径的 `JUMP_FORWARD`（我方因处理器内联才有）无行；处理器尾 `POP_EXCEPT` 与
+    正常路径的名字清除沿用语体最后一行，异常路径的名字清除与 no-match `RERAISE` 无行；
+    finally 正常路径的跳转与 finally 处理器尾无行，并在其后恢复语体行供隐式返回继承。
+  - 类体末尾的 `__static_attributes__`/`__classdictcell__`/返回改用语体最后一行。
+- `CodeBuilder`：新增 `line()`、`hold`（让 `at()` 保持当前行，供处理器名字清除）。
+
+**实测（jy3）**：`test_sys_settrace` **448 ran / 333 ok / 105F / 0E / 10S**（上一切片
+448/158/280/0/10）。分测试类（上一切片 → 本切片）：
+
+| 测试类 | ran | ok（上→本） | fail | err | skip |
+|---|---|---|---|---|---|
+| `JumpTestCase` | 99 | 99 → **99** | 0 | 0 | 0 |
+| `RaisingTraceFuncTestCase` | 7 | 7 → **7** | 0 | 0 | 0 |
+| `SkipLineEventsTraceTestCase` | 67 | 15 → **54** | 11 | 0 | 2 |
+| `TestEdgeCases` | 2 | 1 → 1 | 1 | 0 | 0 |
+| `TestExtendedArgs` | 2 | 0 → 1 | 1 | 0 | 0 |
+| `TestLinesAfterTraceStarted` | 68 | 11 → **43** | 23 | 0 | 2 |
+| `TestSetLocalTrace` | 68 | 11 → **43** | 23 | 0 | 2 |
+| `TraceOpcodesTestCase` | 68 | 3 → **43** | 23 | 0 | 2 |
+| `TraceTestCase` | 67 | 11 → **42** | 23 | 0 | 2 |
+
+回归对照：`test_profile` 6 ok/1F、`test_cprofile` 24 ok/3F、`test_sys_setprofile` 27 ok/2F 与
+切片前一致；门禁 `:runtime:test :embedding:test :front-native314:test` 通过。
+
+**剩余具名项（行事件 105 fail）**，按同源分组（均为**前端代码布局**与参考不同，非事件规则本身）：
+- `try ... except*`：`tryStar` 仍走旧的单尾返回与处理器布局，`test_try_except_star_*`（约 9 个
+  用例 × 五类）行/返回与参考不同。
+- `finally` 的 `return`：`return` 穿过 `finally` 时末条 `RETURN_VALUE` 仍在 `return` 行
+  （参考在 finally 体最后一行），`test_return_through_finally`、`test_break_through_finally`、
+  `test_continue_through_finally`。
+- `with`／循环作尾语句：`with` 段与 `while`/`for` 尚未接 tail，`test_early_exit_with`、
+  `test_break_to_break`、`test_tracing_exception_raised_in_with`。
+- 常量折叠：参考折叠 `if False:`（`test_if_false_in_try_except` 多一条 `(2,'line')`）。
+- 分支尾多出的行起始：`if` 假路径的并行起始在参考里被折叠/同链吞掉
+  （`test_nested_ifs_with_and`、`test_if_in_if_in_if` 各多一条行事件）。
+- `async for` 的清理与 `exception` 事件（`test_async_for_loop`、
+  `test_async_for_backwards_jump_has_no_line`）。
+- 生成器表达式代码对象（`test_13_genexp`）。
+- 类体行事件（`test_class_creation_*`、`test_implicit_return_in_class` 的 line 面）。
+- `else`/处理器尾巴的少量同行重复（`test_try_except_with_wrong_type` 的 `(5,'line')`）。

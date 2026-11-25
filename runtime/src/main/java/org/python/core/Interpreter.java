@@ -235,17 +235,22 @@ public final class Interpreter {
             int index = frame.ip();
             frame.setIp(index + 1);
             frame.setExecuting(index);
+            int previous = frame.tracePrevious();
+            frame.setTracePrevious(index);
             logsFrame = true;
             int opcode = code.opcodeAt(index);
             int arg = code.argAt(index);
             try {
                 // A trace function may raise, and the reference lets that exception reach the
-                // frame's own handlers — so the line event is reported inside the instruction's
+                // frame's own handlers — so the events are reported inside the instruction's
                 // scope rather than before it. A trace function may also move the frame (its
                 // `f_lineno` write), and then this instruction must not run at all: the loop
                 // continues from wherever the write put it.
-                if (Tracing.lineEvents() && Tracing.line(frame, index)) {
+                if (Tracing.lineEvents() && Tracing.line(frame, index, previous)) {
                     continue;
+                }
+                if (Tracing.opcodeEvents()) {
+                    Tracing.opcode(frame, index);
                 }
                 // The switch point stands inside the instruction's own handler scope: a signal a
                 // worker aimed at this thread through `interrupt_main` is raised here, and it has to

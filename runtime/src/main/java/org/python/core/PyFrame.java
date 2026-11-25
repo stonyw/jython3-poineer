@@ -37,9 +37,6 @@ public final class PyFrame extends PyObject {
     private boolean traceLines = true;
     private boolean traceOpcodes;
 
-    /** The line last reported to a trace function, so an instruction on the same line is silent. */
-    private int traceLine = -1;
-
     /** Made by {@link Frame#frameObject()}, never directly: one per activation is the whole design. */
     PyFrame(Frame frame) {
         super(PyType.FRAME);
@@ -53,24 +50,6 @@ public final class PyFrame extends PyObject {
 
     // ---- the tracing hooks' view (package-private) ----------------------------------------
 
-    /**
-     * The line the {@code call} event left behind, so the first instruction reports itself.
-     *
-     * <p>A frame the interpreter starts reports the definition line at its call event and then a line
-     * event for the first instruction that runs; a resumed frame reports the line of the {@code yield} it
-     * was parked on the same way. Recording that line here is what makes the first instruction's line
-     * differ and be reported, and keeps an instruction on the reported line silent.
-     */
-    void beginTrace(Frame activation) {
-        CodeInstructions code = activation.instructions();
-        int index = activation.ip();
-        if (index <= 0) {
-            traceLine = activation.code().firstLine();
-        } else {
-            traceLine = code.lineAtLasti(code.lastiAt(index - 1));
-        }
-    }
-
     /** The local trace function a frame's {@code call} event returned, or {@code null}. */
     PyObject traceFunction() {
         return trace == PyNone.INSTANCE ? null : trace;
@@ -80,16 +59,12 @@ public final class PyFrame extends PyObject {
         trace = function == null ? PyNone.INSTANCE : function;
     }
 
-    int traceLine() {
-        return traceLine;
-    }
-
-    void setTraceLine(int line) {
-        traceLine = line;
-    }
-
     boolean traceLines() {
         return traceLines;
+    }
+
+    boolean traceOpcodes() {
+        return traceOpcodes;
     }
 
     @Override

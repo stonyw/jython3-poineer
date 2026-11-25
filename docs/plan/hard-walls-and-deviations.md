@@ -285,6 +285,17 @@ instructions 是 Java instructions，没有事件可报）；`sys.setprofile(f)`
 （`f_trace_opcodes` 的 `'opcode'` 事件未投递），以及 `try` 正常路径与处理器尾巴的少量行归属近似，
 详见 `PLAN-progress.md`「trace 收口②」。
 
+**后续（trace 收口③，2026-11-26）：行事件改为按 code location 投递**。`Tracing.line` 不再
+「行号变化 + 同帧去重」，改看「上一条**已执行**指令」：与参考 `_Py_call_instrumentation_line`
+一致——同一行的连续行起始只发一次（`RESUME` 不插桩），回到单行体/`for` 回跳会再发；新增
+`Tracing.opcode` 投递 `f_trace_opcodes` 的 `'opcode'`。前端同时把隐式 `return None` 按落空
+路径就地生成（`tail`），并对齐 `try`/`try*`/`finally` 与类体末尾的行归属，使实际路径上的
+code location 与参考一致。实测 `test_sys_settrace` 448 ran/**333 ok**/105F/0E/10S（上一切片
+158 ok/280F），`JumpTestCase` 99/99、profile 三模块不回归。余项仍是**前端代码布局**与参考
+不同（非事件规则）：`except*`、`return` 穿过 `finally` 的行、`with`/循环作尾语句、`if False`
+常量折叠、`async for` 清理、生成器表达式代码对象、类体 line 面，按名归入
+`PLAN-progress.md`「trace 收口③」。
+
 ### 3.10 `sqlite3` 仍不做，zxJDBC 的 `-cp` 路线已兑现（2026-11-25）
 
 **偏差本身不变**：`sqlite3`／`_sqlite3` 是 C 绑定 libsqlite3，本运行时不做（§2 表第 3 行，切片

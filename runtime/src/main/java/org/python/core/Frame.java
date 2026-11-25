@@ -67,6 +67,9 @@ public final class Frame {
      */
     private int raisedAt;
 
+    /** The instruction executed immediately before the one in hand, or -1 before the first. */
+    private int tracePrevious = -1;
+
     /** The function whose closure fills this frame's free variables; null for a module frame. */
     PyFunction function;
 
@@ -456,6 +459,21 @@ public final class Frame {
     void setExecuting(int index) {
         this.executing = index;
         this.raisedAt = index;
+    }
+
+    /**
+     * The instruction executed before the one in hand, which the line event compares against.
+     *
+     * <p>The reference keeps the previous instruction, not the last reported line: an instruction
+     * that is not a line start has no line of its own, so a loop back to a one-line body reports the
+     * line again even though the line number never changed.
+     */
+    int tracePrevious() {
+        return tracePrevious;
+    }
+
+    void setTracePrevious(int index) {
+        this.tracePrevious = index;
     }
 
     /**

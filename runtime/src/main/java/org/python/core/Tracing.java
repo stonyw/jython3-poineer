@@ -55,6 +55,7 @@ final class Tracing {
 
     private static final PyObject CALL_EVENT = PyStr.interned("call");
     private static final PyObject LINE_EVENT = PyStr.interned("line");
+    private static final PyObject OPCODE_EVENT = PyStr.interned("opcode");
     private static final PyObject RETURN_EVENT = PyStr.interned("return");
     private static final PyObject EXCEPTION_EVENT = PyStr.interned("exception");
     private static final PyObject C_CALL_EVENT = PyStr.interned("c_call");
@@ -68,6 +69,11 @@ final class Tracing {
 
     /** Whether line events are wanted, which only {@code sys.settrace} asks for. */
     static boolean lineEvents() {
+        return traceHooks;
+    }
+
+    /** Whether {@code 'opcode'} events may be wanted, which is also only {@code sys.settrace}. */
+    static boolean opcodeEvents() {
         return traceHooks;
     }
 
@@ -289,7 +295,6 @@ final class Tracing {
         PyObject profile = profile();
         if (trace != null || profile != null) {
             PyFrame pyFrame = frame.frameObject();
-            pyFrame.beginTrace(frame);
             if (trace != null) {
                 int event = thrown != null ? EVENT_RETURN : resumed ? EVENT_RESUME : EVENT_NEW_FRAME;
                 PyObject local =
@@ -375,8 +380,19 @@ final class Tracing {
         }
     }
 
-    /** Report a new source line before the instruction at {@code index} runs. */
-    static boolean line(Frame frame, int index) {
+    /**
+     * Report a line before an instruction starts one, as the reference's instrumented line does.
+     *
+     * <p>A line event belongs to a code location, not to a line number: the reference instruments
+     * every place that starts a line and, when that instruction runs, reports the line unless the
+     * instruction executed just before it is another line start of the same line. An instruction
+     * with no line of its own therefore never hides the next one — which is why a loop back to a
+     * one-line body reports the line on every iteration.
+     *
+     * @param previous the instruction executed before this one, or -1 at the start of the frame
+     * @return whether the trace function moved the frame, so this instruction must not run
+     */
+    static boolean line(Frame frame, int index, int previous) {
         if (!traceHooks) {
             return false;
         }
@@ -386,17 +402,74 @@ final class Tracing {
         }
         PyFrame pyFrame = frame.frameObject();
         PyObject local = pyFrame.traceFunction();
-        if (local == null || !pyFrame.traceLines()) {
+        if (local == null) {
             return false;
         }
         CodeInstructions code = frame.instructions();
         int line = code.lineAtLasti(code.lastiAt(index));
-        if (line <= 0 || line == pyFrame.traceLine()) {
+        if (line <= 0 || !startsLine(code, index, line) || !startsTrace(code, index)) {
             return false;
         }
-        pyFrame.setTraceLine(line);
+        if (previous >= 0) {
+            int previousLine = code.lineAtLasti(code.lastiAt(previous));
+            if (previousLine == line
+                    && startsLine(code, previous, previousLine)
+                    && code.opcodeAt(previous) != Opcodes.RESUME) {
+                return false;
+            }
+        }
+        if (!pyFrame.traceLines()) {
+            return false;
+        }
         invokeTrace(EVENT_LINE, local, new PyObject[] {pyFrame, LINE_EVENT, PyNone.INSTANCE});
         return takeJump(frame, index);
+    }
+
+    /**
+     * Report the {@code opcode} event for an instruction, when the frame asked for them.
+     *
+     * <p>The reference sends one before every instruction runs, whether or not the instruction starts
+     * a line, with {@code f_lasti} on that instruction; a jump from this event is refused like one
+     * from a return, which is why it is reported as that event.
+     */
+    static void opcode(Frame frame, int index) {
+        if (!traceHooks) {
+            return;
+        }
+        State state = STATE.get();
+        if (state.trace == null || state.depth > 0) {
+            return;
+        }
+        PyFrame pyFrame = frame.frameObject();
+        PyObject local = pyFrame.traceFunction();
+        if (local == null || !pyFrame.traceOpcodes()) {
+            return;
+        }
+        invokeTrace(EVENT_RETURN, local, new PyObject[] {pyFrame, OPCODE_EVENT, PyNone.INSTANCE});
+    }
+
+    /** Whether {@code index} is where a line starts, the only place a line event is reported. */
+    private static boolean startsLine(CodeInstructions code, int index, int line) {
+        if (index <= 0) {
+            return true;
+        }
+        return code.lineAtLasti(code.lastiAt(index - 1)) != line;
+    }
+
+    /**
+     * Whether {@code index} is past the frame's prologue.
+     *
+     * <p>{@code RESUME} and the instructions before it are never given the line treatment: they set
+     * the frame up, and the first body instruction reports itself against them.
+     */
+    private static boolean startsTrace(CodeInstructions code, int index) {
+        return switch (code.opcodeAt(index)) {
+            case Opcodes.RESUME,
+                    Opcodes.COPY_FREE_VARS,
+                    Opcodes.MAKE_CELL,
+                    Opcodes.RETURN_GENERATOR -> false;
+            default -> true;
+        };
     }
 
     /**

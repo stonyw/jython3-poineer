@@ -120,9 +120,25 @@ final class CodeBuilder {
         unlocated = value;
     }
 
+    /**
+     * Whether {@link #at} is ignored so that later instructions keep the line already in force.
+     *
+     * <p>Set for the code a clause emits after its body solely to retire a name: the reference gives
+     * that code the body's last line rather than the clause header's.
+     */
+    private boolean hold;
+
+    boolean hold() {
+        return hold;
+    }
+
+    void hold(boolean value) {
+        hold = value;
+    }
+
     /** The location later instructions are given, taken from a syntax node. */
     void at(Ast node) {
-        if (node == null) {
+        if (node == null || hold) {
             return;
         }
         if (unlocated) {
@@ -136,6 +152,11 @@ final class CodeBuilder {
         endLine = node.endLineno();
         column = node.colOffset();
         endColumn = node.endColOffset();
+    }
+
+    /** The line later instructions would get now, so a call that resets it can restore it. */
+    int line() {
+        return line;
     }
 
     /** Gives later instructions only a line, for a prologue the reference places at {@code co_firstlineno}. */

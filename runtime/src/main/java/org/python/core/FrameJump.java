@@ -78,7 +78,6 @@ final class FrameJump {
         if (bestAddress != here) {
             frame.setIp(bestAddress);
             frame.setExecuting(bestAddress);
-            self.setTraceLine(-1);
         }
         Tracing.recordJump(frame, bestAddress);
     }

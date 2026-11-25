@@ -134,3 +134,14 @@ M6 整体 = Python 扩展模块的兼容。批次按**对目标的实际价值**
 > `while True`（无 `break`/`else`）与终止语句之后语句无行。实测 `JumpTestCase` 99/99 全绿，
 > 全套 `test_sys_settrace` 448 ran/158 ok/280F/0E/10S（报错面清零）；其余五类行事件 fail 归
 > 第 3 条（按 code location 投递），具名于 [PLAN-progress.md](../../PLAN-progress.md)「trace 收口②」。
+
+> **M6-e 切片 13d（2026-11-26）**：trace 第 3 条落地——行事件按 code location 投递。
+> `Tracing.line` 看「上一条**已执行**指令」而非同帧去重（回到单行体、`for` 回跳都会再发；
+> 同行连续起始只发一次，`RESUME` 不插桩），新增 `Tracing.opcode` 发 `f_trace_opcodes` 的
+> `'opcode'`；`Interpreter` 记 `tracePrevious` 并先问 line/opcode 再执行。前端把隐式
+> `return None` 按落空路径就地生成（`statements/block/statement` 的 `tail`），并修正
+> `try`/`try*`/`finally` 的跳转、处理器尾、名字清除与 no-match 的行归属，以及类体末尾的
+> 行。实测 `test_sys_settrace` 448 ran/**333 ok**/105F/0E/10S（上一切片 158 ok/280F），
+> `JumpTestCase` 仍 99/99，profile/cprofile/setprofile 不回归；余项（`except*`、finally 的
+> return 行、`with`/循环尾、常量折叠、`async for`、genexp、类体 line 面）按同源具名于
+> [PLAN-progress.md](../../PLAN-progress.md)「trace 收口③」。

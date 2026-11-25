@@ -853,6 +853,19 @@ public final class Compiler {
     // ------------------------------------------------------------------
 
     private void statement(Ast node) {
+        statement(node, false);
+    }
+
+    /**
+     * Compiles one statement.
+     *
+     * @param tail whether this is the last statement of a block that falls through to the implicit
+     *     {@code return None}; a compound statement then emits that return itself on every path it
+     *     can leave normally, which is how the reference places the return on the last line each
+     *     path actually reached
+     * @return whether the statement placed the implicit return on all its fall-through paths
+     */
+    private boolean statement(Ast node, boolean tail) {
         switch (node.kind()) {
             case "Expr" -> {
                 expression(ast(node.field("value")));
@@ -870,10 +883,14 @@ public final class Compiler {
                 builder.at(node);
                 builder.emit(Opcodes.NOP);
             }
-            case "If" -> ifStatement(node);
+            case "If" -> {
+                return ifStatement(node, tail);
+            }
             case "While" -> whileStatement(node);
             case "For" -> forStatement(node);
-            case "Try" -> tryStatement(node);
+            case "Try" -> {
+                return tryStatement(node, tail);
+            }
             case "With" -> withStatement(node);
             case "Raise" -> {
                 raiseStatement(node);
@@ -928,6 +945,13 @@ public final class Compiler {
             }
             default -> throw refuse(node, node.kind() + " statements");
         }
+        return false;
+    }
+
+    /** Emits the implicit {@code return None} at the line the block currently stands on. */
+    private void emitImplicitReturn() {
+        builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyNone.INSTANCE));
+        builder.emit(Opcodes.RETURN_VALUE);
     }
 
     private void assign(Ast node) {
@@ -1087,15 +1111,25 @@ public final class Compiler {
         }
     }
 
-    private void ifStatement(Ast node) {
+    private boolean ifStatement(Ast node, boolean tail) {
         CodeBuilder.Label otherwise = builder.newLabel();
         expression(ast(node.field("test")));
         builder.at(node);
         builder.emitJump(Opcodes.POP_JUMP_IF_FALSE, otherwise);
-        block(node.field("body"));
+        block(node.field("body"), tail);
         List<Object> orelse = seq(node.field("orelse"));
         if (orelse.isEmpty()) {
             builder.mark(otherwise);
+            if (tail) {
+                // With no `else` the false path falls straight through, so the reference returns
+                // there on the `if` line.
+                builder.at(node);
+                emitImplicitReturn();
+            }
+        } else if (tail) {
+            // Both arms return, so neither has to jump over the other.
+            builder.mark(otherwise);
+            block(node.field("orelse"), true);
         } else {
             CodeBuilder.Label end = builder.newLabel();
             builder.emitJump(Opcodes.JUMP_FORWARD, end);
@@ -1103,6 +1137,7 @@ public final class Compiler {
             block(node.field("orelse"));
             builder.mark(end);
         }
+        return tail;
     }
 
     private void whileStatement(Ast node) {
@@ -1402,7 +1437,7 @@ public final class Compiler {
         loops = savedLoops;
     }
 
-    private void tryStatement(Ast node) {
+    private boolean tryStatement(Ast node, boolean tail) {
         List<Object> body = seq(node.field("body"));
         List<Object> handlers = seq(node.field("handlers"));
         List<Object> orelse = seq(node.field("orelse"));
@@ -1439,17 +1474,31 @@ public final class Compiler {
         if (!handlers.isEmpty()) {
             bodyRange = builder.startHandler(dispatch, base, false);
         }
-        block(body);
+        // The body falls through to the `else`, the `finally`, or the statement after the try; only
+        // the last of those is the implicit return, so only then does the body itself end in tail
+        // position and let its own last statement place the return.
+        block(body, tail && !hasFinally && orelse.isEmpty());
         if (bodyRange != null) {
             builder.endHandler(bodyRange);
         }
-        block(orelse);
-        builder.at(node);
-        builder.emitJump(Opcodes.JUMP_FORWARD, hasFinally ? normalFinally : end);
+        block(orelse, tail && !hasFinally);
+        // The reference has no jump after a try body: the body simply falls through to whatever
+        // follows. This jump is only here because the handlers are emitted inline, so it gets no
+        // source line and cannot show up as a line event or a jump target. In tail position the
+        // fall-through is the implicit return instead, on the line the body ended on.
+        int afterBody = builder.line();
+        if (tail && !hasFinally) {
+            builder.atLine(afterBody);
+            emitImplicitReturn();
+        } else {
+            builder.atLine(-1);
+            builder.emitJump(Opcodes.JUMP_FORWARD, hasFinally ? normalFinally : end);
+            builder.atLine(afterBody);
+        }
 
         if (!handlers.isEmpty()) {
             builder.mark(dispatch);
-            compileExceptHandlers(node, handlers, base, hasFinally ? normalFinally : end);
+            compileExceptHandlers(node, handlers, base, hasFinally ? normalFinally : end, tail && !hasFinally);
         }
 
         if (hasFinally) {
@@ -1457,8 +1506,18 @@ public final class Compiler {
             builder.endHandler(finallyRange);
             builder.mark(normalFinally);
             compileFinallyBody(fin, base);
-            builder.at(node);
-            builder.emitJump(Opcodes.JUMP_FORWARD, end);
+            int finLine = builder.line();
+            if (tail) {
+                // The normal path leaves through the finally body, which ends on this line.
+                builder.atLine(finLine);
+                emitImplicitReturn();
+            } else {
+                // Falls through to the code after the statement in the reference; the jump exists
+                // only because the exception-path copy is emitted inline, so it carries no line.
+                builder.atLine(-1);
+                builder.emitJump(Opcodes.JUMP_FORWARD, end);
+                builder.atLine(finLine);
+            }
 
             builder.mark(finallyHandler);
             // The reference gives a handler's prologue no source line.
@@ -1469,9 +1528,10 @@ public final class Compiler {
                     builder.startHandler(guardCleanup, base + 1, true);
             compileFinallyBody(fin, base + 2, true);
             builder.endHandler(guard);
-            builder.at(node);
             // Restore the exception that was being handled before this finally ran, then re-raise
-            // the one that entered it.
+            // the one that entered it. Neither this epilogue nor its cleanup is a line of its own.
+            int tailLine = builder.line();
+            builder.atLine(-1);
             builder.emit(Opcodes.SWAP, 2);
             builder.emit(Opcodes.POP_EXCEPT);
             builder.emit(Opcodes.RERAISE, 0);
@@ -1479,8 +1539,10 @@ public final class Compiler {
             builder.emit(Opcodes.COPY, 3);
             builder.emit(Opcodes.POP_EXCEPT);
             builder.emit(Opcodes.RERAISE, 1);
+            builder.atLine(tailLine);
         }
         builder.mark(end);
+        return tail;
     }
 
     /**
@@ -1535,8 +1597,13 @@ public final class Compiler {
         // guards, which is the layout the reference gives a plain `try` as well: the group-splitting
         // dispatch below is reached only through the body's own handler.
         block(orelse);
-        builder.at(node);
+        // The reference has no jump after a try body: the body simply falls through to whatever
+        // follows. This jump is only here because the handlers are emitted inline, so it gets no
+        // source line and cannot show up as a line event or a jump target.
+        int afterBody = builder.line();
+        builder.atLine(-1);
         builder.emitJump(Opcodes.JUMP_FORWARD, hasFinally ? normalFinally : end);
+        builder.atLine(afterBody);
 
         builder.mark(dispatch);
         compileExceptStarHandlers(node, handlers, base, hasFinally ? normalFinally : end);
@@ -1705,7 +1772,11 @@ public final class Compiler {
     }
 
     private void compileExceptHandlers(
-            Ast node, List<Object> handlers, int base, CodeBuilder.Label normalTarget) {
+            Ast node,
+            List<Object> handlers,
+            int base,
+            CodeBuilder.Label normalTarget,
+            boolean tail) {
         // The reference gives a handler's prologue no source line.
         builder.atLine(-1);
         builder.emit(Opcodes.PUSH_EXC_INFO);
@@ -1715,6 +1786,7 @@ public final class Compiler {
         CodeBuilder.Label genericCleanup = builder.newLabel();
         CodeBuilder.Handler genericGuard =
                 builder.startHandler(genericCleanup, base + 1, true);
+        int lastBodyLine = -1;
         for (Object entry : handlers) {
             Ast handler = ast(entry);
             Ast type = ast(handler.field("type"));
@@ -1751,21 +1823,49 @@ public final class Compiler {
             }
             cleanups.remove(cleanups.size() - 1);
 
-            builder.at(handler);
+            // The clause epilogue keeps the line the body left, which is where the reference puts
+            // the `POP_EXCEPT` and the name clear, so the handler's own line is not reported a
+            // second time.
+            int bodyLine = builder.line();
+            lastBodyLine = bodyLine;
             builder.emit(Opcodes.POP_EXCEPT);
             if (name != null) {
-                clearExceptName(handler, name);
+                // The name clear the normal path runs keeps the body's last line; only the header
+                // line would otherwise be reported a second time.
+                boolean wasHold = builder.hold();
+                builder.hold(true);
+                try {
+                    clearExceptName(handler, name);
+                } finally {
+                    builder.hold(wasHold);
+                }
+                builder.atLine(bodyLine);
             }
-            builder.at(handler);
-            builder.emitJump(Opcodes.JUMP_FORWARD, normalTarget);
+            // This jump only exists because the handlers are emitted inline; the reference has no
+            // counterpart, so it must not be reported as a line of its own. In tail position the
+            // clause ends in the implicit return instead, on the body's last line.
+            if (tail) {
+                builder.atLine(bodyLine);
+                emitImplicitReturn();
+            } else {
+                builder.atLine(-1);
+                builder.emitJump(Opcodes.JUMP_FORWARD, normalTarget);
+                builder.atLine(bodyLine);
+            }
 
             if (name != null) {
                 builder.mark(cleanup);
-                builder.at(handler);
-                clearExceptName(handler, name);
-                builder.emit(Opcodes.COPY, 3);
-                builder.emit(Opcodes.POP_EXCEPT);
-                builder.emit(Opcodes.RERAISE, 1);
+                // The cleanup that only runs when the body raised is invisible to tracing.
+                boolean was = builder.unlocated();
+                builder.unlocated(true);
+                try {
+                    clearExceptName(handler, name);
+                    builder.emit(Opcodes.COPY, 3);
+                    builder.emit(Opcodes.POP_EXCEPT);
+                    builder.emit(Opcodes.RERAISE, 1);
+                } finally {
+                    builder.unlocated(was);
+                }
             }
             stackBase = savedBase;
             if (next != null) {
@@ -1775,15 +1875,28 @@ public final class Compiler {
         // The no-match re-raise is outside the guard: it runs with only the exception left on the
         // stack, which the guard's stack level does not describe, and must reach an enclosing handler.
         builder.endHandler(genericGuard);
-        builder.at(node);
-        builder.emit(Opcodes.SWAP, 2);
-        builder.emit(Opcodes.POP_EXCEPT);
-        builder.emit(Opcodes.RERAISE, 0);
+        // Neither the no-match re-raise nor the cleanup that can only run while matching is a line
+        // of its own: the reference keeps them in the clause's last line run, and giving them a new
+        // one would both invent a line event and split the run a jump may land on.
+        boolean was = builder.unlocated();
+        builder.unlocated(true);
+        try {
+            builder.emit(Opcodes.SWAP, 2);
+            builder.emit(Opcodes.POP_EXCEPT);
+            builder.emit(Opcodes.RERAISE, 0);
 
-        builder.mark(genericCleanup);
-        builder.emit(Opcodes.COPY, 3);
-        builder.emit(Opcodes.POP_EXCEPT);
-        builder.emit(Opcodes.RERAISE, 1);
+            builder.mark(genericCleanup);
+            builder.emit(Opcodes.COPY, 3);
+            builder.emit(Opcodes.POP_EXCEPT);
+            builder.emit(Opcodes.RERAISE, 1);
+        } finally {
+            builder.unlocated(was);
+        }
+        // Whatever follows the try statement takes the last clause body's line, which is what the
+        // reference's implicit return inherits there.
+        if (lastBodyLine >= 0) {
+            builder.atLine(lastBodyLine);
+        }
     }
 
     /** Retires an {@code except ... as name} binding the way 3.14 does: store None, then delete. */
@@ -3450,6 +3563,13 @@ public final class Compiler {
         deadCode = false;
         statements(body, start);
         deadCode = outerDead;
+        // Everything the class body adds after its statements — the static-attribute list, the
+        // classdict cell, and the return — lands on the last statement's line, as the reference
+        // compiles it. The `def` line would report a line the class body never reached.
+        int classBodyLine = builder.line();
+        if (classBodyLine < 0) {
+            classBodyLine = firstLine;
+        }
 
         builder.at(node);
         if (!annotations.isEmpty()) {
@@ -3467,15 +3587,15 @@ public final class Compiler {
             builder.emit(Opcodes.STORE_NAME, builder.addName("__annotate_func__"));
         }
         boolean hasClassCell = inner.cellVars.contains("__class__");
-        builder.at(node);
+        builder.atLine(classBodyLine);
         builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyTuple.of()));
         builder.emit(Opcodes.STORE_NAME, builder.addName("__static_attributes__"));
         if (hasClassdict) {
-            builder.at(node);
+            builder.atLine(classBodyLine);
             builder.emit(Opcodes.LOAD_FAST, inner.slot("__classdict__"));
             builder.emit(Opcodes.STORE_NAME, builder.addName("__classdictcell__"));
         }
-        builder.at(node);
+        builder.atLine(classBodyLine);
         if (hasClassCell) {
             // The class body returns its own __class__ cell so __build_class__ can fill it.
             builder.emit(Opcodes.LOAD_FAST, inner.slot("__class__"));
@@ -3884,11 +4004,10 @@ public final class Compiler {
         } else {
             boolean outerDead = deadCode;
             deadCode = false;
-            statements(body, docstring != null ? 1 : 0);
+            // The body is in tail position: its last statement, if compound, places the implicit
+            // `return None` on each path itself; otherwise it lands here on the last statement's line.
+            statements(body, docstring != null ? 1 : 0, true);
             deadCode = outerDead;
-            builder.at(node);
-            builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyNone.INSTANCE));
-            builder.emit(Opcodes.RETURN_VALUE);
         }
         if (guard != null) {
             builder.endHandler(guard);
@@ -5487,9 +5606,13 @@ public final class Compiler {
     // ------------------------------------------------------------------
 
     private void block(Object body) {
+        block(body, false);
+    }
+
+    private void block(Object body, boolean tail) {
         boolean outerDead = deadCode;
         deadCode = false;
-        statements(seq(body), 0);
+        statements(seq(body), 0, tail);
         // A block's unreachable end does not make its enclosing block's next statement unreachable:
         // only an `if True:` would, and that is not folded here.
         deadCode = outerDead;
@@ -5503,8 +5626,15 @@ public final class Compiler {
      * compiled because scope analysis has already made what they name a local.
      */
     private void statements(List<Object> body, int start) {
+        statements(body, start, false);
+    }
+
+    private void statements(List<Object> body, int start, boolean tail) {
+        boolean any = false;
         for (int i = start; i < body.size(); i++) {
             Ast node = ast(body.get(i));
+            any = true;
+            boolean last = tail && i == body.size() - 1;
             if (deadCode) {
                 boolean was = builder.unlocated();
                 builder.unlocated(true);
@@ -5514,8 +5644,17 @@ public final class Compiler {
                     builder.unlocated(was);
                 }
             } else {
-                statement(node);
+                boolean handled = statement(node, last);
+                if (last && !handled) {
+                    // The reference puts the implicit return on the line the block ends on, which
+                    // is the last statement the block executed.
+                    emitImplicitReturn();
+                }
             }
+        }
+        if (tail && !any) {
+            // A body that is empty once the docstring is skipped still has to return.
+            emitImplicitReturn();
         }
     }
 
