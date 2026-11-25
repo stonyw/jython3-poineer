@@ -1030,6 +1030,14 @@ public class PyType extends PyObject {
     public static final PyType COROUTINE_WRAPPER =
             builtin("coroutine_wrapper").withoutNew();
 
+    /**
+     * What {@code anext(aiterator, default)} answers. It is not in builtins either, and only the
+     * two-argument form makes one: the one-argument form hands back the {@code __anext__()} result
+     * itself, as the reference does.
+     */
+    public static final PyType ANEXT_AWAITABLE =
+            builtin("anext_awaitable").withoutNew();
+
     public static final PyType UNION_TYPE =
             builtin("Union").filedUnder("typing.Union").documented(UNION_TYPE_DOC).withoutNew();
 

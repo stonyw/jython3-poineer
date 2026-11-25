@@ -4701,6 +4701,48 @@ http/https/ftp/gopher/socks 的 `*Enable`／`*Proxy`／`*Port` 拼 `http://host[
 `:runtime:test` **759**、`:embedding:test` **627**、`:front-native314:test` **574**，均
 0 failures / 0 errors。
 
+## M6-e 收尾：剩余非绿项与归属（2026-11-25）
+
+**实测**（同一构建，参考 3.14.10 对拍）：
+
+| 模块 | 结果 |
+| --- | --- |
+| `test_asyncio.test_tasks` | 1110 / **1075 ok / 25F / 8E / 2S**（补 `aiter`/`anext` 前为 25F/16E） |
+| `test_asyncio.test_futures2` | 7 / **5 ok / 2F** |
+| `test_asyncio.test_graph` | 28 / **28 ok**（原 2E） |
+| `test_asyncio.test_eager_task_factory` | 48 / **48 ok** |
+| `test_asyncio.test_free_threading` | 24 / **24 ok** |
+| `test_asyncio.test_events` | 无法整模块跑完，三处具名（硬墙 §3.3） |
+
+**本批修掉的两处可修项**：
+
+1. **内建 `aiter` / `anext` 缺失**——`test_tasks` 里 8 个
+   `test_as_completed_async_iterator_cancelled_anext` 直接 `NameError: name 'anext' is not
+   defined`；`Lib/contextlib.py` 也在用 `anext`。按参考实现：`aiter` 对无 `__aiter__` 的对象报
+   `'X' object is not an async iterable`、对 `__aiter__` 返回无 `__anext__` 的对象报
+   `aiter() returned not an async iterator of type 'X'`；`anext` 一参直答 `__anext__()`，两参造
+   `anext_awaitable`（自身即迭代器，`__await__` 返回自身，`StopAsyncIteration` 收成
+   `StopIteration(default)`，`next`/`send`/`throw`/`close` 与参考一致）。8 个 error 转绿。
+2. **`frame.f_generator` 对异步生成器答错对象**——它答的是引擎（`PyGenerator`，只有 `gi_*`），
+   而 `test_graph` 要在帧上读 `ag_code`，于是 2E。`PyAsyncGenerator` 构造时 `engine.ownedBy(this)`
+   （`PyCoroutine` 早已如此），`test_graph` 28 例全绿。
+
+**剩余项全部具名，均为已登记的硬墙或其它模块的门槛**：
+
+- `test_tasks` 24F：`test_error_in_call_soon`、`test_log_destroyed_pending_task`、
+  `test_shield_cancel_outer_exception_never_retrieved` 各 × 8 组合，依赖 `Task.__del__`
+  的确定性终结（硬墙 §3.2）。
+- `test_tasks` 8E：`test_proper_refcounts` × 8 组合，`sys.getrefcount` 不存在（硬墙第 1 条）。
+- `test_tasks` 1F：`test_task_created_during_thread_state_clear`（硬墙 §3.1）。
+- `test_futures2` 2F：`test_task_exc_handler_correct_context`（C/Py Future 各一，硬墙 §3.2）。
+- `test_events`：`_wrap_bio`、asyncio 子进程管道未入 selector、`socket.getnameinfo`（§3.3）。
+
+**门禁**：`./gradlew :runtime:test :embedding:test :front-native314:test` →
+**BUILD SUCCESSFUL**（7m37s，`runtime` 759／`embedding` 627／`front-native314` 574，fail=0 err=0）。
+
+**结论**：M6-e 里能修的两项已清空，其余只等 §3.1／§3.2 的结构性能力或其它模块补齐；未改断言、
+未造值。`Lib/` 未改动。
+
 
 ## 整体评估与使用教程（2026-11-25）
 

@@ -423,6 +423,14 @@ final class Builtins {
                                 + "\n"
                                 + "Return the next item from the iterator.  If default is given and the\n"
                                 + "iterator is exhausted, it is returned instead of raising StopIteration."));
+        put(out, "aiter", new PyNativeFunction("aiter", Builtins::aiter)
+                .documented("Return an AsyncIterator for an AsyncIterable object."));
+        put(out, "anext", new PyNativeFunction("anext", Builtins::anext)
+                .documented(
+                        "Return the next item from the async iterator.\n"
+                                + "\n"
+                                + "If default is given and the async iterator is exhausted,\n"
+                                + "it is returned instead of raising StopAsyncIteration."));
         put(out, "isinstance", twoArgument("isinstance", Builtins::isInstanceOf)
                 .documented(
                         "isinstance($module, obj, class_or_tuple, /)\n"
@@ -1056,6 +1064,59 @@ final class Builtins {
         // `PyErr_SetNone`, which is the route that does chain: this invented exception gets the caller's
         // handled exception as its context, exactly as a bare `raise StopIteration` inside a handler would.
         throw PyRaise.of(new PyBaseException(ExceptionTypes.STOP_ITERATION, new PyObject[0]));
+    }
+
+    private static PyObject aiter(PyObject[] args, String[] kwNames) {
+        Arguments.noKeywords("aiter()", kwNames);
+        Arguments.between("aiter", args, kwNames, 1, 1);
+        PyObject obj = args[0];
+        PyObject getter;
+        try {
+            getter = Slots.getAttr(obj, "__aiter__");
+        } catch (PyRaise missing) {
+            if (!missing.value().matches(ExceptionTypes.ATTRIBUTE_ERROR)) {
+                throw missing;
+            }
+            throw Slots.typeError(
+                    "'%s' object is not an async iterable", obj.getType().filedName());
+        }
+        PyObject iterator = Slots.call(getter, new PyObject[0], null);
+        // The reference asks the result's type for `am_anext`, so a coroutine answered by an `async def
+        // __aiter__` is refused here rather than accepted as something that is merely awaitable.
+        try {
+            Slots.getAttr(iterator, "__anext__");
+        } catch (PyRaise missing) {
+            if (!missing.value().matches(ExceptionTypes.ATTRIBUTE_ERROR)) {
+                throw missing;
+            }
+            throw Slots.typeError(
+                    "aiter() returned not an async iterator of type '%s'",
+                    iterator.getType().filedName());
+        }
+        return iterator;
+    }
+
+    private static PyObject anext(PyObject[] args, String[] kwNames) {
+        Arguments.noKeywords("anext()", kwNames);
+        Arguments.between("anext", args, kwNames, 1, 2);
+        PyObject aiterator = args[0];
+        PyObject getter;
+        try {
+            getter = Slots.getAttr(aiterator, "__anext__");
+        } catch (PyRaise missing) {
+            if (!missing.value().matches(ExceptionTypes.ATTRIBUTE_ERROR)) {
+                throw missing;
+            }
+            throw Slots.typeError(
+                    "'%s' object is not an async iterator", aiterator.getType().filedName());
+        }
+        // The `__anext__` call is made now in both forms; only the two-argument one needs an object to
+        // hold the default, because the one-argument form's answer *is* the awaitable.
+        PyObject next = Slots.call(getter, new PyObject[0], null);
+        if (args.length == 1) {
+            return next;
+        }
+        return new PyANextAwaitable(next, args[1]);
     }
 
     // --- aggregates ------------------------------------------------------------------------

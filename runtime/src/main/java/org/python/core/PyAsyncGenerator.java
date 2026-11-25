@@ -77,6 +77,10 @@ final class PyAsyncGenerator extends PyObject {
     PyAsyncGenerator(Frame frame) {
         super(PyType.ASYNC_GENERATOR);
         this.engine = new PyGenerator(frame, PyGenerator.Kind.ASYNC_GENERATOR);
+        // `frame.f_generator` answers the object the frame belongs to, and for an async generator that
+        // is this wrapper rather than the engine inside it: the engine has no `ag_*` names, so without
+        // this the attribute would name an `async_generator` that cannot answer its own attributes.
+        engine.ownedBy(this);
     }
 
     /**
