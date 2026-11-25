@@ -1224,6 +1224,7 @@ public final class Interpreter {
             } catch (PyRaise raised) {
                 if (logsFrame) {
                     PyTraceback.logFrame(frame, raised.value());
+                    Tracing.exception(frame, raised.value());
                 }
                 unwind(frame, raised);
             } catch (StackOverflowError overflow) {
@@ -1237,6 +1238,7 @@ public final class Interpreter {
                         ExceptionTypes.RECURSION_ERROR, "maximum recursion depth exceeded");
                 if (logsFrame) {
                     PyTraceback.logFrame(frame, raised.value());
+                    Tracing.exception(frame, raised.value());
                 }
                 unwind(frame, raised);
             } catch (RuntimeException leaked) {

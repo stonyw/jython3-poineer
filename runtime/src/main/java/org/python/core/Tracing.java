@@ -47,6 +47,7 @@ final class Tracing {
     private static final PyObject CALL_EVENT = PyStr.interned("call");
     private static final PyObject LINE_EVENT = PyStr.interned("line");
     private static final PyObject RETURN_EVENT = PyStr.interned("return");
+    private static final PyObject EXCEPTION_EVENT = PyStr.interned("exception");
     private static final PyObject C_CALL_EVENT = PyStr.interned("c_call");
     private static final PyObject C_RETURN_EVENT = PyStr.interned("c_return");
     private static final PyObject C_EXCEPTION_EVENT = PyStr.interned("c_exception");
@@ -308,6 +309,32 @@ final class Tracing {
         }
         pyFrame.setTraceLine(line);
         invokeTrace(local, new PyObject[] {pyFrame, LINE_EVENT, PyNone.INSTANCE});
+    }
+
+    /**
+     * Report an exception raised in {@code frame}, before its handler table is searched.
+     *
+     * <p>The reference calls the frame's local trace function with {@code 'exception'} where the
+     * exception occurred and again in every frame it propagates through, at the instruction that was
+     * running — so this is called from the same place the traceback gains a frame of its own, and the
+     * argument is the three-tuple {@code (type, value, traceback)} the reference hands over (the value
+     * and traceback are the exception's own, already carrying this frame).
+     */
+    static void exception(Frame frame, PyBaseException value) {
+        if (!traceHooks) {
+            return;
+        }
+        State state = STATE.get();
+        if (state.trace == null || state.depth > 0) {
+            return;
+        }
+        PyFrame pyFrame = frame.frameObject();
+        PyObject local = pyFrame.traceFunction();
+        if (local == null) {
+            return;
+        }
+        PyObject thrown = PyTuple.of(value.exceptionType(), value, value.traceback());
+        invokeTrace(local, new PyObject[] {pyFrame, EXCEPTION_EVENT, thrown});
     }
 
     // ---- call events ----------------------------------------------------------------------

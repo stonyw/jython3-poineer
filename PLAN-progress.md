@@ -5212,3 +5212,21 @@ commons-io 2.20.0／commons-lang3 3.18.0；只用其 bzip2 编码器）。两库
 3. 行事件的粒度：我方按「指令执行后行号变化即发、同一行去重」投递，参考按 code location 事件投递
    （循环回跳、`pass`、`try/else` 边界等细节不同），`TraceOpcodes`／`SkipLineEvents`／
    `TestLinesAfterTraceStarted`／`TestSetLocalTrace`／`TraceTestCase` 的 fail 集中于此。
+
+
+## trace 收口（M6-e 13 后续）①：`exception` 事件投递（2026-11-26）
+
+**参考实测（3.14.10）**：`'exception'` 在异常发生的那条指令处对该帧投递一次，随后异常每穿过一层
+调用帧，就在该帧「正在执行的指令」处再投递一次；之后才发该帧的 `return`（arg 为 None）。参数是
+三元组 `(type, value, traceback)`，traceback 的头已是当前帧；`f_trace_lines = False` **不**影响
+`'exception'`（只影响 `'line'`）。
+
+**实现**：`Tracing.exception(frame, value)` 用该帧的局部 trace 函数投递
+`(type, value, value.traceback())`；调用点在 `Interpreter` 的指令级 `catch (PyRaise)` 与
+`StackOverflowError` 分支——正好是 `PyTraceback.logFrame` 给 traceback 追加本帧的位置，所以「发生帧
++ 各传播帧」的顺序与参考一致。仅在 `logsFrame` 为真时投递（同一次异常在同一指令不重复），且受
+`depth` 重入闸门保护（trace 函数自己抛出不会再触发事件）。
+
+**实测**：`RaisingTraceFuncTestCase` 6 ok/1 err → **7/7 ok**（`test_exception` 转绿）；
+`SkipLineEventsTraceTestCase` 11 → 15 ok。全套 `test_sys_settrace` 现 **448 ran / 58 ok / 317F /
+63E / 10S**（上一切片为 53/321/64/10）。剩余：`JumpTestCase` 63 err（第 2 项）、五类 fail（第 3 项）。
