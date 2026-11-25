@@ -1381,13 +1381,15 @@ public final class Compiler {
      * exception-group protocol: each clause splits what is left into the part it answers and the
      * part it does not, the body runs for the matched part only, and everything left over — the
      * unmatched remainder plus whatever a clause body raised — is handed to {@code
-     * INTRINSIC_PREP_RERAISE_STAR}. A {@code finally} wraps it exactly as it wraps a plain
-     * {@code try}; CPython rejects {@code return}/{@code break}/{@code continue} inside an
-     * {@code except*} body rather than making that combination meaningful.
+     * INTRINSIC_PREP_RERAISE_STAR}. An {@code else} runs when the body left normally, and a
+     * {@code finally} wraps it exactly as it wraps a plain {@code try}; CPython rejects
+     * {@code return}/{@code break}/{@code continue} inside an {@code except*} body rather than
+     * making that combination meaningful.
      */
     private void tryStarStatement(Ast node) {
         List<Object> body = seq(node.field("body"));
         List<Object> handlers = seq(node.field("handlers"));
+        List<Object> orelse = seq(node.field("orelse"));
         List<Object> finalBody = seq(node.field("finalbody"));
         boolean hasFinally = !finalBody.isEmpty();
         int base = stackBase;
@@ -1415,6 +1417,10 @@ public final class Compiler {
         CodeBuilder.Handler bodyRange = builder.startHandler(dispatch, base, false);
         block(body);
         builder.endHandler(bodyRange);
+        // The `else` runs only when the body left normally and sits inside the range `finally`
+        // guards, which is the layout the reference gives a plain `try` as well: the group-splitting
+        // dispatch below is reached only through the body's own handler.
+        block(orelse);
         builder.at(node);
         builder.emitJump(Opcodes.JUMP_FORWARD, hasFinally ? normalFinally : end);
 

@@ -5130,7 +5130,7 @@ commons-io 2.20.0／commons-lang3 3.18.0；只用其 bzip2 编码器）。两库
 | `test_profile` | 7 例 OK | **6 ok / 1F / 0E** | 1 例，见下 |
 | `test_cprofile` | 27 例 OK | **24 ok / 3F / 0E** | 3 例，见下 |
 | `test_sys_setprofile` | 29 例 OK | **27 ok / 2F / 0E** | 2 例，见下 |
-| `test_sys_settrace` | 全绿 | **0 ran**（导入期 `SyntaxError`） | 前端不支持 `try/except*/else`（`test_sys_settrace.py:1382`） |
+| `test_sys_settrace` | 全绿 | **448 例 53 ok/321F/64E/10S** | 原为导入期 `SyntaxError`；现可跑完，余项见「前端补丁：`except*` 的 `else`」 |
 | `test_monitoring`（顺带观测，不属本切片判据） | 89 例 OK | 2 ok / 68F / 19E | 未实现的 `LINE`/`INSTRUCTION`/`BRANCH`/`RAISE` 等事件族 |
 
 `test_profile` 与 `test_cprofile` 的数字断言是**逐字比对**（`profilee.py` 用整数假时钟，期望
@@ -5160,3 +5160,55 @@ commons-io 2.20.0／commons-lang3 3.18.0；只用其 bzip2 编码器）。两库
 
 **结论**：`sys.settrace`／`sys.setprofile` 从「不回调」变为真实事件源，`profile`／`cProfile` 可用；
 `Lib/` 未改、断言未改、未造值；余项按上具名。
+
+
+## 前端补丁（M5.1 5b-3a）：`try/except*` 的 `else` 子句（2026-11-25）
+
+**缺口**：`test_sys_settrace` 在 `test_sys_settrace.py:1382` 的 `else:` 处导入失败——我们前端漏掉了
+`try` + `except*` + `else` 这个组合。与 profile 面无关，是文法/编译面的一处漏项。
+
+**参考实测（3.14.10）**：`ast.parse` 对 `try/except*/else`、`try/except*/else/finally`、
+`try/except*/finally`、裸 `try/except*` 四种形状都接受，且都产出 `TryStar`，`orelse` 有内容；
+`dis` 显示其字节码布局与普通 `try/except/else` 逐段同构：体（受 dispatch handler 保护）→ `else`
+（在体之后、`finally` 守卫范围内）→ `JUMP_FORWARD` → 组匹配分派。换言之，`else` 不是 `TryStar`
+的例外。
+
+**改动**：
+- `Parser.tryStmt`：删掉 `!star` 这一条件，`else` 与星号无关。
+- `Compiler.tryStarStatement`：读入 `orelse`，在 `endHandler(bodyRange)` 之后、跳向
+  `normalFinally`/`end` 之前 `block(orelse)`，与 `tryStatement` 的布局一致（`finally` 范围已包含
+  它，故 `else` 中抛出的异常仍由同一个 `finally` 兜底）。
+- 顺带两处 trace 语义（为了把 `test_sys_settrace` 跑完、拿到数字，且与参考一致）：
+  1. trace/profile 钩子抛异常即被卸载——参考行为：`sys.gettrace()`/`sys.getprofile()` 随后答
+     `None`，且只卸载抛异常的那一个；`Tracing.invokeTrace`/`invokeProfile` 在 `PyRaise` 时分别
+     `clearTrace()`/`clearProfile()`。此前 `test_call` 里钩子反复抛异常后残留，`unittest` 的
+     cleanup 又把同一个钩子装回去，整个套件在 `test_call` 处崩溃、拿不到总计。
+  2. 行事件改在**指令作用域内**投递：trace 钩子在 `line` 上抛出的异常要能被该帧自己的
+     `try/except` 接住（`TestLinesAfterTraceStarted.test_settrace_error` 等 5 例）。
+
+**实测（jy3，`lib-python/3.14/test` 下 `PYTHONPATH=.`）**：`test_sys_settrace` 修前 **0 ran**
+（导入期 `SyntaxError`），修后 **448 ran / 53 ok / 321F / 64E / 10S**。分测试类：
+
+| 测试类 | ran | ok | fail | err | skip |
+|---|---|---|---|---|---|
+| `JumpTestCase` | 99 | 2 | 34 | 63 | 0 |
+| `RaisingTraceFuncTestCase` | 7 | 6 | 0 | 1 | 0 |
+| `SkipLineEventsTraceTestCase` | 67 | 11 | 54 | 0 | 2 |
+| `TestEdgeCases` | 2 | 1 | 1 | 0 | 0 |
+| `TestExtendedArgs` | 2 | 0 | 2 | 0 | 0 |
+| `TestLinesAfterTraceStarted` | 68 | 10 | 56 | 0 | 2 |
+| `TestSetLocalTrace` | 68 | 10 | 56 | 0 | 2 |
+| `TraceOpcodesTestCase` | 68 | 3 | 63 | 0 | 2 |
+| `TraceTestCase` | 67 | 10 | 55 | 0 | 2 |
+
+回归对照：`test_profile` 7 例 6 ok/1F、`test_cprofile` 27 例 24 ok/3F、`test_sys_setprofile`
+29 例 27 ok/2F 与补丁前一致；门禁 `:runtime:test :embedding:test :front-native314:test` 通过。
+
+**剩余具名项（不在本补丁范围）**：
+1. trace 的 `exception` 事件尚未投递，`RaisingTraceFuncTestCase.test_exception` 因此 error（钩子不
+   被调用，`1/x` 的 `ZeroDivisionError` 直接外泄）。
+2. `frame.f_lineno` 跳转面（`JumpTestCase` 的 63 个 error 与部分 fail）：`sys.settrace` 的
+   `f_lineno` 赋值/跳转要求逐指令的行号可写与 `JUMP` 语义，我方尚无此面。
+3. 行事件的粒度：我方按「指令执行后行号变化即发、同一行去重」投递，参考按 code location 事件投递
+   （循环回跳、`pass`、`try/else` 边界等细节不同），`TraceOpcodes`／`SkipLineEvents`／
+   `TestLinesAfterTraceStarted`／`TestSetLocalTrace`／`TraceTestCase` 的 fail 集中于此。

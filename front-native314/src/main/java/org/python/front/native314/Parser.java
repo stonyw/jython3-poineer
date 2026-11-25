@@ -541,7 +541,7 @@ public final class Parser extends ParserExpr {
             }
         }
         List<Object> orelse = new ArrayList<>();
-        if (!star && isName("else")) {
+        if (isName("else")) {
             int elseToken = mark();
             advance();
             expectColon();

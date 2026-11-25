@@ -235,13 +235,16 @@ public final class Interpreter {
             int index = frame.ip();
             frame.setIp(index + 1);
             frame.setExecuting(index);
-            if (Tracing.lineEvents()) {
-                Tracing.line(frame, index);
-            }
             logsFrame = true;
             int opcode = code.opcodeAt(index);
             int arg = code.argAt(index);
             try {
+                // A trace function may raise, and the reference lets that exception reach the
+                // frame's own handlers — so the line event is reported inside the instruction's
+                // scope rather than before it.
+                if (Tracing.lineEvents()) {
+                    Tracing.line(frame, index);
+                }
                 // The switch point stands inside the instruction's own handler scope: a signal a
                 // worker aimed at this thread through `interrupt_main` is raised here, and it has to
                 // be answered by the `try` block this instruction sits in, exactly as CPython's

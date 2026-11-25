@@ -164,6 +164,46 @@ final class Tracing {
         }
     }
 
+    /**
+     * Call a trace function, or the local one a frame keeps.
+     *
+     * <p>A trace function that raises is unset, as CPython documents: the next frame is not traced and
+     * {@code sys.gettrace()} answers {@code None}. A frame's local function raising unsets the global
+     * one too, which is the reference's behaviour. The profile hook is left alone.
+     */
+    private static PyObject invokeTrace(PyObject function, PyObject[] args) {
+        try {
+            return invoke(function, args);
+        } catch (PyRaise raised) {
+            clearTrace();
+            throw raised;
+        }
+    }
+
+    /** Call the profile hook, which is likewise unset when it raises — and the trace hook is not. */
+    private static PyObject invokeProfile(PyObject function, PyObject[] args) {
+        try {
+            return invoke(function, args);
+        } catch (PyRaise raised) {
+            clearProfile();
+            throw raised;
+        }
+    }
+
+    private static void clearTrace() {
+        State state = STATE.get();
+        if (state.trace != null) {
+            state.trace = null;
+            traceCount--;
+            traceHooks = traceCount > 0;
+        }
+    }
+
+    private static void clearProfile() {
+        STATE.get().profile = PyNone.INSTANCE;
+        refreshProfile();
+    }
+
     // ---- frame events ---------------------------------------------------------------------
 
     /**
@@ -186,11 +226,11 @@ final class Tracing {
             PyFrame pyFrame = frame.frameObject();
             pyFrame.beginTrace(frame);
             if (trace != null) {
-                PyObject local = invoke(trace, new PyObject[] {pyFrame, CALL_EVENT, PyNone.INSTANCE});
+                PyObject local = invokeTrace(trace, new PyObject[] {pyFrame, CALL_EVENT, PyNone.INSTANCE});
                 pyFrame.setTraceFunction(local);
             }
             if (profile != null) {
-                invoke(profile, new PyObject[] {pyFrame, CALL_EVENT, PyNone.INSTANCE});
+                invokeProfile(profile, new PyObject[] {pyFrame, CALL_EVENT, PyNone.INSTANCE});
             }
         }
         if (Monitoring.listening()) {
@@ -225,11 +265,11 @@ final class Tracing {
             if (trace != null) {
                 PyObject local = pyFrame.traceFunction();
                 if (local != null) {
-                    invoke(local, new PyObject[] {pyFrame, RETURN_EVENT, value});
+                    invokeTrace(local, new PyObject[] {pyFrame, RETURN_EVENT, value});
                 }
             }
             if (profile != null) {
-                invoke(profile, new PyObject[] {pyFrame, RETURN_EVENT, value});
+                invokeProfile(profile, new PyObject[] {pyFrame, RETURN_EVENT, value});
             }
         }
         if (Monitoring.listening()) {
@@ -267,7 +307,7 @@ final class Tracing {
             return;
         }
         pyFrame.setTraceLine(line);
-        invoke(local, new PyObject[] {pyFrame, LINE_EVENT, PyNone.INSTANCE});
+        invokeTrace(local, new PyObject[] {pyFrame, LINE_EVENT, PyNone.INSTANCE});
     }
 
     // ---- call events ----------------------------------------------------------------------
@@ -300,7 +340,7 @@ final class Tracing {
         PyObject profile = profile();
         if (profile != null
                 && (legacy ? isProfiledCFunction(callable) : isCFunction(callable))) {
-            invoke(profile, new PyObject[] {frame.frameObject(), C_CALL_EVENT, callable});
+            invokeProfile(profile, new PyObject[] {frame.frameObject(), C_CALL_EVENT, callable});
             return true;
         }
         return false;
@@ -328,7 +368,7 @@ final class Tracing {
         if (profiled && profile != null) {
             // The argument of both the call and its return is the callable itself, which is what
             // `Lib/profile.py` keys its c-function names off.
-            invoke(profile, new PyObject[] {frame.frameObject(), C_RETURN_EVENT, callable});
+            invokeProfile(profile, new PyObject[] {frame.frameObject(), C_RETURN_EVENT, callable});
         }
     }
 
@@ -356,7 +396,7 @@ final class Tracing {
         }
         PyObject profile = profile();
         if (profiled && profile != null) {
-            invoke(profile, new PyObject[] {frame.frameObject(), C_EXCEPTION_EVENT, callable});
+            invokeProfile(profile, new PyObject[] {frame.frameObject(), C_EXCEPTION_EVENT, callable});
         }
     }
 
