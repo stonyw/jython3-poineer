@@ -157,6 +157,11 @@ public final class Interpreter {
             if (thrown != null) {
                 frame.lookUpFromPreviousUnit();
                 PyTraceback.logFrame(frame, thrown.value());
+                // An exception injected into a parked frame is raised at the instruction the frame
+                // waits on, so the trace sees the same `exception` event it would for one raised
+                // there: `close()` throwing GeneratorExit into a `yield` reports it before the
+                // finally runs.
+                Tracing.exception(frame, thrown.value());
                 unwind(frame, thrown);
             }
             PyObject result;
@@ -991,6 +996,12 @@ public final class Interpreter {
                             if (finished) {
                                 PyBaseException stopped = driver.exhaustion();
                                 answer = stopped == null ? PyNone.INSTANCE : stopped.value();
+                                if (stopped != null) {
+                                    // The reference raises the ending into this frame and lets the
+                                    // END_SEND handler take it, so a trace reports an `exception`
+                                    // event here even though this loop keeps the value instead.
+                                    Tracing.exception(frame, stopped);
+                                }
                             }
                         } else {
                             // `send` is asked of the delegate as an attribute, so a delegate that never
@@ -1006,6 +1017,7 @@ public final class Interpreter {
                                 }
                                 answer = ended.value().value();
                                 finished = true;
+                                Tracing.exception(frame, ended.value());
                             }
                         }
                         frame.push(answer);

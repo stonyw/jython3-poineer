@@ -464,10 +464,12 @@ final class Tracing {
             return true;
         }
         if (code.opcodeAt(index - 1) == Opcodes.RESUME) {
-            // The reference never hides RESUME behind instrumentation, so the instruction that
-            // follows it reports its line even when it sits inside the RESUME line's run — which is
-            // how a one-line function or a class body reports its first line.
-            return true;
+            // The reference never hides a fresh entry's RESUME behind instrumentation, so the
+            // instruction that follows a `RESUME 0` reports its line even when it sits inside the
+            // RESUME line's run — which is how a one-line function or a class body reports its first
+            // line. `RESUME n` is a generator, coroutine or delegation waking up instead: the
+            // reference reports only the resume's `call` there.
+            return code.argAt(index - 1) == 0 && !Opcodes.jumpsBackward(code.opcodeAt(index));
         }
         if (code.lineAtLasti(code.lastiAt(index - 1)) != line) {
             return true;
@@ -481,7 +483,10 @@ final class Tracing {
     /** Whether the instruction at {@code index} jumps backward to a line it does not leave. */
     private static boolean isSameLineBackwardJump(
             CodeInstructions code, int index, int line) {
-        if (!Opcodes.jumpsBackward(code.opcodeAt(index))) {
+        if (code.opcodeAt(index) != Opcodes.JUMP_BACKWARD) {
+            // Only the plain loop jump reports the iteration boundary. A NO_INTERRUPT jump belongs
+            // to a delegation or `await` loop, which the reference never reports as a line (see
+            // test_async_for_backwards_jump_has_no_line).
             return false;
         }
         int target = code.jumpTargetAt(index);

@@ -166,3 +166,12 @@ M6 整体 = Python 扩展模块的兼容。批次按**对目标的实际价值**
 > **422 ok**/16F/0E/10S（13e 为 383 ok/55F），`TestExtendedArgs` 2/2。余项：生成器 `close()`
 > 追踪面（`test_13_genexp`）、`async for` 两项、`__del__` 硬墙（`test_reentrancy`），见
 > [PLAN-progress.md](../../PLAN-progress.md)「trace 收口⑤」。
+
+> **M6-e 切片 13g（2026-11-26）**：生成器/协程恢复与 `SEND` 的追踪面。`RESUME 0` 后的第一条指令
+> 才算行起始，`RESUME n` 只报 `'call'`；`JUMP_BACKWARD_NO_INTERRUPT` 不发行事件（普通
+> `JUMP_BACKWARD` 才在同行回跳时发）；`SEND` 两种委派结束补 `'exception'`；注入到停驻帧的异常
+> 补 `'exception'`；finally 尾 `RERAISE 0` 留 finally 行，帧经它退出的 `'return'` 事件因此带
+> finally 行。实测 `test_sys_settrace` 448 ran/**432 ok**/6F/0E/10S（13f 为 422/16）。
+> 余 6 项全部是确定性终结硬墙：`test_13_genexp`×5（临时生成器靠引用计数归零立即 `close()`；
+> 显式 `close()` 已逐事件对齐参考）与 `test_reentrancy`（`__del__`），见
+> [PLAN-progress.md](../../PLAN-progress.md)「trace 收口⑥」。

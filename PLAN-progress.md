@@ -5504,3 +5504,44 @@ profile／cprofile／setprofile 不回归。
 - `TestEdgeCases.test_reentrancy`：依赖 `A.__del__` 在 `sys.settrace(foo)` 之后确定性地跑
   `sys.settrace(bar)`——JVM 无确定性终结，属 `docs/plan/hard-walls-and-deviations.md` §1 第 2 条，
   不改断言、不造值。
+
+## trace 收口（M6-e 13 后续）⑥：生成器/协程恢复与 SEND 的追踪面（2026-11-26）
+
+**参考语义（实测取证）**：
+
+- `RESUME` 的两义：`RESUME 0` 是**新进入**，其后那条指令是行事件位置（一行函数、
+  类体第一行）；`RESUME n`（n>0）是生成器/协程/委派**恢复**，参考只报 `'call'`，其后
+  `POP_TOP`/`JUMP_BACKWARD` 都不发行事件。实测：`def gen(): yield 1` 首次 `(4,6)` 有行事件，
+  第二次恢复只有 `('call',4,10)`；`gen2` 恢复后直接 `('return',6,16)`。
+- 同行的 `JUMP_BACKWARD`（普通循环回跳）在跳转指令自身发行事件；`JUMP_BACKWARD_NO_INTERRUPT`
+  （`await`/`yield from` 的委派循环）从不行事件——`test_async_for_backwards_jump_has_no_line`
+  即此条。
+- `SEND` 的两种「委派结束」（取值槽返回空 + 耗尽异常、`send()` 抛 `StopIteration`）在参考里是
+  **把异常抛进本帧**，由 `END_SEND` 处理器接住：trace 在 `SEND` 处看到一次 `'exception'`。
+- `close()`/`throw()`：异常注入到停驻帧的 `yield` 处，trace 先 `'call'` 再 `'exception'`
+  （同一行）；finally 跑完后 `RERAISE 0` 是帧退出指令，`'return'` 事件的行取 finally 体末行；
+  生成器的守卫清理（`CALL_INTRINSIC_1 STOPITERATION_ERROR`）无行，不在其处理器目标上发行事件。
+
+**实现**：
+- `Interpreter.enter` 的 `thrown` 路径补 `Tracing.exception(frame, thrown.value())`。
+- `SEND`：`driver.nextOrNull()` 返回空且 `exhaustion()` 非空、以及 `send()` 抛
+  `StopIteration` 时，各自补一次 `Tracing.exception`。
+- `try`/`finally` 处理器尾：`SWAP 2; POP_EXCEPT; RERAISE 0` 整段留在 finally 体最后一行
+  （不再整段无行），使帧经 `RERAISE 0` 退出时 `'return'` 事件带 finally 行；紧随其后的
+  generic cleanup 与生成器守卫清理 `atLine(-1)`。
+- `Tracing.startsLine`：`RESUME` 分支改为只认 `arg == 0` 且后继不是回跳。
+- `Tracing.isSameLineBackwardJump`：只认 `JUMP_BACKWARD`，忽略 `JUMP_BACKWARD_NO_INTERRUPT`。
+
+**实测（jy3）**：`test_sys_settrace` **448 ran / 432 ok / 6F / 0E / 10S**（13f 为
+422/16）。分测试类（13f→本）：`SkipLineEvents` 62→**64**、`LinesAfterTraceStarted` 63→**65**、
+`SetLocalTrace` 63→**65**、`Opcodes` 63→**65**、`Trace` 62→**64**；其余不变
+（`Jump` 99/99、`Raising` 7/7、`ExtendedArgs` 2/2、`EdgeCases` 1/2）。
+
+**剩余 6 fail，两条根因同属确定性终结（`hard-walls §1` 第 2 条）**：
+- `test_13_genexp`（4 个 Trace 类 + `SkipLineEvents` 各一）：`any(generator_function())` 结束后，
+  参考靠引用计数归零**立即** `close()` 那个临时生成器，因而在 `generator_example` 的调用之间
+  出现 `(-4,'call')`/`(-4,'exception')`/`(-1,'line')`/`(-1,'return')` 四事件；JVM 无归零时点，
+  该生成器只能等 GC。取证：显式 `g.close()`（`/tmp/genclose2.py`）我方现在与参考**逐事件一致**
+  （`call`、`exception`、finally 行、`return` 行都对齐，仅 lasti 因无内联缓存不同），
+  差异只在「何时」被关闭。不改断言、不造值。
+- `TestEdgeCases.test_reentrancy`：同条硬墙（`__del__` 里跑 `sys.settrace`）。

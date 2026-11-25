@@ -1632,12 +1632,16 @@ public final class Compiler {
             compileFinallyBody(fin, base + 2, true);
             builder.endHandler(guard);
             // Restore the exception that was being handled before this finally ran, then re-raise
-            // the one that entered it. Neither this epilogue nor its cleanup is a line of its own.
+            // the one that entered it. The whole epilogue stays in the finally body's last line run,
+            // so neither the swap nor the re-raise starts a line event, and a frame that leaves
+            // through the re-raise reports that line as its `return` — which is what the reference
+            // does for `close()`.
             int tailLine = builder.line();
-            builder.atLine(-1);
+            builder.atLine(tailLine);
             builder.emit(Opcodes.SWAP, 2);
             builder.emit(Opcodes.POP_EXCEPT);
             builder.emit(Opcodes.RERAISE, 0);
+            builder.atLine(-1);
             builder.mark(guardCleanup);
             builder.emit(Opcodes.COPY, 3);
             builder.emit(Opcodes.POP_EXCEPT);
@@ -4170,6 +4174,9 @@ public final class Compiler {
         }
         if (guard != null) {
             builder.endHandler(guard);
+            // The wrapper's cleanup is not a source line of its own; giving it one would report a
+            // line the body never reached when the guard fires.
+            builder.atLine(-1);
             builder.mark(guardCleanup);
             builder.emit(Opcodes.CALL_INTRINSIC_1, INTRINSIC_STOPITERATION_ERROR);
             builder.emit(Opcodes.RERAISE, 1);
