@@ -53,7 +53,7 @@ public final class PyRuntime {
                 "unicodedata", "resource", "_typing", "_testinternalcapi", "_warnings", "_operator",
                 "_csv", "_stat", "_symtable", "_json", "_statistics", "_functools", "_queue", "zxJDBC",
                 "_elementtree", "_sysconfig", "_suggestions", "cmath", "_bisect", "_heapq", "_uuid", "_hmac",
-                "_locale", "_asyncio", "_scproxy", "_pickle"};
+                "_locale", "_asyncio", "_scproxy", "_pickle", "_lsprof"};
 
     /** Whether {@code name} is one of the modules this runtime builds itself. */
     static boolean isBuiltinModuleName(String name) {
@@ -376,6 +376,9 @@ public final class PyRuntime {
         PyModule zlibModule = ZlibModule.newModule();
         PyModule bz2Module = Bz2Module.newModule();
         PyModule lzmaModule = LzmaModule.newModule();
+        // The collector `cProfile` is written against: it claims `sys.monitoring`'s own profiler slot
+        // (tool 2, named "cProfile") and records through the events the interpreter fires.
+        PyModule lsprofModule = LsprofModule.newModule();
         // `test_hashlib` imports this before any of its hashing: the reference's own `array` is a
         // C module, and the tests use it as a bytes-like sink for the digest constructors. It is built
         // on first import rather than here because its module exec registers the type with
@@ -500,6 +503,7 @@ public final class PyRuntime {
         modules.put(PyStr.interned("zlib"), zlibModule);
         modules.put(PyStr.interned("_bz2"), bz2Module);
         modules.put(PyStr.interned("_lzma"), lzmaModule);
+        modules.put(PyStr.interned("_lsprof"), lsprofModule);
         for (PyModule hashlibModule : hashlibModules) {
             modules.put(PyStr.interned(((PyStr) hashlibModule.get("__name__")).getValue()), hashlibModule);
         }
@@ -2697,7 +2701,7 @@ public final class PyRuntime {
         // is refused by name rather than filed away and never called.
         sys.set("gettrace", noArguments(
                 "gettrace",
-                () -> PyNone.INSTANCE,
+                Tracing::gettrace,
                 "gettrace($module, /)\n"
                         + "--\n"
                         + "\n"
@@ -2706,24 +2710,18 @@ public final class PyRuntime {
                         "settrace",
                         (args, kwNames) -> {
                             Arguments.exactlyOne("settrace", args, kwNames);
-                            if (args[0] != PyNone.INSTANCE) {
-                                throw PyRaise.raise(
-                                        ExceptionTypes.NOT_IMPLEMENTED_ERROR,
-                                        "tracing is not implemented by this runtime");
-                            }
-                            return PyNone.INSTANCE;
+                            return Tracing.settrace(args[0]);
                         })
                 .documented("settrace($module, function, /)\n"
                         + "--\n"
                         + "\n"
                         + "Set the global trace function."));
-        // The profiling hook is stored and handed back, but nothing calls it: this runtime has no
-        // profiler. `threading.setprofile_all_threads` needs all three names to exist, and a thread it
-        // has just told about a profile function reads it back through `sys.getprofile()`, so the
-        // storage is the part the threading tests measure.
+        // The profiling hook is the one the dispatch loop calls on every frame entry and exit; the
+        // all-threads form `threading.setprofile_all_threads` writes is the fallback for a thread that
+        // never installed one of its own. Both live in `Tracing`, where the evaluator reads them.
         sys.set("getprofile", noArguments(
                 "getprofile",
-                () -> THREAD_PROFILE.get() != null ? THREAD_PROFILE.get() : ALL_THREADS_PROFILE,
+                Tracing::getprofile,
                 "getprofile($module, /)\n"
                         + "--\n"
                         + "\n"
@@ -2737,7 +2735,7 @@ public final class PyRuntime {
                                 throw Slots.typeError(
                                         "setprofile() argument must be callable or None");
                             }
-                            THREAD_PROFILE.set(function);
+                            Tracing.setprofile(function);
                             return PyNone.INSTANCE;
                         })
                 .documented("setprofile($module, function, /)\n"
@@ -2757,8 +2755,7 @@ public final class PyRuntime {
                             // Every thread without a function of its own sees this one; the calling
                             // thread drops its override so that it sees it too, which is what keeps
                             // the restore in `setprofile_all_threads`'s `finally` visible here.
-                            ALL_THREADS_PROFILE = function;
-                            THREAD_PROFILE.remove();
+                            Tracing.setProfileAllThreads(function);
                             return PyNone.INSTANCE;
                         })
                 .documented("_setprofileallthreads($module, func, /)\n"
@@ -3074,12 +3071,6 @@ public final class PyRuntime {
         }
         return value;
     }
-
-    /** The profile function {@code sys.setprofile} installed for this thread, or null for none of its own. */
-    private static final ThreadLocal<PyObject> THREAD_PROFILE = new ThreadLocal<>();
-
-    /** The profile function {@code sys._setprofileallthreads} installed, seen by every thread without its own. */
-    private static volatile PyObject ALL_THREADS_PROFILE = PyNone.INSTANCE;
 
     /**
      * A {@code METH_NOARGS} member of {@code sys}, with the sentence its clinic row carries.

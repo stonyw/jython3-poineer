@@ -267,6 +267,14 @@ instructions 是 Java instructions，没有事件可报）；`sys.setprofile(f)`
 **可达路径（供决策）**：在解释器循环里加帧事件后端（等同于兑现 §1 第 4 条的 `settrace`／PEP 669
 面），再照 `_lsprof.c` 写 profiler。这是解释器级工程，不属于「扩展模块补齐」。
 
+**后续（M6-e 切片 13，2026-11-25）：本条硬墙已拆除**。用户授权后在自有分派循环里补上事件源：
+`Tracing` 持 trace/profile 钩子与重入闸门，`Interpreter` 在帧进/出、每条指令执行后（行号变化时）
+与三类 call 指令处投递；`MONITORING` 的回调补上 code 首参，`_lsprof` 按 `_lsprof.c` 同构认领
+`PROFILER_ID=2`（名字 `"cProfile"`）。实测 `test_profile` 7 例 6 ok/1F、`test_cprofile` 27 例
+24 ok/3F、`test_sys_setprofile` 29 例 27 ok/2F。剩余可观察差异按名登记（非结构性硬墙）：
+`marshal` 不能写 code object（stats 键含假帧的 cmd 对象）、缺 `_multiprocessing`、`__del__` 与
+生成器 close 的同步终结（§3.2 同源）；详见 `PLAN-progress.md`「M6-e 切片 13」。
+
 ### 3.10 `sqlite3` 仍不做，zxJDBC 的 `-cp` 路线已兑现（2026-11-25）
 
 **偏差本身不变**：`sqlite3`／`_sqlite3` 是 C 绑定 libsqlite3，本运行时不做（§2 表第 3 行，切片

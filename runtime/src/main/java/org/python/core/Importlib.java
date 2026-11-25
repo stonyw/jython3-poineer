@@ -486,9 +486,9 @@ final class Importlib {
         PyObject loader = Slots.getAttr(spec, "loader");
         PyModule module;
         if (loader instanceof PyNone) {
-            if (Slots.getAttr(spec, "submodule_search_locations") instanceof PyNone) {
-                throw importErrorNamed("missing loader", name);
-            }
+            // A spec with no loader still describes a module: `importlib.machinery.ModuleSpec`
+            // allows it, and `cProfile`'s command line builds the `__main__` it runs a script
+            // under exactly that way — the body is executed by the caller, not by a loader.
             module = new PyModule(name);
         } else {
             PyObject create = Slots.findAttr(loader, "create_module");

@@ -1,0 +1,371 @@
+package org.python.core;
+
+/**
+ * The events {@code sys.settrace}, {@code sys.setprofile} and {@code sys.monitoring} listen for.
+ *
+ * <p>CPython keeps three hooks per thread and calls them from the evaluator's dispatch loop: a trace
+ * function for {@code call}/{@code line}/{@code return}, a profile function for
+ * {@code call}/{@code return}/{@code c_call}/{@code c_return}/{@code c_exception}, and the
+ * instrumentation tools {@code sys.monitoring} files per event. This runtime has one loop, so this is
+ * where all three read from: {@link Interpreter} asks for the frame events as it enters and leaves a
+ * frame, for a line event before each instruction, and for a C-call event around each call
+ * instruction.
+ *
+ * <p>Like CPython's {@code tstate->tracing}, a callback runs with a per-thread depth raised, so the
+ * Python frames a callback itself pushes are not reported back to it. A profile hook answers
+ * {@code None} from {@code sys.getprofile} until one is installed, and the all-threads value
+ * {@code threading.setprofile_all_threads} writes is the fallback for a thread that never set its
+ * own.
+ */
+final class Tracing {
+
+    private Tracing() {}
+
+    /** What one thread has installed, and how deep inside a callback it currently is. */
+    private static final class State {
+        /** {@code sys.settrace}'s function for this thread, or {@code null}. */
+        PyObject trace;
+        /** {@code sys.setprofile}'s function for this thread: {@code null} inherits, {@code None} clears. */
+        PyObject profile;
+        /** {@code > 0} while a callback runs; the evaluator reports no events meanwhile. */
+        int depth;
+    }
+
+    private static final ThreadLocal<State> STATE = ThreadLocal.withInitial(State::new);
+
+    /** The function {@code _setprofileallthreads} writes, which a thread without its own inherits. */
+    private static volatile PyObject allThreadsProfile = PyNone.INSTANCE;
+
+    /** Whether any thread has a trace function, read once per instruction so nothing else pays. */
+    static volatile boolean traceHooks;
+
+    /** Whether a profile function is installed anywhere. */
+    static volatile boolean profileHooks;
+
+    private static int traceCount;
+
+    private static final PyObject CALL_EVENT = PyStr.interned("call");
+    private static final PyObject LINE_EVENT = PyStr.interned("line");
+    private static final PyObject RETURN_EVENT = PyStr.interned("return");
+    private static final PyObject C_CALL_EVENT = PyStr.interned("c_call");
+    private static final PyObject C_RETURN_EVENT = PyStr.interned("c_return");
+    private static final PyObject C_EXCEPTION_EVENT = PyStr.interned("c_exception");
+
+    /** Whether the evaluator should report anything at all. */
+    static boolean active() {
+        return traceHooks || profileHooks || Monitoring.listening();
+    }
+
+    /** Whether line events are wanted, which only {@code sys.settrace} asks for. */
+    static boolean lineEvents() {
+        return traceHooks;
+    }
+
+    // ---- the legacy hooks -----------------------------------------------------------------
+
+    static PyObject gettrace() {
+        PyObject trace = STATE.get().trace;
+        return trace == null ? PyNone.INSTANCE : trace;
+    }
+
+    /** Install {@code function} as this thread's trace hook and answer the one it replaced. */
+    static PyObject settrace(PyObject function) {
+        State state = STATE.get();
+        PyObject previous = state.trace;
+        if (function == PyNone.INSTANCE) {
+            if (state.trace != null) {
+                state.trace = null;
+                traceCount--;
+            }
+        } else if (Slots.isCallable(function)) {
+            if (state.trace == null) {
+                traceCount++;
+            }
+            state.trace = function;
+        } else {
+            throw Slots.typeError(
+                    "settrace() argument must be callable, not %s", function.getType().name());
+        }
+        traceHooks = traceCount > 0;
+        return previous == null ? PyNone.INSTANCE : previous;
+    }
+
+    static PyObject getprofile() {
+        PyObject profile = STATE.get().profile;
+        return profile != null ? profile : allThreadsProfile;
+    }
+
+    /** Install {@code function} as this thread's profile hook and answer the one it replaced. */
+    static PyObject setprofile(PyObject function) {
+        State state = STATE.get();
+        PyObject previous = state.profile != null ? state.profile : allThreadsProfile;
+        state.profile = function;
+        refreshProfile();
+        return previous;
+    }
+
+    /** {@code _setprofileallthreads}: every thread without one of its own sees this, the caller too. */
+    static void setProfileAllThreads(PyObject function) {
+        allThreadsProfile = function;
+        STATE.get().profile = null;
+        refreshProfile();
+    }
+
+    private static void refreshProfile() {
+        PyObject own = STATE.get().profile;
+        profileHooks = (own != null && own != PyNone.INSTANCE) || allThreadsProfile != PyNone.INSTANCE;
+    }
+
+    /** This thread's profile hook, or {@code null} where none applies. */
+    private static PyObject profile() {
+        if (!profileHooks) {
+            return null;
+        }
+        PyObject profile = STATE.get().profile;
+        if (profile == null) {
+            profile = allThreadsProfile;
+        }
+        return profile == PyNone.INSTANCE ? null : profile;
+    }
+
+    /** Whether a callable is one the legacy profile hook reports as a C call. */
+    /** Whether the value itself is a C function: a built-in function or a method descriptor. */
+    private static boolean isCFunction(PyObject callable) {
+        PyType type = callable.getType();
+        return type == PyType.BUILTIN_FUNCTION || type == PyType.METHOD_DESCRIPTOR;
+    }
+
+    /**
+     * Whether a call made through {@code CALL}/{@code CALL_KW} runs a C function.
+     *
+     * <p>{@code classmethod(repr)} binds a C function, and CPython reports it as one because the
+     * instrumented call bytecodes unpack the method and call {@code im_func} itself. A
+     * {@code CALL_FUNCTION_EX} keeps the method object and calls that instead, which is why the same
+     * method yields no profiling event there — {@link #isCFunction} is asked for that path.
+     */
+    private static boolean isProfiledCFunction(PyObject callable) {
+        if (isCFunction(callable)) {
+            return true;
+        }
+        if (callable instanceof PyBoundMethod bound) {
+            PyObject function = bound.functionValue();
+            return function != null && isCFunction(function);
+        }
+        return false;
+    }
+
+    private static PyObject invoke(PyObject function, PyObject[] args) {
+        State state = STATE.get();
+        state.depth++;
+        try {
+            return Slots.call(function, args, null);
+        } finally {
+            state.depth--;
+        }
+    }
+
+    // ---- frame events ---------------------------------------------------------------------
+
+    /**
+     * Report a frame starting, resuming or being re-entered with a throw.
+     *
+     * @param thrown the exception a generator is being resumed with, or {@code null}
+     * @param resumed whether this frame has run before, which is what separates a resume from a start
+     */
+    static void frameEnter(Frame frame, PyRaise thrown, boolean resumed) {
+        if (!active()) {
+            return;
+        }
+        State state = STATE.get();
+        if (state.depth > 0) {
+            return;
+        }
+        PyObject trace = state.trace;
+        PyObject profile = profile();
+        if (trace != null || profile != null) {
+            PyFrame pyFrame = frame.frameObject();
+            pyFrame.beginTrace(frame);
+            if (trace != null) {
+                PyObject local = invoke(trace, new PyObject[] {pyFrame, CALL_EVENT, PyNone.INSTANCE});
+                pyFrame.setTraceFunction(local);
+            }
+            if (profile != null) {
+                invoke(profile, new PyObject[] {pyFrame, CALL_EVENT, PyNone.INSTANCE});
+            }
+        }
+        if (Monitoring.listening()) {
+            if (thrown != null) {
+                Monitoring.fire(
+                        Monitoring.PY_THROW,
+                        codeOf(frame),
+                        PyInt.of(offset(frame)),
+                        thrown.value());
+            } else if (resumed) {
+                Monitoring.fire(Monitoring.PY_RESUME, codeOf(frame), PyInt.of(offset(frame)));
+            } else {
+                Monitoring.fire(Monitoring.PY_START, codeOf(frame), PyInt.of(offset(frame)));
+            }
+        }
+    }
+
+    /** Report a frame yielding, returning or unwinding. Called before the frame is finished. */
+    static void frameExit(Frame frame, PyObject result, PyRaise raised) {
+        if (!active()) {
+            return;
+        }
+        State state = STATE.get();
+        if (state.depth > 0) {
+            return;
+        }
+        PyObject trace = state.trace;
+        PyObject profile = profile();
+        if (trace != null || profile != null) {
+            PyFrame pyFrame = frame.frameObject();
+            PyObject value = raised == null ? result : PyNone.INSTANCE;
+            if (trace != null) {
+                PyObject local = pyFrame.traceFunction();
+                if (local != null) {
+                    invoke(local, new PyObject[] {pyFrame, RETURN_EVENT, value});
+                }
+            }
+            if (profile != null) {
+                invoke(profile, new PyObject[] {pyFrame, RETURN_EVENT, value});
+            }
+        }
+        if (Monitoring.listening()) {
+            if (frame.isParked()) {
+                Monitoring.fire(Monitoring.PY_YIELD, codeOf(frame), PyInt.of(offset(frame)), result);
+            } else if (raised != null) {
+                Monitoring.fire(
+                        Monitoring.PY_UNWIND,
+                        codeOf(frame),
+                        PyInt.of(offset(frame)),
+                        raised.value());
+            } else {
+                Monitoring.fire(Monitoring.PY_RETURN, codeOf(frame), PyInt.of(offset(frame)), result);
+            }
+        }
+    }
+
+    /** Report a new source line before the instruction at {@code index} runs. */
+    static void line(Frame frame, int index) {
+        if (!traceHooks) {
+            return;
+        }
+        State state = STATE.get();
+        if (state.trace == null || state.depth > 0) {
+            return;
+        }
+        PyFrame pyFrame = frame.frameObject();
+        PyObject local = pyFrame.traceFunction();
+        if (local == null || !pyFrame.traceLines()) {
+            return;
+        }
+        CodeInstructions code = frame.instructions();
+        int line = code.lineAtLasti(code.lastiAt(index));
+        if (line <= 0 || line == pyFrame.traceLine()) {
+            return;
+        }
+        pyFrame.setTraceLine(line);
+        invoke(local, new PyObject[] {pyFrame, LINE_EVENT, PyNone.INSTANCE});
+    }
+
+    // ---- call events ----------------------------------------------------------------------
+
+    /**
+     * Report a call about to run a callable from the frame {@code frame}.
+     *
+     * <p>The answer is whether the legacy profiler was handed the matching {@code c_call}: CPython's
+     * trampoline decides both events from the profiler it saw on entry, so enabling {@code setprofile}
+     * inside the very call that installs it yields no {@code c_return} for that call. {@code legacy}
+     * picks how a bound method is read: the instrumented call bytecodes unwrap it and call the C
+     * function inside, while {@code CALL_FUNCTION_EX} calls the method object itself.
+     */
+    static boolean callEnter(Frame frame, PyObject callable, PyObject firstArg, boolean legacy) {
+        if (!active()) {
+            return false;
+        }
+        State state = STATE.get();
+        if (state.depth > 0) {
+            return false;
+        }
+        if (Monitoring.listening()) {
+            Monitoring.fire(
+                    Monitoring.CALL,
+                    codeOf(frame),
+                    PyInt.of(offset(frame)),
+                    callable,
+                    firstArg);
+        }
+        PyObject profile = profile();
+        if (profile != null
+                && (legacy ? isProfiledCFunction(callable) : isCFunction(callable))) {
+            invoke(profile, new PyObject[] {frame.frameObject(), C_CALL_EVENT, callable});
+            return true;
+        }
+        return false;
+    }
+
+    /** Report a call returning {@code result}, when its {@code c_call} was reported. */
+    static void callReturn(
+            Frame frame, PyObject callable, PyObject firstArg, PyObject result, boolean profiled) {
+        if (!active()) {
+            return;
+        }
+        State state = STATE.get();
+        if (state.depth > 0) {
+            return;
+        }
+        if (Monitoring.listening()) {
+            Monitoring.fire(
+                    Monitoring.C_RETURN,
+                    codeOf(frame),
+                    PyInt.of(offset(frame)),
+                    callable,
+                    firstArg);
+        }
+        PyObject profile = profile();
+        if (profiled && profile != null) {
+            // The argument of both the call and its return is the callable itself, which is what
+            // `Lib/profile.py` keys its c-function names off.
+            invoke(profile, new PyObject[] {frame.frameObject(), C_RETURN_EVENT, callable});
+        }
+    }
+
+    /** Report a call raising {@code value}, when its {@code c_call} was reported. */
+    static void callRaise(
+            Frame frame,
+            PyObject callable,
+            PyObject firstArg,
+            PyBaseException value,
+            boolean profiled) {
+        if (!active()) {
+            return;
+        }
+        State state = STATE.get();
+        if (state.depth > 0) {
+            return;
+        }
+        if (Monitoring.listening()) {
+            Monitoring.fire(
+                    Monitoring.C_RAISE,
+                    codeOf(frame),
+                    PyInt.of(offset(frame)),
+                    callable,
+                    firstArg);
+        }
+        PyObject profile = profile();
+        if (profiled && profile != null) {
+            invoke(profile, new PyObject[] {frame.frameObject(), C_EXCEPTION_EVENT, callable});
+        }
+    }
+
+    private static int offset(Frame frame) {
+        return Math.max(0, frame.lasti());
+    }
+
+    /** The code object a monitoring callback is handed: the frame's, which is a value as well. */
+    private static PyObject codeOf(Frame frame) {
+        return (PyObject) frame.code();
+    }
+}

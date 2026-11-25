@@ -4965,6 +4965,11 @@ runtime`（`PyRuntime.java:2708`，§1 第 4 条硬墙）；`sys.monitoring` 只
 **结论**：`cProfile` 是 JVM 结构性缺口，停手并具名；`test_cprofile` 维持整模块导入失败，
 `test_profile` 维持 4 ok/3F。未改断言、未造值、未改 `Lib/`。
 
+> **后续（M6-e 切片 13，2026-11-25）**：本节的硬墙已被用户授权推翻——在解释器分派循环里补了
+> 帧/行事件源，`sys.settrace`／`sys.setprofile` 现在真的回调，`_lsprof` 按 `_lsprof.c` 同构实现；
+> `test_cprofile` 现为 27 例 24 ok/3F/0E，`test_profile` 7 例 6 ok/1F。余项见「M6-e 切片 13」与
+> §3.9。
+
 
 ## M6-e 切片 9：sqlite3 走 zxJDBC——`-cp` 上的驱动第一次真正可达（2026-11-25）
 
@@ -5060,3 +5065,98 @@ commons-io 2.20.0／commons-lang3 3.18.0；只用其 bzip2 编码器）。两库
 
 **结论**：两条压缩模块从"整模块 skip"变为按参考语义可用；`Lib/` 未改、断言未改、未造值；
 余 2 例按 §3.8 具名。
+
+
+## M6-e 切片 13：`cProfile`——解释器补帧/行事件源，`_lsprof` 按 `_lsprof.c` 同构（2026-11-25）
+
+**任务**：P0 第 6 项，推翻切片 8 的硬墙。用户授权在自有分派循环里补事件源，并让
+`profile`／`cProfile` 可用；判据是 `test_profile`／`test_cprofile` 实测。不改 `Lib/`、不改断言、
+不造值；结构做不到的停手给证据并具名。
+
+**参考实测（3.14.10）**：
+- `sys.settrace`：帧进入先发 `call`（此时 `f_lineno` 为 `co_firstlineno`，但**不**发该行 line），
+  第一条可执行行的 line 才发；循环回跳重复发；生成器**创建**不发事件，首次 `next` 的 `call` 行号为
+  `def` 行（即 `co_firstlineno`），其后 resume 的 `call` 行号为停留的 yield 行。
+- `sys.setprofile` 的 legacy 事件：`c_call`／`c_return`／`c_exception` 的第三个参数**都是被调 callable**
+  （不是返回值/异常）；`sys.setprofile(f)` 这通调用本身不产生 `c_return`（入口没有 profiler 时出口也不发）；
+  `CALL_FUNCTION_EX` 不拆绑定方法，故 `m(*args)`（`m = classmethod(repr)`）没有 `c_*` 事件，
+  而同一次调用写成 `m(*args)` 之外的 `CALL`／`CALL_KW` 有——`sys.setprofile` 的 `c_call` 位置
+  由「是否拆开方法取 `im_func`」决定。
+- `sys.monitoring` 事件参数：`CALL`／`C_RETURN`／`C_RAISE` 的第 4 参都是 `arg0`；所有回调第一参都是 code。
+- `_lsprof`：`enable()` 认领 `PROFILER_ID=2`（名字 `"cProfile"`，重复认领 `ValueError: tool 2 is
+  already in use`），注册 9 个事件后 `set_events`；`disable()` 在外部 timer 内抛
+  `RuntimeError("cannot disable profiler in external timer")`（`clear()` 同），正常路径先注销回调、
+  `set_events(0)`、`free_tool_id`、再 `flush_unmatched`；计时两读（`t0` 进、`tt = now-t0`、`it = tt-subt`），
+  子帧时长累加到父帧 local，递归帧只记 `recursivecallcount`；`getstats()` 的 6 字段
+  `(code, callcount, reccallcount, totaltime, inlinetime, calls)`，子项 5 字段。
+- 内建函数条目名（实测而非照抄 C 源）：未绑定内建函数是 `<built-in method {module}.{name}>`
+  （`__self__` 自 3.14 起是模块），绑定内建方法是 `repr(type(self).getAttr(name))`
+  （`<method 'append' of 'list' objects>`）；`list.append([],1)` 与 `[].append(2)` 按方法定义合并为一条。
+
+**改前（切片 8 基线）**：`_lsprof` 不存在，`test_cprofile` 0 ran（导入失败）；`test_profile`
+7 ran / 4 ok / 3F。`sys.settrace` 抛 `NotImplementedError`。
+
+**实现**：
+- `Tracing.java`（新文件）：`ThreadLocal<State>` 持 `trace`／`profile`／`depth`；`depth` 是重入闸门
+  （钩子内部再触发的事件一律不发，等价于 CPython 的 `tstate->tracing`）；`traceHooks`／`profileHooks`
+  两个计数让 `active()` 在无钩子时保持零开销。`frameEnter` 发 trace `call` + profile `call`，
+  `frameExit` 发 `return`（`PyRaise` 分支先发再抛），`line` 只在行号变化时发；`callEnter`／`callReturn`／
+  `callRaise` 发 monitoring 的 `CALL`／`C_RETURN`／`C_RAISE` 与 legacy 的 `c_call`／`c_return`／
+  `c_exception`。legacy 的「出口只在入口发过时发」由 `callEnter` 的返回值携带，C 侧靠 trampoline
+  在同一处决定两次事件。
+- `PyFrame.beginTrace/traceLine`：首次进入的行号取 `co_firstlineno`，resume 取 `lasti-1` 的行，
+  前者保证首条可执行行的 line 会发（若取当前 ip 会把它吞掉）。
+- `Interpreter.java`：`enter` 里发 `frameEnter`／`frameExit`，并跳过生成器**创建**那次进入
+  （`RETURN_GENERATOR` 是首指令、函数体一步未跑；参考不给这次创建发任何 call/return，生成器的首个
+  `call` 是首次 `next`，行号为 `def` 行）；指令分派在 `setExecuting` 后按 `Tracing.lineEvents()`
+  发 line；`CALL`／`CALL_KW` 走私有 `call(...)`，`CALL_FUNCTION_EX` 单独埋点（`firstArg` 取展开后
+  位置参数第 0 个，无则 `Monitoring.MISSING`）。
+- `Monitoring.java`：回调第一参补上 code（`(code, offset, ...)`，与 CPython 一致）；`fire` 跳过
+  `None` 回调。
+- `_lsprof`（`LsprofModule.java`，新文件）：`Profiler` 类型进 `PyType`，`__new__` 只分配、
+  `__init__` 读 `timer/timeunit/subcalls/builtins`；`enable`/`disable`/`clear`/`getstats` 与九个
+  `_p*`/`_c*` 回调，entry/subentry 的合并键是「code 对象身份」或「C 函数的 `functionDefinition()`
+  + 实测文案」，`getstats()` 交出带 6/5 字段属性视图的条目。
+- 顺带修 `Importlib.moduleFromSpec`：`loader is None` 的 spec 参考 3.14 是合法的（`cProfile.main`
+  就用它造 `__main__`），原先我方报 `ImportError: missing loader`。
+- 顺带修 `PyClassMethod` 绑定非函数 callable 的形状：改用 `PyBoundMethod` 的「wrapped + body」
+  构造，`__func__` 因此答出被绑定的内建函数（`A().f.__func__` 为 `<built-in function repr>`），
+  profiler 也才能按 `im_func` 把它当 C 调用。
+
+**实测（jy3，`lib-python/3.14/test` 下以 `PYTHONPATH=.` 跑）**：
+
+| 套件 | 参考 | jy3 | 余项 |
+|---|---|---|---|
+| `test_profile` | 7 例 OK | **6 ok / 1F / 0E** | 1 例，见下 |
+| `test_cprofile` | 27 例 OK | **24 ok / 3F / 0E** | 3 例，见下 |
+| `test_sys_setprofile` | 29 例 OK | **27 ok / 2F / 0E** | 2 例，见下 |
+| `test_sys_settrace` | 全绿 | **0 ran**（导入期 `SyntaxError`） | 前端不支持 `try/except*/else`（`test_sys_settrace.py:1382`） |
+| `test_monitoring`（顺带观测，不属本切片判据） | 89 例 OK | 2 ok / 68F / 19E | 未实现的 `LINE`/`INSTRUCTION`/`BRANCH`/`RAISE` 等事件族 |
+
+`test_profile` 与 `test_cprofile` 的数字断言是**逐字比对**（`profilee.py` 用整数假时钟，期望
+`testfunc 1 0.270 0.270 1.000 1.000`、`factorial 23/3 0.150 ... 0.170`、`helper 2 0.040 ... 0.600`
+等），因此 6 ok／24 ok 也说明 callcount／递归计数／两读计时与参考逐项一致。
+
+**剩余具名项**：
+1. `test_profile.test_output_file_when_changing_directory`、`test_cprofile` 的同名例：
+   stats 的键含 `('profile', 0, <code object ...>)`（`profile.set_cmd` 把 cmd 对象当名字塞进假帧），
+   参考的 `marshal` 能写 code object，我方的 `marshal.dumps` 对此抛
+   `ValueError: unmarshallable object`（实测 `marshal.dumps(compile('x=1','demo.py','exec'))` 同）。
+   `marshal` 的 code 写出面属另一模块，不在本切片改。
+2. `test_cprofile.TestCommandLine.test_process_forkserver_pickle`／`test_process_spawn_pickle`：
+   子进程要 `_multiprocessing`，本运行时没有该模块（与 profiling 无关）。
+3. `test_sys_setprofile` 的 2 例（`TestEdgeCases.test_reentrancy`、`ProfileHookTestCase.
+   test_unfinished_generator`）：都要求引用计数式的**同步终结**——前者期望 `sys.setprofile(foo)`
+   替换旧 profiler 时旧值的 `__del__` 立刻执行并把 profile 改成 `bar`，后者期望没被耗尽的生成器
+   在解引用时立刻 close 并补出一对 `call`／`return None`。JVM 无引用计数，终结时刻不可控，
+   属 §3.2 同源硬墙。
+4. 参考的 `profiler_entry`／`profiler_subentry` 是 struct sequence；我方以普通对象属性视图交出
+   同样 6/5 个字段（`Lib/cProfile.py` 只读属性，`test_cprofile` 未观察类型差异）。
+5. 顺带发现（不阻塞）：我方 `generator` 类型没有自己的 `__repr__`，`type(gen).__repr__` 回落到
+   `object.__repr__`，与 `types.SimpleNamespace.__repr__` 是同一对象，`pprint` 会把它误派到
+   `_pprint_simplenamespace` 并抛 `AttributeError`；补齐前生成器相关的失败报告会被这层格式化错误遮住。
+
+**门禁**：`./gradlew :runtime:test :embedding:test :front-native314:test` → BUILD SUCCESSFUL。
+
+**结论**：`sys.settrace`／`sys.setprofile` 从「不回调」变为真实事件源，`profile`／`cProfile` 可用；
+`Lib/` 未改、断言未改、未造值；余项按上具名。

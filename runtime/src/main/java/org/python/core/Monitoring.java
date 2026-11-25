@@ -8,16 +8,16 @@ import java.util.Map;
  * {@code sys.monitoring}: the tool-registration surface a debugger reaches for.
  *
  * <p>CPython's monitoring API hands out six tool ids, remembers which tool owns which name, and then
- * reports execution events to the callbacks those tools registered. This runtime has no monitoring
- * events to report: its frames are JVM frames and its instructions are Java ones. What is here is
- * therefore the bookkeeping half — every id, every refusal and every answer a caller can observe from
- * outside — and none of the reporting. A debugger that registers itself and asks what it registered
- * gets the reference's answers; nothing fires.
+ * reports execution events to the callbacks those tools registered. This runtime reports the events
+ * its own dispatch loop can see — a frame starting, resuming, yielding, returning or unwinding, a new
+ * source line, and a call to a callable — which is the set {@code _lsprof} needs to build its entry
+ * tree and a Python-level debugger needs to find lines. The remaining events are filed and never
+ * fired, so a tool that registers for one of those gets the reference's answers and no calls.
  *
- * <p>The one caller that matters today is {@code bdb.py}, which registers itself as
- * {@link #DEBUGGER_ID} when {@code sys.monitoring} exists, reads the event mask back, and then drives
- * tracing through {@code sys.settrace} when the monitoring backend is not the one selected. That path
- * needs exactly what this class answers.
+ * <p>The one caller that matters today is {@code _lsprof}, which claims {@link #PROFILER_ID} as
+ * {@code "cProfile"} and reads {@code get_tool} back to prove it. {@code bdb.py} registers itself as
+ * {@link #DEBUGGER_ID} when {@code sys.monitoring} exists and then drives tracing through
+ * {@code sys.settrace}.
  */
 final class Monitoring {
 
@@ -74,6 +74,15 @@ final class Monitoring {
 
     /** The local event mask each tool set for a code object, keyed by the code object itself. */
     private static final Map<PyObject, Integer>[] localEvents = new Map[TOOLS];
+
+    /** The union of every tool's global mask, so the evaluator can skip everything when it is zero. */
+    private static volatile int anyEvents;
+
+    /** Whether any tool filed a per-code mask, which the evaluator also has to consult. */
+    private static volatile boolean anyLocalEvents;
+
+    /** Whether a tool's callback is running, which suppresses that tool until the callback returns. */
+    private static final boolean[] busy = new boolean[TOOLS];
 
     private Monitoring() {
     }
@@ -153,6 +162,7 @@ final class Monitoring {
         events[tool] = 0;
         callbacks[tool] = null;
         localEvents[tool] = null;
+        refresh();
         return PyNone.INSTANCE;
     }
 
@@ -174,6 +184,7 @@ final class Monitoring {
         events[tool] = 0;
         callbacks[tool] = null;
         localEvents[tool] = null;
+        refresh();
         return PyNone.INSTANCE;
     }
 
@@ -214,6 +225,7 @@ final class Monitoring {
         }
         requireInUse(tool);
         events[tool] = expandBranch(mask);
+        refresh();
         return PyNone.INSTANCE;
     }
 
@@ -244,6 +256,7 @@ final class Monitoring {
             localEvents[tool] = filed;
         }
         filed.put(code, expandBranch(mask));
+        refresh();
         return PyNone.INSTANCE;
     }
 
@@ -258,6 +271,118 @@ final class Monitoring {
         Map<PyObject, Integer> filed = localEvents[tool];
         Integer mask = filed == null ? null : filed.get(code);
         return PyInt.of(mask == null ? 0 : mask);
+    }
+
+    // ---- reporting -----------------------------------------------------------------------
+
+    /** Whether any tool is listening, which is what lets the evaluator skip the work when none is. */
+    static boolean listening() {
+        return anyEvents != 0 || anyLocalEvents;
+    }
+
+    /** Whether any tool registered {@code event} globally. */
+    static boolean wants(int event) {
+        return (anyEvents & event) != 0;
+    }
+
+    /**
+     * Report {@code event} for {@code code} to every tool that registered it, with {@code arguments}.
+     *
+     * <p>A callback runs with its tool marked busy, which is CPython's rule that a tool is not told
+     * about events its own callback causes — the reason {@code _lsprof}'s timer may call back into the
+     * profiler without recursing. An exception the callback raises is reported through
+     * {@code sys.unraisablehook} rather than thrown, because the event is already past the point that
+     * could handle it.
+     */
+    static void fire(int event, PyObject code, PyObject... arguments) {
+        for (int tool = 0; tool < TOOLS; tool++) {
+            int mask = events[tool];
+            Map<PyObject, Integer> local = localEvents[tool];
+            if (local != null) {
+                Integer mine = local.get(code);
+                if (mine != null) {
+                    mask |= mine;
+                }
+            }
+            if ((mask & event) == 0) {
+                continue;
+            }
+            Map<Integer, PyObject> filed = callbacks[tool];
+            PyObject callback = filed == null ? null : filed.get(event);
+            // `None` is how a tool unregisters one event without giving up its id, which is what
+            // `_lsprof` does on `disable` before it drops the mask.
+            if (callback == null || callback == PyNone.INSTANCE || busy[tool]) {
+                continue;
+            }
+            boolean disabled = false;
+            busy[tool] = true;
+            try {
+                // Every monitoring callback is handed the code object first, then the event's own
+                // arguments — `_lsprof` reads `(code, instruction_offset, ...)` in the same order.
+                PyObject[] passed = new PyObject[arguments.length + 1];
+                passed[0] = code;
+                System.arraycopy(arguments, 0, passed, 1, arguments.length);
+                disabled = Slots.call(callback, passed, null) == DISABLE;
+            } catch (PyRaise raised) {
+                Unraisable.report(
+                        callback, "Exception ignored in monitoring callback", raised.value());
+            } finally {
+                busy[tool] = false;
+            }
+            if (disabled) {
+                events[tool] &= ~event;
+                refresh();
+            }
+        }
+    }
+
+    private static void refresh() {
+        int all = 0;
+        boolean anyLocal = false;
+        for (int tool = 0; tool < TOOLS; tool++) {
+            all |= events[tool];
+            Map<PyObject, Integer> local = localEvents[tool];
+            if (local != null && !local.isEmpty()) {
+                anyLocal = true;
+            }
+        }
+        anyEvents = all;
+        anyLocalEvents = anyLocal;
+    }
+
+    // ---- the same calls, for a module that lives in Java ------------------------------------
+
+    /** {@code use_tool_id}, with the name already in hand: {@code _lsprof} claiming its own id. */
+    static void claimTool(int tool, String name) {
+        if (names[tool] != null) {
+            throw Slots.valueError("tool %d is already in use", tool);
+        }
+        names[tool] = PyStr.interned(name);
+    }
+
+    /** {@code free_tool_id}, for a Java caller. */
+    static void releaseTool(int tool) {
+        names[tool] = null;
+        events[tool] = 0;
+        callbacks[tool] = null;
+        localEvents[tool] = null;
+        refresh();
+    }
+
+    /** {@code register_callback} for a single event bit, for a Java caller. */
+    static void fileCallback(int tool, int event, PyObject callback) {
+        Map<Integer, PyObject> filed = callbacks[tool];
+        if (filed == null) {
+            filed = new HashMap<>();
+            callbacks[tool] = filed;
+        }
+        filed.put(event, callback);
+    }
+
+    /** {@code set_events}, for a Java caller. */
+    static void setMask(int tool, int mask) {
+        events[tool] = expandBranch(mask);
+        refresh();
     }
 
     // ---- the shared pieces ----------------------------------------------------------------

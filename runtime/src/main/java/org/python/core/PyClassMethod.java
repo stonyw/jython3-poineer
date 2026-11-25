@@ -55,6 +55,7 @@ public final class PyClassMethod extends PyCallableWrapper {
         return new PyBoundMethod(
                 klass,
                 nameOf(),
+                wrapped(),
                 (self, args, kwNames) -> {
                     PyObject[] withClass = new PyObject[args.length + 1];
                     withClass[0] = self;

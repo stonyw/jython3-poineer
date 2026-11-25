@@ -114,6 +114,24 @@ public final class Frame {
     private boolean parked;
 
     /**
+     * Whether this activation has been entered before, which is what tells a resume from a start.
+     *
+     * <p>{@code sys.monitoring} asks for {@code PY_START} on the first entry and {@code PY_RESUME} on
+     * every later one, and a parked frame is unparked before the interpreter re-enters it, so the park
+     * state cannot answer this question.
+     */
+    private boolean entered;
+
+    /** Whether this frame has run before; set by the first {@code enter}. */
+    boolean entered() {
+        return entered;
+    }
+
+    void markEntered() {
+        entered = true;
+    }
+
+    /**
      * Whether the park holding this frame was a {@code yield from}'s yield rather than a plain one: the one
      * bit CPython keeps apart in {@code gi_frame_state}, and the reason a value under the top of the stack
      * is an iterator rather than a leftover.

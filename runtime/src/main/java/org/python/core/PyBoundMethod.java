@@ -76,6 +76,22 @@ public final class PyBoundMethod extends PyObject {
         this.wrapped = wrapped;
     }
 
+    /**
+     * A classmethod's binding of a callable that is not a function: the call still goes through the
+     * wrapper's body — the class is passed as the first argument — while {@code __func__} answers the
+     * callable itself, which is what CPython's {@code method_getattro} reads. `classmethod(repr)`
+     * is the case that matters, and the profiler asks the same question of {@code im_func}.
+     */
+    PyBoundMethod(PyObject target, String name, PyObject wrapped, Body body, String doc) {
+        super(PyType.METHOD);
+        this.target = target;
+        this.name = name;
+        this.body = body;
+        this.doc = doc;
+        this.function = null;
+        this.wrapped = wrapped;
+    }
+
     /** {@code method_repr}'s name: {@code __qualname__}, then {@code __name__}, then {@code "?"}. */
     private static String wrappedName(PyObject callable) {
         for (String attribute : new String[] {"__qualname__", "__name__"}) {
@@ -134,6 +150,15 @@ public final class PyBoundMethod extends PyObject {
     @Override
     public boolean isCallable() {
         return true;
+    }
+
+    /**
+     * What {@code __func__} answers: the wrapped callable, the Python function, or null for a method
+     * whose body is Java's. The profiler asks it because CPython decides whether a bound method is a
+     * C call by looking at {@code im_func}.
+     */
+    PyObject functionValue() {
+        return wrapped != null ? wrapped : function;
     }
 
     @Override

@@ -79,6 +79,9 @@ final class Constructors {
         if (LzmaModule.constructs(type)) {
             return LzmaModule.constructWithType(type, args, keywordNames);
         }
+        if (type == PyType.PROFILER) {
+            return LsprofModule.constructing(PyType.PROFILER, args, keywordNames);
+        }
         if (type == PyType.FLOAT) {
             return floating(args, keywordNames);
         }

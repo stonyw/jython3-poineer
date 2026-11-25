@@ -1898,6 +1898,14 @@ public class PyType extends PyObject {
     public static final PyType LZMA_DECOMPRESSOR =
             builtin("LZMADecompressor").filedUnder("_lzma.LZMADecompressor");
 
+    /**
+     * {@code _lsprof.Profiler}: the collector {@code cProfile.Profile} is written over.
+     *
+     * <p>It is a base type because {@code cProfile.Profile} is {@code class Profile(_lsprof.Profiler)}
+     * and keeps {@code stats} beside the profiler's own state in the subclass's dictionary.
+     */
+    public static final PyType PROFILER = builtin("Profiler").filedUnder("_lsprof.Profiler");
+
     /** {@code _hashlib.HASH}: a fixed-length digest object. */
     public static final PyType HASH = builtin("HASH").filedUnder("_hashlib.HASH").withoutNew();
 

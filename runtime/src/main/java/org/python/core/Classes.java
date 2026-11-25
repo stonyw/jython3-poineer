@@ -426,6 +426,9 @@ final class Classes {
                 // generator exists, so a program-written class has to be able to sit over this one and
                 // keep the generator beside its own dictionary.
                 || base == PyType.RANDOM
+                // `cProfile.Profile` is `class Profile(_lsprof.Profiler)`: the collector is the base and
+                // the subclass keeps `stats` in the dictionary it adds.
+                || base == PyType.PROFILER
                 // `typing.py` builds `Generic` subclasses itself: `Protocol` is `class Protocol(Generic,
                 // metaclass=_ProtocolMeta)`, and every user class written in the type-parameter syntax
                 // lands here too.
@@ -1770,6 +1773,12 @@ final class Classes {
         // `class Random(_random.Random)` draw the same stream as the base.
         if (kind.matches(PyType.RANDOM)) {
             return RandomModule.constructing(kind, args, names);
+        }
+        // A class written over `_lsprof.Profiler` inherits its creator: `__new__` makes the collector and
+        // `__init__` reads the timer and its unit off the positionals, which is the split
+        // `profiler_new`/`profiler_init` makes in the reference — so the arguments are read once.
+        if (kind.matches(PyType.PROFILER)) {
+            return LsprofModule.allocating(kind);
         }
         // A class over `_thread._local` inherits its creator: the arguments are kept because `__init__`
         // has to be replayed in every thread that finds no dictionary, and `local_new` refuses them only

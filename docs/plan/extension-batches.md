@@ -89,6 +89,13 @@ M6 整体 = Python 扩展模块的兼容。批次按**对目标的实际价值**
 > 失败，`test_profile` 维持 7 例 4 ok/3F。详见 [PLAN-progress.md](../../PLAN-progress.md)
 > 「M6-e 切片 8」与 [hard-walls-and-deviations.md](hard-walls-and-deviations.md) §3.9。
 >
+> **`cProfile` 后续（M6-e 切片 13，2026-11-25）**：硬墙已由用户授权拆除——解释器分派循环补了
+> 帧/行事件源，`sys.settrace`／`sys.setprofile` 真实回调，`_lsprof` 按 `_lsprof.c` 同构（认领
+> `sys.monitoring` 的 `PROFILER_ID=2`，名字 `"cProfile"`）。实测 `test_profile` 7 例 6 ok/1F、
+> `test_cprofile` 27 例 24 ok/3F、`test_sys_setprofile` 29 例 27 ok/2F；余项（`marshal` 不能写
+> code object、`_multiprocessing` 缺失、`__del__`／生成器 close 的同步终结）具名于
+> [PLAN-progress.md](../../PLAN-progress.md)「M6-e 切片 13」与 §3.9。
+>
 > **`sqlite3`／zxJDBC（2026-11-25）**：P0 第 7 项。`_sqlite3`／`sqlite3` 维持不做（切片 66），
 > 本轮补上替代路线的实际缺口：`jy3 -cp sqlite-jdbc.jar` 原先仍报 `no usable driver was found`
 > ——`-cp` 只进了 javainterop 的 `PackageIndex.extraLoader`，且 `DriverManager` 按调用方 loader 过滤

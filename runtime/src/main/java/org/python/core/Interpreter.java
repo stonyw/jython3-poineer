@@ -139,16 +139,42 @@ public final class Interpreter {
         frame.setBack(caller);
         EXECUTING.set(frame);
         Gil.enter();
+        // Calling a generator function enters its frame only to hand the generator back: `RETURN_GENERATOR`
+        // is the first instruction and nothing of the body runs. CPython reports no call/return for that
+        // creation — the `call` event a generator gets is the first step, whose `f_lineno` is the `def`
+        // line — so the frame is not counted as entered and neither event is fired.
+        boolean creation =
+                !frame.entered()
+                        && frame.ip() == 0
+                        && code.length() > 0
+                        && code.opcodeAt(0) == Opcodes.RETURN_GENERATOR;
+        boolean resumed = frame.entered();
+        if (!creation) {
+            frame.markEntered();
+            Tracing.frameEnter(frame, thrown, resumed);
+        }
         try {
             if (thrown != null) {
                 frame.lookUpFromPreviousUnit();
                 PyTraceback.logFrame(frame, thrown.value());
                 unwind(frame, thrown);
             }
-            return interpret(frame, code, limit);
-        } catch (StackOverflowError overflow) {
-            throw PyRaise.raise(
-                    ExceptionTypes.RECURSION_ERROR, "maximum recursion depth exceeded");
+            PyObject result;
+            try {
+                result = interpret(frame, code, limit);
+            } catch (StackOverflowError overflow) {
+                throw PyRaise.raise(
+                        ExceptionTypes.RECURSION_ERROR, "maximum recursion depth exceeded");
+            }
+            if (!creation) {
+                Tracing.frameExit(frame, result, null);
+            }
+            return result;
+        } catch (PyRaise raised) {
+            if (!creation) {
+                Tracing.frameExit(frame, null, raised);
+            }
+            throw raised;
         } finally {
             if (!frame.isParked()) {
                 frame.finish();
@@ -209,6 +235,9 @@ public final class Interpreter {
             int index = frame.ip();
             frame.setIp(index + 1);
             frame.setExecuting(index);
+            if (Tracing.lineEvents()) {
+                Tracing.line(frame, index);
+            }
             logsFrame = true;
             int opcode = code.opcodeAt(index);
             int arg = code.argAt(index);
@@ -703,8 +732,8 @@ public final class Interpreter {
                         PyObject[] args = frame.take(arg);
                         PyObject self = frame.pop();
                         PyObject callable = frame.pop();
-                        frame.push(Slots.call(
-                                callable, self == null ? args : prepend(self, args), null));
+                        frame.push(call(frame, callable,
+                                self == null ? args : prepend(self, args), null));
                         break;
                     }
                     case Opcodes.CALL_KW: {
@@ -712,10 +741,8 @@ public final class Interpreter {
                         PyObject[] args = frame.take(arg);
                         PyObject self = frame.pop();
                         PyObject callable = frame.pop();
-                        frame.push(Slots.call(
-                                callable,
-                                self == null ? args : prepend(self, args),
-                                keywords));
+                        frame.push(call(frame, callable,
+                                self == null ? args : prepend(self, args), keywords));
                         break;
                     }
                     case Opcodes.CALL_FUNCTION_EX: {
@@ -723,7 +750,20 @@ public final class Interpreter {
                         PyObject positional = frame.pop();
                         frame.pop();
                         PyObject callable = frame.pop();
-                        frame.push(callWithUnpacking(callable, positional, keywords));
+                        PyObject firstArg =
+                                positional instanceof PyTuple tuple && tuple.size() > 0
+                                        ? tuple.at(0)
+                                        : Monitoring.MISSING;
+                        boolean profiled = Tracing.callEnter(frame, callable, firstArg, false);
+                        PyObject result;
+                        try {
+                            result = callWithUnpacking(callable, positional, keywords);
+                        } catch (PyRaise raised) {
+                            Tracing.callRaise(frame, callable, firstArg, raised.value(), profiled);
+                            throw raised;
+                        }
+                        Tracing.callReturn(frame, callable, firstArg, result, profiled);
+                        frame.push(result);
                         break;
                     }
 
@@ -1719,6 +1759,29 @@ public final class Interpreter {
     }
 
     // --- calls --------------------------------------------------------------------------
+
+    /**
+     * One call instruction, as the hooks see it: the event before, the one after, or the failure.
+     *
+     * <p>{@code sys.setprofile} and {@code sys.monitoring} both report calls, so the three call
+     * instructions route through here rather than through {@code Slots.call} directly. The failure is
+     * reported before it is rethrown so a profiler sees the call it opened closed by the exception,
+     * which is what keeps its context stack balanced.
+     */
+    private static PyObject call(
+            Frame frame, PyObject callable, PyObject[] args, PyTuple keywords) {
+        PyObject firstArg = args.length == 0 ? Monitoring.MISSING : args[0];
+        boolean profiled = Tracing.callEnter(frame, callable, firstArg, true);
+        PyObject result;
+        try {
+            result = Slots.call(callable, args, keywords);
+        } catch (PyRaise raised) {
+            Tracing.callRaise(frame, callable, firstArg, raised.value(), profiled);
+            throw raised;
+        }
+        Tracing.callReturn(frame, callable, firstArg, result, profiled);
+        return result;
+    }
 
     private static PyObject[] prepend(PyObject first, PyObject[] rest) {
         PyObject[] all = new PyObject[rest.length + 1];
