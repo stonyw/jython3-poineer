@@ -152,7 +152,13 @@ public class PyTuple extends PyObject {
             // {@code (1, 2).__getnewargs__()} is {@code ((1, 2),)} and not the two elements loose. The
             // entry is the one in either of these two tables whose text is a table with nothing after it,
             // so {@code __doc__} reads {@code None} in both — the sentence knife cuts and finds no prose.
-            .addNoArgument("__getnewargs__", self -> PyTuple.of(self))
+            // A subclass is rebuilt from the plain tuple of its items: `tuple(m)` for a `tuple` subclass
+            // answers a copy whose type is `tuple`, and handing the subclass over would make the pickle
+            // rebuild the same value forever — `MyTuple([o])` keeping `o` whose state keeps the tuple.
+            .addNoArgument("__getnewargs__", self -> {
+                PyTuple tuple = (PyTuple) self;
+                return PyTuple.of(tuple.getType() == PyType.TUPLE ? tuple : PyTuple.of(tuple.elements()));
+            })
             .addOne("count", (self, item) ->
                     PyInt.of(Sequences.countOf(((PyTuple) self).items, item, 0, ((PyTuple) self).size())))
             .add("index", (self, args, kwNames) -> {

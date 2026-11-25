@@ -7644,11 +7644,9 @@ final class TypeDict {
     private static PyObject objectReduce(PyObject[] args, String[] kwNames, String qualified) {
         Arguments.none(qualified + "()", tail(args, kwNames), kwNames);
         PyObject value = args[0];
-        PyObject declared = Specials.member(value.getType(), "__reduce__");
-        if (declared != null && declared != objectReduceRow()) {
-            return Slots.call(
-                    Descriptors.get(declared, value, value.getType()), new PyObject[0], null);
-        }
+        // `object_reduce` is `_common_reduce(self, 0)` and nothing else: it does not consult the type's
+        // `__reduce__` slot the way `__reduce_ex__` does, which is what lets a class define
+        // `__reduce__` in terms of `object.__reduce__(self)` without recursing into itself.
         return reduceRecipe(value, 0);
     }
 
@@ -7771,6 +7769,12 @@ final class TypeDict {
      */
     private static PyObject newObjectRecipe(PyObject value) {
         PyType kind = value.getType();
+        // `reduce_newobj` refuses a type whose `tp_new` is empty before it reads any hook: an iterator,
+        // a descriptor or a capsule has no way to be rebuilt from arguments, so the reference says so
+        // in the type's own sentence rather than going on to look the class up in a module.
+        if (kind.declaresNoInstances()) {
+            throw Slots.typeError("cannot pickle '%s' object", kind.filedName());
+        }
         NewArguments found = newArguments(value);
         boolean listed = value instanceof PyList || value instanceof PyListInstance;
         boolean mapping = value instanceof PyDict || value instanceof PyDictInstance;

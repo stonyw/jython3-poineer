@@ -4774,3 +4774,63 @@ http/https/ftp/gopher/socks 的 `*Enable`／`*Proxy`／`*Port` 拼 `http://host[
 
 **已知偏差**：完成度是带权重的估计，不是单一真值；各分项打分依据已写进评估文档，
 后续切片推进时应同步刷新该表。
+
+
+## M6-e 切片 4：`_pickle` 加速面（2026-11-25）
+
+**任务**：补齐 P0 清单第 2 项——`import _pickle` 及其对 `pickle.py` 的加速面。按参考 3.14
+实测定位缺口后再实现；JVM 结构做不到的具名停手，不改断言、不造值。
+
+**参考实测**（`/opt/homebrew/bin/python3.14`，3.14.10）：`_pickle` 是 C 状态机，`pickle.py`
+行 42 取 `PickleBuffer`、行 1888 用 `from _pickle import …` 把纯 Python 引擎换掉。错误契约：
+`b''`／`b'N'` → `EOFError('Ran out of input')`；一切截断载荷（`B\x03\x00\x00\x00ab`、`K`、
+`S'abc'`、`c\nlog\n.`、`cmath\n\n.`）→ `UnpicklingError('pickle data was truncated')`；
+坏协议／非十进制整数／负 PUT → `ValueError`，空属性名 → `AttributeError`，非法 UTF-8 →
+`UnicodeDecodeError`；未注册 ext 且 code>0 → `ValueError`、code<=0 → `UnpicklingError`。
+
+**实现**（`PickleModule`＋`PyPickleBuffer`＋`PyType.PICKLE_BUFFER`）：
+
+- `_pickle` 注册为内建模块。`Pickler`／三个异常／`HIGHEST_PROTOCOL` 懒转发到 `pickle` 自身；
+  `dump`/`dumps`/`load`/`loads` 用 `PyNativeFunction` 转发——纯 Python 函数经实例访问会被绑成
+  方法，`self.dump(obj, file, proto)` 会变成 4 参。
+- `Unpickler` 是 `pickle._Unpickler` 的子类（同一对象，不是第二份实现），facade 只补 C 契约：
+  包装 `_file_read`/`_file_readline` 记住「短载荷读」（`n>1` 且不足数，或 `readline` 不以换行
+  结尾）；opcode 循环自己的一次字节读返回空＝干净 EOF，保留 `EOFError`；其余任何逃逸异常在
+  已见短读时转 `UnpicklingError('pickle data was truncated')`，`IndexError`/`struct.error`
+  无条件转；`GLOBAL` 的空模块／空名字按 C 报截断错误（重绑 dispatch 的 `c` 项，解码仍是引擎的，
+  故非 UTF-8 仍抛 `UnicodeDecodeError`）。
+- `PickleBuffer` 用 Java 写（本运行时的 buffer 协议读 Java 类）；`TypeDict.objectReduce` 不再
+  对类型 `__reduce__` 槽分派（对齐 CPython `_common_reduce`），`newObjectRecipe` 拒绝
+  `declaresNoInstances()` 类型；`functools.partial` 补 `__reduce__`／`__setstate__`。
+
+**实测**（`jy3 /tmp/run_detail.py test.test_pickle`）：修前 **471 ran / 160 ok / 68F / 209E / 34S**；
+修后 **1014 ran / 922 ok / 39F / 2E / 51S**（多出的 543 例来自 `_pickle` 可导入后不再在模块级
+error）。关键契约全绿、0F/0E：`test_truncated_data`（含 `b''`/`b'N'` 的 `EOFError`）、
+`test_multiple_unpicklings`、`test_load_global`、`test_load_stack_global`、`test_bad_proto`、
+`test_bad_ext_code`、`test_nondecimal_integers`、`test_negative_put`、`test_badly_escaped_string`、
+`test_maxint64`。
+
+**剩余具名项（39F / 2E，另 51S）**：
+
+- GC／引用环终结 16（硬墙 §3.2）：`test_reducer_override_no_reference_cycle` 12、
+  `test_pickler_reference_cycle`／`test_unpickler_reference_cycle` 4（C/Py × IdPers）。
+- C 声明式布局 4：`test_c_pickler_attributes` 3（`bin`/`fast`/memo proxy）、
+  `test_c_unpickler_attributes` 1。
+- 线程／子进程 5：`test_concurrent_pickler_dump`、`test_concurrent_pickler_dump_and_init`、
+  `test_concurrent_unpickler_load_and_init`、`test_concurrent_unpickler_load`（E）、
+  `test_clear_unpickler_memo_reentrant`（`assert_python_ok` 子进程）。
+- 并发导入／竞态 3：`test_issue18339`、`test_unpickle_module_race` 2。
+- 堆类型／写保护 4：`test_have_gc` 2、`test_immutable` 2。
+- `__sizeof__` 2：`SizeofTests.test_pickler`／`test_unpickler`。
+- 文案 4：`test_bad_newobj_ex_args`——参考 `functools.partial() argument after ** must be a
+  mapping, not list`，我方 `'list' object is not a mapping`；差异在调用机，不在 `_pickle`。
+- 延迟写入下的 memo 命中 2：`test_framed_write_sizes_with_delayed_writer`（C/Py 同错，`Lib/`
+  未改动，属 `id()`／对象生命周期的既有偏差）。
+- `_functools.reduce` 缺失 1（E）：`test_name_mapping`；`FunctoolsModule.newAccelerator()` 有意
+  只给 `partial`/`Placeholder`/`_PlaceholderType`，不在 `_pickle` 范围。
+
+**门禁**：`./gradlew :runtime:test :embedding:test :front-native314:test` → BUILD SUCCESSFUL（7m27s，
+`:runtime:test`／`:embedding:test`／`:front-native314:test` 全绿）。
+
+**结论**：`_pickle` 的协议、memo、framing、缓冲协议与 C 错误契约已按参考对齐；余项全部具名，
+未改断言、未造值；`Lib/` 未改动。

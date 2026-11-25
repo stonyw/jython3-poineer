@@ -137,6 +137,31 @@ final class CodecsModule {
                     : octets(args[0]);
             return PyTuple.of(PyBytes.wrap(data), PyInt.of(data.length));
         }));
+        module.set("escape_decode", PyNativeFunction.positional("escape_decode", args -> {
+            Arguments.between("escape_decode", args, null, 1, 2);
+            String errors = "strict";
+            if (args.length > 1 && args[1] != PyNone.INSTANCE) {
+                if (!(args[1] instanceof PyStr given)) {
+                    throw Slots.typeError(
+                            "escape_decode() argument 2 must be str or None, not %s",
+                            args[1].getType().filedName());
+                }
+                errors = given.getValue();
+            }
+            byte[] data = args[0] instanceof PyStr text
+                    ? text.getValue().getBytes(java.nio.charset.StandardCharsets.UTF_8)
+                    : octets(args[0]);
+            return escapeDecode(data, errors);
+        }));
+        module.set("escape_encode", PyNativeFunction.positional("escape_encode", args -> {
+            Arguments.between("escape_encode", args, null, 1, 2);
+            if (!(args[0] instanceof PyBytes text)) {
+                throw Slots.typeError("escape_encode() argument 1 must be bytes, not %s",
+                        args[0].getType().filedName());
+            }
+            byte[] data = text.getValue();
+            return PyTuple.of(PyBytes.wrap(escapeEncode(data)), PyInt.of(data.length));
+        }));
         module.set("charmap_build", PyNativeFunction.positional("charmap_build", args -> {
             Arguments.exactlyOne("charmap_build", args, null);
             if (!(args[0] instanceof PyStr text)) {
@@ -609,5 +634,207 @@ final class CodecsModule {
         }
         throw Slots.typeError("a bytes-like object is required, not '%s'",
                 value.getType().filedName());
+    }
+
+    // --- the escape codec ------------------------------------------------------------------------
+
+    /**
+     * {@code _codecs.escape_decode}: the backslash escapes of a bytes literal, decoded.
+     *
+     * <p>It is what {@code codecs.escape_decode} is, and {@code pickletools} reads protocol-0 pickles
+     * through it. The eight single-character escapes, up to three octal digits and two hex digits are
+     * the whole grammar; everything else is copied through with a {@code DeprecationWarning}, which is
+     * the reference's notice that the spelling will stop being accepted. An octal value above
+     * {@code 0o377} keeps its low eight bits and warns the same way.
+     *
+     * <p>{@code errors} is one of the three names the reference accepts here — {@code strict},
+     * {@code replace} and {@code ignore}; a registered handler is deliberately not consulted, and any
+     * other name is refused with the sentence {@code escape_decode} uses. A trailing backslash is a
+     * {@code ValueError} under all three, because there is no character to decode.
+     *
+     * <p>The second item of the answer is the number of bytes read, which is always the whole argument:
+     * the reference decodes one call's worth in a single pass.
+     */
+    private static PyObject escapeDecode(byte[] data, String errors) {
+        boolean replace = errors.equals("replace");
+        boolean ignore = errors.equals("ignore");
+        if (!replace && !ignore && !errors.equals("strict")) {
+            throw Slots.valueError("decoding error; unknown error handling code: %s", errors);
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream(data.length);
+        int at = 0;
+        while (at < data.length) {
+            int unit = data[at] & 0xFF;
+            if (unit != '\\') {
+                out.write(unit);
+                at++;
+                continue;
+            }
+            int start = at;
+            at++;
+            if (at >= data.length) {
+                throw Slots.valueError("Trailing \\ in string");
+            }
+            int escape = data[at] & 0xFF;
+            int direct = switch (escape) {
+                case 'n' -> '\n';
+                case 't' -> '\t';
+                case 'r' -> '\r';
+                case '\\' -> '\\';
+                case '\'' -> '\'';
+                case '"' -> '"';
+                case 'a' -> 0x07;
+                case 'b' -> 0x08;
+                case 'f' -> 0x0C;
+                case 'v' -> 0x0B;
+                default -> -1;
+            };
+            if (direct >= 0) {
+                out.write(direct);
+                at++;
+                continue;
+            }
+            if (escape >= '0' && escape <= '7') {
+                int value = 0;
+                int digits = 0;
+                while (digits < 3 && at < data.length
+                        && (data[at] & 0xFF) >= '0' && (data[at] & 0xFF) <= '7') {
+                    value = (value << 3) + ((data[at] & 0xFF) - '0');
+                    at++;
+                    digits++;
+                }
+                if (value > 0xFF) {
+                    PyRuntime.warn(
+                            "b\"\\" + octal(digits, data, start + 1)
+                                    + "\" is an invalid octal escape sequence. "
+                                    + "Such sequences will not work in the future. ",
+                            "DeprecationWarning");
+                }
+                out.write(value & 0xFF);
+                continue;
+            }
+            if (escape == 'x') {
+                int digits = 0;
+                int value = 0;
+                while (digits < 2 && at + 1 < data.length
+                        && hexValue(data[at + 1] & 0xFF) >= 0) {
+                    value = (value << 4) + hexValue(data[at + 1] & 0xFF);
+                    at++;
+                    digits++;
+                }
+                if (digits == 2) {
+                    out.write(value);
+                    at++;
+                    continue;
+                }
+                if (!replace && !ignore) {
+                    throw Slots.valueError("invalid \\x escape at position %d", start);
+                }
+                if (replace) {
+                    out.write('?');
+                }
+                at++;
+                continue;
+            }
+            PyRuntime.warn(
+                    "b\"\\" + escapeText(data, start + 1)
+                            + "\" is an invalid escape sequence. "
+                            + "Such sequences will not work in the future. ",
+                    "DeprecationWarning");
+            out.write('\\');
+            out.write(escape);
+            at++;
+        }
+        return PyTuple.of(PyBytes.wrap(out.toByteArray()), PyInt.of(data.length));
+    }
+
+    /** The octal digits as they were spelled, for the warning that says the spelling will go away. */
+    private static String octal(int digits, byte[] data, int from) {
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < digits; i++) {
+            text.append((char) (data[from + i] & 0xFF));
+        }
+        return text.toString();
+    }
+
+    /**
+     * The spelling of an unrecognised escape: its letter, and for {@code \N} the brace group that
+     * follows, which is what the reference's warning quotes.
+     */
+    private static String escapeText(byte[] data, int from) {
+        StringBuilder text = new StringBuilder();
+        text.append((char) (data[from] & 0xFF));
+        if (text.charAt(0) == 'N' && from + 1 < data.length && data[from + 1] == '{') {
+            int at = from + 1;
+            while (at < data.length && text.length() < 40) {
+                text.append((char) (data[at] & 0xFF));
+                if (data[at] == '}') {
+                    break;
+                }
+                at++;
+            }
+        }
+        return text.toString();
+    }
+
+    /** The value of an ASCII hex digit, or {@code -1} when the octet is not one. */
+    private static int hexValue(int unit) {
+        if (unit >= '0' && unit <= '9') {
+            return unit - '0';
+        }
+        if (unit >= 'a' && unit <= 'f') {
+            return unit - 'a' + 10;
+        }
+        if (unit >= 'A' && unit <= 'F') {
+            return unit - 'A' + 10;
+        }
+        return -1;
+    }
+
+    /**
+     * {@code _codecs.escape_encode}: every octet that cannot appear in a bytes literal spelled with a
+     * backslash escape. {@code \t}, {@code \n}, {@code \r}, the quote and the backslash are the named
+     * ones; the rest of printable ASCII is left alone and everything else is written {@code \xNN} in
+     * lower-case hexadecimal, in the reference's order and with its second item — the count of octets
+     * read — the argument's own length.
+     */
+    private static byte[] escapeEncode(byte[] data) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(data.length);
+        for (byte octet : data) {
+            int unit = octet & 0xFF;
+            switch (unit) {
+                case '\t' -> {
+                    out.write('\\');
+                    out.write('t');
+                }
+                case '\n' -> {
+                    out.write('\\');
+                    out.write('n');
+                }
+                case '\r' -> {
+                    out.write('\\');
+                    out.write('r');
+                }
+                case '\'' -> {
+                    out.write('\\');
+                    out.write('\'');
+                }
+                case '\\' -> {
+                    out.write('\\');
+                    out.write('\\');
+                }
+                default -> {
+                    if (unit >= 0x20 && unit < 0x7F) {
+                        out.write(unit);
+                    } else {
+                        out.write('\\');
+                        out.write('x');
+                        out.write(Character.toLowerCase(Character.forDigit(unit >> 4, 16)));
+                        out.write(Character.toLowerCase(Character.forDigit(unit & 0xF, 16)));
+                    }
+                }
+            }
+        }
+        return out.toByteArray();
     }
 }

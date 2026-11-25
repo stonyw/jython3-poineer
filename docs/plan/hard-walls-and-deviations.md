@@ -125,3 +125,25 @@ datagram `recvfrom` 的双次 `receive`（NPE 根因）已在 2026-11-25 修掉�
 
 **影响哪些用例**：本轮探针 `/tmp/p_mangle2.py` 的最后一行；未见于已跑测试的红项。属独立缺口，
 与类型参数 mangle 本身无关（mangle 已与参考逐行一致）。
+
+### 3.6 `_pickle` 用参考纯 Python 引擎承载，缺 C 状态机的可观察面（2026-11-25）
+
+**参考怎么做**：`_pickle` 是一个 C 状态机，`pickle.py` 在模块底部 `from _pickle import
+Pickler, Unpickler, dump, dumps, load, loads` 把纯 Python 引擎整体换掉；`Pickler`/`Unpickler`
+是堆类型（heap type），有 `bin`/`fast`/memo proxy 等 C 布局，`__sizeof__` 由 C 结构体大小给出，
+且带 `__del__` 引用环清理。
+
+**我方怎么做**：`_pickle` 是内建模块，但 `Pickler`/异常/函数/`Unpickler` 都转发到 `pickle.py`
+自己的实现（同一个类对象，不写第二份引擎）。`Unpickler` 用一个小 facade 子类在 `load()` 边界
+把纯引擎逃逸的错误重述成 C 的 `UnpicklingError`/`EOFError` 契约（短载荷读＝截断，opcode 边界
+的一次字节读返回空＝干净 EOF）。
+
+**结构上做不到的**：JVM 上没有 C 的 `PyObject` 结构体与 C 状态机，因此
+`test_c_pickler_attributes`（`bin`/`fast`/memo proxy，3）、`test_c_unpickler_attributes`（1）、
+`SizeofTests`（2）、`test_have_gc`/`test_immutable`（4）无法在不伪造 C 布局的前提下变绿；
+单线程运行时也没有真正的并发 pickler/unpickler 竞态（`test_concurrent_*`、`test_issue18339`、
+`test_unpickle_module_race`、`test_clear_unpickler_memo_reentrant`），引用环的确定性终结受
+§3.2 约束（`test_*_reference_cycle` 16）。
+
+**影响哪些用例**：`test_pickle` 余 39F / 2E（另 51S）；逐项计数见 `PLAN-progress.md`「M6-e
+切片 4」。这些差额均已在 facade 层尽量收窄，未改断言、未造值。

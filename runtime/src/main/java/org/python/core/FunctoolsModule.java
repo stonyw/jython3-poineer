@@ -356,8 +356,9 @@ final class FunctoolsModule {
      * {@code functools.partial}: a callable with some of its arguments bound.
      *
      * <p>The bound arguments go in front of the ones the call supplies, and the bound keywords are
-     * overridden by the call's, which is the merge {@code partial_call} performs. Pickling a partial is a
-     * named gap: no {@code __reduce__} is filed, so {@code pickle} has nothing to write it with.
+     * overridden by the call's, which is the merge {@code partial_call} performs. {@code __reduce__}
+     * writes the same three-item tuple the C partial writes, and {@code __setstate__} reads it back,
+     * so a partial survives a pickle round trip with its function, arguments and keywords.
      */
     static final class Partial extends PyObject {
 
@@ -367,16 +368,18 @@ final class FunctoolsModule {
                 .addField("args", "The positional arguments to be used by this partial.",
                         self -> PyTuple.of(((Partial) self).arguments))
                 .addField("keywords", "The keyword arguments to be used by this partial.",
-                        self -> ((Partial) self).keywords);
+                        self -> ((Partial) self).keywords)
+                .addNoArgument("__reduce__", Partial::reduced)
+                .addOne("__setstate__", Partial::restored);
 
-        private final PyObject function;
+        private PyObject function;
 
-        private final PyObject[] arguments;
+        private PyObject[] arguments;
 
-        private final PyDict keywords;
+        private PyDict keywords;
 
         /** How many of the bound arguments are {@code Placeholder}, or zero for the usual case. */
-        private final int placeholders;
+        private int placeholders;
 
         Partial(PyObject function, PyObject[] arguments, PyDict keywords) {
             super(PyType.PARTIAL);
@@ -473,6 +476,46 @@ final class FunctoolsModule {
                         .append(Slots.repr(keywords.get(key)));
             }
             return text.append(')').toString();
+        }
+
+        /**
+         * {@code partial.__reduce__}, shaped as CPython's C partial shapes it.
+         *
+         * <p>The callable rebuilds the partial from its function alone, and the state carries the
+         * arguments, the keywords and the instance dictionary, which is the order
+         * {@code partial_setstate} reads them back in. The function appears twice — once as the
+         * constructor argument and once in the state — because the C implementation keeps it in both
+         * places rather than trusting the one it was built with.
+         */
+        private static PyObject reduced(PyObject self) {
+            Partial partial = (Partial) self;
+            PyObject dictionary = Slots.findAttr(partial, "__dict__");
+            PyObject state = PyTuple.of(partial.function, PyTuple.of(partial.arguments),
+                    partial.keywords,
+                    dictionary == null ? PyNone.INSTANCE : dictionary);
+            return PyTuple.of(partial.getType(), PyTuple.of(partial.function), state);
+        }
+
+        /** {@code partial.__setstate__}, which takes the four-item tuple {@link #reduced} writes. */
+        private static PyObject restored(PyObject self, PyObject state) {
+            if (!(state instanceof PyTuple items) || items.size() != 4) {
+                throw Slots.typeError("invalid partial state");
+            }
+            if (!(items.at(1) instanceof PyTuple bound)) {
+                throw Slots.typeError("invalid partial state");
+            }
+            Partial partial = (Partial) self;
+            partial.function = items.at(0);
+            partial.arguments = bound.elements();
+            partial.keywords = items.at(2) instanceof PyDict keywords ? keywords : PyDict.empty();
+            int holes = 0;
+            for (PyObject argument : partial.arguments) {
+                if (argument == PLACEHOLDER) {
+                    holes++;
+                }
+            }
+            partial.placeholders = holes;
+            return PyNone.INSTANCE;
         }
     }
 }

@@ -463,9 +463,20 @@ public class PySet extends PyObject {
         return element;
     }
 
-    /** {@code s.__reduce__()}: the type, the values as a list, and no state to restore. */
+    /**
+     * {@code s.__reduce__()}: the type, the values as a list, and the instance dictionary.
+     *
+     * <p>A plain set has no {@code __dict__} and answers {@code None} for the state; a subclass does,
+     * and the reference carries it so that attributes set on the instance survive the round trip —
+     * dropping it would make {@code pickle.loads(pickle.dumps(x))} a copy that is not one.
+     */
     private PyObject reduced() {
-        return PyTuple.of(getType(), PyTuple.of(PyList.of(elements())), PyNone.INSTANCE);
+        PyObject state = PyNone.INSTANCE;
+        PyObject found = Slots.findAttr(this, "__dict__");
+        if (found instanceof PyDict held && held.size() > 0) {
+            state = held;
+        }
+        return PyTuple.of(getType(), PyTuple.of(PyList.of(elements())), state);
     }
 
     /** The elements as an array, for a walk that must not see a mutation. */

@@ -635,6 +635,17 @@ public final class PyFunction extends PyObject implements Descriptors.Protocol {
         return PyNone.INSTANCE;
     }
 
+    @Override
+    public PyObject delAttr(String attribute) {
+        // A function's `__module__` is a slot rather than an entry in its dictionary, so removing it
+        // clears the slot: the read answers `None` afterwards, as the reference's NULL slot does.
+        if (attribute.equals("__module__")) {
+            module = null;
+            return PyNone.INSTANCE;
+        }
+        return super.delAttr(attribute);
+    }
+
     private PyDict attributes() {
         if (attributes == null) {
             attributes = PyDict.empty();

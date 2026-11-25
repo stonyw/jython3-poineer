@@ -149,6 +149,9 @@ public final class PyMemoryView extends PyObject {
         if (value instanceof PyBytes octets) {
             return basic(octets, octets.size(), true);
         }
+        if (value instanceof PyPickleBuffer buffer) {
+            return buffer.view().exportedCopy();
+        }
         throw Slots.typeError(
                 "memoryview: a bytes-like object is required, not '%s'",
                 value.getType().filedName());
@@ -184,6 +187,13 @@ public final class PyMemoryView extends PyObject {
                 throw Slots.bufferError("Object is not writable.");
             }
             return exported(map);
+        }
+        if (value instanceof PyPickleBuffer buffer) {
+            PyMemoryView held = buffer.view();
+            if ((flags & WRITABLE) != 0 && held.isReadonly()) {
+                throw Slots.bufferError("Object is not writable.");
+            }
+            return held.exportedCopy();
         }
         throw Slots.typeError(
                 "memoryview: a bytes-like object is required, not '%s'",
@@ -281,6 +291,20 @@ public final class PyMemoryView extends PyObject {
             copy.takeLease(lease);
         }
         return copy;
+    }
+
+    /**
+     * The copy {@code PickleBuffer.raw()} answers: another header over the same run, refused once the
+     * PickleBuffer that made it has been released.
+     */
+    PyMemoryView exportedCopy() {
+        check();
+        return copied();
+    }
+
+    /** Whether this view refuses writes, which a writable export of it must also refuse. */
+    boolean isReadonly() {
+        return readonly;
     }
 
     /**

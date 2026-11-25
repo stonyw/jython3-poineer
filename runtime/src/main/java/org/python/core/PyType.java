@@ -1017,6 +1017,20 @@ public class PyType extends PyObject {
 
     public static final PyType CAPSULE = builtin("PyCapsule").documented(CAPSULE_DOC).withoutNew();
 
+    /**
+     * {@code pickle.PickleBuffer}: an out-of-band buffer handed to or taken from a protocol-5 pickle.
+     *
+     * <p>It lives in {@code _pickle} and {@code pickle} re-exports it, as the reference does. The value
+     * holds a view of what it was made from, exports that view as a read-only or writable basic buffer,
+     * and after {@code release()} answers nothing but the sentence every released read uses. It is not a
+     * sequence — {@code pb[0]} is a {@code TypeError} — which is the one shape a {@code memoryview}
+     * subclass could not have kept.
+     */
+    public static final PyType PICKLE_BUFFER =
+            builtin("PickleBuffer").inModule("pickle").documented(
+                    "PickleBuffer(source)\n--\n\n"
+                            + "A wrapper for potentially out-of-band buffers.");
+
     public static final PyType COROUTINE = builtin("coroutine").withoutNew();
 
     /**

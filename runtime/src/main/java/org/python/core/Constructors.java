@@ -97,6 +97,9 @@ final class Constructors {
         if (type == PyType.MEMORYVIEW) {
             return memoryview(args, keywordNames);
         }
+        if (type == PyType.PICKLE_BUFFER) {
+            return PyPickleBuffer.called(args, keywordNames);
+        }
         if (type == PyType.TUPLE) {
             List<PyObject> source = iterable(args, keywordNames, "tuple");
             // `tuple(t)` of a tuple is the one object rather than a copy of it: `PySequence_Tuple` keeps what
@@ -1464,6 +1467,10 @@ final class Constructors {
         if (value instanceof PyMemoryView view) {
             return view.toBytes("C");
         }
+        // A PickleBuffer exports one basic run, so `bytes(pb)` copies it the same way.
+        if (value instanceof PyPickleBuffer buffer) {
+            return buffer.octets();
+        }
         // A bytearray is copied from its run, not walked: `PyBytes_FromObject` reads
         // `PyByteArray_GET_SIZE`, so a subclass whose `__len__` raises still converts.
         if (value instanceof PyByteArray run) {
@@ -1548,6 +1555,10 @@ final class Constructors {
         }
         if (source instanceof PyMemoryView view) {
             target.set(view.toBytes("C").getValue());
+            return;
+        }
+        if (source instanceof PyPickleBuffer buffer) {
+            target.set(buffer.octets().getValue());
             return;
         }
         if (source instanceof PyList || source instanceof PyTuple) {

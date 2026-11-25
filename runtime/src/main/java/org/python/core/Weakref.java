@@ -106,6 +106,12 @@ final class Weakref {
             // __slots__ (or one that asked for the slot) answers a non-zero offset.
             return TypeLayout.weakrefoffset(instance.getType()) != 0;
         }
+        // A heap subclass of a builtin that has no weak list of its own — `str`, `int`, `float`,
+        // `complex`, `tuple` — gets a managed one unless it declared `__slots__`; `weakref.ref(MyStr())`
+        // works while `weakref.ref('')` is refused, which is the same layout question `PyInstance` asks.
+        if (value.getType() instanceof PyClass) {
+            return TypeLayout.weakrefoffset(value.getType()) != 0;
+        }
         return value instanceof PyType
                 || value instanceof PyFunction
                 || value instanceof PyBoundMethod

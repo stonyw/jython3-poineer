@@ -58,6 +58,7 @@ final class Members {
             Map.entry(PyType.BYTEARRAY, PyByteArray.class),
             Map.entry(PyType.ARRAY, PyArray.class),
             Map.entry(PyType.MEMORYVIEW, PyMemoryView.class),
+            Map.entry(PyType.PICKLE_BUFFER, PyPickleBuffer.class),
             Map.entry(PyType.TUPLE, PyTuple.class),
             Map.entry(PyType.LIST, PyList.class),
             Map.entry(PyType.DICT, PyDict.class),

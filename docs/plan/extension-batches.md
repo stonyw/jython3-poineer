@@ -54,6 +54,13 @@ M6 整体 = Python 扩展模块的兼容。批次按**对目标的实际价值**
 > 的双次 `receive`、macOS `_scproxy`、`typing` 按需导入、类体内私有类型参数名的 mangle。逐项根因、
 > 实测与余项见 [PLAN-progress.md](../../PLAN-progress.md)「运行时收尾」；整模块结构性阻塞见
 > [hard-walls-and-deviations.md](hard-walls-and-deviations.md) §3.3／§3.4。
+>
+> **`_pickle`（2026-11-25）**：P0 第 2 项。`_pickle` 注册为内建模块，`Pickler`/函数/`Unpickler`
+> 转发到参考 `pickle.py` 的同一引擎，facade 只重述 C 的 `UnpicklingError`/`EOFError` 错误契约，另给
+> Java 版 `PickleBuffer`。`test_pickle` 由 471 例 160 ok/68F/209E/34S 变为 1014 例 922 ok/39F/2E/51S；
+> 余项为 C 布局、堆类型/`__sizeof__`、线程竞态、引用环终结（§3.2）与文案差异，逐项见
+> [PLAN-progress.md](../../PLAN-progress.md)「M6-e 切片 4」与
+> [hard-walls-and-deviations.md](hard-walls-and-deviations.md) §3.6。
 
 **为什么这样排**：M6-b 的三项是 §3.2.1 第 12 条点名「还没做」的项，且分别松开一整族测试
 （`test_xml_etree_c`）、`queue` 加速面与 `test_types` 两例。M6-c 只留「hooks 真调用」与
