@@ -124,3 +124,13 @@ M6 整体 = Python 扩展模块的兼容。批次按**对目标的实际价值**
 - **结论**：M6 可以在 Stage A 下把「模块行为」做对并记账；但「真正完成」按纯 JVM 口径计，
   不能把 Stage A 下的绿灯当成无 CPython 依赖。这条同样适用于**纯 Python 包装模块**
   （`csv`、`json`、`xml.etree`、`sqlite3`→zxJDBC）：它们需要 M5.2 把 `Lib/` 装进发行版。
+
+> **M6-e 切片 13b/13c（2026-11-26）**：trace 三条缺口的第 1、2 条落地。13b 投递 `exception`
+> 事件（`RaisingTraceFuncTestCase` 7/7）；13c 兑现 `frame.f_lineno` 跳转面——runtime 新增
+> `StackModel`（参考 `mark_stacks` 的三位 kind 栈模型、`marklines`、逐 opcode 栈效应）与
+> `FrameJump`（事件门槛/整数/边界/地址选择/栈兼容/未绑定名警告/弹栈落点），`Tracing` 记回调事件
+> 并支持行与 `yield` 事件后的改派，`Interpreter` 在跳转时 `continue`、yield 事件先于挂起。
+> 前端行表对齐参考：`try:` 的 `NOP`、处理器 `PUSH_EXC_INFO` 无行、`RESUME` 在 `co_firstlineno`、
+> `while True`（无 `break`/`else`）与终止语句之后语句无行。实测 `JumpTestCase` 99/99 全绿，
+> 全套 `test_sys_settrace` 448 ran/158 ok/280F/0E/10S（报错面清零）；其余五类行事件 fail 归
+> 第 3 条（按 code location 投递），具名于 [PLAN-progress.md](../../PLAN-progress.md)「trace 收口②」。

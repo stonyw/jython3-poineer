@@ -489,6 +489,15 @@ public final class Compiler {
     private int stackBase;
 
     /**
+     * Whether the statements being compiled after the current one can never run.
+     *
+     * <p>Set when a {@code while} whose test is a true constant and whose body never breaks has been
+     * compiled: the rest of that block is unreachable, and the reference gives it no source line at
+     * all. {@link #block} consumes the flag, so it never leaks into an enclosing block.
+     */
+    private boolean deadCode;
+
+    /**
      * How many values the expressions around the one being compiled have pushed above {@link
      * #stackBase}, so that an exception table entry can name the depth it really keeps.
      *
@@ -717,9 +726,10 @@ public final class Compiler {
             builder.emit(Opcodes.STORE_NAME, builder.addName("__doc__"));
             start = 1;
         }
-        for (int i = start; i < body.size(); i++) {
-            statement(ast(body.get(i)));
-        }
+        boolean outerDead = deadCode;
+        deadCode = false;
+        statements(body, start);
+        deadCode = outerDead;
         return finishModule(module, annotate, annotation, scope, "<module>", 1, 0);
     }
 
@@ -865,7 +875,10 @@ public final class Compiler {
             case "For" -> forStatement(node);
             case "Try" -> tryStatement(node);
             case "With" -> withStatement(node);
-            case "Raise" -> raiseStatement(node);
+            case "Raise" -> {
+                raiseStatement(node);
+                deadCode = true;
+            }
             case "TryStar" -> tryStarStatement(node);
             case "AsyncWith" -> asyncWithStatement(node);
             case "AsyncFor" -> asyncForStatement(node);
@@ -873,7 +886,10 @@ public final class Compiler {
             case "Import", "ImportFrom" -> importStatement(node);
             case "Match" -> matchStatement(node);
             case "TypeAlias" -> typeAliasStatement(node);
-            case "Return" -> returnStatement(node);
+            case "Return" -> {
+                returnStatement(node);
+                deadCode = true;
+            }
             case "Global", "Nonlocal" -> {
                 // The symbol table already resolved every use; the declaration emits nothing.
             }
@@ -895,6 +911,7 @@ public final class Compiler {
                 }
                 builder.at(node);
                 builder.emitJump(Opcodes.JUMP_FORWARD, loop.breakLabel);
+                deadCode = true;
             }
             case "Continue" -> {
                 if (inExceptStar) {
@@ -907,6 +924,7 @@ public final class Compiler {
                 emitCleanups(loop.cleanupDepth, node);
                 builder.at(node);
                 builder.emitJump(Opcodes.JUMP_BACKWARD, loop.continueLabel);
+                deadCode = true;
             }
             default -> throw refuse(node, node.kind() + " statements");
         }
@@ -1103,6 +1121,91 @@ public final class Compiler {
         builder.mark(otherwise);
         block(node.field("orelse"));
         builder.mark(end);
+        if (alwaysTrue(ast(node.field("test")))
+                && seq(node.field("orelse")).isEmpty()
+                && !breaksHere(seq(node.field("body")))) {
+            // `while True:` with no way out: the reference compiles the loop and nothing after it, not
+            // even the conditional jump, so the rest of the block has no source line to land on.
+            deadCode = true;
+        }
+    }
+
+    /** Whether a loop test is a constant Python treats as true, which is when the loop cannot end. */
+    private static boolean alwaysTrue(Ast test) {
+        if (!"Constant".equals(test.kind())) {
+            return false;
+        }
+        Object value = test.field("value");
+        if (value instanceof Boolean bool) {
+            return bool;
+        }
+        if (value instanceof BigInteger integer) {
+            return integer.signum() != 0;
+        }
+        if (value instanceof Double floating) {
+            return floating != 0.0;
+        }
+        if (value instanceof String text) {
+            return !text.isEmpty();
+        }
+        if (value instanceof byte[] bytes) {
+            return bytes.length > 0;
+        }
+        return false;
+    }
+
+    /**
+     * Whether {@code body} holds a {@code break} that leaves its own loop.
+     *
+     * <p>A break in a nested loop, function, class or lambda belongs to that inner scope, so it does
+     * not make this loop able to fall through. Everything else — an {@code if}, a {@code try} and its
+     * handlers, a {@code with}, a {@code match} — runs in this loop's scope and counts.
+     */
+    private static boolean breaksHere(List<Object> body) {
+        for (Object statement : body) {
+            Ast node = ast(statement);
+            switch (node.kind()) {
+                case "Break" -> {
+                    return true;
+                }
+                case "FunctionDef", "AsyncFunctionDef", "ClassDef", "While", "For", "AsyncFor" -> {
+                    // A nested scope has its own loop to break out of.
+                }
+                case "If" -> {
+                    if (breaksHere(seq(node.field("body")))
+                            || breaksHere(seq(node.field("orelse")))) {
+                        return true;
+                    }
+                }
+                case "With", "AsyncWith" -> {
+                    if (breaksHere(seq(node.field("body")))) {
+                        return true;
+                    }
+                }
+                case "Try", "TryStar" -> {
+                    if (breaksHere(seq(node.field("body")))
+                            || breaksHere(seq(node.field("orelse")))
+                            || breaksHere(seq(node.field("finalbody")))) {
+                        return true;
+                    }
+                    for (Object handler : seq(node.field("handlers"))) {
+                        if (breaksHere(seq(ast(handler).field("body")))) {
+                            return true;
+                        }
+                    }
+                }
+                case "Match" -> {
+                    for (Object matchCase : seq(node.field("cases"))) {
+                        if (breaksHere(seq(ast(matchCase).field("body")))) {
+                            return true;
+                        }
+                    }
+                }
+                default -> {
+                }
+            }
+        }
+        return false;
     }
 
     private void forStatement(Ast node) {
@@ -1326,6 +1429,11 @@ public final class Compiler {
             cleanups.add(fin);
         }
 
+        // The reference gives the `try:` line an instruction of its own — a `NOP` — so a traced
+        // program sees that line before the body. It also sits outside the guarded range.
+        builder.at(node);
+        builder.emit(Opcodes.NOP);
+
         CodeBuilder.Handler bodyRange = null;
         CodeBuilder.Label dispatch = builder.newLabel();
         if (!handlers.isEmpty()) {
@@ -1353,7 +1461,8 @@ public final class Compiler {
             builder.emitJump(Opcodes.JUMP_FORWARD, end);
 
             builder.mark(finallyHandler);
-            builder.at(node);
+            // The reference gives a handler's prologue no source line.
+            builder.atLine(-1);
             builder.emit(Opcodes.PUSH_EXC_INFO);
             CodeBuilder.Label guardCleanup = builder.newLabel();
             CodeBuilder.Handler guard =
@@ -1413,6 +1522,11 @@ public final class Compiler {
             cleanups.add(fin);
         }
 
+        // The reference gives the `try:` line an instruction of its own — a `NOP` — so a traced
+        // program sees that line before the body. It also sits outside the guarded range.
+        builder.at(node);
+        builder.emit(Opcodes.NOP);
+
         CodeBuilder.Label dispatch = builder.newLabel();
         CodeBuilder.Handler bodyRange = builder.startHandler(dispatch, base, false);
         block(body);
@@ -1436,7 +1550,8 @@ public final class Compiler {
             builder.emitJump(Opcodes.JUMP_FORWARD, end);
 
             builder.mark(finallyHandler);
-            builder.at(node);
+            // The reference gives a handler's prologue no source line.
+            builder.atLine(-1);
             builder.emit(Opcodes.PUSH_EXC_INFO);
             CodeBuilder.Label guardCleanup = builder.newLabel();
             CodeBuilder.Handler guard = builder.startHandler(guardCleanup, base + 1, true);
@@ -1472,7 +1587,8 @@ public final class Compiler {
         // The guard starts at PUSH_EXC_INFO, like CPython's: an error while splitting or evaluating
         // a clause type has to put the previous exception back before it re-raises.
         CodeBuilder.Handler genericGuard = builder.startHandler(genericCleanup, base + 1, true);
-        builder.at(node);
+        // The reference gives a handler's prologue no source line.
+        builder.atLine(-1);
         builder.emit(Opcodes.PUSH_EXC_INFO);
         builder.emit(Opcodes.BUILD_LIST, 0);
         builder.emit(Opcodes.COPY, 2);
@@ -1590,7 +1706,8 @@ public final class Compiler {
 
     private void compileExceptHandlers(
             Ast node, List<Object> handlers, int base, CodeBuilder.Label normalTarget) {
-        builder.at(node);
+        // The reference gives a handler's prologue no source line.
+        builder.atLine(-1);
         builder.emit(Opcodes.PUSH_EXC_INFO);
         // Everything from here to the last branch — the type expressions, the matches, and the
         // clause bodies that have no bound name — unwinds into one cleanup that puts the previous
@@ -3294,13 +3411,14 @@ public final class Compiler {
         List<Ast> annotations = scanAnnotations(body);
 
         String docstring = docString(body);
-        builder.at(node);
+        builder.atLine(firstLine);
         if (!inner.freeVars.isEmpty()) {
             builder.emit(Opcodes.COPY_FREE_VARS, inner.freeVars.size());
         }
         for (String cell : inner.cellVars) {
             builder.emit(Opcodes.MAKE_CELL, inner.slot(cell));
         }
+        builder.atLine(firstLine);
         builder.emit(Opcodes.RESUME, 0);
         builder.emit(Opcodes.LOAD_NAME, builder.addName("__name__"));
         builder.emit(Opcodes.STORE_NAME, builder.addName("__module__"));
@@ -3328,9 +3446,10 @@ public final class Compiler {
             builder.emit(Opcodes.STORE_NAME, builder.addName("__doc__"));
             start = 1;
         }
-        for (int i = start; i < body.size(); i++) {
-            statement(ast(body.get(i)));
-        }
+        boolean outerDead = deadCode;
+        deadCode = false;
+        statements(body, start);
+        deadCode = outerDead;
 
         builder.at(node);
         if (!annotations.isEmpty()) {
@@ -3734,7 +3853,7 @@ public final class Compiler {
         if (docstring != null) {
             flags |= CO_HAS_DOCSTRING;
         }
-        builder.at(node);
+        builder.atLine(firstLine);
         if (!inner.freeVars.isEmpty()) {
             builder.emit(Opcodes.COPY_FREE_VARS, inner.freeVars.size());
         }
@@ -3756,15 +3875,17 @@ public final class Compiler {
             guardCleanup = builder.newLabel();
             guard = builder.startHandler(guardCleanup, 0, true);
         }
+        builder.atLine(firstLine);
         builder.emit(Opcodes.RESUME, 0);
         if (expressionBody != null) {
             expression(expressionBody);
             builder.at(node);
             builder.emit(Opcodes.RETURN_VALUE);
         } else {
-            for (int i = docstring != null ? 1 : 0; i < body.size(); i++) {
-                statement(ast(body.get(i)));
-            }
+            boolean outerDead = deadCode;
+            deadCode = false;
+            statements(body, docstring != null ? 1 : 0);
+            deadCode = outerDead;
             builder.at(node);
             builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyNone.INSTANCE));
             builder.emit(Opcodes.RETURN_VALUE);
@@ -5366,8 +5487,35 @@ public final class Compiler {
     // ------------------------------------------------------------------
 
     private void block(Object body) {
-        for (Object statement : seq(body)) {
-            statement(ast(statement));
+        boolean outerDead = deadCode;
+        deadCode = false;
+        statements(seq(body), 0);
+        // A block's unreachable end does not make its enclosing block's next statement unreachable:
+        // only an `if True:` would, and that is not folded here.
+        deadCode = outerDead;
+    }
+
+    /**
+     * Compile {@code body} from {@code start}, giving unreachable statements no source line.
+     *
+     * <p>The reference drops statements after a loop that cannot fall through, so they get no line:
+     * nothing can be traced there and no {@code f_lineno} write can land on them. They are still
+     * compiled because scope analysis has already made what they name a local.
+     */
+    private void statements(List<Object> body, int start) {
+        for (int i = start; i < body.size(); i++) {
+            Ast node = ast(body.get(i));
+            if (deadCode) {
+                boolean was = builder.unlocated();
+                builder.unlocated(true);
+                try {
+                    statement(node);
+                } finally {
+                    builder.unlocated(was);
+                }
+            } else {
+                statement(node);
+            }
         }
     }
 

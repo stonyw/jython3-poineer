@@ -166,7 +166,7 @@ public final class Interpreter {
                 throw PyRaise.raise(
                         ExceptionTypes.RECURSION_ERROR, "maximum recursion depth exceeded");
             }
-            if (!creation) {
+            if (!creation && !frame.isParked()) {
                 Tracing.frameExit(frame, result, null);
             }
             return result;
@@ -241,9 +241,11 @@ public final class Interpreter {
             try {
                 // A trace function may raise, and the reference lets that exception reach the
                 // frame's own handlers — so the line event is reported inside the instruction's
-                // scope rather than before it.
-                if (Tracing.lineEvents()) {
-                    Tracing.line(frame, index);
+                // scope rather than before it. A trace function may also move the frame (its
+                // `f_lineno` write), and then this instruction must not run at all: the loop
+                // continues from wherever the write put it.
+                if (Tracing.lineEvents() && Tracing.line(frame, index)) {
+                    continue;
                 }
                 // The switch point stands inside the instruction's own handler scope: a signal a
                 // worker aimed at this thread through `interrupt_main` is raised here, and it has to
@@ -941,6 +943,13 @@ public final class Interpreter {
                         break;
                     }
                     case Opcodes.YIELD_VALUE: {
+                        // Report the yield while the value is still on the stack, as the reference's
+                        // instrumentation does: a trace function that moves the frame from this event
+                        // makes the loop continue there instead of yielding, popping whatever the
+                        // target line was not compiled with.
+                        if (Tracing.active() && Tracing.yieldEvent(frame, index, frame.peek(0))) {
+                            continue;
+                        }
                         // The argument is the whole of the difference between a yield and a delegation's:
                         // the same park, with the iterator left on the stack under the value that goes out.
                         frame.park(index + 1, arg != 0);

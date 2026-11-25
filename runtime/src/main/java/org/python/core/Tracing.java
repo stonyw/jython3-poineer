@@ -29,6 +29,15 @@ final class Tracing {
         PyObject profile;
         /** {@code > 0} while a callback runs; the evaluator reports no events meanwhile. */
         int depth;
+        /**
+         * Which event a callback is running for, in the reference's terms, so that an
+         * {@code f_lineno} write can say whether a jump is allowed from here.
+         */
+        int event;
+        /** The frame an {@code f_lineno} write moved, and the instruction it moved it to. */
+        Frame jumpFrame;
+
+        int jumpTarget = -1;
     }
 
     private static final ThreadLocal<State> STATE = ThreadLocal.withInitial(State::new);
@@ -60,6 +69,51 @@ final class Tracing {
     /** Whether line events are wanted, which only {@code sys.settrace} asks for. */
     static boolean lineEvents() {
         return traceHooks;
+    }
+
+    // ---- which event a callback is for ----------------------------------------------------
+
+    /** No callback is running, so an {@code f_lineno} write is refused. */
+    static final int EVENT_NONE = 0;
+    /** The {@code call} event of a frame that has not run before, which a jump may not leave. */
+    static final int EVENT_NEW_FRAME = 1;
+    /** The {@code call} event of a resumed generator, which a jump is allowed from. */
+    static final int EVENT_RESUME = 2;
+    /** The {@code line} event, the ordinary place a jump is written from. */
+    static final int EVENT_LINE = 3;
+    /** The {@code return} event of a yield, which is also allowed to jump. */
+    static final int EVENT_YIELD = 4;
+    /** A real {@code return} or an exception leaving the frame: jumping is refused. */
+    static final int EVENT_RETURN = 5;
+    /** The {@code exception} event: jumping is refused as at a return. */
+    static final int EVENT_EXCEPTION = 6;
+    /** A profile callback, which the reference calls a jump "during a call". */
+    static final int EVENT_PROFILE = 7;
+
+    /** The event the innermost callback runs for, which an {@code f_lineno} write consults. */
+    static int currentEvent() {
+        return STATE.get().event;
+    }
+
+    /** Record that a callback moved {@code frame} to {@code target}, for the caller to notice. */
+    static void recordJump(Frame frame, int target) {
+        State state = STATE.get();
+        state.jumpFrame = frame;
+        state.jumpTarget = target;
+    }
+
+    /**
+     * Take the jump a callback recorded for this frame, if it recorded one.
+     *
+     * @return whether execution has to resume at a different instruction than the one in hand
+     */
+    private static boolean takeJump(Frame frame, int index) {
+        State state = STATE.get();
+        Frame moved = state.jumpFrame;
+        int target = state.jumpTarget;
+        state.jumpFrame = null;
+        state.jumpTarget = -1;
+        return moved == frame && target >= 0 && target != index;
     }
 
     // ---- the legacy hooks -----------------------------------------------------------------
@@ -172,22 +226,32 @@ final class Tracing {
      * {@code sys.gettrace()} answers {@code None}. A frame's local function raising unsets the global
      * one too, which is the reference's behaviour. The profile hook is left alone.
      */
-    private static PyObject invokeTrace(PyObject function, PyObject[] args) {
+    private static PyObject invokeTrace(int event, PyObject function, PyObject[] args) {
+        State state = STATE.get();
+        int previous = state.event;
+        state.event = event;
         try {
             return invoke(function, args);
         } catch (PyRaise raised) {
             clearTrace();
             throw raised;
+        } finally {
+            state.event = previous;
         }
     }
 
     /** Call the profile hook, which is likewise unset when it raises — and the trace hook is not. */
-    private static PyObject invokeProfile(PyObject function, PyObject[] args) {
+    private static PyObject invokeProfile(int event, PyObject function, PyObject[] args) {
+        State state = STATE.get();
+        int previous = state.event;
+        state.event = event;
         try {
             return invoke(function, args);
         } catch (PyRaise raised) {
             clearProfile();
             throw raised;
+        } finally {
+            state.event = previous;
         }
     }
 
@@ -227,11 +291,14 @@ final class Tracing {
             PyFrame pyFrame = frame.frameObject();
             pyFrame.beginTrace(frame);
             if (trace != null) {
-                PyObject local = invokeTrace(trace, new PyObject[] {pyFrame, CALL_EVENT, PyNone.INSTANCE});
+                int event = thrown != null ? EVENT_RETURN : resumed ? EVENT_RESUME : EVENT_NEW_FRAME;
+                PyObject local =
+                        invokeTrace(event, trace, new PyObject[] {pyFrame, CALL_EVENT, PyNone.INSTANCE});
                 pyFrame.setTraceFunction(local);
             }
             if (profile != null) {
-                invokeProfile(profile, new PyObject[] {pyFrame, CALL_EVENT, PyNone.INSTANCE});
+                invokeProfile(
+                        EVENT_PROFILE, profile, new PyObject[] {pyFrame, CALL_EVENT, PyNone.INSTANCE});
             }
         }
         if (Monitoring.listening()) {
@@ -249,8 +316,26 @@ final class Tracing {
         }
     }
 
-    /** Report a frame yielding, returning or unwinding. Called before the frame is finished. */
+    /** Report a frame returning or unwinding. Called before the frame is finished. */
     static void frameExit(Frame frame, PyObject result, PyRaise raised) {
+        exitEvent(frame, result, raised, false);
+    }
+
+    /**
+     * Report a {@code yield}: the {@code return} event that hands a value out while the frame stays
+     * alive, and the one event a jump is allowed from besides a {@code line}.
+     *
+     * <p>The reference fires it before the yield itself runs, with the value still on the stack, and
+     * a trace function that moves the frame there makes the loop continue at the new instruction
+     * instead of yielding. That is why this answers whether the frame was moved, and why the caller
+     * only parks the frame when it was not.
+     */
+    static boolean yieldEvent(Frame frame, int index, PyObject value) {
+        exitEvent(frame, value, null, true);
+        return takeJump(frame, index);
+    }
+
+    private static void exitEvent(Frame frame, PyObject result, PyRaise raised, boolean yielding) {
         if (!active()) {
             return;
         }
@@ -266,15 +351,17 @@ final class Tracing {
             if (trace != null) {
                 PyObject local = pyFrame.traceFunction();
                 if (local != null) {
-                    invokeTrace(local, new PyObject[] {pyFrame, RETURN_EVENT, value});
+                    int event = yielding ? EVENT_YIELD : EVENT_RETURN;
+                    invokeTrace(event, local, new PyObject[] {pyFrame, RETURN_EVENT, value});
                 }
             }
             if (profile != null) {
-                invokeProfile(profile, new PyObject[] {pyFrame, RETURN_EVENT, value});
+                invokeProfile(
+                        EVENT_PROFILE, profile, new PyObject[] {pyFrame, RETURN_EVENT, value});
             }
         }
         if (Monitoring.listening()) {
-            if (frame.isParked()) {
+            if (yielding) {
                 Monitoring.fire(Monitoring.PY_YIELD, codeOf(frame), PyInt.of(offset(frame)), result);
             } else if (raised != null) {
                 Monitoring.fire(
@@ -289,26 +376,27 @@ final class Tracing {
     }
 
     /** Report a new source line before the instruction at {@code index} runs. */
-    static void line(Frame frame, int index) {
+    static boolean line(Frame frame, int index) {
         if (!traceHooks) {
-            return;
+            return false;
         }
         State state = STATE.get();
         if (state.trace == null || state.depth > 0) {
-            return;
+            return false;
         }
         PyFrame pyFrame = frame.frameObject();
         PyObject local = pyFrame.traceFunction();
         if (local == null || !pyFrame.traceLines()) {
-            return;
+            return false;
         }
         CodeInstructions code = frame.instructions();
         int line = code.lineAtLasti(code.lastiAt(index));
         if (line <= 0 || line == pyFrame.traceLine()) {
-            return;
+            return false;
         }
         pyFrame.setTraceLine(line);
-        invokeTrace(local, new PyObject[] {pyFrame, LINE_EVENT, PyNone.INSTANCE});
+        invokeTrace(EVENT_LINE, local, new PyObject[] {pyFrame, LINE_EVENT, PyNone.INSTANCE});
+        return takeJump(frame, index);
     }
 
     /**
@@ -334,7 +422,7 @@ final class Tracing {
             return;
         }
         PyObject thrown = PyTuple.of(value.exceptionType(), value, value.traceback());
-        invokeTrace(local, new PyObject[] {pyFrame, EXCEPTION_EVENT, thrown});
+        invokeTrace(EVENT_EXCEPTION, local, new PyObject[] {pyFrame, EXCEPTION_EVENT, thrown});
     }
 
     // ---- call events ----------------------------------------------------------------------
@@ -367,7 +455,10 @@ final class Tracing {
         PyObject profile = profile();
         if (profile != null
                 && (legacy ? isProfiledCFunction(callable) : isCFunction(callable))) {
-            invokeProfile(profile, new PyObject[] {frame.frameObject(), C_CALL_EVENT, callable});
+            invokeProfile(
+                    EVENT_PROFILE,
+                    profile,
+                    new PyObject[] {frame.frameObject(), C_CALL_EVENT, callable});
             return true;
         }
         return false;
@@ -395,7 +486,10 @@ final class Tracing {
         if (profiled && profile != null) {
             // The argument of both the call and its return is the callable itself, which is what
             // `Lib/profile.py` keys its c-function names off.
-            invokeProfile(profile, new PyObject[] {frame.frameObject(), C_RETURN_EVENT, callable});
+            invokeProfile(
+                    EVENT_PROFILE,
+                    profile,
+                    new PyObject[] {frame.frameObject(), C_RETURN_EVENT, callable});
         }
     }
 
@@ -423,7 +517,10 @@ final class Tracing {
         }
         PyObject profile = profile();
         if (profiled && profile != null) {
-            invokeProfile(profile, new PyObject[] {frame.frameObject(), C_EXCEPTION_EVENT, callable});
+            invokeProfile(
+                    EVENT_PROFILE,
+                    profile,
+                    new PyObject[] {frame.frameObject(), C_EXCEPTION_EVENT, callable});
         }
     }
 

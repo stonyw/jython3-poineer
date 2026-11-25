@@ -103,15 +103,47 @@ final class CodeBuilder {
     private int column = -1;
     private int endColumn = -1;
 
+    /**
+     * Whether instructions get no source position at all.
+     *
+     * <p>Set while compiling unreachable statements: the reference compiles none of them, so theirs is
+     * the one location they can share with it — none. A traced program then cannot report them and
+     * no {@code f_lineno} jump can land on them.
+     */
+    private boolean unlocated;
+
+    boolean unlocated() {
+        return unlocated;
+    }
+
+    void unlocated(boolean value) {
+        unlocated = value;
+    }
+
     /** The location later instructions are given, taken from a syntax node. */
     void at(Ast node) {
         if (node == null) {
+            return;
+        }
+        if (unlocated) {
+            line = -1;
+            endLine = -1;
+            column = -1;
+            endColumn = -1;
             return;
         }
         line = node.lineno();
         endLine = node.endLineno();
         column = node.colOffset();
         endColumn = node.endColOffset();
+    }
+
+    /** Gives later instructions only a line, for a prologue the reference places at {@code co_firstlineno}. */
+    void atLine(int sourceLine) {
+        line = sourceLine;
+        endLine = sourceLine;
+        column = -1;
+        endColumn = -1;
     }
 
     Label newLabel() {

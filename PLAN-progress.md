@@ -5230,3 +5230,79 @@ commons-io 2.20.0／commons-lang3 3.18.0；只用其 bzip2 编码器）。两库
 **实测**：`RaisingTraceFuncTestCase` 6 ok/1 err → **7/7 ok**（`test_exception` 转绿）；
 `SkipLineEventsTraceTestCase` 11 → 15 ok。全套 `test_sys_settrace` 现 **448 ran / 58 ok / 317F /
 63E / 10S**（上一切片为 53/321/64/10）。剩余：`JumpTestCase` 63 err（第 2 项）、五类 fail（第 3 项）。
+
+## trace 收口（M6-e 13 后续）②：`f_lineno` 跳转面（2026-11-26）
+
+**参考实测（3.14.10，`/tmp/frame314.c` 的 `frame_lineno_set_impl`/`mark_stacks`/`marklines`）**：
+
+1. **写入门槛**：整数必须精确是 `int`（`bool` 拒绝），溢出为 `ValueError: lineno out of range`；
+   非 trace 回调内 `f_lineno can only be set in a trace function`；新帧的 `call` 事件 →
+   `can't jump from the 'call' trace event of a new frame`；真正的 `return`／`exception` 事件 →
+   `can only jump from a 'line' trace event`；profile 回调 → `can't jump during a call`；只有
+   `line`、生成器 resume 的 `call`、`yield` 的 `return` 三种事件允许移动。
+2. **地址选择**：`marklines` 只把「行变化的第一条指令」当地址；目标行取
+   `first_line_not_before(请求行)`，没有则 `line %d comes after the current code block`；请求行小于
+   `co_firstlineno` → `comes before`。
+3. **栈模型**：每条指令一组合法栈（每项 3 bit 的 kind：Iterator/Except/Object/Null/Lasti），
+   沿 fallthrough、各跳转双出口、异常表行（保留 level、按位记 lasti、压 Except）做不动点；
+   目标行的候选栈与当前指令栈 `compatible_stack` 比较（深的一方弹出到等深，再逐项比 kind），
+   取数值严格更大的候选。失败文案按 kind 具名：`can't jump into an 'except' block as there's no
+   exception`、`can't jump into a re-raising block as there's no location`、`can't jump into the
+   body of a for loop`、`incompatible stacks`、`can't jump from unreachable code`、
+   `stack to deep to analyze`。
+4. **跳转落地**：栈上多出的值被弹出（弹到 Except 时恢复被处理异常），未绑定的本地名先按
+   `RuntimeWarning: assigning None to %d unbound local%s` 归 None；若目标正是当前指令则不重派发
+   （同一行不重跑），否则 `instr_ptr` 指向目标并立刻从那里继续。`yield` 的 `return` 事件在值仍在
+   栈上时投递：在那里跳走会让帧**不挂起**、直接从新行继续（`test_jump_from_yield` 的 `[2,2,5]`）。
+5. **前端行表事实**（决定 `firstLine` 与目标行是否存在）：`try:` 行有一条自己的 `NOP`；处理器的
+   `PUSH_EXC_INFO` 与清理尾巴**没有**行；`RESUME`（及 prologue）在 `co_firstlineno`（装饰器行）；
+   `while True:`（无 `break`、无 `else`）之后与 `return`/`raise`/`break`/`continue` 之后的语句
+   参考**不编译**（没有行号），因此 `first_line_not_before` 找不到它们。
+
+**实现**：
+- `runtime/StackModel.java`（新）：参考的 kind 编码、`marklines`/`first_line_not_before`/
+  `mark_stacks`/`compatible`/`explain`，以及按参考 `opcode.stack_effect` 实测写下的
+  `effect(opcode, arg)`（`CALL`/`BUILD_*`/`UNPACK_*`/`LOAD_GLOBAL`/`LOAD_ATTR`/`LOAD_SPECIAL`/
+  `STORE_*` 等按参数；未知 opcode 抛内部错误具名，不猜）。
+- `runtime/FrameJump.java`（新）：按参考顺序做事件门槛、整数/溢出/边界、地址选择、栈比较、
+  未绑定名警告与 None 填充、弹栈（Except 恢复 `PyRuntime.setHandledException`）、落点。
+- `Tracing`：新增 `currentEvent()`（NEW_FRAME/RESUME/LINE/YIELD/RETURN/EXCEPTION/PROFILE）与
+  `recordJump`/`takeJump`；`line()` 改答「是否改派」；新增 `yieldEvent(frame, index, value)`，
+  在 `YIELD_VALUE` **入栈值尚在**时投递 `return` 事件（与参考的 `_YIELD_VALUE_EVENT` 同序）。
+- `Interpreter`：`line` 返回真即 `continue`（该指令不执行）；`YIELD_VALUE` 先投递 `yieldEvent`，
+  被移动就继续而不是挂起，未被移动才 `park` 后返回；`enter` 对已 `park` 的帧不再重复投递
+  `frameExit`（yield 的 return 事件已由指令处投递）。
+- `PyFrame.setLine` 接到 `FrameJump`（类型检查仍在最前，`bool` 拒绝）。
+- `front-native314`（同一语义面）：`try`/`try*` 的 `try:` 行补 `NOP`；处理器 `PUSH_EXC_INFO`
+  无行；`RESUME`/prologue 用 `atLine(co_firstlineno)`；新增 `deadCode`：`while True:`（无
+  `break`/`else`）与 `return`/`raise`/`break`/`continue` 之后的语句仍编译（保住作用域/局部名）
+  但**不带行号**（`CodeBuilder.unlocated`）。已知边界：`deadCode` 只在同一 block 内传播，嵌套
+  block 末尾的终止语句不会让外层其后语句失去行号（参考会丢；测试语料未触及）。
+
+**实测（jy3，`lib-python/3.14/test` 下 `PYTHONPATH=.`）**：`JumpTestCase` **99 ran / 99 ok / 0F /
+0E**（切片前 99/2/34/63；上一切片 99/29/21/49）。全套 `test_sys_settrace`：**448 ran / 158 ok /
+280F / 0E / 10S**（上一切片 448/58/317/63/10；报错面清零）。分测试类：
+
+| 测试类 | ran | ok | fail | err | skip |
+|---|---|---|---|---|---|
+| `JumpTestCase` | 99 | **99** | 0 | 0 | 0 |
+| `RaisingTraceFuncTestCase` | 7 | 7 | 0 | 0 | 0 |
+| `SkipLineEventsTraceTestCase` | 67 | 15 | 50 | 0 | 2 |
+| `TestEdgeCases` | 2 | 1 | 1 | 0 | 0 |
+| `TestExtendedArgs` | 2 | 0 | 2 | 0 | 0 |
+| `TestLinesAfterTraceStarted` | 68 | 11 | 55 | 0 | 2 |
+| `TestSetLocalTrace` | 68 | 11 | 55 | 0 | 2 |
+| `TraceOpcodesTestCase` | 68 | 3 | 63 | 0 | 2 |
+| `TraceTestCase` | 67 | 11 | 54 | 0 | 2 |
+
+回归对照：`test_profile` 7 例 6 ok/1F、`test_cprofile` 27 例 24 ok/3F、`test_sys_setprofile`
+29 例 27 ok/2F 与切片前一致；门禁 `:runtime:test :embedding:test :front-native314:test` 通过。
+
+**剩余具名项（第 3 项，行事件按 code location 投递）**：280 个 fail 全在五类行事件测试
+（`SkipLineEvents` 50、`TestLinesAfterTraceStarted` 55、`TestSetLocalTrace` 55、
+`TraceOpcodes` 63、`TraceTestCase` 54，含一条用例跨类重复计数）。同源两类：
+(a) 我方仍是「行号变化即发、同帧去重」，参考按 code location（每个行起始地址发一次，回跳时
+`f_lasti` 变小也发）；
+(b) 前端行归属仍有近似：`try` 正常路径的 `JUMP_FORWARD`、`POP_EXCEPT`/清理尾巴、`except` 处理器
+内部若干指令的行号与参考不同（例：`TraceTestCase.test_try_in_try` 在返回后多出
+`(2,'line')/(1,'line')/(0,'line')`），以及 `f_trace_opcodes` 尚未投递 `'opcode'` 事件。

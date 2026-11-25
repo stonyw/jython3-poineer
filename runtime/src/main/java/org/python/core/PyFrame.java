@@ -219,15 +219,16 @@ public final class PyFrame extends PyObject {
     /**
      * {@code fr.f_lineno = n}, which is only how a debugger moves execution from one line to another.
      *
-     * <p>CPython checks the value before it checks whether a trace function is running, so a write of a
-     * string complains about the string even here, where no write can be allowed. The integer check is
-     * exact-type, as {@code PyLong_CheckExact} is: a {@code bool} is refused.
+     * <p>The value is checked before anything else, as CPython checks it: the integer test is
+     * exact-type, so a {@code bool} is refused, and the refusal for a non-integer is the one a
+     * program reads whatever else is wrong. {@link FrameJump} then decides whether the frame may
+     * move and does it.
      */
-    private static void setLine(PyObject value) {
-        if (!(value instanceof PyInt)) {
+    private void setLine(PyObject value) {
+        if (!(value instanceof PyInt line)) {
             throw Slots.valueError("lineno must be an integer");
         }
-        throw Slots.valueError("f_lineno can only be set in a trace function");
+        FrameJump.setLine(this, line);
     }
 
     /** The names CPython's {@code frame_getsetlist} holds with no setter, and so never accepts a write to. */

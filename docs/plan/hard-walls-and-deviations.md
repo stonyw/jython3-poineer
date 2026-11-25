@@ -275,6 +275,16 @@ instructions 是 Java instructions，没有事件可报）；`sys.setprofile(f)`
 `marshal` 不能写 code object（stats 键含假帧的 cmd 对象）、缺 `_multiprocessing`、`__del__` 与
 生成器 close 的同步终结（§3.2 同源）；详见 `PLAN-progress.md`「M6-e 切片 13」。
 
+**后续（trace 收口②，2026-11-26）：`f_lineno` 跳转面不再是缺口**。`StackModel`（参考
+`mark_stacks` 的三位 kind 栈模型 + `marklines` + 参考实测的逐 opcode 栈效应）与 `FrameJump`
+（事件门槛、整数/溢出/边界、地址选择、栈兼容、未绑定名 `RuntimeWarning` + None、弹栈与落点）
+让 `frame.f_lineno = n` 与参考同解；`Tracing` 记「回调属于哪个事件」并支持行/`yield` 事件后的
+改派。前端行表同时对齐参考：`try:` 的 `NOP`、处理器 `PUSH_EXC_INFO` 无行、`RESUME` 在
+`co_firstlineno`、`while True`/`return`/`raise`/`break`/`continue` 之后语句无行。实测
+`JumpTestCase` 99/99 全绿。仍非结构性的余项：行事件仍按「行号变化 + 同帧去重」而非 code location
+（`f_trace_opcodes` 的 `'opcode'` 事件未投递），以及 `try` 正常路径与处理器尾巴的少量行归属近似，
+详见 `PLAN-progress.md`「trace 收口②」。
+
 ### 3.10 `sqlite3` 仍不做，zxJDBC 的 `-cp` 路线已兑现（2026-11-25）
 
 **偏差本身不变**：`sqlite3`／`_sqlite3` 是 C 绑定 libsqlite3，本运行时不做（§2 表第 3 行，切片
