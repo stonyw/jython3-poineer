@@ -166,3 +166,18 @@ KeyError 等），Python 类无法满足。安装假 `_decimal` 只会把中性 
 
 **影响哪些用例**：`test_decimal` 的 201 个 C 变体 skip；Py 变体 383 例全绿。详见
 `PLAN-progress.md`「M6-e 切片 5」。
+
+### 3.8 `bz2`／`lzma` 的原生编解码器在 JVM 上缺失（2026-11-25）
+
+**参考怎么做**：`bz2.py` 取 C `_bz2`（libbzip2），`lzma.py` 取 C `_lzma`（liblzma/xz）；两者
+都是原生库绑定，纯 Python 没有可用替代。
+
+**我方怎么做**：两个模块都不提供底层 C 模块，因此 `import bz2`/`import lzma` 失败，
+`test_bz2`、`test_lzma` 在导入期整模块 skip（`No module named '_bz2'` / `'_lzma'`）。
+
+**结构上做不到的**：JDK 的 `java.util.zip` 只有 DEFLATE/GZIP。仓库内 Jython 2.7 参照实现只通过
+第三方 `org.apache.commons.compress`（bzip2 与 xz 都在其中）达成；本运行时零第三方依赖，自研
+bzip2/xz 编解码超出范围，纯 Python 也无法生成合法压缩流。故不安装假 `_bz2`/`_lzma`。
+
+**影响哪些用例**：`test_bz2`、`test_lzma` 各整模块 skip。详见 `PLAN-progress.md`「M6-e 切片
+6／7」。

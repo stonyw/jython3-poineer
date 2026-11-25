@@ -4872,3 +4872,27 @@ C 变体类）。
 
 **结论**：`_decimal` 在 JVM 上是结构性缺口，停手并具名。`decimal` 继续走参考自带的
 `_pydecimal`，`test_decimal` 保持 **383 ok / 0F / 0E / 201S**。未改断言、未造值、未改 `Lib/`。
+
+
+## M6-e 切片 6：`bz2`（2026-11-25）——JVM 结构性硬墙，停手具名
+
+**任务**：P0 第 4 项。按参考 3.14 实测定位缺口后再实现；结构做不到的停手给证据并具名。
+
+**参考实测**：`Lib/bz2.py` 第 17 行 `from _bz2 import BZ2Compressor, BZ2Decompressor`——这是
+C/libbzip2 绑定，`bz2.py` 的其余部分（`BZ2File`、`compress`/`decompress`、`open`）都建在它上面。
+`test.test_bz2` 在导入期经 `support.import_module('bz2')` 抛
+`SkipTest: No module named '_bz2'`，整模块只有 1 个 skip（0 ran）。
+
+**为什么是硬墙**：JDK 的 `java.util.zip` 只有 DEFLATE/GZIP，没有 bzip2。仓库内
+`refs/jython-2.7/src/org/python/modules/bz2/` 的实现直接 import 第三方
+`org.apache.commons.compress`（`BZip2CompressorInputStream`/`BZip2CompressorOutputStream`）；
+本运行时 `runtime/build.gradle.kts` 目前零第三方依赖，引入它属于构建策略决策。自研 bzip2
+（BWT/MTF/Huffman/RLE 的编解码）工作量与正确性风险都超出「运行时收尾」。而纯 Python 没有
+bzip2 编码器，无法在不造字节的前提下顶替 `_bz2`，故不安装假模块。
+
+**可达路径（供决策）**：(a) 引入 `commons-compress` 依赖，按 `_bz2` 的 API 写
+`BZ2Compressor`/`BZ2Decompressor`；(b) 从零移植 bzip2 编解码。两者都需先决定「是否接受第三方
+依赖」。
+
+**结论**：`bz2` 是 JVM 结构性缺口，停手并具名；`test_bz2` 维持整模块 skip。未改断言、未造值、
+未改 `Lib/`。
