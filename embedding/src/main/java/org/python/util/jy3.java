@@ -780,6 +780,11 @@ public final class jy3 {
         // and the loader a class is fetched through — and both freeze on first use. Here is the one
         // point all program forms pass through before anything can import.
         JavaInterop.addClassPath(classPath);
+        // The JVM's own lookups go through the context loader, not through jy3's: a jar named with `-cp`
+        // is not otherwise visible to DriverManager or ServiceLoader, so a JDBC driver would load here
+        // and still be refused there. One loader for both halves keeps `import java` and the JVM
+        // looking at the same classes.
+        Thread.currentThread().setContextClassLoader(JavaInterop.classLoader());
         PyRuntime.setSourceCompiler(sourceCompiler);
         // The cache form a `py_compile` file carries, from the same front end that built the code
         // object. Without it the writers refuse rather than emit CPython marshal bytes.

@@ -4957,3 +4957,48 @@ runtime`（`PyRuntime.java:2708`，§1 第 4 条硬墙）；`sys.monitoring` 只
 
 **结论**：`cProfile` 是 JVM 结构性缺口，停手并具名；`test_cprofile` 维持整模块导入失败，
 `test_profile` 维持 4 ok/3F。未改断言、未造值、未改 `Lib/`。
+
+
+## M6-e 切片 9：sqlite3 走 zxJDBC——`-cp` 上的驱动第一次真正可达（2026-11-25）
+
+**任务**：P0 第 7 项。`_sqlite3`／`sqlite3` 维持不做（切片 66 的决定，盘点见
+`docs/sqlite3-inventory.md`），本轮把 zxJDBC 这条替代路线上的实际缺口补上。
+
+**参考实测**：`python3.14 -m unittest test.test_sqlite3` → **514 例 OK（skip 6）**；jy3 侧
+`test.test_sqlite3` 整包在收集期 `SkipTest`（`test/test_sqlite3/__init__.py:4` 的
+`import_helper.import_module('_sqlite3')`），0 ran、514 例不可达；`import sqlite3` 止于
+`Lib/sqlite3/dbapi2.py` 的 `from _sqlite3 import *`。
+
+**实测缺口（改前）**：`jy3 -cp /tmp/sqlite-jdbc-3.54.1.0.jar` 连接 `jdbc:sqlite::memory:` 仍是
+`InterfaceError: ... no usable driver was found`；同一个 jar 放到 JVM 类路径
+（`java -cp 'embedding/build/install/jy3/lib/*:/tmp/sqlite-jdbc-3.54.1.0.jar' org.python.util.jy3`）
+则全部断言通过。两个原因：`-cp` 只进了 javainterop 的 `PackageIndex.extraLoader`（`import java`
+取类用），`ZxJdbcModule` 用 `ZxJdbcModule.class.getClassLoader()` 找驱动；而
+`DriverManager.getConnection` 还按**调用方** loader 过滤驱动（`isDriverAllowed`），跨 loader 注册
+的驱动一样被拒。错误文案里“用 `-cp` 把 jar 放上”的指引因此是空话。
+
+**实现**：`PackageIndex.classLoader()` 暴露 `-cp` 的 loader（`load()` 改用它，行为不变），
+`JavaInterop.classLoader()` 转出，`jy3.start` 在 `addClassPath` 之后把它设为当前线程的 context
+loader（JVM 自己的 `DriverManager`／`ServiceLoader` 查的就是它）；`ZxJdbcModule` 先按 context
+loader 取驱动类并实例化，直接 `Driver.connect(url, properties)`，取不到时落回
+`DriverManager.getConnection` 旧路径。URL→驱动类推断、`lookup()` 的形状、无驱动时的文案均未改。
+
+**实测（改后，脚本 `/tmp/sql_e2e.py`，驱动 sqlite-jdbc 3.54.1.0，8 行断言）**：
+
+| 路径 | 结果 |
+|---|---|
+| `jy3 -cp jar`（改前） | `InterfaceError: no usable driver was found` |
+| `java -cp jy3/lib/*:jar` | 8 行全过 |
+| `jy3 -cp jar`（改后） | 8 行全过：`apilevel 2.0`／`threadsafety 1`／`paramstyle qmark`；create、executemany、`lastrowid=2`、`fetchall`／`fetchone`／`fetchmany`；`IntegrityError`（`SQLCode: 19` 命中）；`OperationalError`；close |
+| `jy3` 不带驱动 | 文案不变，并列出 `Drivers registered with java.sql.DriverManager: none` |
+
+**剩余具名项**：`sqlite3`／`_sqlite3` 仍不存在（`test_sqlite3` 514 例不可达，整包 skip）；
+即便照 §5 的清单补 `_sqlite3`，JDBC 也给不出 SQLite 的 `sqlite_version`、`complete_statement`、
+`create_function`／`create_collation`／`set_authorizer`／`set_progress_handler`、`iterdump`、
+`Backup`、`Blob`、`serialize`／`deserialize`、`threadsafety=3` 等面，测试会由 skip 变红（同
+§3.7 `_decimal` 的取舍），故维持不做。
+
+**门禁**：`./gradlew :runtime:test :embedding:test :front-native314:test` → BUILD SUCCESSFUL。
+
+**结论**：zxJDBC 的 `-cp` 路线由“文档承诺”变为可用（`jdbc:sqlite:` 端到端 8 行断言通过，且无驱动
+时文案不变）；`sqlite3` 维持具名的“不做，改走 zxJDBC”。未改断言、未造值、未改 `Lib/`。

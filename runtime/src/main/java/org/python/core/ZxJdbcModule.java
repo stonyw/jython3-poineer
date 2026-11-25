@@ -2,6 +2,7 @@ package org.python.core;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
+import java.sql.Connection;
 import java.sql.Driver;
 import java.sql.DriverManager;
 import java.sql.SQLException;
@@ -23,8 +24,9 @@ import java.util.Properties;
  * {@code PyStatement} layering — a driver's values are read and written here directly, so what a query
  * keeps is exactly what the driver answered.
  *
- * <p>The driver is not a dependency of this runtime. It is looked for on the classpath at connect time,
- * and a URL whose driver is not there is refused with a message that names the URL, the driver class
+ * <p>The driver is not a dependency of this runtime. It is looked for at connect time through the
+ * thread's context loader — where {@code jy3 -cp} puts a jar — and then through the runtime's own, and
+ * a URL whose driver is not there is refused with a message that names the URL, the driver class
  * that was tried and the drivers {@link DriverManager} has.
  *
  * <p>Nothing here rewrites SQL: {@code ?} is JDBC's own placeholder, {@code nativeSQL} hands the text
@@ -242,34 +244,93 @@ final class ZxJdbcModule {
         arity("lookup", positional(args, kwNames), 1, 1);
         String name = Slots.str(args[0]);
         try {
-            Class<?> type = Class.forName(name, true, ZxJdbcModule.class.getClassLoader());
-            return new PyJavaObject(type.getDeclaredConstructor().newInstance());
+            return new PyJavaObject(newInstance(name));
         } catch (Throwable missing) {
             throw PyRaise.raise(INTERFACE_ERROR, driverMissing(name, missing));
         }
     }
 
     /**
+     * A fresh instance of a class named by the caller, fetched through the loader the JVM hands to JDBC.
+     *
+     * <p>The context loader comes first, because that is where {@code jy3 -cp}, an application server or
+     * a test harness puts a driver jar; the runtime's own loader answers when the driver really is a
+     * dependency of the runtime.
+     */
+    private static Object newInstance(String name) throws Exception {
+        Exception absent = null;
+        for (ClassLoader loader : driverLoaders()) {
+            try {
+                return Class.forName(name, true, loader).getDeclaredConstructor().newInstance();
+            } catch (ClassNotFoundException notThere) {
+                absent = notThere;
+            }
+        }
+        throw absent == null ? new ClassNotFoundException(name) : absent;
+    }
+
+    private static List<ClassLoader> driverLoaders() {
+        List<ClassLoader> loaders = new ArrayList<>(2);
+        ClassLoader context = Thread.currentThread().getContextClassLoader();
+        if (context != null) {
+            loaders.add(context);
+        }
+        ClassLoader own = ZxJdbcModule.class.getClassLoader();
+        if (own != null && own != context) {
+            loaders.add(own);
+        }
+        return loaders;
+    }
+
+    private static Driver driverInstance(String name) throws Exception {
+        Object instance = newInstance(name);
+        if (instance instanceof Driver driver) {
+            return driver;
+        }
+        throw new ClassCastException(name + " is not a java.sql.Driver");
+    }
+
+    /**
      * Opens the connection, turning "no driver" into a message that says what to put where.
      *
      * <p>A driver named by the caller has to load: that is what naming it means, and it is also what
-     * Jython 2 does. A driver inferred from the URL does not, because {@link DriverManager} may find one
-     * that was registered without the guessed class name ever being loaded.
+     * Jython 2 does. A driver inferred from the URL does not, because a driver may have registered
+     * itself without the guessed class name ever being loaded.
+     *
+     * <p>A driver that does load is asked to connect directly. {@link DriverManager} accepts only the
+     * drivers its own caller can see, so one fetched through the context loader — which is how a {@code
+     * -cp} jar arrives — would be loaded here and still refused there.
      */
     private static PyObject open(String url, String driver, Properties properties) {
         String attempted = driver != null ? driver : knownDriver(url);
         String attempt;
+        Driver loaded = null;
         if (attempted == null) {
             attempt = "no driver class is known for this URL";
         } else {
             try {
-                Class.forName(attempted, true, ZxJdbcModule.class.getClassLoader());
+                loaded = driverInstance(attempted);
                 attempt = "loaded";
             } catch (Throwable missing) {
                 attempt = "not found (" + describe(missing) + ")";
                 if (driver != null) {
                     throw PyRaise.raise(INTERFACE_ERROR, noDriverMessage(url, driver, attempt));
                 }
+            }
+        }
+
+        if (loaded != null) {
+            try {
+                Connection connection = loaded.connect(url, properties);
+                if (connection == null) {
+                    throw PyRaise.raise(INTERFACE_ERROR, noDriverMessage(url, attempted, attempt));
+                }
+                return new PyZxConnection(connection);
+            } catch (SQLException failure) {
+                if (noDriver(failure)) {
+                    throw PyRaise.raise(INTERFACE_ERROR, noDriverMessage(url, attempted, attempt));
+                }
+                throw sqlException(failure);
             }
         }
 

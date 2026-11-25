@@ -57,6 +57,18 @@ public final class JavaInterop {
     }
 
     /**
+     * The loader the entries given to {@link #addClassPath} are fetched through.
+     *
+     * <p>A program that stands in for {@code jy3} should set it as the thread's context class loader:
+     * that is the loader the JVM's own lookups — {@link java.sql.DriverManager}, {@link
+     * java.util.ServiceLoader} — consult, and without it a jar on {@code -cp} is visible to {@code
+     * import java} but invisible to them.
+     */
+    public static ClassLoader classLoader() {
+        return PackageIndex.classLoader();
+    }
+
+    /**
      * Turn a Java {@code Throwable} into the Python exception of the same name.
      *
      * <p>Its class is the {@link PyJavaType} of the Java class, so {@code e.__class__.__name__} is

@@ -32,7 +32,7 @@
 |---|---|---|
 | `_csv` | 已实现 | 切片 37 |
 | `_ssl` | 已实现（基础面） | 切片 47 |
-| `_sqlite3` | **不做**；改走 `zxJDBC`（JDBC 上的 DB-API 2.0） | 切片 65–67，盘点见 `docs/sqlite3-inventory.md` |
+| `_sqlite3` | **不做**；改走 `zxJDBC`（JDBC 上的 DB-API 2.0） | 切片 65–67，盘点见 `docs/sqlite3-inventory.md`；切片 9 修好 `-cp` 的驱动加载 |
 | `_symtable` | 已实现 | 切片 72 |
 | `_statistics` | 已实现 | 切片 74 |
 | `termios`／`pty` | 已实现（平台相关项） | 切片 71 |
@@ -218,3 +218,17 @@ instructions 是 Java instructions，没有事件可报）；`sys.setprofile(f)`
 
 **可达路径（供决策）**：在解释器循环里加帧事件后端（等同于兑现 §1 第 4 条的 `settrace`／PEP 669
 面），再照 `_lsprof.c` 写 profiler。这是解释器级工程，不属于「扩展模块补齐」。
+
+### 3.10 `sqlite3` 仍不做，zxJDBC 的 `-cp` 路线已兑现（2026-11-25）
+
+**偏差本身不变**：`sqlite3`／`_sqlite3` 是 C 绑定 libsqlite3，本运行时不做（§2 表第 3 行，切片
+66 决定），DB-API 需求走 `zxJDBC`。`test_sqlite3` 在收集期整包 skip（`test_sqlite3/__init__.py:4`
+的 `_sqlite3` 检查），514 例不可达；参考 3.14 为 514 例 OK（skip 6）。
+
+**本轮补的是替代路线的缺口（不是硬墙）**：`jy3 -cp sqlite-jdbc.jar` 连接 `jdbc:sqlite::memory:`
+原先仍报 `no usable driver was found`——`-cp` 只进了 javainterop 的 `PackageIndex.extraLoader`，
+`ZxJdbcModule` 用自己的 loader 找驱动；而 `DriverManager.getConnection` 还按调用方 loader 过滤驱动。
+现由 `PackageIndex.classLoader()`／`JavaInterop.classLoader()` 暴露该 loader，`jy3.start` 设为线程
+context loader，`ZxJdbcModule` 经 context loader 取驱动并直接 `Driver.connect`，失败才落回
+`DriverManager`。实测同一脚本 8 行断言全过（改前失败），无驱动时文案不变。细节见
+`docs/sqlite3-inventory.md` §7 与 `PLAN-progress.md`「M6-e 切片 9」。

@@ -136,3 +136,29 @@ dup org.sqlite.SQLiteException | [SQLITE_CONSTRAINT_PRIMARYKEY] A PRIMARY KEY co
 
 - 只做了盘点与本文件；未改 `build.gradle.kts`／`libs.versions.toml`，未加依赖，未写 `_sqlite3` 任何代码。
 - PLAN 双文件记「待依赖决策」，不把 `_sqlite3` 写进「明确不做」（它取决于你的选择）。
+
+## 7. 2026-11-25 复测：`-cp` 上的驱动第一次真正进到 zxJDBC
+
+**改前实测**：`jy3 -cp sqlite-jdbc-3.54.1.0.jar` 连 `jdbc:sqlite::memory:` 仍是
+`InterfaceError: ... no usable driver was found`；把同一个 jar 放到 JVM 类路径
+（`java -cp 'embedding/build/install/jy3/lib/*:/tmp/sqlite-jdbc-3.54.1.0.jar' org.python.util.jy3`）
+则通过。两颗螺丝没对上：
+
+1. `-cp` 的条目只进了 javainterop 的 `PackageIndex.extraLoader`（`import java` 取类用的 loader），
+   `ZxJdbcModule` 却用 `ZxJdbcModule.class.getClassLoader()` 找驱动，看不到它。
+2. 仅把 `-cp` 的 loader 设为线程 context loader 也不够：`DriverManager.getConnection` 按**调用方**
+   的 loader 过滤驱动（`isDriverAllowed`），跨 loader 注册的驱动仍被拒绝。
+
+**改法**：`PackageIndex.classLoader()` 暴露 `-cp` 的 loader（`load()` 改用它，行为不变）→
+`JavaInterop.classLoader()` 转出 → `jy3.start` 在 `addClassPath` 后设为当前线程的 context loader；
+`ZxJdbcModule` 先按 context loader 取驱动类、实例化并直接 `Driver.connect(url, properties)`
+（`DriverManager` 随后也是这么调的），取不到才落回 `DriverManager.getConnection` 旧路径。
+URL→驱动类推断、`lookup()` 形状、无驱动文案都未改。
+
+**改后实测**（同一脚本 `/tmp/sql_e2e.py`，sqlite-jdbc 3.54.1.0，8 行断言）：`jy3 -cp jar` 全过
+——`apilevel 2.0`／`threadsafety 1`／`paramstyle qmark`；create、executemany、`lastrowid=2`、
+`fetchall`／`fetchone`／`fetchmany`、`IntegrityError`（`SQLCode: 19` 命中）、`OperationalError`、close；
+无驱动时文案不变并列出 `Drivers registered with java.sql.DriverManager: none`。
+
+**`sqlite3`／`_sqlite3` 的结论不变**：仍不做（§4／§5）。`test_sqlite3` 仍整包在收集期 skip
+（`test/test_sqlite3/__init__.py:4`），514 例不可达；参考 3.14 为 514 例 OK（skip 6）。

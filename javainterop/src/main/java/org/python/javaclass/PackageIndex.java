@@ -169,14 +169,23 @@ final class PackageIndex {
      * the caller that knows how to phrase the failure.
      */
     static Class<?> load(String binaryName) {
-        ClassLoader loader = extraLoader;
         try {
-            return Class.forName(
-                    binaryName, false,
-                    loader == null ? PackageIndex.class.getClassLoader() : loader);
+            return Class.forName(binaryName, false, classLoader());
         } catch (ClassNotFoundException | LinkageError absent) {
             return null;
         }
+    }
+
+    /**
+     * The loader {@code -cp} entries are fetched through, or the runtime's own when there are none.
+     *
+     * <p>Also what the launching program should hand the JVM as the context class loader, so that a
+     * service the JVM looks up through it — a JDBC driver, a {@link java.util.ServiceLoader} — is found
+     * in the same namespace as {@code import java} of the same jar.
+     */
+    static ClassLoader classLoader() {
+        ClassLoader loader = extraLoader;
+        return loader == null ? PackageIndex.class.getClassLoader() : loader;
     }
 
     /** The package half of a class name, which is what {@code __module__} of a Java class reports. */

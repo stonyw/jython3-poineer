@@ -88,6 +88,16 @@ M6 整体 = Python 扩展模块的兼容。批次按**对目标的实际价值**
 > 抛 `TypeError` 使 `cProfile.run()` 直接崩，信号更差，故不安装。`test_cprofile` 维持整模块导入
 > 失败，`test_profile` 维持 7 例 4 ok/3F。详见 [PLAN-progress.md](../../PLAN-progress.md)
 > 「M6-e 切片 8」与 [hard-walls-and-deviations.md](hard-walls-and-deviations.md) §3.9。
+>
+> **`sqlite3`／zxJDBC（2026-11-25）**：P0 第 7 项。`_sqlite3`／`sqlite3` 维持不做（切片 66），
+> 本轮补上替代路线的实际缺口：`jy3 -cp sqlite-jdbc.jar` 原先仍报 `no usable driver was found`
+> ——`-cp` 只进了 javainterop 的 `PackageIndex.extraLoader`，且 `DriverManager` 按调用方 loader 过滤
+> 驱动。现由 `PackageIndex.classLoader()`／`JavaInterop.classLoader()` 暴露该 loader，
+> `jy3.start` 设为线程 context loader，`ZxJdbcModule` 经 context loader 取驱动并直接
+> `Driver.connect`，失败才落回 `DriverManager`。实测 `jdbc:sqlite:` 端到端 8 行断言全过（改前同一
+> 命令失败），无驱动文案不变。`test_sqlite3` 仍整包 skip（514 例不可达，参考 514 例 OK/skip 6）。
+> 详见 [PLAN-progress.md](../../PLAN-progress.md)「M6-e 切片 9」与
+> [sqlite3-inventory.md](../../sqlite3-inventory.md) §7。
 
 **为什么这样排**：M6-b 的三项是 §3.2.1 第 12 条点名「还没做」的项，且分别松开一整族测试
 （`test_xml_etree_c`）、`queue` 加速面与 `test_types` 两例。M6-c 只留「hooks 真调用」与
