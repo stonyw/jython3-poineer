@@ -4897,6 +4897,9 @@ bzip2 编码器，无法在不造字节的前提下顶替 `_bz2`，故不安装�
 **结论**：`bz2` 是 JVM 结构性缺口，停手并具名；`test_bz2` 维持整模块 skip。未改断言、未造值、
 未改 `Lib/`。
 
+> **后续（M6-e 切片 12，2026-11-25）**：本节的硬墙已被用户授权推翻——走可达路径 (a)，引入
+> `commons-compress` 并实现 `_bz2`；`test_bz2` 现为 101 ok/1S/0F/0E，见「M6-e 切片 12」。
+
 
 ## M6-e 切片 7：`lzma`（2026-11-25）——JVM 结构性硬墙，停手具名
 
@@ -4917,6 +4920,10 @@ bzip2 编码器，无法在不造字节的前提下顶替 `_bz2`，故不安装�
 
 **结论**：`lzma` 是 JVM 结构性缺口，停手并具名；`test_lzma` 维持整模块 skip。未改断言、未造值、
 未改 `Lib/`。
+
+> **后续（M6-e 切片 12，2026-11-25）**：本节的硬墙已被用户授权推翻——走可达路径 (a)，引入
+> `org.tukaani:xz` 并实现 `_lzma`（三容器 + filter chain）；`test_lzma` 现为 118 ok/1S/2F/0E，
+> 余 2 例具名于 §3.8 与「M6-e 切片 12」。
 
 
 ## M6-e 切片 8：`cProfile`（2026-11-25）——JVM 结构性硬墙（无帧事件源），停手具名
@@ -5002,3 +5009,54 @@ loader 取驱动类并实例化，直接 `Driver.connect(url, properties)`，取
 
 **结论**：zxJDBC 的 `-cp` 路线由“文档承诺”变为可用（`jdbc:sqlite:` 端到端 8 行断言通过，且无驱动
 时文案不变）；`sqlite3` 维持具名的“不做，改走 zxJDBC”。未改断言、未造值、未改 `Lib/`。
+
+## M6-e 切片 12：`bz2`／`lzma` 由纯 Java 库承载（2026-11-25）——推翻切片 6／7 的硬墙
+
+**参考实测**：`python3.14 -m unittest test.test_bz2` → 102 例 OK（skip 1）；`test.test_lzma`
+→ 121 例 OK（skip 1）。
+
+**改前**：`_bz2`／`_lzma` 不存在，`import bz2`／`import lzma` 失败，两模块整模块 skip。
+
+**依赖（写入 PLAN D10）**：`org.tukaani:xz:1.10`（0BSD，XZ/ALONE/RAW 与 filter chain）+
+`org.apache.commons:commons-compress:1.28.0`（Apache-2.0，传递 commons-codec 1.19.0／
+commons-io 2.20.0／commons-lang3 3.18.0；只用其 bzip2 编码器）。两库纯 Java、无 JNI。
+
+**实现**：
+- `Bz2Module`（新文件）：`BZ2Compressor`／`BZ2Decompressor` 两个类型进 `PyType`，`Constructors`
+  接手 `BZ2Compressor(...)`。压缩走 commons-compress 流式输出（`compress` 返回新增字节，
+  `flush` 收尾）；解压是自写严格解码器（libbzip2 `decompress.c` 转写），区分"流中途缺数据"
+  （短读，`needs_input` True）与"位流损坏"（`OSError: Invalid data stream`）。`compresslevel`
+  1..9，越界 `ValueError`；`__new__(X)` 丢弃与 type 相同的前导参数。
+- `LzmaModule`（新文件）：`LZMACompressor`／`LZMADecompressor`、`LZMAError`，常量面
+  `FORMAT_*`／`CHECK_*`／`FILTER_*`／`MF_*`／`MODE_*`／`PRESET_DEFAULT|EXTREME`，
+  `is_check_supported`、`_encode_filter_properties`／`_decode_filter_properties`。
+  XZ/ALONE/RAW 三容器走 xz-java；RAW 的 LZMA2 chunk 头先自行校验属性（字段序实测
+  `control, usize_hi, usize_lo, csize_hi, csize_lo, props`）；DELTA 的 `dist` 限定 1..256。
+  `decompress(data, max_length=-1)` 用"累积输入 + 重放 + 已产出计数"实现，`needs_input`／
+  `eof`／`unused_data`／`check` 与失败后 `LZMAError("Internal error")` 对齐参考。
+- 两处 IO 层缺口顺带修掉：`open(fd, 'rb'/'wb')` 指向真实文件时改走
+  `PyFileIO.forDescriptor`（以前是管道流，`seekable()` False）；`open(bytes_path)` 的 `name`
+  保留 bytes 原对象（`PyFileIO.displayName`）。
+
+**实测（jy3）**：
+
+| 模块 | 参考 | jy3 | 余项 |
+|---|---|---|---|
+| `test_bz2` | 102 例 OK（skip 1） | **101 ok / 1 skip / 0F / 0E** | 无 |
+| `test_lzma` | 121 例 OK（skip 1） | **118 ok / 1 skip / 2F / 0E** | 2 例，见下 |
+
+**剩余具名项**（同一原因：xz-java 的 `LZMA2InputStream` 按整 chunk 解码）：
+- `test_decompressor_chunks_maxsize`：探针实测 992 字节 chunk 给 498 字节输入 → 0 字节输出 +
+  `EOFException`；给满 992 字节 → 1921 字节。参考（liblzma 符号级增量）半个 `COMPRESSED_XZ`
+  就能交出 100 字节并保持 `needs_input=False`。
+- `test_decompressor_bad_input` 的两个 RAW 子例：同一行为把 liblzma 的 `LZMA_DATA_ERROR`
+  藏住（参考第 20 字节即报 `Corrupt input data`，我方返回 `b''`）。另两个子例已按参考报
+  `LZMAError("Input format not supported by decoder")`。补齐需自写 LZMA range decoder，停手具名。
+
+**回归对照**：`test_io` 675 例（526 ok/72F/57E/20S）与 `test_fileio` 100 例（80 ok/13F/4E/3S）
+在 IO 改动前后逐项相同（stash 前后各测一次）。
+
+**门禁**：`./gradlew :runtime:test :embedding:test :front-native314:test` → BUILD SUCCESSFUL。
+
+**结论**：两条压缩模块从"整模块 skip"变为按参考语义可用；`Lib/` 未改、断言未改、未造值；
+余 2 例按 §3.8 具名。

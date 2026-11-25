@@ -73,6 +73,12 @@ final class Constructors {
         if (HashlibModule.constructs(type)) {
             return HashlibModule.constructWithType(type, args, keywordNames);
         }
+        if (Bz2Module.constructs(type)) {
+            return Bz2Module.constructWithType(type, args, keywordNames);
+        }
+        if (LzmaModule.constructs(type)) {
+            return LzmaModule.constructWithType(type, args, keywordNames);
+        }
         if (type == PyType.FLOAT) {
             return floating(args, keywordNames);
         }

@@ -277,6 +277,10 @@ public final class ExceptionTypes {
     /** {@code zlib.error}: the one failure the compression module raises. */
     public static final PyType ZLIB_ERROR = child("error", EXCEPTION).filedUnder("zlib.error");
 
+    /** {@code _lzma.LZMAError}: the one failure {@code _lzma} raises. */
+    public static final PyType LZMA_ERROR =
+            child("LZMAError", EXCEPTION).filedUnder("_lzma.LZMAError");
+
     /**
      * {@code termios.error}: a plain {@code Exception}, deliberately not an {@code OSError}, so its
      * {@code args} stay the {@code (errno, text)} pair the reference hands back.

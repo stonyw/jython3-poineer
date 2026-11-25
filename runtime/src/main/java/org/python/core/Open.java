@@ -115,6 +115,10 @@ final class Open {
 
         String ioMode = ioMode(parsed);
         PyFileIO raw = descriptor(path, parsed, ioMode);
+        if (file instanceof PyBytes spelling) {
+            // `name` hands back the object the caller used, so a bytes path stays bytes.
+            raw.displayName(spelling);
+        }
         if (parsed.binary) {
             return buffering == 0
                     ? raw
@@ -252,9 +256,17 @@ final class Open {
             throw Slots.notImplemented(
                     "open() on a file descriptor for reading and writing at once");
         }
-        PyFileIO raw = parsed.writable()
-                ? new PyFileIO(Integer.toString(fd), Fds.outputStream(fd), fd, closefd)
-                : new PyFileIO(Integer.toString(fd), Fds.inputStream(fd), fd, closefd);
+        PyFileIO raw;
+        if (Fds.isFile(fd)) {
+            // One direction over a real file is still a seekable handle, not a pipe end: `FileIO`
+            // must answer `seek`/`tell` and `seekable()` True like the reference's descriptor does.
+            raw = PyFileIO.forDescriptor(Integer.toString(fd), fd, closefd,
+                    parsed.readable(), parsed.writable(), parsed.appending, ioMode(parsed));
+        } else {
+            raw = parsed.writable()
+                    ? new PyFileIO(Integer.toString(fd), Fds.outputStream(fd), fd, closefd)
+                    : new PyFileIO(Integer.toString(fd), Fds.inputStream(fd), fd, closefd);
+        }
         return buffering == 0
                 ? raw
                 : new PyBufferedReader(

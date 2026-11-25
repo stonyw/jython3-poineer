@@ -1882,6 +1882,22 @@ public class PyType extends PyObject {
     public static final PyType ZLIB_DECOMPRESSOR =
             builtin("_ZlibDecompressor").filedUnder("zlib._ZlibDecompressor").withoutNew();
 
+    /** {@code _bz2.BZ2Compressor}: the state {@code bz2.BZ2Compressor} feeds. */
+    public static final PyType BZ2_COMPRESSOR =
+            builtin("BZ2Compressor").filedUnder("_bz2.BZ2Compressor");
+
+    /** {@code _bz2.BZ2Decompressor}: the state {@code bz2.BZ2Decompressor} feeds. */
+    public static final PyType BZ2_DECOMPRESSOR =
+            builtin("BZ2Decompressor").filedUnder("_bz2.BZ2Decompressor");
+
+    /** {@code _lzma.LZMACompressor}: the state {@code lzma.LZMACompressor} feeds. */
+    public static final PyType LZMA_COMPRESSOR =
+            builtin("LZMACompressor").filedUnder("_lzma.LZMACompressor");
+
+    /** {@code _lzma.LZMADecompressor}: the state {@code lzma.LZMADecompressor} feeds. */
+    public static final PyType LZMA_DECOMPRESSOR =
+            builtin("LZMADecompressor").filedUnder("_lzma.LZMADecompressor");
+
     /** {@code _hashlib.HASH}: a fixed-length digest object. */
     public static final PyType HASH = builtin("HASH").filedUnder("_hashlib.HASH").withoutNew();
 

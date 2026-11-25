@@ -167,20 +167,68 @@ KeyError 等），Python 类无法满足。安装假 `_decimal` 只会把中性 
 **影响哪些用例**：`test_decimal` 的 201 个 C 变体 skip；Py 变体 383 例全绿。详见
 `PLAN-progress.md`「M6-e 切片 5」。
 
-### 3.8 `bz2`／`lzma` 的原生编解码器在 JVM 上缺失（2026-11-25）
+### 3.8 `bz2`／`lzma`：JDK 无原生编解码器，改由纯 Java 库承载（2026-11-25，原硬墙在 M6-e 切片 12 拆除）
 
 **参考怎么做**：`bz2.py` 取 C `_bz2`（libbzip2），`lzma.py` 取 C `_lzma`（liblzma/xz）；两者
 都是原生库绑定，纯 Python 没有可用替代。
 
-**我方怎么做**：两个模块都不提供底层 C 模块，因此 `import bz2`/`import lzma` 失败，
-`test_bz2`、`test_lzma` 在导入期整模块 skip（`No module named '_bz2'` / `'_lzma'`）。
+**原先的结论（切片 6／7）**：JDK 的 `java.util.zip` 只有 DEFLATE/GZIP，本运行时零第三方依赖，
+自研 bzip2/xz 编解码超出范围，故 `_bz2`／`_lzma` 不存在，`test_bz2`、`test_lzma` 在导入期整
+模块 skip。
 
-**结构上做不到的**：JDK 的 `java.util.zip` 只有 DEFLATE/GZIP。仓库内 Jython 2.7 参照实现只通过
-第三方 `org.apache.commons.compress`（bzip2 与 xz 都在其中）达成；本运行时零第三方依赖，自研
-bzip2/xz 编解码超出范围，纯 Python 也无法生成合法压缩流。故不安装假 `_bz2`/`_lzma`。
+**本轮怎么做**：引入两处纯 Java 依赖（D10），按参考 3.14 的 C 模块面实现两个内建模块：
 
-**影响哪些用例**：`test_bz2`、`test_lzma` 各整模块 skip。详见 `PLAN-progress.md`「M6-e 切片
-6／7」。
+- `_bz2`（`Bz2Module`）：压缩走 commons-compress 的 `BZip2CompressorOutputStream`（levels
+  1/5/9 的输出与参考逐字节一致，含空流 `BZh9\x17rE8P\x90...`）；解压是文件内自写的严格解码器
+  （libbzip2 `decompress.c` 的转写）。选择自写解压的原因是参考要区分两类失败：数据在流中途结束
+  是"短读"（`needs_input` 保持 True），位流损坏是 `OSError`；第三方流式解码器只给一个异常。
+  `compress` 走流式增量（每次返回新增字节），与参考的"块未满不吐字节"一致。
+- `_lzma`（`LzmaModule`）：XZ/ALONE/RAW 三容器走 xz-java（`SingleXZInputStream`、
+  `LZMAInputStream`、`XZOutputStream`、`LZMAOutputStream`）；filter chain（DELTA/BCJ/LZMA1/
+  LZMA2 组合）与 `_encode_filter_properties`／`_decode_filter_properties` 的字节布局按参考实测
+  实现；`FORMAT_RAW` 的 LZMA2 chunk 头先自行校验属性字节（字段序实测为
+  `control, usize_hi, usize_lo, csize_hi, csize_lo, props`），因为 xz-java 要到整块解码才报错。
+
+**依赖（版本与许可实测自 POM）**：`org.tukaani:xz:1.10`（0BSD）；`org.apache.commons:commons-compress:1.28.0`
+（Apache-2.0，传递 `commons-codec:1.19.0`、`commons-io:2.20.0`、`commons-lang3:3.18.0`，均
+Apache-2.0）。两库都是纯 Java，无 JNI。
+
+**实测（改后，参考为 3.14.10 对拍）**：
+
+| 模块 | 参考 | jy3 现状 | 余项 |
+|---|---|---|---|
+| `test_bz2` | 102 例 OK（skip 1） | **101 ok / 1 skip / 0F / 0E** | 无 |
+| `test_lzma` | 121 例 OK（skip 1） | **118 ok / 1 skip / 2F / 0E** | 见下 |
+
+**剩余具名项（2 例，同一结构性原因）**：
+
+1. `test_lzma.CompressorDecompressorTestCase.test_decompressor_chunks_maxsize` —— xz-java 的
+   `LZMA2InputStream` 在交出第一个字节前要求整个 LZMA2 chunk 到齐。探针实测（`/tmp/probe/Probe8`）：
+   992 字节的 chunk 给 498 字节输入 → 0 字节输出 + `EOFException`；给满 992 字节 → 1921 字节。
+   liblzma 按符号增量解码，半个 `COMPRESSED_XZ`（528 字节）即可交出 100 字节，故参考能保持
+   `needs_input=False`。这是库的缓冲粒度差异，不是模块表面能补的。
+2. `test_lzma.CompressorDecompressorTestCase.test_decompressor_bad_input` 的两个 RAW 子例
+   （`FORMAT_RAW` + XZ/ALONE 数据）—— 同一个"整 chunk 才解码"的行为把 liblzma 的
+   `LZMA_DATA_ERROR` 藏住：参考在第 20 个输入字节就报 `Corrupt input data`，我方返回 `b''`
+   （把半个 chunk 当"还要更多输入"）。该用例另两个子例（AUTO+RAW_1、XZ+ALONE）已按参考文案
+   报 `LZMAError("Input format not supported by decoder")`。补齐需要自写 LZMA range decoder，
+   超出模块面范围，停手具名。
+
+**顺带修掉的两处 IO 层缺口（非 codec，affects `test_bz2`/`test_lzma` 的文件用例）**：
+
+- `open(fd, 'rb')`／`open(fd, 'wb')` 指向真实文件时，`FileIO` 以前落在管道流分支
+  （`seekable()` False、`tell()` 抛 `Illegal seek`）；现在走 `PyFileIO.forDescriptor`
+  （`RandomAccessFile`，位置与描述符共享），与参考一致。
+- `open(bytes_path, ...)` 的 `name` 以前被 `fsdecode` 成 str；现在保留调用方给的 bytes 对象
+  （`PyFileIO.displayName`），文本包装层照旧转出。
+
+两处改动的回归对照：`test_io` 675 例（526 ok/72F/57E/20S）与 `test_fileio` 100 例
+（80 ok/13F/4E/3S）在改前改后**逐项相同**（stash 前后各跑一次计数）。
+
+**门禁**：`./gradlew :runtime:test :embedding:test :front-native314:test` → BUILD SUCCESSFUL。
+
+**影响哪些用例**：`test_bz2` 已无余项；`test_lzma` 余 2 例，如上具名。详见 `PLAN-progress.md`
+「M6-e 切片 12」。
 
 ### 3.9 `cProfile`／`_lsprof` 没有帧事件源（2026-11-25）
 

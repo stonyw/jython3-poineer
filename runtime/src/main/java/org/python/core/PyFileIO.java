@@ -181,6 +181,14 @@ public final class PyFileIO extends PyIOStream {
         return closed;
     }
 
+    /**
+     * The object {@code open()} was given as the path, when it was bytes: the reference reports
+     * {@code name} as that same object, while the handle is still opened through a decoded string.
+     */
+    void displayName(PyObject spelling) {
+        attributeStore().put(PyStr.interned("name"), spelling);
+    }
+
     @Override
     Set<String> notWritable() {
         return Set.of("mode", "closed", "closefd", "_blksize");

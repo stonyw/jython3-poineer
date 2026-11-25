@@ -46,7 +46,7 @@ public final class PyRuntime {
     private static final String[] BUILTIN_MODULE_NAMES =
             {"builtins", "sys", "_abc", "_ast", "_datetime", "_socket", "_io", "_tokenize", "_opcode", "_signal",
                 "_string", "_types", "_weakref", "itertools", "_thread", "atexit", "_imp", "_random",
-                "_struct", "binascii", "zlib", "array", "mmap", "_hashlib", "_md5", "_sha1", "_sha2", "_sha3",
+                "_struct", "binascii", "zlib", "_bz2", "_lzma", "array", "mmap", "_hashlib", "_md5", "_sha1", "_sha2", "_sha3",
                 "_blake2", "_codecs", "_multibytecodec", "_codecs_cn", "_codecs_hk", "_codecs_jp",
                 "_codecs_kr", "_codecs_tw", "_codecs_iso2022", "errno", "math", "time", "posix", "termios",
                 "_collections",
@@ -374,6 +374,8 @@ public final class PyRuntime {
         // and `shutil` reach `zlib` directly, and `hashlib.py` is a wrapper that needs `_hashlib`
         // plus the four constructor families it can fall back to.
         PyModule zlibModule = ZlibModule.newModule();
+        PyModule bz2Module = Bz2Module.newModule();
+        PyModule lzmaModule = LzmaModule.newModule();
         // `test_hashlib` imports this before any of its hashing: the reference's own `array` is a
         // C module, and the tests use it as a bytes-like sink for the digest constructors. It is built
         // on first import rather than here because its module exec registers the type with
@@ -496,6 +498,8 @@ public final class PyRuntime {
         modules.put(PyStr.interned("_locale"), localeModule);
         modules.put(PyStr.interned("binascii"), binasciiModule);
         modules.put(PyStr.interned("zlib"), zlibModule);
+        modules.put(PyStr.interned("_bz2"), bz2Module);
+        modules.put(PyStr.interned("_lzma"), lzmaModule);
         for (PyModule hashlibModule : hashlibModules) {
             modules.put(PyStr.interned(((PyStr) hashlibModule.get("__name__")).getValue()), hashlibModule);
         }

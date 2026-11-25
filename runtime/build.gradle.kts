@@ -5,6 +5,17 @@ plugins {
 // Deliberately zero CPython-version-specific types here: see decision D2 in PLAN.md.
 
 /*
+ * The two pure-Java codecs the compression extension modules are built on: `_bz2` decodes bzip2 and
+ * `_lzma` decodes/encodes LZMA1, LZMA2 and the XZ container. Both are format implementations, not
+ * bindings, so nothing here is CPython-version-specific; the reasons, versions and licences are
+ * recorded under decision D10 in PLAN.md.
+ */
+dependencies {
+    implementation(libs.xz)
+    implementation(libs.commons.compress)
+}
+
+/*
  * The one exception the rule allows: the instruction set is the seam the two front-end stages share,
  * so its numbers live here. They are read off an interpreter rather than transcribed, which means the
  * build has to know which interpreter and keep the committed table honest against it. The reference
