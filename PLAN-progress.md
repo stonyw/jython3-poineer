@@ -4917,3 +4917,43 @@ bzip2 编码器，无法在不造字节的前提下顶替 `_bz2`，故不安装�
 
 **结论**：`lzma` 是 JVM 结构性缺口，停手并具名；`test_lzma` 维持整模块 skip。未改断言、未造值、
 未改 `Lib/`。
+
+
+## M6-e 切片 8：`cProfile`（2026-11-25）——JVM 结构性硬墙（无帧事件源），停手具名
+
+**任务**：P0 第 6 项。按参考 3.14 实测定位缺口后再实现；结构做不到的停手给证据并具名。
+
+**参考实测**：`Lib/cProfile.py` 的 `class Profile(_lsprof.Profiler)` 只补
+`print_stats`/`dump_stats`/`create_stats`/`snapshot_stats`/`run`/`runctx`/`runcall`/上下文管理，
+`enable`/`disable`/`getstats`/`clear` 与四个 `_p*_callback` 全在 C `_lsprof` 里；3.14 的
+`_lsprof.c` 建在 **PEP 669 `sys.monitoring`** 上（`PROFILER_ID` + `PY_START`/`PY_RETURN`/`CALL`/
+`C_RETURN` 事件，条目含 `callcount`/`reccallcount`/`inlinetime`/`totaltime`/`calls`）。
+`python3.14 -m unittest test.test_cprofile` → 27 例 OK。jy3 侧：`test.test_cprofile` 在导入期
+`ModuleNotFoundError: No module named '_lsprof'`（0 ran）；`test.test_profile` 基线
+**7 ran / 4 ok / 3F**（`test_calling_conventions`、`test_cprofile`、
+`test_output_file_when_changing_directory`）。
+
+**实测缺口**：`sys.settrace(f)` 抛 `NotImplementedError: tracing is not implemented by this
+runtime`（`PyRuntime.java:2708`，§1 第 4 条硬墙）；`sys.monitoring` 只有登记簿——`use_tool_id`
+重复占用报 `ValueError: tool 2 is already in use`、`set_events`/`get_events` 回读正确、
+`register_callback` 接受注册，但**不投递事件**；`sys.setprofile(f)` 接受函数却永不调用
+（`max(1,2)` 期间 0 事件、外部 timer 0 次调用）。`profile.py` 与参考 3.14 逐字节一致，三条红同源
+于「没有 call/return 事件」，不是 `Lib/` 偏差。
+
+**为什么不装空壳（正式实验，未提交）**：临时路径放只做登记簿的 `_lsprof.py`（`enable`/`disable`
+走 `sys.monitoring.use_tool_id`/`free_tool_id`，`getstats()` 返回空列表），`test_cprofile` 变为
+**27 ran / 10 ok / 10F / 7E**；`pstats.Stats(prof)` 在 `Lib/pstats.py:153-155` 因 `stats` 为空抛
+`TypeError`，`cProfile.run()` 与 `runcall()+print_stats()` 直接崩，10 个 ok 只是登记簿形状。
+可导入但不可用比诚实的 `ModuleNotFoundError` 信号更差，故不安装（同 §3.7 `_decimal` 的取舍）。
+
+**可达路径（供决策）**：在解释器循环加帧事件后端（兑现 `settrace`／PEP 669 面），再照
+`_lsprof.c` 写 profiler；属解释器级工程，不在扩展模块补齐范围内。
+
+**剩余具名项**：`test_cprofile` 27 例整模块导入失败（无帧事件源）；`test_profile` 3F——
+`test_calling_conventions`（只报 `profile:0(max([0]))`，无 C 调用）、`test_cprofile`（期望输出
+逐行比对）、`test_output_file_when_changing_directory`（`-m profile` 落盘的 stats 为空）。
+
+**门禁**：本切片不改代码，未重跑；工作树只动计划文件与 `docs/plan/`。
+
+**结论**：`cProfile` 是 JVM 结构性缺口，停手并具名；`test_cprofile` 维持整模块导入失败，
+`test_profile` 维持 4 ok/3F。未改断言、未造值、未改 `Lib/`。

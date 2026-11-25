@@ -181,3 +181,40 @@ bzip2/xz 编解码超出范围，纯 Python 也无法生成合法压缩流。故
 
 **影响哪些用例**：`test_bz2`、`test_lzma` 各整模块 skip。详见 `PLAN-progress.md`「M6-e 切片
 6／7」。
+
+### 3.9 `cProfile`／`_lsprof` 没有帧事件源（2026-11-25）
+
+**参考怎么做**：`cProfile.Profile` 继承 `_lsprof.Profiler`，只补 `print_stats`/`dump_stats`/
+`create_stats`/`snapshot_stats`/`run`/`runctx`/`runcall`；`enable`/`disable`/`getstats` 与
+`_pystart_callback`/`_pyreturn_callback`/`_ccall_callback`/`_creturn_callback` 都在 C 的
+`_lsprof` 里。3.14 的 `_lsprof.c` 建在 **PEP 669 `sys.monitoring`** 上：`enable()` 以
+`sys.monitoring.PROFILER_ID` 占用工具 id，`set_events(PY_START|PY_RETURN|CALL|C_RETURN)`，
+回调按码对象累计 `callcount`/`reccallcount`/`inlinetime`/`totaltime`/`calls`，`getstats()` 交出
+这些条目，`snapshot_stats()` 再摊成 pstats 的字典。参考实测 `test.test_cprofile` 27 例全绿
+（`python3.14 -m unittest test.test_cprofile` → OK，1.8s）。
+
+**我方为什么做不到**：本运行时没有帧事件源，这是 §1 第 4 条已登记的硬墙：`sys.settrace(f)`
+直接抛 `NotImplementedError: tracing is not implemented by this runtime`（`PyRuntime.java:2708`）；
+`sys.monitoring` 只有登记簿——`use_tool_id`/`get_tool`/`set_events`/`register_callback` 的读写与
+拒绝都与参考一致，但**不投递任何事件**（`Monitoring.java` 类注释：frames 是 JVM frames，
+instructions 是 Java instructions，没有事件可报）；`sys.setprofile(f)` 接受函数却永不调用
+（实测 `max(1,2)` 期间 0 个事件、外部 timer 0 次调用）。执行体是 Java 指令循环，没有 CPython
+的 call/return 指令边界可挂回调。
+
+**实测（未提交的实验）**：临时路径放一个只做登记簿的 `_lsprof.py`（`Profiler` 的
+`enable`/`disable` 走 `sys.monitoring.use_tool_id`/`free_tool_id`，`getstats()` 返回空列表，
+四个 `_p*_callback` 空实现），`test.test_cprofile` 从「整模块导入失败」变为
+**27 ran / 10 ok / 10F / 7E**。但 17 个非绿里最要命的是：`pstats.Stats(prof)` 在
+`Lib/pstats.py:153-155` 因 `stats` 为空抛 `TypeError`，于是 `cProfile.run()` 与
+`Profile.runcall()`＋`print_stats()` 这类最常规用法直接崩——模块可导入但不可用。10 个 ok 全是
+登记簿形状（`sys.monitoring.get_tool` 的占用/释放、回调名存在性）。这与 §3.7 `_decimal` 同型：
+装一个自称在 profiling 的空壳，比诚实的 `ModuleNotFoundError` 信号更差，故不安装。
+
+**影响哪些用例**：`test_cprofile` 27 例（当前整模块导入失败）；`test_profile` 7 例
+4 ok / 3F，三条红（`test_calling_conventions` 报 `profile:0(max([0]))`、`test_cprofile` 的期望
+输出、`test_output_file_when_changing_directory`）同源于「`sys.setprofile` 不投递 call/return
+事件」——纯 Python 的 `profile.Profile` 同样无从计时，不是 `Lib/profile.py` 的偏差
+（与参考 3.14 逐字节一致，且 3.14 已移除 `enable`/`disable`）。
+
+**可达路径（供决策）**：在解释器循环里加帧事件后端（等同于兑现 §1 第 4 条的 `settrace`／PEP 669
+面），再照 `_lsprof.c` 写 profiler。这是解释器级工程，不属于「扩展模块补齐」。
