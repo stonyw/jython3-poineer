@@ -411,10 +411,12 @@ final class Tracing {
             return false;
         }
         if (previous >= 0) {
+            // The reference compares only the line of the previously executed instruction:
+            // a jump that lands on a line the previous instruction was already on is not a new
+            // event, no matter where the landing instruction sits in the line table. RESUME is the
+            // one exception, because instrumentation must never hide it.
             int previousLine = code.lineAtLasti(code.lastiAt(previous));
-            if (previousLine == line
-                    && startsLine(code, previous, previousLine)
-                    && code.opcodeAt(previous) != Opcodes.RESUME) {
+            if (previousLine == line && code.opcodeAt(previous) != Opcodes.RESUME) {
                 return false;
             }
         }

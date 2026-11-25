@@ -5369,3 +5369,74 @@ commons-io 2.20.0／commons-lang3 3.18.0；只用其 bzip2 编码器）。两库
 - 生成器表达式代码对象（`test_13_genexp`）。
 - 类体行事件（`test_class_creation_*`、`test_implicit_return_in_class` 的 line 面）。
 - `else`/处理器尾巴的少量同行重复（`test_try_except_with_wrong_type` 的 `(5,'line')`）。
+
+## trace 收口（M6-e 13 后续）④：前端布局对齐（`with`／`finally`／`break`／`continue`／`except*`）（2026-11-26）
+
+**参考语义**（3.14 实测 + `dis`）：结构化退出的末条指令归属不是语法节点的行，而是
+「清理代码跑完时所处的行」。
+
+- `return` 穿过 `finally`：末条 `RETURN_VALUE` 在 finally 体最后一行；穿过 `with`：在 `with`
+  行（`__exit__` 调用的行）。
+- `break`／`continue` 带清理：先在 `break`／`continue` 行发 `NOP`（参考让该行可见），再跑
+  `finally` 体／`__exit__`，其后的 `POP_TOP` 与回跳继承清理最后一行的行。
+- `except*`：`PREP_RERAISE_STAR` 后「无剩余」路径是 `POP_TOP; POP_EXCEPT`，随后直接返回
+  （tail）或前跳；**不得**落进 `reraise` 块。处理器 dispatch 尾、`reraise`、generic cleanup
+  整段无行，只有各 clause 体退回语体最后一行供隐式返回继承。
+- 行事件抑制只看「上一条**已执行**指令」：`prev_line == line && prev_opcode != RESUME`。
+  此前实现多要了一个「上一指令也须是行起始」条件，已删。
+
+**实现**：
+- `Compiler.returnStatement`：`emitCleanups` 后取 `builder.line()`（finally 体最后一行／`with`
+  行），以 `atLine` 落末条 `LOAD_FAST temp; RETURN_VALUE`。
+- `WithCleanup` 携带 `with` 节点，`emitWithExit(with.node)` 把 `__exit__` 调用归到 `with` 行。
+- `Break`／`Continue`：`cleaning = cleanups.size() > loop.cleanupDepth` 时先 `at(node); NOP`，
+  清理后用 `builder.line()` 作为 `POP_TOP` 与回跳的行。
+- `tryStatement`／`tryStarStatement` 接 `tail`：`block(body, tail && !hasFinally && orelse.isEmpty())`、
+  `block(orelse, tail && !hasFinally)`，正常路径 tail 返回否则无行前跳；处理器尾 `POP_EXCEPT`
+  沿用语体行、名字清除 `hold`、跳转无行，tail 时返回；finally 正常路径同理；finally 处理器尾
+  无行并在其后恢复语体行。
+- `compileExceptStarHandlers(..., tail)`：clause 体后记 `lastBodyLine`；无剩余点就地
+  `POP_TOP; POP_EXCEPT` 后立刻 `atLine(lastBodyLine); LOAD_CONST None; RETURN_VALUE`（否则会
+  落进 `reraise: SWAP 2…`，曾使 `embedding` 的 `21_except_star.py` 报
+  `read past the bottom of the value stack`）。dispatchEnd／reraise／genericCleanup 整段
+  `unlocated(true)`，尾部 `if (!tail) builder.at(node);` 恢复。
+- `Tracing.line`：删除多余的「上一指令也须是行起始」，只保留参考的同行抑制。
+
+**实测（jy3）**：`test_sys_settrace` **448 ran / 383 ok / 55F / 0E / 10S**（上一切片
+448/333/105/0/10）。分测试类（上一切片 → 本切片）：
+
+| 测试类 | ran | ok（上→本） | fail | err | skip |
+|---|---|---|---|---|---|
+| `JumpTestCase` | 99 | 99 → **99** | 0 | 0 | 0 |
+| `RaisingTraceFuncTestCase` | 7 | 7 → **7** | 0 | 0 | 0 |
+| `SkipLineEventsTraceTestCase` | 67 | 54 → **60** | 5 | 0 | 2 |
+| `TestEdgeCases` | 2 | 1 → 1 | 1 | 0 | 0 |
+| `TestExtendedArgs` | 2 | 1 → 1 | 1 | 0 | 0 |
+| `TestLinesAfterTraceStarted` | 68 | 43 → **54** | 12 | 0 | 2 |
+| `TestSetLocalTrace` | 68 | 43 → **54** | 12 | 0 | 2 |
+| `TraceOpcodesTestCase` | 68 | 43 → **54** | 12 | 0 | 2 |
+| `TraceTestCase` | 67 | 42 → **53** | 12 | 0 | 2 |
+
+门禁 `:runtime:test :embedding:test :front-native314:test` 通过（4m23s，含 `21_except_star.py`）。
+profile／cprofile／setprofile 不回归。
+
+**剩余具名项（55 fail）**：
+- **行事件可发位置**（下一处结构性差异，已取证）：参考除「线性行起始」外，还在**回跳目标**
+  上发 `'line'`——`/tmp/reflasti.py` 的多行 `for` 在 `(7,38)` 处发事件，而 `dis` 显示 offset 38
+  的 `FOR_ITER` `starts_line=False`（其线性前驱同为第 7 行）。我方 `startsLine` 只看线性前驱，
+  故 `continue` 穿 finally 回跳后的 `(3,'line')` 缺失（`test_continue_through_finally`）、
+  `test_12_tighterloop` 缺三条 `(4,'line')`。单行循环（`for i in range(2): pass`）参考事件落在
+  `JUMP_BACKWARD` 自身（`(5,30)`），我方同样缺。
+- `return` 作为循环体尾语句的行：`test_break_to_break` 报 `(2,'return')`，参考 `(5,'return')`
+  （`break` 行）；`test_early_exit_with` 已转 ok，`test_tracing_exception_raised_in_with` 仍缺
+  `with` 行 `(2,'line')`。
+- `if False:` 常量折叠未做（`test_if_false_in_try_except`）；`test_nested_ifs_with_and`、
+  `test_if_in_if_in_if` 已因同行抑制转 ok。
+- `async for` 的清理与 `exception` 事件（`test_20_async_for_loop`、
+  `test_async_for_backwards_jump_has_no_line`）。
+- 生成器表达式代码对象（`test_13_genexp`）。
+- 类体 line 面：参考把元数据 + 隐式返回按分支**复制**（`dis` 在 offset 32-38 与 44-50 各一份），
+  我方只有一份（`test_class_creation_with_decorator`、`test_class_creation_with_docstrings`、
+  `test_implicit_return_in_class`）。
+- `except*` 嵌套多一条 `(13,'line')`（`test_try_except_star_nested`）；处理器尾同行重复
+  （`test_try_except_with_wrong_type` 的 `(5,'line')`）。

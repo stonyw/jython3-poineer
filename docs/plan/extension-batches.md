@@ -145,3 +145,14 @@ M6 整体 = Python 扩展模块的兼容。批次按**对目标的实际价值**
 > `JumpTestCase` 仍 99/99，profile/cprofile/setprofile 不回归；余项（`except*`、finally 的
 > return 行、`with`/循环尾、常量折叠、`async for`、genexp、类体 line 面）按同源具名于
 > [PLAN-progress.md](../../PLAN-progress.md)「trace 收口③」。
+
+> **M6-e 切片 13e（2026-11-26）**：前端布局继续向参考 3.14 对齐（不改 `Lib/`、不改断言）。
+> `return` 穿过 `finally` 的末条 `RETURN_VALUE` 落到 finally 体最后一行、穿过 `with` 落到
+> `with` 行；`break`/`continue` 先在本行发 `NOP` 再跑清理，`POP_TOP`/回跳继承清理后行；
+> `try`/`try*` 接 `tail`（try/else/每个处理器/finally 各自就隐式返回），`except*` 无剩余
+> 路径就地 `POP_TOP; POP_EXCEPT` 后返回、dispatch/reraise/generic cleanup 无行；行事件抑制删掉
+> 多余的「上一指令也须是行起始」。实测 `test_sys_settrace` 448 ran/**383 ok**/55F/0E/10S
+> （上一切片 333 ok/105F），`JumpTestCase` 99/99、profile 三模块不回归。余项（回跳目标上的行
+> 事件、循环尾 `return` 行、`if False` 折叠、`async for` 清理与 exception 事件、genexp 代码对象、
+> 类体按分支复制元数据、`except*` 嵌套）按名归入 [PLAN-progress.md](../../PLAN-progress.md)
+> 「trace 收口④」。

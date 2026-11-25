@@ -296,6 +296,18 @@ code location 与参考一致。实测 `test_sys_settrace` 448 ran/**333 ok**/10
 常量折叠、`async for` 清理、生成器表达式代码对象、类体 line 面，按名归入
 `PLAN-progress.md`「trace 收口③」。
 
+**后续（trace 收口④，2026-11-26）：前端布局对齐**。`return` 穿过 `finally` 的末条返回落到
+finally 体最后一行、穿过 `with` 落到 `with` 行；`break`/`continue` 先在本行 `NOP` 再清理，
+其后 `POP_TOP`/回跳继承清理行；`try`/`try*` 接 `tail`，`except*` 的无剩余路径就地
+`POP_TOP; POP_EXCEPT` 后返回（此前会落进 `reraise` 块，已在 `embedding` 的
+`21_except_star.py` 以 `read past the bottom of the value stack` 具名修复），dispatch／
+`reraise`／generic cleanup 整段无行；行事件抑制删掉多余的「上一指令也须是行起始」。实测
+`test_sys_settrace` 448 ran/**383 ok**/55F/0E/10S（上一切片 333 ok/105F）。**仍非结构性**的
+余项已取证：参考还在**回跳目标**上发行事件（多行 `for` 的 `FOR_ITER` 在 `dis` 里
+`starts_line=False`，却在 `(7,38)` 发 `'line'`），我方 `startsLine` 只看线性前驱；其余为
+循环尾 `return` 行、`if False:` 折叠、`async for` 清理与 `exception` 事件、genexp 代码对象、
+类体按分支复制元数据、`except*` 嵌套，按名归入 `PLAN-progress.md`「trace 收口④」。
+
 ### 3.10 `sqlite3` 仍不做，zxJDBC 的 `-cp` 路线已兑现（2026-11-25）
 
 **偏差本身不变**：`sqlite3`／`_sqlite3` 是 C 绑定 libsqlite3，本运行时不做（§2 表第 3 行，切片

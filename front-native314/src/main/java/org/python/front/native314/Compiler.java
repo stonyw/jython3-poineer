@@ -422,7 +422,14 @@ public final class Compiler {
     private static final class FinallyStateCleanup implements Cleanup {}
 
     /** A {@code with} level whose {@code __exit__} has to be called before leaving. */
-    private static final class WithCleanup implements Cleanup {}
+    private static final class WithCleanup implements Cleanup {
+        /** The {@code with} statement, whose line the reference gives the {@code __exit__} call. */
+        final Ast node;
+
+        WithCleanup(Ast node) {
+            this.node = node;
+        }
+    }
 
     /** A {@code with} level whose {@code __aexit__} has to be awaited before leaving. */
     private static final class AsyncWithCleanup implements Cleanup {}
@@ -896,7 +903,9 @@ public final class Compiler {
                 raiseStatement(node);
                 deadCode = true;
             }
-            case "TryStar" -> tryStarStatement(node);
+            case "TryStar" -> {
+                return tryStarStatement(node, tail);
+            }
             case "AsyncWith" -> asyncWithStatement(node);
             case "AsyncFor" -> asyncForStatement(node);
             case "AsyncFunctionDef" -> functionDef(node);
@@ -921,12 +930,28 @@ public final class Compiler {
                     throw syntaxError(node, "'break' outside loop");
                 }
                 Loop loop = loops.peek();
-                emitCleanups(loop.cleanupDepth, node);
-                if (loop.forLoop) {
+                boolean cleaning = cleanups.size() > loop.cleanupDepth;
+                if (cleaning) {
+                    // The reference marks the `break` line before running the `__exit__`/`finally`
+                    // cleanups, so that line is reported even though the cleanups follow.
                     builder.at(node);
+                    builder.emit(Opcodes.NOP);
+                }
+                emitCleanups(loop.cleanupDepth, node);
+                int jumpLine = cleaning ? builder.line() : -1;
+                if (loop.forLoop) {
+                    if (jumpLine >= 0) {
+                        builder.atLine(jumpLine);
+                    } else {
+                        builder.at(node);
+                    }
                     builder.emit(Opcodes.POP_TOP);
                 }
-                builder.at(node);
+                if (jumpLine >= 0) {
+                    builder.atLine(jumpLine);
+                } else {
+                    builder.at(node);
+                }
                 builder.emitJump(Opcodes.JUMP_FORWARD, loop.breakLabel);
                 deadCode = true;
             }
@@ -938,8 +963,17 @@ public final class Compiler {
                     throw syntaxError(node, "'continue' not properly in loop");
                 }
                 Loop loop = loops.peek();
+                boolean cleaning = cleanups.size() > loop.cleanupDepth;
+                if (cleaning) {
+                    builder.at(node);
+                    builder.emit(Opcodes.NOP);
+                }
                 emitCleanups(loop.cleanupDepth, node);
-                builder.at(node);
+                if (cleaning && builder.line() >= 0) {
+                    builder.atLine(builder.line());
+                } else {
+                    builder.at(node);
+                }
                 builder.emitJump(Opcodes.JUMP_BACKWARD, loop.continueLabel);
                 deadCode = true;
             }
@@ -1350,7 +1384,14 @@ public final class Compiler {
         int slot = scope.slot(RETURN_TEMP);
         builder.emit(Opcodes.STORE_FAST, slot);
         emitCleanups(0, node);
-        builder.at(node);
+        // The value comes back after the `finally` body, so the reference puts the final
+        // `RETURN_VALUE` on that body's last line, not on the `return` statement's line.
+        int afterCleanups = builder.line();
+        if (afterCleanups >= 0) {
+            builder.atLine(afterCleanups);
+        } else {
+            builder.at(node);
+        }
         builder.emit(Opcodes.LOAD_FAST, slot);
         builder.emit(Opcodes.RETURN_VALUE);
     }
@@ -1384,8 +1425,8 @@ public final class Compiler {
     private void emitCleanups(int depth, Ast site) {
         for (int i = cleanups.size() - 1; i >= depth; i--) {
             Cleanup cleanup = cleanups.get(i);
-            if (cleanup instanceof WithCleanup) {
-                emitWithExit(site);
+            if (cleanup instanceof WithCleanup with) {
+                emitWithExit(with.node);
             } else if (cleanup instanceof AsyncWithCleanup) {
                 emitAsyncWithExit(site);
             } else if (cleanup instanceof HandlerCleanup handler) {
@@ -1557,7 +1598,7 @@ public final class Compiler {
      * {@code return}/{@code break}/{@code continue} inside an {@code except*} body rather than
      * making that combination meaningful.
      */
-    private void tryStarStatement(Ast node) {
+    private boolean tryStarStatement(Ast node, boolean tail) {
         List<Object> body = seq(node.field("body"));
         List<Object> handlers = seq(node.field("handlers"));
         List<Object> orelse = seq(node.field("orelse"));
@@ -1591,30 +1632,43 @@ public final class Compiler {
 
         CodeBuilder.Label dispatch = builder.newLabel();
         CodeBuilder.Handler bodyRange = builder.startHandler(dispatch, base, false);
-        block(body);
+        block(body, tail && !hasFinally && orelse.isEmpty());
         builder.endHandler(bodyRange);
         // The `else` runs only when the body left normally and sits inside the range `finally`
         // guards, which is the layout the reference gives a plain `try` as well: the group-splitting
         // dispatch below is reached only through the body's own handler.
-        block(orelse);
+        block(orelse, tail && !hasFinally);
         // The reference has no jump after a try body: the body simply falls through to whatever
         // follows. This jump is only here because the handlers are emitted inline, so it gets no
-        // source line and cannot show up as a line event or a jump target.
+        // source line and cannot show up as a line event or a jump target. In tail position the
+        // fall-through is the implicit return instead, on the line the body ended on.
         int afterBody = builder.line();
-        builder.atLine(-1);
-        builder.emitJump(Opcodes.JUMP_FORWARD, hasFinally ? normalFinally : end);
-        builder.atLine(afterBody);
+        if (tail && !hasFinally) {
+            builder.atLine(afterBody);
+            emitImplicitReturn();
+        } else {
+            builder.atLine(-1);
+            builder.emitJump(Opcodes.JUMP_FORWARD, hasFinally ? normalFinally : end);
+            builder.atLine(afterBody);
+        }
 
         builder.mark(dispatch);
-        compileExceptStarHandlers(node, handlers, base, hasFinally ? normalFinally : end);
+        compileExceptStarHandlers(node, handlers, base, hasFinally ? normalFinally : end, tail && !hasFinally);
 
         if (hasFinally) {
             cleanups.remove(cleanups.size() - 1);
             builder.endHandler(finallyRange);
             builder.mark(normalFinally);
             compileFinallyBody(fin, base);
-            builder.at(node);
-            builder.emitJump(Opcodes.JUMP_FORWARD, end);
+            int finLine = builder.line();
+            if (tail) {
+                builder.atLine(finLine);
+                emitImplicitReturn();
+            } else {
+                builder.atLine(-1);
+                builder.emitJump(Opcodes.JUMP_FORWARD, end);
+                builder.atLine(finLine);
+            }
 
             builder.mark(finallyHandler);
             // The reference gives a handler's prologue no source line.
@@ -1624,7 +1678,8 @@ public final class Compiler {
             CodeBuilder.Handler guard = builder.startHandler(guardCleanup, base + 1, true);
             compileFinallyBody(fin, base + 2, true);
             builder.endHandler(guard);
-            builder.at(node);
+            int tailLine = builder.line();
+            builder.atLine(-1);
             builder.emit(Opcodes.SWAP, 2);
             builder.emit(Opcodes.POP_EXCEPT);
             builder.emit(Opcodes.RERAISE, 0);
@@ -1632,8 +1687,10 @@ public final class Compiler {
             builder.emit(Opcodes.COPY, 3);
             builder.emit(Opcodes.POP_EXCEPT);
             builder.emit(Opcodes.RERAISE, 1);
+            builder.atLine(tailLine);
         }
         builder.mark(end);
+        return tail;
     }
 
     /**
@@ -1649,7 +1706,11 @@ public final class Compiler {
      * ({@code INTRINSIC_PREP_RERAISE_STAR}) at the end.
      */
     private void compileExceptStarHandlers(
-            Ast node, List<Object> handlers, int base, CodeBuilder.Label normalTarget) {
+            Ast node,
+            List<Object> handlers,
+            int base,
+            CodeBuilder.Label normalTarget,
+            boolean tail) {
         CodeBuilder.Label genericCleanup = builder.newLabel();
         // The guard starts at PUSH_EXC_INFO, like CPython's: an error while splitting or evaluating
         // a clause type has to put the previous exception back before it re-raises.
@@ -1661,6 +1722,7 @@ public final class Compiler {
         builder.emit(Opcodes.COPY, 2);
 
         int last = handlers.size() - 1;
+        int lastBodyLine = -1;
         CodeBuilder.Label dispatchEnd = builder.newLabel();
         CodeBuilder.Label nextClause = builder.newLabel();
         for (int index = 0; index <= last; index++) {
@@ -1698,42 +1760,48 @@ public final class Compiler {
             inExceptStar = true;
             block(handler.field("body"));
             inExceptStar = outerExceptStar;
+            lastBodyLine = builder.line();
             builder.endHandler(clauseRange);
 
-            builder.at(handler);
-            if (name != null) {
-                clearExceptName(handler, name);
-            }
-            if (index == last) {
-                // Nothing after this clause will look at the remainder, so it is part of the reraise.
-                builder.emit(Opcodes.LIST_APPEND, 1);
-                builder.emitJump(Opcodes.JUMP_FORWARD, dispatchEnd);
-            } else {
-                builder.emitJump(Opcodes.JUMP_FORWARD, nextClause);
-            }
+            // The dispatch plumbing after a clause body is invisible to tracing in the reference:
+            // the clause body's last line is the last line event before the split continues.
+            boolean was = builder.unlocated();
+            builder.unlocated(true);
+            try {
+                if (name != null) {
+                    clearExceptName(handler, name);
+                }
+                if (index == last) {
+                    // Nothing after this clause will look at the remainder, so it is part of the reraise.
+                    builder.emit(Opcodes.LIST_APPEND, 1);
+                    builder.emitJump(Opcodes.JUMP_FORWARD, dispatchEnd);
+                } else {
+                    builder.emitJump(Opcodes.JUMP_FORWARD, nextClause);
+                }
 
-            builder.mark(clauseCleanup);
-            builder.at(handler);
-            if (name != null) {
-                clearExceptName(handler, name);
-            }
-            // The exception the clause body raised joins the reraise list; the lasti the handler
-            // pushed is dropped next.
-            builder.emit(Opcodes.LIST_APPEND, 3);
-            builder.emit(Opcodes.POP_TOP);
-            if (index == last) {
-                builder.emit(Opcodes.LIST_APPEND, 1);
-                builder.emitJump(Opcodes.JUMP_FORWARD, dispatchEnd);
-            } else {
-                builder.emitJump(Opcodes.JUMP_FORWARD, nextClause);
-            }
+                builder.mark(clauseCleanup);
+                if (name != null) {
+                    clearExceptName(handler, name);
+                }
+                // The exception the clause body raised joins the reraise list; the lasti the handler
+                // pushed is dropped next.
+                builder.emit(Opcodes.LIST_APPEND, 3);
+                builder.emit(Opcodes.POP_TOP);
+                if (index == last) {
+                    builder.emit(Opcodes.LIST_APPEND, 1);
+                    builder.emitJump(Opcodes.JUMP_FORWARD, dispatchEnd);
+                } else {
+                    builder.emitJump(Opcodes.JUMP_FORWARD, nextClause);
+                }
 
-            builder.mark(noMatch);
-            builder.at(handler);
-            builder.emit(Opcodes.POP_TOP);
-            if (index == last) {
-                builder.emit(Opcodes.LIST_APPEND, 1);
-                builder.emitJump(Opcodes.JUMP_FORWARD, dispatchEnd);
+                builder.mark(noMatch);
+                builder.emit(Opcodes.POP_TOP);
+                if (index == last) {
+                    builder.emit(Opcodes.LIST_APPEND, 1);
+                    builder.emitJump(Opcodes.JUMP_FORWARD, dispatchEnd);
+                }
+            } finally {
+                builder.unlocated(was);
             }
             stackBase = savedBase;
         }
@@ -1743,24 +1811,43 @@ public final class Compiler {
         // The reraise itself is outside the guard: it runs with three values, which the guard's
         // stack level does not describe, and an error in it must reach an enclosing handler.
         builder.endHandler(genericGuard);
-        builder.at(node);
-        builder.emit(Opcodes.CALL_INTRINSIC_2, INTRINSIC_PREP_RERAISE_STAR);
-        builder.emit(Opcodes.COPY, 1);
-        CodeBuilder.Label reraise = builder.newLabel();
-        builder.emitJump(Opcodes.POP_JUMP_IF_NOT_NONE, reraise);
-        builder.emit(Opcodes.POP_TOP);
-        builder.emit(Opcodes.POP_EXCEPT);
-        builder.emitJump(Opcodes.JUMP_FORWARD, normalTarget);
+        boolean was = builder.unlocated();
+        builder.unlocated(true);
+        try {
+            builder.emit(Opcodes.CALL_INTRINSIC_2, INTRINSIC_PREP_RERAISE_STAR);
+            builder.emit(Opcodes.COPY, 1);
+            CodeBuilder.Label reraise = builder.newLabel();
+            builder.emitJump(Opcodes.POP_JUMP_IF_NOT_NONE, reraise);
+            builder.emit(Opcodes.POP_TOP);
+            builder.emit(Opcodes.POP_EXCEPT);
+            if (tail) {
+                // When no exception remains, the clause path returns on the last clause body's
+                // line. The return stands here so the no-remainder path does not fall into the
+                // re-raise block below.
+                if (lastBodyLine >= 0) {
+                    builder.atLine(lastBodyLine);
+                }
+                emitImplicitReturn();
+            } else {
+                builder.emitJump(Opcodes.JUMP_FORWARD, normalTarget);
+            }
 
-        builder.mark(reraise);
-        builder.emit(Opcodes.SWAP, 2);
-        builder.emit(Opcodes.POP_EXCEPT);
-        builder.emit(Opcodes.RERAISE, 0);
+            builder.mark(reraise);
+            builder.emit(Opcodes.SWAP, 2);
+            builder.emit(Opcodes.POP_EXCEPT);
+            builder.emit(Opcodes.RERAISE, 0);
 
-        builder.mark(genericCleanup);
-        builder.emit(Opcodes.COPY, 3);
-        builder.emit(Opcodes.POP_EXCEPT);
-        builder.emit(Opcodes.RERAISE, 1);
+            builder.mark(genericCleanup);
+            builder.emit(Opcodes.COPY, 3);
+            builder.emit(Opcodes.POP_EXCEPT);
+            builder.emit(Opcodes.RERAISE, 1);
+        } finally {
+            builder.unlocated(was);
+        }
+        if (!tail) {
+            // Keep the `try` line for whatever the caller places after the handler, as before.
+            builder.at(node);
+        }
     }
 
     /** CPython's refusal for a jump that would leave an {@code except*} body. */
@@ -2436,7 +2523,7 @@ public final class Compiler {
         // The guard starts at the `as` target assignment: a failed unpack still has to reach
         // __exit__ with the exception.
         CodeBuilder.Handler bodyRange = builder.startHandler(handler, stackBase, true);
-        cleanups.add(new WithCleanup());
+        cleanups.add(new WithCleanup(node));
         Ast target = ast(item.field("optional_vars"));
         if (target != null) {
             storeTarget(target);
