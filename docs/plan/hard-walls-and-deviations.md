@@ -147,3 +147,22 @@ Pickler, Unpickler, dump, dumps, load, loads` 把纯 Python 引擎整体换掉�
 
 **影响哪些用例**：`test_pickle` 余 39F / 2E（另 51S）；逐项计数见 `PLAN-progress.md`「M6-e
 切片 4」。这些差额均已在 facade 层尽量收窄，未改断言、未造值。
+
+### 3.7 `_decimal`（C libmpdec）在 JVM 上缺失（2026-11-25）
+
+**参考怎么做**：`decimal.py` 能导入 `_decimal` 就整体用它（C/libmpdec），否则换成 `_pydecimal`。
+`_decimal` 是 libmpdec 的绑定：不可变的 C 类型、`Context`/`SignalDict` 的 C 布局、严格的
+positional-only 签名、`__sizeof__`，以及十进制规范的 sNaN、每运算 flags/traps 等。
+
+**我方怎么做**：不提供 `_decimal`，`decimal` 走参考自带的 `_pydecimal`。`test_decimal` 为
+584 ran / 383 ok / 0F / 0E / 201S，201 个 skip 都是 `requires_cdecimal` 标注的 C 变体类。
+
+**结构上做不到的**：JVM 的 `java.math.BigDecimal` 只是任意精度数值，不覆盖十进制规范的
+sNaN/每运算 flags/traps/`Context` 子类可观察面/C 只读类型/`__sizeof__`；忠实实现相当于移植
+libmpdec，超出范围。实测把 `_decimal` 做成 `_pydecimal` 的别名后（793 ran / 757 ok / 18F / 10E /
+8S），28 个新增红全是 C 特有断言（不可变类型、`__sizeof__`、`Decimal(9,"xyz")` 的 TypeError、
+positional-only、`cannot create 'decimal._ContextManager' instances`、`flags.__setitem__` 的
+KeyError 等），Python 类无法满足。安装假 `_decimal` 只会把中性 skip 变成红。
+
+**影响哪些用例**：`test_decimal` 的 201 个 C 变体 skip；Py 变体 383 例全绿。详见
+`PLAN-progress.md`「M6-e 切片 5」。

@@ -4834,3 +4834,41 @@ error）。关键契约全绿、0F/0E：`test_truncated_data`（含 `b''`/`b'N'`
 
 **结论**：`_pickle` 的协议、memo、framing、缓冲协议与 C 错误契约已按参考对齐；余项全部具名，
 未改断言、未造值；`Lib/` 未改动。
+
+
+## M6-e 切片 5：`_decimal`（2026-11-25）——JVM 结构性硬墙，停手具名
+
+**任务**：P0 第 3 项。按参考 3.14 实测定位缺口后再实现；JVM 结构做不到的停手给证据并具名，
+不改断言、不造值。
+
+**参考实测**：`Lib/decimal.py` 是 shim——能 `import _decimal` 就 `from _decimal import *`
+（C/libmpdec 实现），否则 `sys.modules[__name__] = _pydecimal`。参考 `_decimal.__version__='1.70'`、
+`__libmpdec_version__='4.0.1'`、公开名 39 个；`_pydecimal` 自带 `__version__='1.70'`、
+`__libmpdec_version__='2.4.2'`。jy3 没有 `_decimal`，`decimal` 回退到 `_pydecimal`。
+`test_decimal` 基线：**584 ran / 383 ok / 0F / 0E / 201S**（201 例是 `requires_cdecimal` 的
+C 变体类）。
+
+**实测缺口（正式实验，未提交）**：临时路径放 `_decimal.py`（`from _pydecimal import *` 加两个
+版本名）后重跑：**793 ran / 757 ok / 18F / 10E / 8S**。新增运行的 209 例里 28 例红，全部是 C
+加速器特有断言：
+
+- 不可变 C 类型：`test_c_immutable_types` 3（`TypeError: immutable` 未抛）。
+- `__sizeof__`：`test_sizeof`（`Decimal(0).__sizeof__()` 为 0）。
+- 构造器严格类型：`test_invalid_construction`、`test_c_input_restriction`、`test_from_tuple`、
+  `test_exact_conversion`（`Decimal(9,"xyz")` 不抛 TypeError；坏 tuple 不抛 InvalidOperation）。
+- 位置参数种类：`test_inspect_types`、`test_inspect_module`（C 为 positional-only，`_pydecimal`
+  为 positional-or-keyword）。
+- 上下文 C 布局：`test_c_context_repr`、`test_c_context_errors`（`flags.__setitem__(801,0)`
+  不抛 KeyError、repr 暴露 `_ignored_flags`）、`test_context_subclassing`、`test_signaldict_repr`、
+  `test_c_signaldict_segfault`、`test_c_disallow_instantiation`（`cannot create
+  'decimal._ContextManager' instances`）。
+- 严格方法参数：`test_c_integral`、`test_c_funcs`（`to_integral('10')`/`quantize` 不抛 TypeError）。
+
+**为什么是硬墙**：这些断言要求 C 类型的布局、不可变性与严格签名。JVM 的 `java.math.BigDecimal`
+只覆盖任意精度数值，没有十进制规范的 sNaN、每运算 flags/traps、`Context` 子类的可观察面、C
+只读类型与 `__sizeof__`；忠实实现等于移植 libmpdec（含全部 decimaltestdata 向量），超出范围。
+反过来改 `_pydecimal` 去迎合 C 断言，会破坏已绿的 Py 变体，并违反 `Lib/` 与参考逐字节一致的约束。
+因此**不**安装假 `_decimal`：它把 201 个中性的 C 变体 skip 变成 28 个红，信号更差。
+
+**结论**：`_decimal` 在 JVM 上是结构性缺口，停手并具名。`decimal` 继续走参考自带的
+`_pydecimal`，`test_decimal` 保持 **383 ok / 0F / 0E / 201S**。未改断言、未造值、未改 `Lib/`。

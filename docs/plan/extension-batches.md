@@ -61,6 +61,13 @@ M6 整体 = Python 扩展模块的兼容。批次按**对目标的实际价值**
 > 余项为 C 布局、堆类型/`__sizeof__`、线程竞态、引用环终结（§3.2）与文案差异，逐项见
 > [PLAN-progress.md](../../PLAN-progress.md)「M6-e 切片 4」与
 > [hard-walls-and-deviations.md](hard-walls-and-deviations.md) §3.6。
+>
+> **`_decimal`（2026-11-25）**：P0 第 3 项，JVM 结构性硬墙。`decimal.py` 优先用 C 版 `_decimal`
+> （libmpdec），缺失时回退参考自带的 `_pydecimal`；JVM 无等价物。实测把 `_decimal` 做成
+> `_pydecimal` 别名会新增 28 个 C 特有红（不可变类型、`__sizeof__`、positional-only、
+> `_ContextManager` 实例化守卫等），故不安装，`test_decimal` 维持 383 ok/0F/0E/201S。详见
+> [PLAN-progress.md](../../PLAN-progress.md)「M6-e 切片 5」与
+> [hard-walls-and-deviations.md](hard-walls-and-deviations.md) §3.7。
 
 **为什么这样排**：M6-b 的三项是 §3.2.1 第 12 条点名「还没做」的项，且分别松开一整族测试
 （`test_xml_etree_c`）、`queue` 加速面与 `test_types` 两例。M6-c 只留「hooks 真调用」与
