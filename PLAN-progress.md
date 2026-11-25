@@ -4896,3 +4896,24 @@ bzip2 编码器，无法在不造字节的前提下顶替 `_bz2`，故不安装�
 
 **结论**：`bz2` 是 JVM 结构性缺口，停手并具名；`test_bz2` 维持整模块 skip。未改断言、未造值、
 未改 `Lib/`。
+
+
+## M6-e 切片 7：`lzma`（2026-11-25）——JVM 结构性硬墙，停手具名
+
+**任务**：P0 第 5 项。按参考 3.14 实测定位缺口后再实现；结构做不到的停手给证据并具名。
+
+**参考实测**：`Lib/lzma.py` 第 28–29 行 `from _lzma import *` 加
+`from _lzma import _encode_filter_properties, _decode_filter_properties`——这是 C/liblzma 绑定，
+覆盖 LZMA1/LZMA2/XZ 三种容器、多 filter 链与属性编码。`test.test_lzma` 在导入期抛
+`SkipTest: No module named '_lzma'`，整模块只有 1 个 skip（0 ran）。
+
+**为什么是硬墙**：JDK 没有 LZMA/XZ。`commons-compress` 仅覆盖 XZ 容器读写，达不到 `lzma` 的
+`FORMAT_RAW`/`FORMAT_ALONE`、raw LZMA1/LZMA2、filter 链与 `_encode_filter_properties` 的 API 面；
+自研完整 liblzma 移植远超范围，纯 Python 也无法生成合法压缩流。与 `bz2` 同属 §3.8 的原生编解码器
+硬墙。故不安装假 `_lzma`。
+
+**可达路径（供决策）**：同 `bz2`——(a) 引入第三方编解码依赖（且只覆盖 XZ 容器，需另补 RAW/ALONE），
+(b) 从零移植 liblzma。都需先决定「是否接受第三方依赖」。
+
+**结论**：`lzma` 是 JVM 结构性缺口，停手并具名；`test_lzma` 维持整模块 skip。未改断言、未造值、
+未改 `Lib/`。

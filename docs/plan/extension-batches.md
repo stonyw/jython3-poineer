@@ -74,6 +74,11 @@ M6 整体 = Python 扩展模块的兼容。批次按**对目标的实际价值**
 > 本运行时零第三方依赖，自研 bzip2 超出范围。`test_bz2` 维持整模块 skip。详见
 > [PLAN-progress.md](../../PLAN-progress.md)「M6-e 切片 6」与
 > [hard-walls-and-deviations.md](hard-walls-and-deviations.md) §3.8。
+>
+> **`lzma`（2026-11-25）**：P0 第 5 项，JVM 结构性硬墙。`lzma.py` 取 C `_lzma`（liblzma），覆盖
+> LZMA1/LZMA2/XZ 与多 filter 链；JDK 无 LZMA/XZ，`commons-compress` 仅覆盖 XZ 容器。`test_lzma`
+> 维持整模块 skip。详见 [PLAN-progress.md](../../PLAN-progress.md)「M6-e 切片 7」与
+> [hard-walls-and-deviations.md](hard-walls-and-deviations.md) §3.8。
 
 **为什么这样排**：M6-b 的三项是 §3.2.1 第 12 条点名「还没做」的项，且分别松开一整族测试
 （`test_xml_etree_c`）、`queue` 加速面与 `test_types` 两例。M6-c 只留「hooks 真调用」与
