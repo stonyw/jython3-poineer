@@ -4592,3 +4592,20 @@ f.exception)`，复用异常对象上被上一次抛出污染过的 traceback，
 
 **另一条具名项**：`CTask_CFuture_Tests.test_task_created_during_thread_state_clear` 不改代码，
 已按三问格式记入 `docs/plan/hard-walls-and-deviations.md` §3.1。
+
+### M6-e 切片 3 补记二：两个模块的导入与剩余 2F 的归因（2026-11-25）
+
+**导入状态**：`test.test_asyncio.test_futures2` 与 `test.test_asyncio.test_eager_task_factory`
+在当前构建下均可正常导入（`hasattr(tasks, '_CTask')` 为真、`asyncio.Task is tasks._CTask`），类体
+无条件读 `_CTask` 不再产生 ImportError；实测分别跑到 7 例与 48 例。
+
+**剩余 2F**：`test_futures2` 的 `CFutureTests.test_task_exc_handler_correct_context` 与
+`PyFutureTests.test_task_exc_handler_correct_context`，两条都停在 `assertTrue(exc_handler_called)`。
+根因是硬墙第 2 条：参考在任务对象引用计数归零时由 `tp_finalize`（`FutureObj_finalize`／
+`TaskObj_finalize`）发出 `"Task exception was never retrieved"` 并调用
+`loop.call_exception_handler`；JVM 无归零时点、终结器不承诺时机。实测同一脚本：CPython 在
+`await sleep(0)` 后处理器已调用 2 次，jy3 为 0，显式 `gc.collect()` 后仍为 0。若改为「完成即记日志」
+会与参考语义相反（参考在异常稍后被取走时不记）。故不改断言、不动实现，已记入
+`docs/plan/hard-walls-and-deviations.md` §3.2，并回填硬墙第 2 条的影响清单。同一堵墙解释了
+`test_future_exception_never_retrieved`（含 `_debug`）与 `test_log_destroyed_pending_task` 在两种
+实现上成对失败。
