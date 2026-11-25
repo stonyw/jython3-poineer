@@ -78,3 +78,50 @@
   红项：`test_futures` 的 `test_future_exception_never_retrieved`（含 `_debug` 变体）与
   `test_tasks` 的 `test_log_destroyed_pending_task`（「Task was destroyed but it is pending!」），
   它们在两种实现上成对失败。
+
+### 3.3 `test_asyncio.test_events` 整模块跑不完的三处阻断
+
+datagram `recvfrom` 的双次 `receive`（NPE 根因）已在 2026-11-25 修掉，`TestCGetEventLoop` 4 例
+（3 ok / 1 skip）现可单独量出。整模块仍会在下列三处停下，均非本项引入：
+
+- **`SelectEventLoopTests.test_ssl_connect_accepted_socket`**——参考让 asyncio 的 SSL 传输走
+  `SSLContext.wrap_bio`（memory-BIO 的 `SSLObject`）；本运行时的 `_ssl` 只接了 JSSE 的 socket
+  路径，`wrap_bio` 明确抛 `NotImplementedError`。于是该用例快速 error 而不是挂住（修前它在
+  UNIX 域通道上还会杀死事件循环线程）。影响：`test_events` 及一切经 `_make_ssl_transport` 的用例。
+- **`SelectEventLoopTests.test_subprocess_close_client_stream`**——`jstack` 实测主线程停在
+  `SelectModule.waitOnce` ← `SelectModule.select`，子进程 `jy3 …/echo3.py` 存活等待 stdin；
+  即 asyncio 子进程的管道没有接进本运行时的 selector，事件循环永远等不到可读事件。根因与硬墙第
+  5 条同源（JVM 无 `fork`，子进程经 `ProcessBuilder` 另起 JVM，管道是 JVM 流而非内核 fd）。
+  影响：`test_events` 及 `test_asyncio` 里依赖 `loop.subprocess_exec` 管道事件的那批用例。
+- **`test_create_datagram_endpoint`／`_ipv6`**——`socket.getnameinfo` 尚未实现，用例在
+  `socket.getnameinfo(…)` 处 `AttributeError`。影响：这两例；`getnameinfo` 落地后自然转绿。
+
+以上三条使整模块级 ran/ok/fail/err/skip 无法给出；分项判据按上面的类／单例测量。
+
+### 3.4 `test_hashlib` 余下的 5 error / 1 failure 与多出的 4 个 skip
+
+`_scproxy` 补齐后，8 个上游向量用例的下载失败消失；`test_hashlib` 实测 **90 例 / 78 ok / 1F / 5E /
+6S**（参考同机 90 例 / 88 ok / 0F / 0E / 2S）。余项全部具名：
+
+- 2 个向量用例（`test_blake2b_vectors`／`test_blake2s_vectors`）与 2 个
+  `test_case_blake2{b,s}_all_parameters`：`openssl_blake2{b,s}() got an unexpected keyword argument
+  'key'/'digest_size'`——`_hashlib` 的 blake2 构造器是超集外壳，未接 `key`／`digest_size` 等参数面。
+- 1 个 `test_digest_length_overflow`：SHAKE 的 `digest(-10)` 未做宽度检查，Java 侧
+  `PyBytes_FromStringAndSize` 收到负数，抛 `SystemError: Negative size passed to
+  PyBytes_FromStringAndSize`；参考报 `ValueError`。这是运行时的负长度检查缺口，不是测试口径问题。
+- 1 个 failure `test_blake2_update_over_4gb`：4GB 以上输入的摘要与参考不符，属 blake2 后端的长度
+  累加缺口。
+- 多出的 4 个 skip（`KDFTests.test_scrypt` 与 `TestScrypt` 3 例）：要求 OpenSSL > 1.1。本运行时的
+  `_ssl` 如实报告自己不是 OpenSSL（文件头已说明版本常量不给 OpenSSL 放假版本），因此这 4 例按参考
+  的版本门 skip。另外 2 个 skip（`test_case_md5_huge`／`_uintmax`）与参考相同，是机器内存不足。
+
+### 3.5 `method.__type_params__` 未回落 `__func__`（观察，未修）
+
+**参考怎么做**：`method_getattro` 在方法对象自身的属性表里找不到名字时，转去 `__func__` 上找，
+因此 `E().m.__type_params__` 能读出被绑函数的类型参数。
+
+**我方为什么做不到（当前）**：`PyBoundMethod.getAttr` 只答 `__self__`／`__name__`／`__doc__`／
+`__qualname__` 等少数自有属性，未知属性直接 `AttributeError`，没有走 `__func__` 回落。
+
+**影响哪些用例**：本轮探针 `/tmp/p_mangle2.py` 的最后一行；未见于已跑测试的红项。属独立缺口，
+与类型参数 mangle 本身无关（mangle 已与参考逐行一致）。

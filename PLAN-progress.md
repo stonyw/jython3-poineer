@@ -4609,3 +4609,95 @@ f.exception)`，复用异常对象上被上一次抛出污染过的 traceback，
 `docs/plan/hard-walls-and-deviations.md` §3.2，并回填硬墙第 2 条的影响清单。同一堵墙解释了
 `test_future_exception_never_retrieved`（含 `_debug`）与 `test_log_destroyed_pending_task` 在两种
 实现上成对失败。
+
+## 运行时收尾：四处已具名缺口（2026-11-25）
+
+> 本批横跨 runtime（`_socket`／`_ssl`／`typing`／`_scproxy`）与 front-native314（类型参数槽名），
+> 不新开批次，按 M6-e 切片 3 之后的收尾推进。`Lib/` 未改动；四处的判据都用参考 3.14.10 对拍。
+
+### 1. `test_events` 的 datagram `recvfrom` NPE
+
+**根因**：`SocketModule.receiveDatagram` 的非阻塞分支对同一 `DatagramChannel` 调了两次
+`datagram.receive(buffer)`——第一次只用来判断「有没有包」，结果被丢掉；`limit == 0.0` 的分支同样。
+第二次常常已经没有新包，返回 null，`recvFrom` 接着对 null 调 `addressOf(null, family)`，抛
+`NullPointerException`；即便不为 null，第一个数据报也已经丢失。asyncio 的 selector 事件循环正好走
+这条零超时路径，所以 `test_events` 会停在 datagram 用例上，`TestCGetEventLoop` 位于其后、整模块永远
+到不了，4 例没有判据。
+
+**改动**：只 `receive` 一次，返回它的发送方地址；null 仍按 `wouldBlock()` 处理。阻塞路径不动。
+
+**实测**：`/tmp/p_dgram.py` 在 jy3 下先阻塞收得 `(b'ping', ('127.0.0.1', 54470))`，`settimeout(0.0)`
+后收得 `(b'pong', …)`，第三次收抛 `BlockingIOError`；`SelectEventLoopTests` 的 7 个
+`test_datagram_*` 用例全 ok（含 `test_datagram_recvfrom_connection_reset_recovers`）。
+`TestCGetEventLoop` 直接按类加载：**4 例 / 3 ok / 1 skip**（skip 原因是缺少 `_multiprocessing`）。
+
+**同批附带的健壮性修复**：`SslModule.open` 里 `ssl.channel.socket()` 对 UNIX 域通道抛 JDK 的
+`UnsupportedOperationException`，此前作为未捕获 Java 异常逃到 Python 线程，直接杀死事件循环线程，
+使 `test_create_ssl_unix_connection` 永久挂住；现转成具名 `NotImplementedError`（JSSE 需要
+`java.net.Socket`，UNIX 通道没有），该用例不再挂。
+
+**整模块余下的具名阻塞（本次未改，均已实测）**：
+
+- `SelectEventLoopTests.test_ssl_connect_accepted_socket`：`_ssl` 的 memory-BIO 路径未接线，
+  `SSLContext.wrap_bio` 抛 `NotImplementedError: _wrap_bio is not implemented`（该类文件头已具名）。
+- `SelectEventLoopTests.test_subprocess_close_client_stream`：**永久阻塞**。`jstack` 显示主线程停在
+  `SelectModule.waitOnce(SelectModule.java:169)` ← `select(SelectModule.java:85)`，即事件循环在
+  `select` 里等一个永不到来的可读事件；子进程 `jy3 …/test_asyncio/echo3.py` 仍存活并等待 stdin。
+  asyncio 子进程的管道没有接进本运行时的 selector，属既有子进程面缺口（硬墙第 5 条同源）。
+- `test_create_datagram_endpoint`／`_ipv6`：`AttributeError: module 'socket' has no attribute
+  'getnameinfo'`（`socket.getnameinfo` 尚未实现）。
+
+因此 `test_events` 整模块仍不能跑完，但阻断点已从 datagram 移到上述三处；本项要求的
+`TestCGetEventLoop` 判据已能单独量出。
+
+### 2. `_scproxy`
+
+**根因**：macOS 上 `urllib/request.py` 在模块作用域执行
+`from _scproxy import _get_proxy_settings, _get_proxies`，因此 `import urllib.request` 本身就依赖
+`_scproxy`。jy3 没有这个模块，`test_hashlib` 里 8 个需要 `urlopen` 上游向量的用例全部 import 失败。
+
+**改动**：新增 `ScproxyModule`，在 macOS 上注册（参考也只把该 C 文件编进 darwin）。模块按
+`Modules/_scproxy.c` 的两个出口实现：`_get_proxy_settings()` 读不到字典时返回 `None`，否则给出
+`{'exclude_simple': bool}` 与可选的 `exceptions` 元组；`_get_proxies()` 恒返回 dict，按
+http/https/ftp/gopher/socks 的 `*Enable`／`*Proxy`／`*Port` 拼 `http://host[:port]`。
+字典来源是 `scutil --proxy`——它与 `SCDynamicStoreCopyProxies(NULL)` 读同一个字典；这与既有
+`PyUnameResult` 调 `uname`、`LocaleModule` 调 `locale -a` 的平台桥惯例一致。
+
+**实测**（本机，jy3 vs 参考逐行相同）：`_get_proxy_settings()` 均为 `{'exclude_simple': False}`，
+`_get_proxies()` 与 `urllib.request.getproxies()` 均为 `{}`，`proxy_bypass('example.com')` 均为
+`False`。`test_hashlib` 的 8 个向量用例不再有下载/导入错误。
+
+### 3. `class C[T]` 在 `-S` 下隐式依赖 `typing`
+
+**根因**：`TypingModule.typingCall` 要求 `typing` 已经在 `sys.modules` 里，否则抛
+`TypeError: typing is not imported`。参考的 `call_typing_func_object` 是
+`PyImport_ImportModule("typing")`——按需导入。`class C[T]` 走 `_Py_subscript_generic`，在
+`python3.14 -S` 下先于任何显式 `import typing` 到达这里。
+
+**改动**：改为 `PyRuntime.importModule("typing")`，与参考一致。
+
+**实测**：`jy3 -S /tmp/p_typing.py` 与 `python3.14 -S` 同为 `(T,)` 和 `__main__.C[int]`。
+
+### 4. 私有类型参数名 `def g[__T]`
+
+**根因**：`Compiler.emitTypeParam` 把绑定写进 `scope.slot(name)` 时用的是源码原名，但类体内的
+符号表按参考的 `_Py_MaybeMangle` 记成了改写名（`__T` → `_C__T`），于是报 `no slot for '__T'`。
+参考确实改写这个**绑定槽名**：`codegen_nameop` 的 STORE 走 `_PyCompile_MaybeMangle`，而
+`codegen_enter_scope(..., s->v.ClassDef.name, ...)` 给泛型类的类型参数 scope 传了类名作为私有上
+下文；TypeVar 的**显示名**仍是 `__T`（`codegen_type_param` 用原始名）。实测参考 `symtable` 中该
+类型参数块的符号名就是 `_C__T` 且 `is_local()` 为真。
+
+**改动**：`emitTypeParam` 的 STORE 槽名改为 `mangle(name)`（TypeVar 的 `LOAD_CONST` 与
+`__qualname__` 保持原名）；`genericClassParamsCode` 在类型参数 scope 内把 `privateName` 设为类名，
+返回前恢复。
+
+**实测**：`/tmp/p_mangle2.py` 的 `f (__T,) 1`、`D (__U,) 1`、`C.m (__T,) 2 5` 与参考逐行相同；
+`C.__type_params__[0].__name__ == '__T'`；`class C[__T]`、类内 `def m[__T]` 均可运行。
+**本批未改的相邻观察**：`E().m.__type_params__` 在 jy3 抛 `AttributeError`，参考答 `(__W,)`——
+`PyBoundMethod.getAttr` 未像 `method_getattro` 那样对未知属性回落 `__func__`；与本批四项无关，
+记在 [hard-walls-and-deviations.md](docs/plan/hard-walls-and-deviations.md) §3.5。
+
+**门禁**：`./gradlew :runtime:test :embedding:test :front-native314:test` → BUILD SUCCESSFUL；
+`:runtime:test` **759**、`:embedding:test` **627**、`:front-native314:test` **574**，均
+0 failures / 0 errors。
+

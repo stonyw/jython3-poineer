@@ -53,10 +53,15 @@ public final class PyRuntime {
                 "unicodedata", "resource", "_typing", "_testinternalcapi", "_warnings", "_operator",
                 "_csv", "_stat", "_symtable", "_json", "_statistics", "_functools", "_queue", "zxJDBC",
                 "_elementtree", "_sysconfig", "_suggestions", "cmath", "_bisect", "_heapq", "_uuid", "_hmac",
-                "_locale", "_asyncio"};
+                "_locale", "_asyncio", "_scproxy"};
 
     /** Whether {@code name} is one of the modules this runtime builds itself. */
     static boolean isBuiltinModuleName(String name) {
+        // `_scproxy` is the SystemConfiguration proxy bridge, which only macOS has; the reference
+        // builds its C file only on darwin, and this runtime follows that.
+        if ("_scproxy".equals(name)) {
+            return platform().equals("darwin");
+        }
         for (String builtIn : BUILTIN_MODULE_NAMES) {
             if (builtIn.equals(name)) {
                 return true;
@@ -520,6 +525,11 @@ public final class PyRuntime {
         modules.put(PyStr.interned("marshal"), marshalModule);
         modules.put(PyStr.interned("_testinternalcapi"), internalCapiModule);
         modules.put(PyStr.interned("_asyncio"), asyncioModule);
+        // The SystemConfiguration proxy dictionary `urllib.request` reads while it imports on macOS.
+        // Only macOS builds this in the reference; see `ScproxyModule` for how it is read.
+        if (platform().equals("darwin")) {
+            modules.put(PyStr.interned("_scproxy"), ScproxyModule.newModule());
+        }
         // `_imp.create_builtin` answers from a table of its own rather than from `sys.modules`, so a
         // program that evicts a name — `import_fresh_module` does exactly that with
         // `del sys.modules['_types']` — does not unbuild the module; the next `create_module` still

@@ -295,7 +295,18 @@ final class SslModule {
     /** Build the JSSE socket for a wrapped Python socket, connected by now or failing for it. */
     private static SSLSocket open(Ssl ssl) {
         try {
-            Socket plain = ssl.channel.socket();
+            Socket plain;
+            try {
+                plain = ssl.channel.socket();
+            } catch (UnsupportedOperationException unavailable) {
+                // A UNIX-domain channel has no `java.net.Socket` adapter, and JSSE's socket factory
+                // needs one. The reference hands OpenSSL the descriptor directly, which has no JSSE
+                // equivalent here; say so instead of letting the JDK exception escape into a Python
+                // thread, where it killed the event loop and left the test waiting forever.
+                throw Slots.notImplemented(
+                        "_ssl cannot wrap a UNIX-domain socket: JSSE needs a java.net.Socket, which a "
+                                + "UNIX channel does not provide");
+            }
             try {
                 plain.setSoTimeout(ssl.timeoutMillis);
             } catch (Exception ignored) {

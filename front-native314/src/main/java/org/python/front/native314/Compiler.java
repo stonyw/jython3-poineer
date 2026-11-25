@@ -2788,10 +2788,15 @@ public final class Compiler {
         }
 
         builder.emit(Opcodes.COPY, 1);
-        if (scope.scopeOf(name) == Symtable.CELL) {
-            builder.emit(Opcodes.STORE_DEREF, scope.slot(name));
+        // The TypeVar keeps the name the source spelled, but the binding goes to the symbol the
+        // symbol table recorded: inside a class body a type parameter with two leading underscores
+        // is mangled like any other name there, which is what `_Py_MaybeMangle` does for
+        // `codegen_nameop` in the reference.
+        String slotName = mangle(name);
+        if (scope.scopeOf(slotName) == Symtable.CELL) {
+            builder.emit(Opcodes.STORE_DEREF, scope.slot(slotName));
         } else {
-            builder.emit(Opcodes.STORE_FAST, scope.slot(name));
+            builder.emit(Opcodes.STORE_FAST, scope.slot(slotName));
         }
     }
 
@@ -3111,6 +3116,11 @@ public final class Compiler {
     private NativeCode genericClassParamsCode(
             Ast node, Symtable.Entry entry, String name, String qualName, int firstLine) {
         ScopeState saved = pushScope(entry, qualName);
+        // The scope holding a generic class's type parameters carries the class's own name as its
+        // private object, which is what `codegen_enter_scope(..., s->v.ClassDef.name, ...)` passes
+        // in the reference; that is why `class C[__T]` mangles `__T` to `_C__T`.
+        String outerPrivate = privateName;
+        privateName = name;
         Symtable.Entry classEntry = scope.takeClassEntry(name, node);
         String classQualName = qualifiedName(name, true);
         NativeCode classCode =
@@ -3238,6 +3248,7 @@ public final class Compiler {
 
         NativeCode code =
                 buildAuxCode(node, "<generic parameters of " + name + ">", qualName, firstLine, 0);
+        privateName = outerPrivate;
         popScope(saved);
         return code;
     }

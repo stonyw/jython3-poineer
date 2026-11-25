@@ -372,6 +372,14 @@ M6 整体 = **Python 扩展模块的兼容**。批次按对目标的实际价值
 | M6-d | 297 名普查后的纯 Java 可实现面：`_sysconfig`（+`_suggestions`）、`cmath`、`_bisect`/`_heapq`、`_uuid`/`_hmac`、`_locale`；`_zoneinfo` 视 pickle 成本后排 | `test_sysconfig` 39、`test_cmath` 33、`test_bisect` 46、`test_heapq` 69、`test_uuid` 120（skip ≤16）、`test_hmac` 146（skip ≤3）、`test_locale` 66；各片 0 error（余项按具名） | 依赖 M5.2 的 `Lib/` 口径 | 切片 1 完成（只测量）：242/53/2；切片 2 完成（`_sysconfig`+`_suggestions`）：普查 244/51/2，两模块与参考逐字节对拍，`test_sysconfig` 35 error 全为既有 `os.uname_result` 缺口；切片 3 起待推进 |
 | M6-e | `_asyncio` 的 `_CTask`/`_CFuture` 加速面（从 M6-c 摘出，单列一批） | `asyncio.Task`/`Future` 的 C 加速类型与参考同名；纯 Python 回退的可观察语义不变，`test_asyncio` 子集不回归 | 依赖 M6-a 的 async 运行时 | 切片 1 完成（类型层，不注册模块）：`PyType.ASYNC_FUTURE`/`ASYNC_TASK`/`ASYNC_FUTURE_ITER` + `AsyncioModule` 全量 C 语义；主动驱动测试 3 例（真实 `asyncio` 事件循环 + Java Task/Future），`test_asyncio` 六套基线与切片前逐项相同。切片 2 完成（模块注册，2026-11-24）：`_asyncio` 原子注册（`Future`/`Task` + 15 个模块函数），`asyncio.Future/Task is _asyncio.Future/Task`，`run` 走 C 路径；`test_tasks` 1110（25F/16E/2S，由 6F/4E/802S 解锁 800 例），余项五类 × 8 组合与 `_PyTask` 基线同种，另 1 例 `test_task_created_during_thread_state_clear` 依赖 `PyThreadState_Clear` 终结；`test_free_threading` 24 例全绿（补 `_asyncio` 类型 weakref 后 C 变体解锁）、`test_eager_task_factory` 48 例全绿、`test_futures2` 7 例 3F、`test_graph` 28 例 2E；切片 3 完成（混用矩阵，2026-11-24）：`33_asyncio_mixing.py` 与 `AsyncioMixingTest`（4 例）覆盖 C Task await `_PyFuture`、`_PyTask` await `_CFuture`、两实现 `all_tasks` 互不可见、`gather`/`wait`/`TaskGroup` 混入两种 Task、`current_task` 只认原生 Task、取消跨实现传播，跨实现不记 `awaited_by`；语料 33 例逐字节一致，`Lib/` 未改动。切片 3 补记（2026-11-25）：`Future.result()` 改为按 `future_get_result` 一次性移交并清空 `exception_tb`，`test_futures2.CFutureTests.test_future_traceback` 转 ok（该模块 3F→2F）；`test_task_created_during_thread_state_clear` 记入 `hard-walls-and-deviations.md` §3.1；两模块导入正常（`test_futures2` 7 例／`test_eager_task_factory` 48 例），`test_futures2` 余 2F 归因 `__del__` 确定性终结缺失（硬墙 §3.2） |
 
+> **运行时补记（2026-11-25）**：M6-e 切片 3 之后收掉四处运行时小缺口——`_socket` datagram
+> `recvfrom` 的双次 `receive`（第二次常为 null，`recvFrom` 取地址时 NPE，整条 `test_events` 因此跑不完）、
+> macOS `_scproxy`（`urllib.request` 一导入就要它，缺它时 `test_hashlib` 的 8 个上游向量下载全失败）、
+> `typing` 的按需导入（`class C[T]` 在 `-S` 下不再要求预先 `import typing`）、类体内私有类型参数名的
+> mangle（`def g[__T]` 的 `no slot`）。逐项根因、实测与余项见
+> [PLAN-progress.md](PLAN-progress.md)「运行时收尾」一节；`test_events` 整模块与 `test_hashlib` 余项的
+> 结构性阻塞记入 [hard-walls-and-deviations.md](docs/plan/hard-walls-and-deviations.md) §3.3／§3.4。
+
 **M6 与 M5 的依赖**：M6 的实现（JVM 侧）**不依赖** M5.1；唯一的实现级依赖是
 `compile()`／`_ast`／`_symtable` 面——Stage A 下由 `python3.14` 兑现，纯 JVM 下必须由 M5.1 兑现。
 验收分两种口径：Stage A 口径可独立收口；**纯 JVM 口径需要 M5.1 + M5.2**。

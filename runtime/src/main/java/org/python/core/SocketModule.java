@@ -953,19 +953,17 @@ final class SocketModule {
                 return Gil.blockingIO(() -> datagram.receive(buffer));
             }
             datagram.configureBlocking(false);
-            if (limit == 0.0) {
-                if (datagram.receive(buffer) == null) {
-                    throw wouldBlock();
-                }
-            } else {
-                if (!ready(datagram, SelectionKey.OP_READ, limit)) {
-                    throw timedOut();
-                }
-                if (datagram.receive(buffer) == null) {
-                    throw wouldBlock();
-                }
+            if (limit != 0.0 && !ready(datagram, SelectionKey.OP_READ, limit)) {
+                throw timedOut();
             }
-            return datagram.receive(buffer);
+            // The datagram and its sender come out of one `receive`; asking a second time would
+            // either drop the first datagram or answer null, which is what `recvfrom` turned into
+            // a NullPointerException while looking for the address.
+            SocketAddress from = datagram.receive(buffer);
+            if (from == null) {
+                throw wouldBlock();
+            }
+            return from;
         } catch (IOException e) {
             throw fault(e);
         }

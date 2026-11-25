@@ -739,10 +739,10 @@ final class TypingModule {
     }
 
     private static PyObject typingCall(String name, PyObject[] args, String[] kwNames) {
-        PyObject typing = PyRuntime.existingModule("typing");
-        if (typing == null) {
-            throw Slots.typeError("typing is not imported");
-        }
+        // `call_typing_func_object` imports `typing` on demand rather than requiring that the program
+        // already did: `class C[T]` under `-S` reaches here before any `import typing`, and the
+        // reference answers by importing it then.
+        PyObject typing = PyRuntime.importModule("typing");
         return Slots.call(typing.getAttr(name), args, keywordTuple(kwNames));
     }
 
