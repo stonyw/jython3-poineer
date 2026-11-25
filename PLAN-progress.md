@@ -4701,3 +4701,34 @@ http/https/ftp/gopher/socks 的 `*Enable`／`*Proxy`／`*Port` 拼 `http://host[
 `:runtime:test` **759**、`:embedding:test` **627**、`:front-native314:test` **574**，均
 0 failures / 0 errors。
 
+
+## 整体评估与使用教程（2026-11-25）
+
+**任务**：核实当前可用面，给出分口径完成度估计，并产出 `tutorial/` 使用者教程与
+`docs/assessment.md` 评估文档。本条目不含代码改动。
+
+**实测**（macOS arm64，JDK 21.0.12.1，默认原生前端，安装版 `jy3`）：
+
+- `env -u PYTHONPATH ./gradlew check` → BUILD SUCCESSFUL；JUnit **1960** 例 0F/0E
+  （runtime 759 / embedding 627 / front-native314 574）；harness 12 套 PASS，surprises 0。
+- 297 名普查：**252 OK / 43 ModuleNotFoundError / 2 skip**（`this`/`antigravity`）。
+- `test_json` **200 例 199 pass / 1 skip / 0F / 0E**（包形式，含 `test_tool` 34 例）。
+- `test_importlib` **335 例 297 pass / 38 skip / 0F / 0E**。
+- `test_types` **128 例 126 pass / 2 skip / 0F / 0E**。
+- `test_runpy` **40 例 28 pass / 12 error**，12 例均为 `make_legacy_pyc` 需真实 CPython `.pyc`。
+- `test_asyncio.test_futures2` **7 例 2F**（`__del__` 确定性终结硬墙）；
+  `test_eager_task_factory` **48 例全绿**。
+- 教程示例实测：`hello.py`/`features.py`/`stdlib_tour.py`/`advanced.py`/`limits.py`/
+  `EmbedDemo.java` 输出与文档一致；`-cp` 第三方 jar、HTTPS（`ssl` JSSE）、`ZoneInfo`、
+  `py_compile` 自有缓存与 legacy `.pyc` 的明确 `ImportError` 均已当场验证。
+- 实测修正：`sys.stdlib_module_names` 可用（297）；`sys.platform`=`darwin`、
+  `sys.implementation.name`=`cpython` 为兼容值；`-m pip` 不可用（仅 `ensurepip.version()`）。
+
+**产物**：
+
+- [tutorial/README.md](tutorial/README.md) 及 01–04 四章、`tutorial/examples/` 六个可运行示例。
+- [docs/assessment.md](docs/assessment.md)：口径 A（含 C-ABI）约 70%、口径 B（项目自定目标）
+  约 85%、口径 C（MVP/§3.1）100%；权重与打分表、待办 P0/P1/P2 排期。
+
+**已知偏差**：完成度是带权重的估计，不是单一真值；各分项打分依据已写进评估文档，
+后续切片推进时应同步刷新该表。

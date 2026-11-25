@@ -303,6 +303,12 @@
     `LocaleModuleTest` 2 例：一例用同一脚本在 jy3 与参考下逐字对拍（抄来的常量表漂移校验），一例在
     无参考二进制时守住 `nl_langinfo` 57 槽形状与 `localeconv` 键集。门禁 runtime 758 / embedding 619 /
     front-native314 574 全绿。
+  - 整体评估与使用教程（2026-11-25）：门禁 JUnit **1960** 例 0F/0E（runtime 759 / embedding 627 /
+    front-native314 574）+ harness 12 套 PASS；297 名普查 **252 OK / 43 缺 / 2 skip**；`test_json`
+    200 例 0F/0E（1S）、`test_importlib` 335 例 0F/0E（38S）、`test_types` 128 例 0F/0E（2S）、
+    `test_runpy` 40 例 12E（`.pyc` 边界）、`test_futures2` 7 例 2F（硬墙）、`test_eager_task_factory`
+    48 例全绿。分口径完成度与待办排期见 [assessment.md](docs/assessment.md)，面向使用者的教程见
+    [tutorial/](tutorial/README.md)。
   - 七套测试终值与门禁计数（runtime / embedding）见
     [extension-batches.md](docs/plan/extension-batches.md) §2 与 [PLAN-progress.md](PLAN-progress.md)。
 
@@ -432,6 +438,8 @@ jython3/
   tests/harness/             # regrtest 双向意外清单
   lib-python/3.14/           # 从 CPython 3.14 引入的回归测试
   refs/                      # 参考克隆（jython main / jython-2.7 / jython3-py3k / cpython 3.14），不参与构建
+  tutorial/                  # 使用者教程（运行、语言面、双向互操作、嵌入）
+  docs/assessment.md         # 整体评估：可用面、待办排期、分口径完成度
 ```
 
 ## 11. 推进节奏
