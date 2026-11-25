@@ -156,3 +156,13 @@ M6 整体 = Python 扩展模块的兼容。批次按**对目标的实际价值**
 > 事件、循环尾 `return` 行、`if False` 折叠、`async for` 清理与 exception 事件、genexp 代码对象、
 > 类体按分支复制元数据、`except*` 嵌套）按名归入 [PLAN-progress.md](../../PLAN-progress.md)
 > 「trace 收口④」。
+
+> **M6-e 切片 13f（2026-11-26）**：行事件位置按参考补三类——回跳目标（`FOR_ITER` 在行中段
+> 也发、单行循环落 `JUMP_BACKWARD` 自身）、RESUME 之后第一条指令（一行函数/类体首行）、异常表
+> 目标（`with` 的 `PUSH_EXC_INFO` 带 `with` 行）；类体无注解时走 `tail`，元数据与隐式返回按分支
+> 复制；装饰器应用与被装饰体 docstring 各用自身行；处理器 reraise/cleanup 区 `atLine(-1)`；
+> 循环作尾语句接 `tail`（自然出口在循环行、`break` 出口在 `break` 行）；>30 元素元组显示改
+> `BUILD_LIST 0` + `LIST_APPEND 1` + `LIST_TO_TUPLE`。实测 `test_sys_settrace` 448 ran/
+> **422 ok**/16F/0E/10S（13e 为 383 ok/55F），`TestExtendedArgs` 2/2。余项：生成器 `close()`
+> 追踪面（`test_13_genexp`）、`async for` 两项、`__del__` 硬墙（`test_reentrancy`），见
+> [PLAN-progress.md](../../PLAN-progress.md)「trace 收口⑤」。

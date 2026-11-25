@@ -382,6 +382,8 @@ public final class Compiler {
         final CodeBuilder.Label continueLabel;
         final boolean forLoop;
         final int cleanupDepth;
+        /** The line of the last {@code break} that leaves this loop, or -1 while none was seen. */
+        int breakLine = -1;
 
         Loop(
                 CodeBuilder.Label breakLabel,
@@ -893,8 +895,12 @@ public final class Compiler {
             case "If" -> {
                 return ifStatement(node, tail);
             }
-            case "While" -> whileStatement(node);
-            case "For" -> forStatement(node);
+            case "While" -> {
+                return whileStatement(node, tail);
+            }
+            case "For" -> {
+                return forStatement(node, tail);
+            }
             case "Try" -> {
                 return tryStatement(node, tail);
             }
@@ -953,6 +959,9 @@ public final class Compiler {
                     builder.at(node);
                 }
                 builder.emitJump(Opcodes.JUMP_FORWARD, loop.breakLabel);
+                // The line the loop's own exit return takes when the loop is the last statement: the
+                // reference puts the implicit return on the `break` line, where the exit falls in.
+                loop.breakLine = node.lineno();
                 deadCode = true;
             }
             case "Continue" -> {
@@ -984,6 +993,24 @@ public final class Compiler {
 
     /** Emits the implicit {@code return None} at the line the block currently stands on. */
     private void emitImplicitReturn() {
+        if (scope.classBody) {
+            // A class body's return is preceded by the metadata the reference duplicates into every
+            // branch that can fall off the end: the static-attribute tuple, the classdict cell, and
+            // the __class__ cell some bodies hand back. Each copy sits on its own branch's last line.
+            builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyTuple.of()));
+            builder.emit(Opcodes.STORE_NAME, builder.addName("__static_attributes__"));
+            if (scope.cellVars.contains("__classdict__")) {
+                builder.emit(Opcodes.LOAD_FAST, scope.slot("__classdict__"));
+                builder.emit(Opcodes.STORE_NAME, builder.addName("__classdictcell__"));
+            }
+            if (scope.cellVars.contains("__class__")) {
+                builder.emit(Opcodes.LOAD_FAST, scope.slot("__class__"));
+                builder.emit(Opcodes.COPY, 1);
+                builder.emit(Opcodes.STORE_NAME, builder.addName("__classcell__"));
+                builder.emit(Opcodes.RETURN_VALUE);
+                return;
+            }
+        }
         builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyNone.INSTANCE));
         builder.emit(Opcodes.RETURN_VALUE);
     }
@@ -1174,7 +1201,7 @@ public final class Compiler {
         return tail;
     }
 
-    private void whileStatement(Ast node) {
+    private boolean whileStatement(Ast node, boolean tail) {
         CodeBuilder.Label loop = builder.newLabel();
         CodeBuilder.Label otherwise = builder.newLabel();
         CodeBuilder.Label end = builder.newLabel();
@@ -1182,21 +1209,39 @@ public final class Compiler {
         expression(ast(node.field("test")));
         builder.at(node);
         builder.emitJump(Opcodes.POP_JUMP_IF_FALSE, otherwise);
-        loops.push(new Loop(end, loop, false, cleanups.size()));
+        Loop state = new Loop(end, loop, false, cleanups.size());
+        loops.push(state);
         block(node.field("body"));
         loops.pop();
         builder.at(node);
         builder.emitJump(Opcodes.JUMP_BACKWARD, loop);
         builder.mark(otherwise);
-        block(node.field("orelse"));
+        List<Object> orelse = seq(node.field("orelse"));
+        boolean infinite = alwaysTrue(ast(node.field("test"))) && orelse.isEmpty();
+        if (tail && !infinite && !orelse.isEmpty()) {
+            // The loop can leave through its `else`, which is the only thing left on that path.
+            block(node.field("orelse"), true);
+        } else {
+            block(node.field("orelse"));
+        }
+        if (tail && !infinite && orelse.isEmpty()) {
+            // The loop can also fall out the bottom: its own return, on the `while` line.
+            builder.at(node);
+            emitImplicitReturn();
+        }
         builder.mark(end);
-        if (alwaysTrue(ast(node.field("test")))
-                && seq(node.field("orelse")).isEmpty()
-                && !breaksHere(seq(node.field("body")))) {
+        if (tail && state.breakLine >= 0) {
+            // A `break` exits at the end of the loop; when the loop is the block's last statement
+            // the reference returns there on the `break` line.
+            builder.atLine(state.breakLine);
+            emitImplicitReturn();
+        }
+        if (infinite && !breaksHere(seq(node.field("body")))) {
             // `while True:` with no way out: the reference compiles the loop and nothing after it, not
             // even the conditional jump, so the rest of the block has no source line to land on.
             deadCode = true;
         }
+        return tail;
     }
 
     /** Whether a loop test is a constant Python treats as true, which is when the loop cannot end. */
@@ -1277,7 +1322,7 @@ public final class Compiler {
         return false;
     }
 
-    private void forStatement(Ast node) {
+    private boolean forStatement(Ast node, boolean tail) {
         expression(ast(node.field("iter")));
         builder.at(node);
         builder.emit(Opcodes.GET_ITER);
@@ -1289,7 +1334,8 @@ public final class Compiler {
         int savedBase = stackBase;
         stackBase = savedBase + 1;
         storeTarget(ast(node.field("target")));
-        loops.push(new Loop(end, loop, true, cleanups.size()));
+        Loop state = new Loop(end, loop, true, cleanups.size());
+        loops.push(state);
         block(node.field("body"));
         loops.pop();
         stackBase = savedBase;
@@ -1298,8 +1344,24 @@ public final class Compiler {
         builder.mark(exhausted);
         builder.emit(Opcodes.END_FOR);
         builder.emit(Opcodes.POP_ITER);
-        block(node.field("orelse"));
+        List<Object> orelse = seq(node.field("orelse"));
+        if (tail && !orelse.isEmpty()) {
+            block(node.field("orelse"), true);
+        } else {
+            block(node.field("orelse"));
+        }
+        if (tail && orelse.isEmpty()) {
+            // Exhausting the iterator falls out of the loop on the `for` line.
+            builder.at(node);
+            emitImplicitReturn();
+        }
         builder.mark(end);
+        if (tail && state.breakLine >= 0) {
+            // A `break` exits at the end of the loop, where the reference returns on the `break` line.
+            builder.atLine(state.breakLine);
+            emitImplicitReturn();
+        }
+        return tail;
     }
 
     /**
@@ -1845,8 +1907,10 @@ public final class Compiler {
             builder.unlocated(was);
         }
         if (!tail) {
-            // Keep the `try` line for whatever the caller places after the handler, as before.
-            builder.at(node);
+            // The dispatch ends with a re-raise that no path falls out of; whatever the caller emits
+            // next must not inherit the `try` line, or the instruction after it would report a line
+            // the exception path never reached (the nested `except*` case showed exactly that).
+            builder.atLine(-1);
         }
     }
 
@@ -1967,6 +2031,7 @@ public final class Compiler {
         // one would both invent a line event and split the run a jump may land on.
         boolean was = builder.unlocated();
         builder.unlocated(true);
+        builder.atLine(-1);
         try {
             builder.emit(Opcodes.SWAP, 2);
             builder.emit(Opcodes.POP_EXCEPT);
@@ -2777,9 +2842,10 @@ public final class Compiler {
                         seq(node.field("body")));
         emitFunctionValue(node, arguments, code, freeVarsOf(entry), annotate);
         // CALL 0 takes the function below as its self slot and the decorator as its callable, so
-        // the decorators are applied bottom up before the result is stored.
+        // the decorators are applied bottom up before the result is stored. Each application keeps
+        // its decorator expression's line, which is what a trace reports before the call.
         for (int i = 0; i < decorators.size(); i++) {
-            builder.at(node);
+            builder.at(ast(decorators.get(decorators.size() - 1 - i)));
             builder.emit(Opcodes.CALL, 0);
         }
         storeName(node, name);
@@ -2908,9 +2974,10 @@ public final class Compiler {
             builder.at(node);
             builder.emit(Opcodes.CALL_FUNCTION_EX, keywords.isEmpty() ? 0 : 1);
         }
-        // Same CALL 0 convention as a decorated function: the class sits in the self slot.
+        // Same CALL 0 convention as a decorated function: the class sits in the self slot, and each
+        // application keeps its decorator expression's line.
         for (int i = 0; i < decorators.size(); i++) {
-            builder.at(node);
+            builder.at(ast(decorators.get(decorators.size() - 1 - i)));
             builder.emit(Opcodes.CALL, 0);
         }
         storeName(node, name);
@@ -3317,7 +3384,7 @@ public final class Compiler {
             builder.emit(Opcodes.CALL, defaultsCount - 1);
         }
         for (int i = 0; i < decorators.size(); i++) {
-            builder.at(node);
+            builder.at(ast(decorators.get(decorators.size() - 1 - i)));
             builder.emit(Opcodes.CALL, 0);
         }
         storeName(node, name);
@@ -3430,7 +3497,7 @@ public final class Compiler {
         builder.emit(Opcodes.PUSH_NULL);
         builder.emit(Opcodes.CALL, 0);
         for (int i = 0; i < decorators.size(); i++) {
-            builder.at(node);
+            builder.at(ast(decorators.get(decorators.size() - 1 - i)));
             builder.emit(Opcodes.CALL, 0);
         }
         storeName(node, name);
@@ -3642,13 +3709,18 @@ public final class Compiler {
         }
         int start = 0;
         if (docstring != null) {
+            // The docstring store carries the docstring's own line, not the `class` line.
+            builder.at(ast(body.get(0)));
             builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyStr.of(cleanDoc(docstring))));
             builder.emit(Opcodes.STORE_NAME, builder.addName("__doc__"));
             start = 1;
         }
         boolean outerDead = deadCode;
         deadCode = false;
-        statements(body, start);
+        // Without an annotation pass to run afterwards the body can take the tail treatment, which
+        // is what makes the reference's per-branch copy of the class epilogue appear: every branch
+        // that can fall off the end carries its own metadata and return on its own last line.
+        statements(body, start, annotations.isEmpty());
         deadCode = outerDead;
         // Everything the class body adds after its statements — the static-attribute list, the
         // classdict cell, and the return — lands on the last statement's line, as the reference
@@ -5536,7 +5608,7 @@ public final class Compiler {
                 for (Object element : elements) {
                     starred |= "Starred".equals(ast(element).kind());
                 }
-                if (!starred) {
+                if (!starred && elements.size() <= 30) {
                     for (int i = 0; i < elements.size(); i++) {
                         exprDepth = base + i;
                         expression(ast(elements.get(i)));

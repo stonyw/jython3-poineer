@@ -88,7 +88,7 @@ public final class NativeCode extends PyObject implements PyCode {
         this.lineTable = lineTable;
         this.exceptionTable = exceptionTable;
         this.handlerRows = decodeExceptionTable(exceptionTable);
-        this.instructions = new NativeCodeInstructions(codeArray, lineTable, firstLine);
+        this.instructions = new NativeCodeInstructions(codeArray, lineTable, firstLine, handlerRows);
         this.locations =
                 lineTable.length == 0
                         ? new int[instructions.units() * 4]

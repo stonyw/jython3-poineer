@@ -23,6 +23,8 @@ final class Wordcode implements CodeInstructions {
     private final int[] indexByUnit;
     private final LineTable lines;
     private final int firstLine;
+    /** Whether an instruction is the destination of a backward jump, for the line events. */
+    private final boolean[] backwardJumpTargets;
 
     private Wordcode(
             int[] opcodes,
@@ -37,6 +39,15 @@ final class Wordcode implements CodeInstructions {
         this.indexByUnit = indexByUnit;
         this.lines = lines;
         this.firstLine = firstLine;
+        this.backwardJumpTargets = new boolean[opcodes.length];
+        for (int i = 0; i < opcodes.length; i++) {
+            if (Opcodes.jumpsBackward(opcodes[i])) {
+                int target = jumpTargetAt(i);
+                if (target >= 0) {
+                    backwardJumpTargets[target] = true;
+                }
+            }
+        }
     }
 
     static Wordcode decode(byte[] code, byte[] lineTable, int firstLine) {
@@ -186,5 +197,22 @@ final class Wordcode implements CodeInstructions {
         int target = units[index] + 1 + InlineCaches.of(opcode)
                 + (Opcodes.jumpsBackward(opcode) ? -args[index] : args[index]);
         return indexOfUnitAt(target);
+    }
+
+    @Override
+    public boolean isBackwardJumpTarget(int index) {
+        return backwardJumpTargets[index];
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * <p>This front end decodes only the code array and its line table; the exception table arrives
+     * through a different door, so a handler entry is answered as an ordinary instruction here. The
+     * line events a marshalled code object reports therefore come from its line table alone.
+     */
+    @Override
+    public boolean isHandlerTarget(int index) {
+        return false;
     }
 }

@@ -407,10 +407,18 @@ final class Tracing {
         }
         CodeInstructions code = frame.instructions();
         int line = code.lineAtLasti(code.lastiAt(index));
-        if (line <= 0 || !startsLine(code, index, line) || !startsTrace(code, index)) {
+        if (line <= 0 || !startsTrace(code, index)) {
             return false;
         }
-        if (previous >= 0) {
+        // A backward jump whose landing instruction is still on the jump's own line reports the
+        // line at the jump itself: the reference fires the event for the iteration boundary even
+        // though the landing instruction cannot (an instruction that does not start a line never
+        // hides the next one, but here there is no next one to hide).
+        boolean jumpSite = isSameLineBackwardJump(code, index, line);
+        if (!jumpSite && !startsLine(code, index, line)) {
+            return false;
+        }
+        if (!jumpSite && previous >= 0) {
             // The reference compares only the line of the previously executed instruction:
             // a jump that lands on a line the previous instruction was already on is not a new
             // event, no matter where the landing instruction sits in the line table. RESUME is the
@@ -455,7 +463,29 @@ final class Tracing {
         if (index <= 0) {
             return true;
         }
-        return code.lineAtLasti(code.lastiAt(index - 1)) != line;
+        if (code.opcodeAt(index - 1) == Opcodes.RESUME) {
+            // The reference never hides RESUME behind instrumentation, so the instruction that
+            // follows it reports its line even when it sits inside the RESUME line's run — which is
+            // how a one-line function or a class body reports its first line.
+            return true;
+        }
+        if (code.lineAtLasti(code.lastiAt(index - 1)) != line) {
+            return true;
+        }
+        // A loop header that sits after the first instruction of its own line, or a handler entry
+        // the exception table can reach, is still a place the reference reports: the line is new to
+        // the path that arrives there even if the linear layout stays on the same line.
+        return code.isBackwardJumpTarget(index) || code.isHandlerTarget(index);
+    }
+
+    /** Whether the instruction at {@code index} jumps backward to a line it does not leave. */
+    private static boolean isSameLineBackwardJump(
+            CodeInstructions code, int index, int line) {
+        if (!Opcodes.jumpsBackward(code.opcodeAt(index))) {
+            return false;
+        }
+        int target = code.jumpTargetAt(index);
+        return target >= 0 && code.lineAtLasti(code.lastiAt(target)) == line;
     }
 
     /**

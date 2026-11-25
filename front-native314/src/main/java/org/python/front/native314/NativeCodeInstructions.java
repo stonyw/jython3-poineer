@@ -29,8 +29,10 @@ final class NativeCodeInstructions implements CodeInstructions {
     private final int[] opcodeUnits;
     private final int[] lineByUnit;
     private final int firstLine;
+    private final boolean[] backwardJumpTargets;
+    private final boolean[] handlerTargets;
 
-    NativeCodeInstructions(byte[] code, byte[] lineTable, int firstLine) {
+    NativeCodeInstructions(byte[] code, byte[] lineTable, int firstLine, int[] handlerRows) {
         this.firstLine = firstLine;
         if ((code.length & 1) != 0) {
             throw new IllegalArgumentException("native code: co_code has an odd number of bytes");
@@ -66,6 +68,23 @@ final class NativeCodeInstructions implements CodeInstructions {
         this.args = Arrays.copyOf(arg, count);
         this.firstUnits = Arrays.copyOf(first, count);
         this.opcodeUnits = Arrays.copyOf(opcodeUnit, count);
+        this.backwardJumpTargets = new boolean[count];
+        for (int i = 0; i < count; i++) {
+            if (!Opcodes.jumpsBackward(opcodes[i])) {
+                continue;
+            }
+            int target = jumpTargetAt(i);
+            if (target >= 0) {
+                backwardJumpTargets[target] = true;
+            }
+        }
+        this.handlerTargets = new boolean[count];
+        for (int i = 0; i + 3 < handlerRows.length; i += 4) {
+            int target = indexOfUnitAt(handlerRows[i + 2]);
+            if (target >= 0) {
+                handlerTargets[target] = true;
+            }
+        }
     }
 
     private static int[] decodeLines(byte[] lineTable, int units) {
@@ -164,6 +183,16 @@ final class NativeCodeInstructions implements CodeInstructions {
         int next = opcodeUnits[index] + 1;
         int target = Opcodes.jumpsBackward(opcodes[index]) ? next - args[index] : next + args[index];
         return indexOfUnitAt(target);
+    }
+
+    @Override
+    public boolean isBackwardJumpTarget(int index) {
+        return backwardJumpTargets[index];
+    }
+
+    @Override
+    public boolean isHandlerTarget(int index) {
+        return handlerTargets[index];
     }
 
     /** One line per code unit, -1 where no location was recorded. */

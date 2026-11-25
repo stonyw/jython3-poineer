@@ -52,4 +52,24 @@ public interface CodeInstructions {
      * answer this — it is the same number {@code dis} prints as {@code argval}.
      */
     int jumpTargetAt(int index);
+
+    /**
+     * Whether {@code index} is where some backward jump lands.
+     *
+     * <p>The reference gives a line event to a backward-jump destination even when it does not start
+     * a line in the linear layout: a {@code for} loop's {@code FOR_ITER} sits after the line's first
+     * instruction, yet every iteration reports the {@code for} line again. Only the destinations of
+     * {@link Opcodes#jumpsBackward} count; a forward target that matters is a line start already.
+     */
+    boolean isBackwardJumpTarget(int index);
+
+    /**
+     * Whether {@code index} is where the exception table sends an instruction that raised.
+     *
+     * <p>Like a backward-jump destination, a handler entry is a place the reference can report even
+     * when it does not start a line in the linear layout: the {@code with} statement's
+     * {@code PUSH_EXC_INFO} sits right after the normal-path jump on the same {@code with} line, and
+     * the reference still reports that line when an exception in the body reaches it.
+     */
+    boolean isHandlerTarget(int index);
 }

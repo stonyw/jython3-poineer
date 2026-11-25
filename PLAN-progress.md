@@ -5440,3 +5440,67 @@ profile／cprofile／setprofile 不回归。
   `test_implicit_return_in_class`）。
 - `except*` 嵌套多一条 `(13,'line')`（`test_try_except_star_nested`）；处理器尾同行重复
   （`test_try_except_with_wrong_type` 的 `(5,'line')`）。
+
+## trace 收口（M6-e 13 后续）⑤：行事件位置、类体与循环尾（2026-11-26）
+
+**参考语义（实测取证）**：`'line'` 事件的可发位置不止「线性行起始（前一条指令行不同）」，
+参考还在三类位置上发：
+
+1. **回跳目标**：多行 `for` 的 `FOR_ITER` 在 `dis` 里 `starts_line=False`，但从不同行回跳后
+   仍发 `(for 行, FOR_ITER 偏移)`；单行循环（`for i in range(2): pass`、`while 1: i = items[i]`）
+   目标与跳转同行，事件落在 `JUMP_BACKWARD` 自身（`(5,30)`/`(4,JUMP)` 各一次）。
+2. **RESUME 之后那条指令**：一行函数 `def f(): x = 1` 的 `(1, LOAD_SMALL_INT)`、类体第一条
+   （`LOAD_NAME __name__`）都靠它发第一行事件——参考从不让 RESUME 被隐藏。
+3. **异常表目标**：`with` 的 `PUSH_EXC_INFO` 与正常路径的 `JUMP_FORWARD` 同在 `with` 行，
+   体里抛异常时参考仍在 `PUSH_EXC_INFO` 发 `(with 行)`。
+
+**实现**：
+- `Tracing.startsLine`：`RESUME` 后继直接算行起始；其余按线性前驱比较，再或上
+  `code.isBackwardJumpTarget(index) || code.isHandlerTarget(index)`。
+- `CodeInstructions` 新增 `isBackwardJumpTarget`/`isHandlerTarget`：
+  `NativeCodeInstructions` 在构造时扫回跳指令与异常表目标；`Wordcode`（真实 3.14 字节码读入）
+  扫回跳目标，异常表不经这里，答 false。
+- `Tracing.line`：回跳且落点与跳转同行时，事件在跳转指令自身发（跳过同行抑制）。
+- 类体：无注解时 `statements(body, start, true)`；`emitImplicitReturn` 在类体作用域先压
+  `__static_attributes__`/`__classdictcell__`/`__classcell__` 再返回，得到参考的「每条能落到底
+  的分支各一份元数据 + 返回，行取该分支最后一条语句」。
+- 装饰器应用：函数/类/泛型三条路径都改用被应用装饰器表达式的行（倒序），类体 docstring
+  store 用 docstring 自己的行。
+- 处理器尾部：`compileExceptHandlers` 的 reraise/cleanup 区先 `atLine(-1)`（`unlocated(true)`
+  只影响后续 `at()`，不改变当前行）；`compileExceptStarHandlers` 结尾非 tail 时 `atLine(-1)`，
+  不再把 `try` 行留给后续指令。
+- 循环作尾语句接 `tail`：自然出口在循环行返回，`break` 出口在 `Loop.breakLine`（最后一条
+  `break` 的行）返回；`while True` 有 `break` 时不再造自然出口。
+- 大元组显示（元素 > 30，与参考阈值一致）改发 `BUILD_LIST 0` + 每元素 `LIST_APPEND 1`
+  + `CALL_INTRINSIC_1 LIST_TO_TUPLE`，`TestExtendedArgs.trace_lots_of_globals` 的 2001 条
+  行事件由此对齐。
+
+**实测（jy3）**：`test_sys_settrace` **448 ran / 422 ok / 16F / 0E / 10S**（上一切片
+448/383/55/0/10）。
+
+| 测试类 | ran | ok（13e→本） | fail | err | skip |
+|---|---|---|---|---|---|
+| `JumpTestCase` | 99 | 99 → **99** | 0 | 0 | 0 |
+| `RaisingTraceFuncTestCase` | 7 | 7 → **7** | 0 | 0 | 0 |
+| `SkipLineEventsTraceTestCase` | 67 | 60 → **62** | 3 | 0 | 2 |
+| `TestEdgeCases` | 2 | 1 → 1 | 1 | 0 | 0 |
+| `TestExtendedArgs` | 2 | 1 → **2** | 0 | 0 | 0 |
+| `TestLinesAfterTraceStarted` | 68 | 54 → **63** | 3 | 0 | 2 |
+| `TestSetLocalTrace` | 68 | 54 → **63** | 3 | 0 | 2 |
+| `TraceOpcodesTestCase` | 68 | 54 → **63** | 3 | 0 | 2 |
+| `TraceTestCase` | 67 | 53 → **62** | 3 | 0 | 2 |
+
+**剩余 16 fail，全部具名**：
+- `test_13_genexp`（4 类各一）：不是 genexp 代码对象布局，而是**生成器 `close()` 的追踪面**。
+  取证（`/tmp/genclose2.py`，`g = gen(); next(g); g.close()`）：参考在恢复帧发
+  `('call',6,12)`、`('exception',6,12)`、`('line',9,66)`、`('return',9,88)`；我方发
+  `('call',6,12)`、`('line',9,44)`、`('line',9,66)`、`('return',None,58)`——注入的
+  `GeneratorExit` 没走 `Tracing.exception`，finally 处理副本与正常副本各发一次行事件，
+  返回事件的行也丢了。结构上可做（在 `Interpreter.enter` 的 throw 路径补 exception 事件、
+  修 finally 副本的落点），但牵涉生成器关闭路径，单独一阶段处理。
+- `test_20_async_for_loop`、`test_async_for_backwards_jump_has_no_line`（4 类各一 +
+  `SkipLineEvents` 各一）：`async for` 的 `SEND`/`END_ASYNC_FOR` 清理面与 `exception` 事件，
+  尚未对齐。
+- `TestEdgeCases.test_reentrancy`：依赖 `A.__del__` 在 `sys.settrace(foo)` 之后确定性地跑
+  `sys.settrace(bar)`——JVM 无确定性终结，属 `docs/plan/hard-walls-and-deviations.md` §1 第 2 条，
+  不改断言、不造值。

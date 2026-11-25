@@ -308,6 +308,15 @@ finally 体最后一行、穿过 `with` 落到 `with` 行；`break`/`continue` �
 循环尾 `return` 行、`if False:` 折叠、`async for` 清理与 `exception` 事件、genexp 代码对象、
 类体按分支复制元数据、`except*` 嵌套，按名归入 `PLAN-progress.md`「trace 收口④」。
 
+**再后续（trace 收口⑤，2026-11-26）：行事件位置与类体/循环尾**。`'line'` 可发位置补齐三类：
+回跳目标（`FOR_ITER` 在行中段、单行循环落 `JUMP_BACKWARD` 自身）、`RESUME` 之后第一条指令、
+异常表目标（`with` 的 `PUSH_EXC_INFO` 带 `with` 行）；类体无注解时按分支复制元数据与隐式返回；
+装饰器应用与类体 docstring 各用自身行；处理器 reraise/cleanup 区真正无行；循环作尾语句接
+`tail`；`>30` 元素元组显示改 `BUILD_LIST`+`LIST_APPEND`。实测 `test_sys_settrace` 448 ran/
+**422 ok**/16F/0E/10S（13e 为 383 ok/55F）。剩余 16 fail 全部具名：生成器 `close()` 的
+`exception` 事件与 finally 副本落点（`test_13_genexp`）、`async for` 两项、`__del__`
+确定性终结（`TestEdgeCases.test_reentrancy`，即本文件 §1 第 2 条）。
+
 ### 3.10 `sqlite3` 仍不做，zxJDBC 的 `-cp` 路线已兑现（2026-11-25）
 
 **偏差本身不变**：`sqlite3`／`_sqlite3` 是 C 绑定 libsqlite3，本运行时不做（§2 表第 3 行，切片
