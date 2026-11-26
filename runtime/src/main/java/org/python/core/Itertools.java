@@ -563,7 +563,7 @@ final class Itertools {
     static final class PairWise extends Cursor {
         private final PyIterator source;
         private PyObject previous;
-        private boolean primed;
+        private boolean exhausted;
 
         PairWise(PyObject iterable) {
             super(PyType.PAIRWISE);
@@ -572,18 +572,30 @@ final class Itertools {
 
         @Override
         public PyObject nextOrNull() {
-            if (!primed) {
-                primed = true;
-                previous = source.nextOrNull();
-                if (previous == null) {
+            if (exhausted) {
+                return null;
+            }
+            // `previous == null` is the not-primed flag, not a separate boolean: a re-entrant call
+            // from inside `source.__next__` primes this same cursor, and the answer it gave is what
+            // this call must use — reading the field back would pick up what that call stored last.
+            PyObject old;
+            if (previous == null) {
+                old = source.nextOrNull();
+                previous = old;
+                if (old == null) {
+                    exhausted = true;
                     return null;
                 }
+            } else {
+                old = previous;
             }
             PyObject item = source.nextOrNull();
             if (item == null) {
+                exhausted = true;
+                previous = null;
                 return null;
             }
-            PyTuple pair = PyTuple.of(previous, item);
+            PyTuple pair = PyTuple.of(old, item);
             previous = item;
             return pair;
         }
@@ -1265,6 +1277,8 @@ final class Itertools {
         private final PyIterator source;
         private final List<PyObject> cache = new ArrayList<>();
         private boolean exhausted;
+        /** Set while the source is being pulled; the reference's {@code teedataobject.running}. */
+        private volatile boolean running;
 
         TeeSource(PyIterator source) {
             this.source = source;
@@ -1273,7 +1287,19 @@ final class Itertools {
         /** The item at {@code index}, pulling the source forward until it is there or is known to end. */
         PyObject at(int index) {
             while (!exhausted && cache.size() <= index) {
-                PyObject item = source.nextOrNull();
+                // Two threads must not walk the source at once: the reference refuses the second one
+                // by name instead of serialising it, and a test waits on that refusal from a thread
+                // that is itself blocked inside the source.
+                if (running) {
+                    throw Slots.runtimeError("cannot re-enter the tee iterator");
+                }
+                running = true;
+                PyObject item;
+                try {
+                    item = source.nextOrNull();
+                } finally {
+                    running = false;
+                }
                 if (item == null) {
                     exhausted = true;
                 } else {

@@ -6117,3 +6117,22 @@ OverflowError；`nan` → ValueError。`test_datetime` 由 rc=70 变为 Ran 3614
 **实测**：`test_struct` 由 rc=70 变为 Ran 44，9F／7E／2S；`test_select` 由 rc=70 变为
 Ran 6，1F／2E／1S（余项是 epoll／kqueue／poll／devpoll 未实现，属已知缺口）。
 门禁 `:runtime:test :front-native314:test :embedding:test` 全绿。
+
+## M6-f 切片 7：`itertools` 的 `pairwise` 重入与 `tee` 并发（2026-11-27）
+
+**`pairwise`**：`test_pairwise_reenter` 在源的 `__next__` 里重入同一个 `pairwise`，崩溃点是
+`PyTuple.eq` 读到 null 槽——根因不是比较，而是 `PairWise` 用独立 `primed` 布尔在**取源之前**
+置位，重入的内层看到「已初始化」便拿还空着的 `previous` 组元组。按参考 `pairwise_next` 改：
+`previous == null` 本身就是未初始化标志；先取源、用的是**本次返回值**而非字段回读
+（内层会把字段改成别的值），最后才写回字段。`{1}`／`{2}`／`{3}` 三种重入点与 3.14 的期望
+序列逐项一致。
+
+**`tee`**：修掉崩溃后 `test_tee_concurrent` 挂死——两个线程同时走到同一个 `TeeSource.at`，
+第二个线程会直接在同一条源上再取一次，而源正阻塞在事件上。补参考 `teedataobject.running`
+的语义：拉取期间置 `running`，并发进入抛 `RuntimeError: cannot re-enter the tee iterator`，
+拉完复位（`finally`）。
+
+**实测**：`test_itertools` 由 rc=70（`PyTuple.eq` NPE）→ 修 `pairwise` 后转为超时挂起 →
+修 `tee` 后 Ran 136，10F／46E／4S。`test_pairwise`、`test_pairwise_reenter`、
+`test_tee_concurrent` 三个用例单独跑均 OK。门禁
+`:runtime:test :front-native314:test :embedding:test` 全绿。
