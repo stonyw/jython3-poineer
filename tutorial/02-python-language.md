@@ -217,7 +217,7 @@ chunk 解码，已具名）、`test_sys_settrace` 448 例 432 ok/6F（余 6 例�
 | `sys.dont_write_bytecode` | `False`（默认值，可设置） | 属性语义保留；本运行时不写 `.pyc` 与此无关 |
 | `tracemalloc` / `faulthandler` / `readline` | `ModuleNotFoundError` | 对应 C 扩展未实现 |
 | `compression.zstd` | `ModuleNotFoundError: No module named '_zstd'` | JDK 无 zstd，暂未引入纯 Java 实现 |
-| `sqlite3` | `ModuleNotFoundError: No module named '_sqlite3'` | 不做 C 绑定；DB-API 走 `zxJDBC` + 自带 JDBC 驱动 |
+| `sqlite3` | `ModuleNotFoundError: No module named '_sqlite3'` | 不做 C 绑定；DB-API 走 `zxJDBC` + 使用者提供的 JDBC 驱动，打包与差异见 [示例](../tutorial/examples/sqlite_via_zxjdbc.py) 与 [`docs/sqlite3-inventory.md` §8](../docs/sqlite3-inventory.md) |
 | `ssl.OPENSSL_VERSION` | `Jy3 JSSE (not OpenSSL)` | TLS 走 JDK 实现 |
 | `__del__` 执行时机 | 不确定 | JVM 无引用计数归零时点，依赖终结器的逻辑不可对齐 |
 

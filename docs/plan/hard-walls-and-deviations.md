@@ -399,3 +399,13 @@ Task/Future 组合类复制（`test_task_created_during_thread_state_clear` 只�
 
 **结论**：停手并具名，不引入 JNI 依赖、不写半套外壳。若决策采用 aircompressor，下一片的验收口径
 是 `test_zstd` 的可收集例数（0 → 121）与 `test_tarfile` 那 101 条 `requires zstd` 的 skip 转实跑。
+
+**后续（P0 第 4 项，2026-11-26）：打包说明与 DB-API 2.0 差异**。§3.10 的路线不变
+（`_sqlite3` 不做），补的是使用者要用的两份东西：`docs/sqlite3-inventory.md` §8 给出驱动坐标
+（`org.xerial:sqlite-jdbc:3.54.1.0`）、两种放置方式（`-cp` 或 `<jy3>/lib/`）、JDBC URL 形式、
+JDK 21 首次加载的原生访问提示，以及与 CPython `sqlite3` 的差异表（连接入口、异常映射、
+事务默认值、日期时间/二进制类型、游标扩展面）。可运行示例
+`tutorial/examples/sqlite_via_zxjdbc.py` 实测两态：无驱动打印「装哪个 jar、放哪、怎么跑」并以 0
+退出；有驱动完成 create／executemany／迭代／`fetchall`／update+commit／`IntegrityError`／rollback，
+`lastrowid=2`、`columns ['id','name','price']`。驱动**不默认捆绑**：它自带平台原生库，与 D10 的
+纯 Java 底线不同，默认捆绑属另一个依赖决策。

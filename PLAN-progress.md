@@ -5680,3 +5680,43 @@ profile／cprofile／setprofile 不回归。
   `get_frame_info`、字典训练）是独立切片。
 
 **结论**：本轮停手并具名，不引入 JNI 依赖、不写半套外壳；下一片的验收口径已写在 §3.12。
+
+## P0 第 4 项：sqlite3 走 zxJDBC 的打包与文档（2026-11-26）
+
+**任务**：P0 第 4 项——`_sqlite3`／`sqlite3` 维持不做（切片 66 的决定），补上替代路线的
+**打包说明与 DB-API 2.0 差异**，并给一个可运行的示例。本切片不改运行时，只加文档与示例。
+
+**落地**：
+
+- [`tutorial/examples/sqlite_via_zxjdbc.py`](tutorial/examples/sqlite_via_zxjdbc.py)：无驱动时打印
+  「装哪个 jar、放哪、怎么跑」并以 0 退出；有驱动时跑 create／executemany／迭代查询／
+  `fetchall`／update+commit／`IntegrityError`／rollback，并以 0 退出。
+- [`docs/sqlite3-inventory.md`](docs/sqlite3-inventory.md) §8：三步打包（坐标
+  `org.xerial:sqlite-jdbc:3.54.1.0`、`-cp` 或放进 `lib/`、JDBC URL 而非文件名）、JDK 21 的
+  native-access 提示、与 CPython `sqlite3` 的差异表（连接入口、异常映射、事务默认值、
+  日期时间与二进制类型、游标扩展面、`sqlite3` 模块本身缺失）。
+- [`tutorial/02-python-language.md`](tutorial/02-python-language.md) 边界表那一行指向示例与 §8。
+
+**实测**（同一台机，驱动 jar 12 MB）：
+
+```
+$ jy3 tutorial/examples/sqlite_via_zxjdbc.py
+zxJDBC imported, but no SQLite driver is on the classpath:
+  Cannot open a JDBC connection to "jdbc:sqlite::memory:": no usable driver was found.
+  …
+Get org.xerial:sqlite-jdbc:3.54.1.0 (Maven Central) and put it on -cp:
+  jy3 -cp sqlite-jdbc-3.54.1.0.jar sqlite_via_zxjdbc.py
+$ jy3 -cp sqlite-jdbc-3.54.1.0.jar tutorial/examples/sqlite_via_zxjdbc.py
+inserted 1 lastrowid 2
+columns ['id', 'name', 'price']
+row (1, 'spanner', 3.5)
+row (2, 'bolt', 0.25)
+fetchall [('spanner',)]
+updated 4.5
+IntegrityError [SQLITE_CONSTRAINT_PRIMARYKEY] A PRIMARY KEY constraint failed … [SQLCode: 19], [SQLState: null]
+```
+
+两次都以 0 退出。`test_sqlite3` 仍是收集期整包 skip（514 例不可达），与切片 66 的记录一致。
+
+**打包边界**：驱动**不随发行版打包**——sqlite-jdbc 自带各平台原生库，与 D10 的纯 Java 底线不同；
+由使用者按 §8.1 放进 `-cp` 或 `lib/`。若日后决定默认捆绑，那是另一个依赖决策，不是本轮能顺带做的。

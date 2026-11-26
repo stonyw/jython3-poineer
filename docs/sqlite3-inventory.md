@@ -162,3 +162,63 @@ URL→驱动类推断、`lookup()` 形状、无驱动文案都未改。
 
 **`sqlite3`／`_sqlite3` 的结论不变**：仍不做（§4／§5）。`test_sqlite3` 仍整包在收集期 skip
 （`test/test_sqlite3/__init__.py:4`），514 例不可达；参考 3.14 为 514 例 OK（skip 6）。
+
+## 8. 驱动打包与 DB-API 2.0 差异（2026-11-26，P0 第 4 项）
+
+这一节是给使用者的操作说明：`_sqlite3` 不做，`sqlite3` 的替代路线是 `zxJDBC` + 一个 JDBC 驱动。
+驱动**不随发行版打包**（它有平台原生库，与 D10 的纯 Java 依赖底线不同），由使用者放进类路径。
+
+### 8.1 打包（三步）
+
+1. 取驱动：`org.xerial:sqlite-jdbc:3.54.1.0`（Maven Central，约 12 MB，内含各平台原生库；
+   内嵌 SQLite 与参考 3.14.10 的 `sqlite3.sqlite_version` 同版本）。
+2. 放到类路径，二选一：
+   - 一次一用：`jy3 -cp /path/to/sqlite-jdbc-3.54.1.0.jar script.py`；
+   - 长期可用：把 jar 放进 `<jy3 安装目录>/lib/`（启动脚本的类路径是 `lib/*`），此后普通
+     `jy3 script.py` 也能连。
+3. 连接串是 **JDBC URL**，不是文件名：`jdbc:sqlite::memory:`、`jdbc:sqlite:/path/to/file.db`。
+   `connect(url, user, password, driver)` 的第四参可省（按 URL scheme 推断驱动类），
+   `connectx(url, driver)` 是 Jython 2 的拼写。
+
+JDK 21 首次加载驱动时会打印 `WARNING: A restricted method in java.lang.System has been called`
+（驱动 `System.load` 自己的原生库）；这是 JVM 的原生访问提示，不影响结果。
+
+### 8.2 DB-API 2.0 差异（与 CPython 的 `sqlite3` 对照）
+
+| 面 | 本运行时（`zxJDBC`） | CPython `sqlite3` |
+|---|---|---|
+| 模块常量 | `apilevel="2.0"`、`threadsafety=1`、`paramstyle="qmark"` | 同（`threadsafety=3`） |
+| 连接入口 | `connect(url, ...)`／`connectx(url, driver)`／`lookup(driver)`；URL 是 JDBC 串 | `connect(path, ...)`；路径是文件名 |
+| 异常 | DB-API 层次；按 SQLState 类（23／22／42…）与 SQLite 厂商码（19、275、2067、1555）映射，`SQLITE_CONSTRAINT` 归 `IntegrityError`；消息带 `[SQLCode: n], [SQLState: …]` | 层次相同；映射按 SQLite 结果码 |
+| 事务 | JDBC 语义：`connection.commit()`／`rollback()`／`autocommit` 属性，默认自动提交**打开** | 默认隐式开启事务、`commit()` 前不落盘 |
+| 日期时间 | `Date`／`Time`／`Timestamp` 是 `java.sql` 对象，`DateFromTicks` 等返回同样对象 | `datetime.date`／`time`／`datetime` |
+| 二进制 | `Binary(bytes)` → `bytes` | `memoryview`／`bytes` |
+| 游标 | `execute(sql[, params[, bindings[, maxRows]]])`、`executemany`、`fetchone/fetchmany/fetchall`、迭代、`next()`、`description`／`rowcount`／`lastrowid`／`arraysize` | 同名子集；多出 `executescript`、`row_factory`、`iterdump` |
+| 扩展面 | 无：没有 `create_function`／`create_aggregate`／`create_collation`／`backup`／适配器与转换器 | 有 |
+| `sqlite3` 模块本身 | 不存在（`import sqlite3` → `ModuleNotFoundError: No module named '_sqlite3'`） | 标准库模块 |
+
+`test_sqlite3` 因此仍在收集期整包 skip（514 例不可达）；参考 3.14 为 514 例 OK（skip 6）。
+这是「不做 `_sqlite3`」的直接结果，不是本轮新增缺口。
+
+### 8.3 示例与实测
+
+示例：[`tutorial/examples/sqlite_via_zxjdbc.py`](../tutorial/examples/sqlite_via_zxjdbc.py)。
+
+```
+$ jy3 tutorial/examples/sqlite_via_zxjdbc.py
+zxJDBC imported, but no SQLite driver is on the classpath:
+  Cannot open a JDBC connection to "jdbc:sqlite::memory:": no usable driver was found.
+  …
+Get org.xerial:sqlite-jdbc:3.54.1.0 (Maven Central) and put it on -cp:
+  jy3 -cp sqlite-jdbc-3.54.1.0.jar sqlite_via_zxjdbc.py
+$ jy3 -cp sqlite-jdbc-3.54.1.0.jar tutorial/examples/sqlite_via_zxjdbc.py
+inserted 1 lastrowid 2
+columns ['id', 'name', 'price']
+row (1, 'spanner', 3.5)
+row (2, 'bolt', 0.25)
+fetchall [('spanner',)]
+updated 4.5
+IntegrityError [SQLITE_CONSTRAINT_PRIMARYKEY] A PRIMARY KEY constraint failed … [SQLCode: 19], [SQLState: null]
+```
+
+两次都以 0 退出：没有驱动是一条**可操作**的提示（装哪个 jar、放哪、怎么跑），不是模块缺失。

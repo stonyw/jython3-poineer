@@ -193,3 +193,10 @@ M6 整体 = Python 扩展模块的兼容。批次按**对目标的实际价值**
 > `com.github.luben:zstd-jni`（18 个平台原生库），与 D10 的纯 Java 底线不同；纯 Java 的
 > `io.airlift:aircompressor:0.27` 可作 D10 式依赖，但 `_zstd` 的流式/参数/字典面是独立切片。
 > 本轮停手并具名，下一片验收口径见 [hard-walls-and-deviations.md](hard-walls-and-deviations.md) §3.12。
+
+> **P0 第 4 项（2026-11-26）：sqlite3 走 zxJDBC 的打包与文档**。`_sqlite3`／`sqlite3` 仍不做
+> （切片 66）；补 [`docs/sqlite3-inventory.md`](sqlite3-inventory.md) §8（驱动坐标、`-cp` 与
+> `<jy3>/lib/` 两种放置、JDBC URL、异常映射、事务默认值、类型差异）与可运行示例
+> [`tutorial/examples/sqlite_via_zxjdbc.py`](../../tutorial/examples/sqlite_via_zxjdbc.py)
+> （无驱动打可操作提示并以 0 退出，有驱动端到端断言全过）。驱动不默认捆绑（含平台原生库，
+> 属另一个依赖决策），`test_sqlite3` 仍整包收集期 skip。
