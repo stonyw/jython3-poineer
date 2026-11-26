@@ -296,6 +296,12 @@ public final class Compiler {
             return slot;
         }
 
+        /** The fast slot the name owns here, or {@code -1} when it owns none (global, free, …). */
+        int slotOrNone(String name) {
+            Integer slot = slots.get(name);
+            return slot == null ? -1 : slot;
+        }
+
         Symtable.Entry takeFunctionEntry(String name, Ast node) {
             return takeEntry(Symtable.FUNCTION_BLOCK, name, node, "function");
         }
@@ -4729,9 +4735,18 @@ public final class Compiler {
         builder.at(node);
         builder.emit(isAsync(first) ? Opcodes.GET_AITER : Opcodes.GET_ITER);
 
-        List<String> targets = new ArrayList<>();
+        List<String> targetNames = new ArrayList<>();
         for (Object generator : generators) {
-            collectTargetNames(ast(ast(generator).field("target")), targets);
+            collectTargetNames(ast(ast(generator).field("target")), targetNames);
+        }
+        // Only a name with a fast slot in the enclosing scope is saved and restored around the
+        // inlined loop; a target that is global or nonlocal has nothing to hide (CPython's
+        // comprehension codegen asks the same question of the outer scope's symbol table).
+        List<String> targets = new ArrayList<>();
+        for (String target : targetNames) {
+            if (scope.slotOrNone(target) >= 0) {
+                targets.add(target);
+            }
         }
         for (String target : targets) {
             builder.emit(Opcodes.LOAD_FAST_AND_CLEAR, scope.slot(target));
@@ -4749,7 +4764,7 @@ public final class Compiler {
 
         Set<String> saved = fastHidden;
         Set<String> hidden = new HashSet<>(saved);
-        hidden.addAll(targets);
+        hidden.addAll(targetNames);
         fastHidden = hidden;
         int outerBase = stackBase + exprDepth;
         int savedDepth = targets.size() + 1;
@@ -5087,6 +5102,9 @@ public final class Compiler {
                 }
             }
             case "Starred" -> collectTargetNames(ast(target.field("value")), names);
+            // A comprehension target may be any assignment target; an attribute or subscript target
+            // binds no fast local, so there is no name to save and restore around the loop.
+            case "Attribute", "Subscript" -> { }
             default -> throw new IllegalStateException(
                     "unsupported comprehension target " + target.kind());
         }

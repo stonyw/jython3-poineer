@@ -5817,3 +5817,25 @@ org.python.util.jy3`）；即便做成符号链接，启动器也只把 `-Djy3.p
 结论：Windows 支持不是「少一个 `.bat`」，而是一个新的平台后端（`nt` 模块、路径分隔符、发行版布局、
 启动器与 `sysconfig`），并且必须在 Windows 主机上实测。本项在拿到 Windows 运行环境前不再推进，
 不写不可验证的代码。
+
+## P1 第 4 项：全量 regrtest 台账（2026-11-26，导入级，跑到 `test_dictcomps` 停手）
+
+台账文件：[regrtest-ledger.md](docs/plan/regrtest-ledger.md)。口径只到「模块能否导入」——逐个在 `jy3` 里
+`import test.<name>`，`ok` 表示用例可被发现，`err` 记异常首行；执行级数字仍由各专题章节记账。本轮跑到
+`test_dict` 为止 **94 个：ok 77／err 17**，都是既有缺失（`_ctypes`、`msvcrt`、`curses`、`_tkinter`、
+`xxsubtype` 一类），没有新的执行级结论。
+
+停在 `test_dictcomps` 是编译器的一处真缺口，台账顺带把它挖了出来：**推导式目标不限于名字**。
+
+- 已修：`[v for d[k] in pairs]`／`[v for c.attr in pairs]` 的 `Subscript`／`Attribute` 目标原先直接
+  `IllegalStateException`（`collectTargetNames` 只认 Name/Tuple/List/Starred），现在照 `storeTarget`
+  落成下标／属性赋值，且这类目标没有快速局部可保存（不参与 `LOAD_FAST_AND_CLEAR` 的进出）。
+  `test_coroutines` 的导入由此恢复。
+- 已修一半：`{k: v for v in range(3) for k in (v,)}` 这类**目标名在外层已是快速局部**的推导式，
+  现在只保存有槽位的名字（`slotOrNone`），`test_scope_isolation` 的局部遮蔽正确。
+- 未修：`{g: None for g in range(10)}`，外层把 `g` 声明成 `global` 时，内联推导式仍按外层作用域找
+  `g` 的快速槽位（`storeName` 抛 `no slot for 'g'`）。参考给推导式建自己的符号表块、目标名在块内是
+  局部；本运行时的内联实现只在有槽位时才能遮蔽。修它要把推导式目标名放进推导式自己的块（或按
+  「目标一律当作块内局部」处理），属编译器下一片，具名于
+  [hard-walls-and-deviations.md](docs/plan/hard-walls-and-deviations.md) §3.15。台账因此停在
+  `test_dictcomps`，其余 200 余个模块未测，不以「导入过 94 个」冒充全量。

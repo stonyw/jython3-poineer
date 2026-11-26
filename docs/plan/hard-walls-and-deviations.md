@@ -443,3 +443,13 @@ JDK 21 首次加载的原生访问提示，以及与 CPython `sqlite3` 的差异
 POSIX fd 语义。`jy3.bat` 由 Gradle `startScripts` 生成，`sys.platform` 也已有 `win32` 分支，但这两点
 只说明缺口不在「一个批处理」，不足以宣称支持。本轮在 macOS 主机制作，无法执行任何 Windows 用例，按
 约定停手；要推进需先有 Windows CI 或主机，再补 `nt` 后端、布局与 `sysconfig` 的 Windows scheme。
+
+### 3.15 推导式的 `global` 目标名（2026-11-26）
+
+参考给列表/集合/字典推导式各建一个符号表块，目标名在块内一律是快速局部，所以
+`{g: None for g in range(10)}` 不会碰到外层 `global g`。本运行时的推导式是内联循环，目标名只在
+「外层作用域有快速槽位」时才能保存/恢复（`Compiler.slotOrNone`）；外层把目标名声明成 `global`／
+`nonlocal` 时 `storeName` 仍按外层找槽位并抛 `IllegalStateException: no slot for 'g'`。影响：
+`test_dictcomps` 的两个 `test_scope_isolation_from_global` 导入即失败（模块级用例因此整块不可发现），
+台账停在 `test_dictcomps`。`Subscript`／`Attribute` 目标（`[v for d[k] in pairs]`）与「外层是普通
+局部」的遮蔽已在本轮修好，见 `PLAN-progress.md`「P1 第 4 项」。
