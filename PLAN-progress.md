@@ -6061,3 +6061,38 @@ C ssize_t`。改用 `Numbers.size`（ssize_t 语义）并把超过 `Integer.MAX_
 
 **实测**：`test_random` 由挂起（240s 超时）变为 Ran 116，2F／4E／3S；`test_zlib` 由挂起变为
 Ran 79，2F／3E／2S。门禁 `:runtime:test :embedding:test` 全绿。
+
+## M6-f 切片 4–5：`datetime` 溢出与 `time` 元组校验（2026-11-27）
+
+两片同改 `TimeModule`，同一次提交。
+
+**切片 4（datetime）**：`test_datetime` 以 `Instant.ofEpochSecond` 的 `ArithmeticException:
+long overflow` 终止进程。根因是 `instant(double)` 直接 `(long) Math.floor(seconds)`，超出 long 的
+值被静默饱和成 `Long.MAX_VALUE`。按参考的三段语义改：
+
+- NaN → `ValueError: Invalid value NaN (not a number)`；
+- 超出 64 位 time_t 或 inf → `OverflowError: timestamp out of range for platform time_t`；
+- 装得进 time_t 但日历到不了（如 `1e18` 秒）→ `OSError: [Errno 84] Value too large to be
+  stored in data type`（glibc 的 EOVERFLOW 行为）。
+
+与 3.14 逐条对拍：`gmtime(253402300800.0)` → 10000 年；`1e18` → Errno 84；`1e300`／`inf` →
+OverflowError；`nan` → ValueError。`test_datetime` 由 rc=70 变为 Ran 3614，811F／1500E／54S
+（余项是 datetime 自身缺口，不再死进程）。
+
+**切片 5（time）**：`test_time` 连吃三个 Java 异常：`asctime` 的 `Index -1`、`fields` 的
+`BigInteger out of int range`、`strftime` 的 `format == null` NPE。按 `timemodule.c` 补齐：
+
+- `checktm` 语义移植为 `checkTimeTuple`：月份 0→1、日 0→1、年日 0→1，其余越界按参考文案抛
+  `ValueError`（`month out of range` 等）；周几按 `(wday+1)%7` 的 C 规则判负，输出时
+  `floorMod(wday,7)` 取名字；
+- 元组字段按 `PyArg_ParseTuple("i…")` 收窄：超 int → `OverflowError: signed integer is greater
+  than maximum`／`less than minimum`，超 long → `Python int too large to convert to C long`；
+- `strftime` 第一参数非 str → `TypeError: strftime() argument 1 must be str, not <type>`；
+- `%j` 用归一后的年日（输入 0 打印 001），`%u` 用 `floorMod(wday,7)+1`。
+
+对拍脚本 `asctime` 九组畸形元组、`strftime('%a %A %b %B %c %j %w %u')` 与 3.14 完全一致；
+`test_time` 由 rc=70 变为 Ran 64，3F／5E／17S。`m5/corpus/18_datetime.py` 与
+`m4/corpus/18_stdlib_codecs_errno_math_time.py` 两个对拍脚本重新逐字节一致（`%j` 首版多加了
+1，被这两个脚本立刻抓到并修回）。
+
+门禁 `:runtime:test :embedding:test` 全绿。

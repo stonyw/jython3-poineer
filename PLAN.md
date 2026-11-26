@@ -152,7 +152,7 @@
   切片 4（`_bisect` + `_heapq`）、切片 5（`_uuid` + `_hmac`）、切片 6（`_locale` + `posix.uname`）
   与切片 7（`method.__reduce__`；`_zoneinfo` 原生面因 `_lzma` 与纯 Python `datetime` hold）已完成，
   M6-d 收口；M6-e 切片 1–13h 与 P0/P1 各项已收口（明细见 [extension-batches.md](docs/plan/extension-batches.md) §3）。
-  M6-f 已开始：切片 1（执行级普查与划批）完成，导入 ok 的 363 个 regrtest 套件在 `jy3` 下
+  M6-f 已开始：切片 1（执行级普查与划批）、2（OOM 收口）、3（`getrandbits` 线性化）、4–5（`datetime`／`time`）完成，导入 ok 的 363 个 regrtest 套件在 `jy3` 下
   逐个执行为 **OK 102 / FAILED 209 / no-summary 36 / crash 16**([exec-census.md](docs/plan/exec-census.md))，
   红项归为「Java 异常终止进程」「OOM」「挂起」「已具名硬墙」四类，划出切片 2–8。
   M5.1 已收口判据 1–7 的切片面；M5.2 判据 1–6 已由切片 1、2 兑现；M5.3 判据 1–6 已由
@@ -160,7 +160,7 @@
 - **切片计数**：M3 1–106；M4 107–127；M6-a 1–39；M5 历史 1–80；
   M5.1 **4 + 5a + 5b-1 + 5b-2 + 5b-3a + 5b-3b + 5b-3c + 5b-4a + 5b-4b + 5c + 6 + 7a + 7b + 7c + 7d + 8a + 8b + 9 + 10**（切片 5 拆为
   5a/5b-1…5b-4/5c，5b-3 再拆为 5b-3a/5b-3b/5b-3c，5b-4 再拆为 5b-4a/5b-4b，切片 7 拆为 7a/7b/7c/7d）；
-  M5.2 **2**；M5.3 **4**；M6-b **6**；M6-c **4**；M6-d **7**；M6-e 切片 1–13h 与 P0 1–4／P1 1–7；M6-f **1**（切片 1 完成，2–8 待推进）。
+  M5.2 **2**；M5.3 **4**；M6-b **6**；M6-c **4**；M6-d **7**；M6-e 切片 1–13h 与 P0 1–4／P1 1–7；M6-f **5**（切片 1–5 完成，6–8 待推进）。
 - **最近实测**（2026-11-21）：
   - 安装目录含 `lib/python3.14`（187 个模块）；清空 `PYTHONPATH` 后 `sys.prefix` 为安装根，
     `sys.path` 为 `['', '<prefix>/lib/python3.14']`，`import os` 成功。

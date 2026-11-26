@@ -2,6 +2,7 @@ package org.python.core;
 
 import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadMXBean;
+import java.math.BigInteger;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -115,7 +116,11 @@ final class TimeModule {
         }));
         module.set("strftime", PyNativeFunction.positional("strftime", args -> {
             Arguments.between("strftime", args, null, 1, 2);
-            String format = Numbers.asText(args[0]);
+            if (!(args[0] instanceof PyStr text)) {
+                throw Slots.typeError(
+                        "strftime() argument 1 must be str, not %s", args[0].getType().name());
+            }
+            String format = text.getValue();
             int[] f;
             PyStructTime given = null;
             if (args.length == 2 && args[1] != PyNone.INSTANCE) {
@@ -264,13 +269,33 @@ final class TimeModule {
     }
 
     private static Instant instant(double seconds) {
-        long whole = (long) Math.floor(seconds);
-        long nanos = Math.round((seconds - whole) * 1_000_000_000.0);
+        if (Double.isNaN(seconds)) {
+            throw Slots.valueError("Invalid value NaN (not a number)");
+        }
+        double floored = Math.floor(seconds);
+        // The reference converts the double to a 64-bit time_t and lets localtime reject what will not
+        // fit in a year: anything outside the word is an OverflowError, a word the calendar cannot
+        // reach is the platform's EOVERFLOW. A cast alone saturates silently.
+        if (!(floored >= Long.MIN_VALUE && floored < 9.2233720368547758E18)) {
+            throw Slots.overflowError("timestamp out of range for platform time_t");
+        }
+        long whole = (long) floored;
+        long nanos = Math.round((seconds - floored) * 1_000_000_000.0);
         if (nanos == 1_000_000_000L) {
             whole++;
             nanos = 0;
         }
-        return Instant.ofEpochSecond(whole, nanos);
+        try {
+            return Instant.ofEpochSecond(whole, nanos);
+        } catch (ArithmeticException | java.time.DateTimeException beyond) {
+            // Fits a time_t but not the calendar's own epoch range, as glibc answers with EOVERFLOW.
+            throw PyRaise.of(PyOSError.create(
+                    ExceptionTypes.OS_ERROR,
+                    new PyObject[] {
+                        PyInt.of(84),
+                        PyStr.of("Value too large to be stored in data type")
+                    }));
+        }
     }
 
     private static PyObject local(Instant when) {
@@ -310,7 +335,7 @@ final class TimeModule {
         if (value instanceof PyStructTime time) {
             int[] f = new int[9];
             for (int i = 0; i < f.length; i++) {
-                f[i] = Numbers.asIndex(time.at(i)).intValueExact();
+                f[i] = tupleField(time.at(i), name);
             }
             return f;
         }
@@ -324,9 +349,32 @@ final class TimeModule {
         }
         int[] f = new int[9];
         for (int i = 0; i < f.length; i++) {
-            f[i] = Numbers.asIndex(items.get(i)).intValueExact();
+            f[i] = tupleField(items.get(i), name);
         }
         return f;
+    }
+
+    /**
+     * One field of a time tuple as the C {@code int} that {@code gettmarg} reads. The reference names
+     * the wider word first and the narrower limit second, so a value past {@code long} says so before
+     * an {@code int} overflow is reported.
+     */
+    private static int tupleField(PyObject value, String name) {
+        BigInteger number = Numbers.asInteger(value);
+        if (number == null) {
+            throw Slots.typeError("%s(): illegal time tuple argument", name);
+        }
+        if (number.bitLength() > 63) {
+            throw Slots.overflowError("Python int too large to convert to C long");
+        }
+        long wide = number.longValue();
+        if (wide > Integer.MAX_VALUE) {
+            throw Slots.overflowError("signed integer is greater than maximum");
+        }
+        if (wide < Integer.MIN_VALUE) {
+            throw Slots.overflowError("signed integer is less than minimum");
+        }
+        return (int) wide;
     }
 
     private static double mktime(int[] f) {
@@ -340,11 +388,51 @@ final class TimeModule {
 
     // --- formatting ----------------------------------------------------------------------------------
 
+    /**
+     * The reference's {@code checktm}: force the zeros that only mean "not known" to their lowest
+     * legal value, and refuse the rest by name instead of indexing a name table blindly. The bounds
+     * are the C {@code struct tm} ones, so a month of 0 is January and the weekday wraps modulo 7.
+     */
+    private static void checkTimeTuple(int[] f) {
+        if (f[0] < Integer.MIN_VALUE + 1900) {
+            throw Slots.overflowError("year out of range");
+        }
+        if (f[1] == 0) {
+            f[1] = 1;
+        } else if (f[1] < 0 || f[1] > 12) {
+            throw Slots.valueError("month out of range");
+        }
+        if (f[2] == 0) {
+            f[2] = 1;
+        } else if (f[2] < 0 || f[2] > 31) {
+            throw Slots.valueError("day of month out of range");
+        }
+        if (f[3] < 0 || f[3] > 23) {
+            throw Slots.valueError("hour out of range");
+        }
+        if (f[4] < 0 || f[4] > 59) {
+            throw Slots.valueError("minute out of range");
+        }
+        if (f[5] < 0 || f[5] > 61) {
+            throw Slots.valueError("seconds out of range");
+        }
+        if ((f[6] + 1) % 7 < 0) {
+            throw Slots.valueError("day of week out of range");
+        }
+        if (f[7] == 0) {
+            // The reference decrements to -1 and checktm lifts it to 0, so %j still answers 1.
+            f[7] = 1;
+        } else if (f[7] < 0 || f[7] > 366) {
+            throw Slots.valueError("day of year out of range");
+        }
+    }
+
     private static String asctime(int[] f) {
+        checkTimeTuple(f);
         return String.format(
                 Locale.ROOT,
                 "%s %s %2d %02d:%02d:%02d %d",
-                DAY_NAMES[f[6]].substring(0, 3),
+                DAY_NAMES[Math.floorMod(f[6], 7)].substring(0, 3),
                 MONTH_NAMES[f[1] - 1].substring(0, 3),
                 f[2],
                 f[3],
@@ -354,6 +442,7 @@ final class TimeModule {
     }
 
     private static String strftime(String format, int[] f, PyStructTime given) {
+        checkTimeTuple(f);
         String zone = zoneName();
         long offset = localOffset();
         if (given != null) {
@@ -384,6 +473,7 @@ final class TimeModule {
 
     private static void directive(
             StringBuilder out, char c, int[] f, String zone, long offset) {
+        int weekday = Math.floorMod(f[6], 7);
         switch (c) {
             case 'Y' -> out.append(f[0]);
             case 'y' -> pad(out, f[0] % 100, 2);
@@ -396,16 +486,16 @@ final class TimeModule {
             case 'S' -> pad(out, f[5], 2);
             case 'j' -> pad(out, f[7], 3);
             case 'w' -> out.append((f[6] + 1) % 7);
-            case 'u' -> out.append(f[6] + 1);
-            case 'a' -> out.append(DAY_NAMES[f[6]].substring(0, 3));
-            case 'A' -> out.append(DAY_NAMES[f[6]]);
+            case 'u' -> out.append(weekday + 1);
+            case 'a' -> out.append(DAY_NAMES[weekday].substring(0, 3));
+            case 'A' -> out.append(DAY_NAMES[weekday]);
             case 'b', 'h' -> out.append(MONTH_NAMES[f[1] - 1].substring(0, 3));
             case 'B' -> out.append(MONTH_NAMES[f[1] - 1]);
             case 'p' -> out.append(f[3] < 12 ? "AM" : "PM");
             case 'Z' -> out.append(zone);
             case 'z' -> appendOffset(out, offset);
             case 'c' -> {
-                out.append(DAY_NAMES[f[6]].substring(0, 3)).append(' ');
+                out.append(DAY_NAMES[weekday].substring(0, 3)).append(' ');
                 out.append(MONTH_NAMES[f[1] - 1].substring(0, 3)).append(' ');
                 out.append(f[2] < 10 ? " " + f[2] : Integer.toString(f[2])).append(' ');
                 pad(out, f[3], 2);
