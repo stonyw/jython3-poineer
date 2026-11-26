@@ -109,25 +109,77 @@ unittest: TestCase | [('a', 1), ('b', 1)]
 
 ### 2.2 可导入面（297 名普查）
 
-本机 2026-11-25 实测：`sys.stdlib_module_names` 共 **297** 个，**252 个可导入**，43 个不可导入，
-2 个（`this`、`antigravity`）按惯例跳过。43 个缺失项归为四类：
+本机 2026-11-26 实测：`sys.stdlib_module_names` 共 **297** 个，**259 个可导入**，36 个不可导入，
+2 个（`this`、`antigravity`）按惯例跳过。36 个缺失项归为四类：
 
 | 类别 | 模块 |
 |---|---|
-| CPython C 扩展（无对应实现） | `_bz2` `_ctypes` `_curses` `_curses_panel` `_dbm` `_gdbm` `_lsprof` `_lzma` `_pickle` `_posixshmem` `_sqlite3` `_tkinter` `_tracemalloc` `_zoneinfo` `_zstd` `_decimal` |
-| 由上述扩展直接支撑的 Python 模块 | `bz2` `cProfile` `ctypes` `curses` `faulthandler` `lzma` `readline` `sqlite3` `tkinter` `tracemalloc` `turtle` |
-| Windows / 平台专属 | `msvcrt` `nt` `_winapi` `_wmi` `_overlapped` `winreg` `winsound` `fcntl` `grp` `pwd` `syslog` |
-| 子解释器 / 多进程 / 远程调试 | `_interpchannels` `_interpqueues` `_interpreters` `_multiprocessing` `multiprocessing` `_remote_debugging` |
+| CPython C 扩展（无对应实现） | `_ctypes` `_curses` `_curses_panel` `_dbm` `_decimal` `_gdbm` `_posixshmem` `_sqlite3` `_tkinter` `_tracemalloc` `_zoneinfo` `_zstd` |
+| 由上述扩展直接支撑的 Python 模块 | `ctypes` `curses` `faulthandler` `readline` `sqlite3` `tkinter` `tracemalloc` `turtle` |
+| Windows / 平台专属 | `_overlapped` `_winapi` `_wmi` `msvcrt` `nt` `winreg` `winsound` `fcntl` `grp` `pwd` `syslog` |
+| 子解释器 / 多进程 / 远程调试 | `_interpchannels` `_interpqueues` `_interpreters` `_multiprocessing` `_remote_debugging` |
+
+注意 `multiprocessing` 本身可导入、`get_context("spawn")` 也能拿到上下文对象，但
+`Process(...).start()` 会报 `ModuleNotFoundError: No module named '_multiprocessing'`。
 
 其中若干项有**纯 Python 回退**，因此对应高层模块仍可用：
 
-- `pickle` → 使用纯 Python 实现（`_pickle` 缺失只影响加速）。
-- `decimal` → 使用 `_pydecimal`。
-- `zoneinfo` → `ZoneInfo("Asia/Shanghai")` 实测可用（走 Java 时区数据）。
+- `pickle` → `_pickle` 存在，但内部转发到 `pickle.py` 的同一套引擎（没有独立的 C 状态机）。
+- `decimal` → 使用 `_pydecimal`；`test_decimal` 的 201 个 skip 全是 `requires_cdecimal`。
+- `dbm` → 走纯 Python 的 `dbm.dumb`，`whichdb()` 实测返回 `dbm.dumb`。
+- `zoneinfo` → `ZoneInfo("Asia/Shanghai")` 实测可用（纯 Python 路径）。
 
-已验证可用的网络/归档面：`socket`、`selectors`、`ssl`（JSSE 后端，`urllib.request` 访问
-HTTPS 实测 200）、`http.client`、`urllib.parse`、`zipfile`、`tarfile`、`gzip`、`tempfile`、
-`shutil`、`dbm`（无可用后端时 `whichdb` 返回 `None`）。
+已验证可用的网络/归档/压缩面：`socket`、`selectors`、`ssl`（JSSE 后端，`urllib.request` 访问
+HTTPS 实测 200）、`http.client`、`urllib.parse`、`zipfile`、`tarfile`、`gzip`、`bz2`、`lzma`、
+`tempfile`、`shutil`。
+
+### 2.3 压缩、剖析与追踪
+
+本轮新增的三块能力，实测（把下面这段存成 `snip.py` 运行）：
+
+```python
+import bz2, lzma, sys
+
+print(bz2.decompress(bz2.compress(b"hello" * 100))[:5])
+print(lzma.decompress(lzma.compress(b"hello" * 100))[:5])
+
+lines = []
+def tracer(frame, event, arg):
+    if event == "line" and frame.f_code.co_name == "f":
+        lines.append(frame.f_lineno)
+    return tracer
+
+def f():
+    x = 1
+    y = x + 1
+    return y
+
+sys.settrace(tracer); f(); sys.settrace(None)
+print(lines)
+```
+
+预期输出：
+
+```
+b'hello'
+b'hello'
+[13, 14, 15]
+```
+
+（最后一行是 `f()` 体内三条语句的行号，换成别的排版会相应变化。）
+
+- `_bz2` 走 commons-compress 的 bzip2 编码器 + 自写严格解码器；`_lzma` 走 xz-java
+  （XZ/ALONE/RAW 与 filter chain）。两者都是纯 Java 依赖（D10），无 JNI。
+- `sys.settrace` 支持 `call`/`line`/`return`/`exception`/`opcode` 事件与 `frame.f_lineno` 跳转；
+  `sys.setprofile` 投递 call/return；`sys.monitoring` 的 `PY_START`/`PY_RETURN`/`CALL`
+  回调可用（`LINE` 事件目前只经 `sys.settrace` 投递）。
+- `cProfile`/`profile`/`pstats`/`_lsprof` 可用（`_lsprof` 按 `_lsprof.c` 同构认领
+  `sys.monitoring` 工具 2 `"cProfile"`）。
+
+对应的回归口径：`test_bz2` 102 例 0F/0E（1 skip）、`test_lzma` 121 例 118 ok/2F（xz-java 按整
+chunk 解码，已具名）、`test_sys_settrace` 448 例 432 ok/6F（余 6 例全是确定性终结硬墙）、
+`test_profile` 7 例 6 ok/1F、`test_cprofile` 27 例 24 ok/3F。
+
 
 ## 3. 导入系统与字节码口径
 
@@ -164,6 +216,8 @@ HTTPS 实测 200）、`http.client`、`urllib.parse`、`zipfile`、`tarfile`、`
 | `sys.implementation.name` | `cpython` | 为使标准库走 CPython 分支而报告的兼容值 |
 | `sys.dont_write_bytecode` | `False`（默认值，可设置） | 属性语义保留；本运行时不写 `.pyc` 与此无关 |
 | `tracemalloc` / `faulthandler` / `readline` | `ModuleNotFoundError` | 对应 C 扩展未实现 |
+| `compression.zstd` | `ModuleNotFoundError: No module named '_zstd'` | JDK 无 zstd，暂未引入纯 Java 实现 |
+| `sqlite3` | `ModuleNotFoundError: No module named '_sqlite3'` | 不做 C 绑定；DB-API 走 `zxJDBC` + 自带 JDBC 驱动 |
 | `ssl.OPENSSL_VERSION` | `Jy3 JSSE (not OpenSSL)` | TLS 走 JDK 实现 |
 | `__del__` 执行时机 | 不确定 | JVM 无引用计数归零时点，依赖终结器的逻辑不可对齐 |
 
@@ -176,6 +230,9 @@ HTTPS 实测 200）、`http.client`、`urllib.parse`、`zipfile`、`tarfile`、`
   自增得 4000）。
 - `asyncio` 走纯 Python 实现 + Java 侧 `_asyncio` 注册的 `_CFuture`/`_CTask`；事件循环基于
   `selectors`。
-- 不要依赖 `weakref` 回调或 `__del__` 的**时点**：JVM GC 何时回收由 JVM 决定。
+- 不要依赖 `weakref` 回调或 `__del__` 的**时点**：JVM GC 何时回收由 JVM 决定
+  （`test_sys_settrace` 最后 6 例、`test_futures2` 2 例即卡在这一点）。
 - `sys.getrecursionlimit()` 返回 1000，但实际深度受 JVM 栈限制；需要深递归时用显式栈或调大
   JVM 的 `-Xss`。
+- 剖析与追踪已经可用：`sys.settrace`/`sys.setprofile`/`sys.monitoring`/`cProfile`，示例见
+  [§2.3](#23-压缩剖析与追踪)。在 trace 钩子里不要依赖对象被回收的时点。

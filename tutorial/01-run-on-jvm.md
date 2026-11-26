@@ -24,6 +24,7 @@
 ```
 bin/jy3                    # 启动脚本（Unix；Windows 是 bin/jy3.bat）
 lib/*.jar                  # runtime / front-native314 / javainterop / embedding
+                           # + xz / commons-compress(+io/lang3/codec)：_bz2、_lzma 的纯 Java 依赖
 lib/python3.14/            # 随发行的标准库（153 个顶层模块 + 36 个包，共 716 个 .py，约 23 MB）
 ```
 

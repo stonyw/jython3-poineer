@@ -5545,3 +5545,43 @@ profile／cprofile／setprofile 不回归。
   （`call`、`exception`、finally 行、`return` 行都对齐，仅 lasti 因无内联缓存不同），
   差异只在「何时」被关闭。不改断言、不造值。
 - `TestEdgeCases.test_reentrancy`：同条硬墙（`__del__` 里跑 `sys.settrace`）。
+
+## 整体评估复核（2026-11-26，基线 19a3bee）
+
+**任务**：在 M6-e 切片 4–13g 之后重新实测，沿用分口径打分刷新
+[docs/assessment.md](docs/assessment.md)；同步把教程里已过时的边界（`bz2`/`lzma`、
+`settrace`）改成实测结论。本条目不含运行时/前端代码改动。
+
+**与 11-25 首版相比的提交差**：16 个（`_pickle` 加速面、`_decimal` 硬墙登记、`_bz2`/`_lzma`
+落地、zxJDBC `-cp`、`cProfile`/`_lsprof` + trace 事件源、trace 13b–13g）。
+
+**实测（macOS arm64，JDK 21.0.12.1，默认原生前端）**：
+
+- `env -u PYTHONPATH ./gradlew check` → BUILD SUCCESSFUL；JUnit **1960** 例 0F/0E
+  （runtime 759 / embedding 627 / front-native314 574）；harness 12 套 PASS，surprises 0。
+- 297 名普查：**259 OK / 36 缺 / 2 skip**（11-25 为 252/43/2）。
+- `test_json` **225 例 224 ok / 1S / 0F / 0E**（115 s）；`test_importlib` **335 例 297 ok /
+  38S / 0F / 0E**；`test_types` **128 例 126 ok / 2S / 0F / 0E**。
+- `test_decimal` **584 例 383 ok / 201S / 0F / 0E**；`test_pickle` **1014 例 922 ok / 39F /
+  2E / 51S**（与切片 4 登记一致）。
+- `test_bz2` **102 例 101 ok / 1S / 0F / 0E**；`test_lzma` **121 例 118 ok / 2F / 1S**。
+- `test_sys_settrace` **448 例 432 ok / 6F / 0E / 10S**（6F 全为确定性终结硬墙）；
+  `test_profile` **7 例 6 ok / 1F**；`test_cprofile` **27 例 24 ok / 3F**。
+- `test_runpy` **40 例 28 ok / 12E**（`make_legacy_pyc` 需真实 CPython `.pyc`）；
+  `test_asyncio.test_futures2` **7 例 5 ok / 2F**；`test_eager_task_factory` **48 例全绿**；
+  `test_hashlib` **90 例 78 ok / 1F / 5E / 6S**（与硬墙文档 §3.4 一致）。
+- 能力探针：`bz2`/`lzma` 500 字节往返成功；`sys.settrace` 行事件、`sys.setprofile`
+  call/return、`cProfile.print_stats` 均正常；`dbm.open` 走 `dbm.dumb` 可用；
+  `compression.zstd` 报 `No module named '_zstd'`（保留具名缺口）。
+
+**结论（与首版同权重口径）**：语言/运行时 92→93、标准库 82→86、C-ABI 8 不变、互操作 78 不变、
+工具链 75 不变 → 口径 A **约 72%**（原 70%）、口径 B **约 87%**（原 85%）、口径 C 100%。
+理由与分项证据表已写入 `docs/assessment.md` §2–§3。
+
+**教程同步**：`tutorial/02` §2.2 普查表（259/36）、新增 §2.3 压缩/剖析/追踪、§4 边界表增
+`compression.zstd` 与 sqlite3 行、§5 补 trace 可用性；`tutorial/examples/limits.py` 的
+`bz2` 探针改为 `compression.zstd`（原探测已失去意义）并重跑核对；README 能力速览与回归数字
+同步为 11-26 口径。
+
+**已知偏差**：完成度仍是带权重的估计；分项打分依据与待办优先级已写进评估文档，后续切片
+推进时按同表刷新。

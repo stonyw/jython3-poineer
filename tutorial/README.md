@@ -41,13 +41,19 @@ embedding/build/install/jy3/bin/jy3 -c "print('hello, jvm')"
 
 - 语言：类/继承/描述符/`dataclass`、生成器、异常组、`with`、f-string、`match`、PEP 695 泛型、
   `async`/`await` + 纯 Python `asyncio`、PEP 750 t-string、REPL 与 `-m`。
-- 标准库：297 个 `sys.stdlib_module_names` 里 **252 个可导入**（本机实测，2026-11-25）。
+- 标准库：297 个 `sys.stdlib_module_names` 里 **259 个可导入**（本机实测，2026-11-26）；
+  `bz2`/`lzma`（纯 Java 编解码器）、`pickle`、`dbm`（`dumb` 后端）、`cProfile` 均可用。
+- 调试与剖析：`sys.settrace`（`call`/`line`/`return`/`exception`/`opcode` 事件与
+  `frame.f_lineno` 跳转）、`sys.setprofile`、`sys.monitoring`（`PY_START`/`PY_RETURN`/`CALL`）、
+  `cProfile`/`profile`/`pstats`。
 - Java 互操作：`import java.util`、重载选择、bean 属性、集合协议、Java 异常、SAM 代理、`-cp` 加载
-  第三方目录/jar；Java 侧可用 `PythonInterpreter` 执行片段、传值、取回结果、实现 Java 接口。
-- 回归实测（本机，2026-11-25）：`test_json` 200 例全绿（1 skip）、`test_importlib` 335 例全绿
-  （38 skip）、`test_types` 128 例全绿（2 skip）、`test_runpy` 40 例中 12 例 error（`.pyc`
-  口径边界，见 [02](02-python-language.md#已知边界)）。
+  第三方目录/jar（含 JDBC 驱动）；Java 侧可用 `PythonInterpreter` 执行片段、传值、取回结果、
+  实现 Java 接口。
+- 回归实测（本机，2026-11-26）：`test_json` 225 例全绿（1 skip）、`test_importlib` 335 例全绿
+  （38 skip）、`test_types` 128 例全绿（2 skip）、`test_decimal` 584 例全绿（201 skip）、
+  `test_bz2` 102 例全绿（1 skip）、`test_sys_settrace` 448 例 432 ok（余 6 例为确定性终结硬墙）、
+  `test_runpy` 40 例中 12 例 error（`.pyc` 口径边界，见 [02](02-python-language.md#已知边界)）。
 
 明确不支持的关键项（详见各章）：`sys.getrefcount` 对普通对象的真实计数、`sys.getsizeof`、
-`settrace` 逐行钩子、`fork`/`exec`、CPython C 扩展（numpy、ctypes、tkinter）、`_sqlite3`
-（改走 JDBC 路线）、`__del__` 的确定性终结。
+`fork`/`exec`、CPython C 扩展（numpy、ctypes、tkinter）、`_sqlite3`（改走 JDBC 路线）、
+`zstd`、`__del__` 的确定性终结。

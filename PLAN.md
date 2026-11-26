@@ -304,12 +304,16 @@
     `LocaleModuleTest` 2 例：一例用同一脚本在 jy3 与参考下逐字对拍（抄来的常量表漂移校验），一例在
     无参考二进制时守住 `nl_langinfo` 57 槽形状与 `localeconv` 键集。门禁 runtime 758 / embedding 619 /
     front-native314 574 全绿。
-  - 整体评估与使用教程（2026-11-25）：门禁 JUnit **1960** 例 0F/0E（runtime 759 / embedding 627 /
-    front-native314 574）+ harness 12 套 PASS；297 名普查 **252 OK / 43 缺 / 2 skip**；`test_json`
-    200 例 0F/0E（1S）、`test_importlib` 335 例 0F/0E（38S）、`test_types` 128 例 0F/0E（2S）、
-    `test_runpy` 40 例 12E（`.pyc` 边界）、`test_futures2` 7 例 2F（硬墙）、`test_eager_task_factory`
-    48 例全绿。分口径完成度与待办排期见 [assessment.md](docs/assessment.md)，面向使用者的教程见
-    [tutorial/](tutorial/README.md)。
+  - 整体评估与使用教程（2026-11-26 复核，首版 2026-11-25）：门禁 JUnit **1960** 例 0F/0E
+    （runtime 759 / embedding 627 / front-native314 574）+ harness 12 套 PASS；297 名普查
+    **259 OK / 36 缺 / 2 skip**（11-25 为 252/43/2）；`test_json` 225 例 0F/0E（1S）、
+    `test_importlib` 335 例 0F/0E（38S）、`test_types` 128 例 0F/0E（2S）、`test_decimal`
+    584 例 0F/0E（201S）、`test_pickle` 1014 例 39F/2E/51S、`test_bz2` 102 例 0F/0E（1S）、
+    `test_lzma` 121 例 2F/1S、`test_sys_settrace` 448 例 6F/10S（余 6 全为确定性终结硬墙）、
+    `test_profile` 7 例 1F、`test_cprofile` 27 例 3F、`test_runpy` 40 例 12E（`.pyc` 边界）、
+    `test_futures2` 7 例 2F（硬墙）、`test_eager_task_factory` 48 例全绿。分口径完成度
+    （A 约 72% / B 约 87% / C 100%）与待办排期见 [assessment.md](docs/assessment.md)，
+    面向使用者的教程见 [tutorial/](tutorial/README.md)。
   - 七套测试终值与门禁计数（runtime / embedding）见
     [extension-batches.md](docs/plan/extension-batches.md) §2 与 [PLAN-progress.md](PLAN-progress.md)。
 

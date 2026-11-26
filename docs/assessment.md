@@ -1,20 +1,26 @@
-# Jython 3 整体评估（2026-11-25）
+# Jython 3 整体评估（2026-11-26）
 
 > 本文只做核实与结论：给出当前可用面、待安排的工作、以及**分口径**的完成度估计。
-> 所有数字都来自本机实测或已在计划文档登记的终值；未复测的项会标注来源。
+> 所有数字都来自本机实测；未复测的项标注来源。
 > 配套的使用文档见 [tutorial/](../tutorial/README.md)。
 
 ## 1. 结论摘要
 
 | 口径 | 含义 | 估计完成度 |
 |---|---|---|
-| **A. 对标 CPython 3.14 全功能** | 含 CPython C 扩展 ABI 生态（numpy/ctypes/tkinter…） | **约 70%**（±5） |
-| **B. Jython 3 自定目标** | py3.14 语言语义 + 纯 Python 标准库 + Java 互操作与嵌入；不含 CPython C-ABI | **约 85%**（±5） |
+| **A. 对标 CPython 3.14 全功能** | 含 CPython C 扩展 ABI 生态（numpy/ctypes/tkinter…） | **约 72%**（±5） |
+| **B. Jython 3 自定目标** | py3.14 语言语义 + 纯 Python 标准库 + Java 互操作与嵌入；不含 CPython C-ABI | **约 87%**（±5） |
 | **C. MVP 验收判据** | PLAN §0 的四条能力 + M5 §3.1 的七条判据 | **100%**（已全部实测兑现） |
 
-口径 A 主要被「C 扩展 ABI 兼容」这一整块拖低：它被明确列为不做（PLAN §8），但确实属于
+口径 A 被「C 扩展 ABI 兼容」这一整块拖低：它被明确列为不做（PLAN §8），但确实属于
 「CPython 完整功能」的一部分，所以给出两个数字而不是一个。若只看「在 JVM 上跑 Python 3.14 代码」
 这个项目目标，应读口径 B。
+
+**与 2026-11-25 那次评估相比**：仓库新增 16 个提交（M6-e 切片 4–13g）。关键变化：
+`_bz2`/`_lzma` 由纯 Java 库承载、`_pickle` 加速面落地、`sys.settrace`/`sys.setprofile`/
+`sys.monitoring` 事件源落地并带 `_lsprof`/`cProfile`、`frame.f_lineno` 跳转面与 trace
+`exception`/`opcode` 事件、`zxJDBC` 的 `-cp` 驱动路线打通。可导入模块 **252 → 259**，
+口径 B 由约 85% 升到约 87%。
 
 ## 2. 完成度的构成（权重与打分）
 
@@ -22,58 +28,77 @@
 
 | 分项 | 权重（A） | 打分 | 判据 |
 |---|---|---|---|
-| 语言前端 + 运行时语义 | 35% | 92 | M5 §3.1 七条全部实测通过；17 套回归 A/B 逐测试名对拍、15 套零差异；`test_types`/`test_importlib`/`test_json` 现全绿；余量只落在 12 条硬墙 |
-| 标准库可用面 | 30% | 82 | 297 名中 252 可导入（85%）；但导入不等于功能完整（`ssl` 无 `_wrap_bio`、`hashlib` 部分算法、无 `sqlite3`、无 `bz2`/`lzma`） |
-| C 扩展 / C-API 兼容 | 20% | 8 | 明确不做；已用 Java 重写的部分（`_elementtree`、`_queue`、`_hashlib`、`_datetime` 胶囊等）按「Java 实现」计分，不具备 CPython ABI |
+| 语言前端 + 运行时语义 | 35% | 93 | M5 §3.1 七条全部通过；17 套回归逐测试名对拍；`test_json`/`test_importlib`/`test_types` 全绿；trace 事件源落地（`test_sys_settrace` 448 例 432 ok，余 6 全是确定性终结硬墙）；余量集中在该文件 §6 的 12 条硬墙 |
+| 标准库可用面 | 30% | 86 | 297 名中 **259 可导入**（87.2%）；`bz2`/`lzma`/`cProfile`/`_pickle` 新落地；仍有 `sqlite3`（改走 zxJDBC）、`tkinter`、`readline`、`curses`、`ctypes`、`dbm` 的原生加速面、`tracemalloc`、`zstd` 等缺口 |
+| C 扩展 / C-API 兼容 | 20% | 8 | 明确不做；已用 Java 重写的部分（`_elementtree`、`_queue`、`_hashlib`、`_bz2`、`_lzma`、`_asyncio` 等）按「Java 实现」计分，不具备 CPython ABI |
 | Java 互操作 | 10% | 78 | MVP 四条达成；缺口：Java 类子类化、`@Exposed`、数组切片、`__tojava__` 另一侧、泛型签名 |
 | 工具链 / 分发 / 嵌入 | 5% | 75 | `installDist`/`distZip`、`-cp`、`PythonInterpreter` 可用；缺：`.class` 导出与 JIT（D3 后置）、Maven 发布、pip 安装第三方包 |
 
-加权（口径 A）：`0.35×0.92 + 0.30×0.82 + 0.20×0.08 + 0.10×0.78 + 0.05×0.75 = 0.6995 ≈ 70%`。
+加权（口径 A）：`0.35×0.93 + 0.30×0.86 + 0.20×0.08 + 0.10×0.78 + 0.05×0.75 = 0.715 ≈ 72%`。
 
-口径 B 把「C 扩展 ABI」的 20% 权重剔除后按剩余 80% 归一：
-`(0.322 + 0.246 + 0.078 + 0.0375) / 0.80 ≈ 85%`。
+口径 B 剔除「C 扩展 ABI」的 20% 权重后按剩余 80% 归一：
+`(0.3255 + 0.258 + 0.078 + 0.0375) / 0.80 ≈ 87.4% ≈ 87%`。
 
 ### 2.2 为什么不是更高
 
-- 标准库 43 个模块缺失或不可导入，其中 `sqlite3`/`multiprocessing`/`tkinter`/`readline`
-  是实际工程里常见依赖；`pip` 也没有（只有 `ensurepip.version()`），第三方纯 Python 包需手工
-  放进 `site-packages`。
-- Java 互操作是「够用」而非「完备」：不能继承 Java 类，数组支持是 `java.lang.reflect.Array`
-  级别，集合不支持切片。
+- 标准库仍有 36 个模块不可导入：`sqlite3`/`_sqlite3`（改走 zxJDBC）、`tkinter`/`_tkinter`、
+  `readline`、`curses`、`ctypes`、`tracemalloc`、`faulthandler`、`_multiprocessing`
+  （`multiprocessing` 可导入、上下文对象可用，但真正创建进程时报缺 `_multiprocessing`）、
+  子解释器三件套、`zstd`，以及 Windows 专属一批。
+  `dbm` 本身可用（纯 Python `dbm.dumb` 回退），缺的是 `_dbm`/`_gdbm` 加速面。
+- `pip` 仍不可用（只有 `ensurepip.version()`），第三方纯 Python 包需手工放进 `site-packages`。
+- Java 互操作是「够用」而非「完备」：不能继承 Java 类，数组支持是
+  `java.lang.reflect.Array` 级别，集合不支持切片。
 - 没有 JVM 字节码生成/JIT：解释执行，性能不是当前目标。
+- `__del__`/`weakref` 回调没有确定性时点，`test_sys_settrace` 的最后 6 例、
+  `test_futures2` 的 2 例、`test_pickle` 的引用环用例都卡在这条硬墙上。
 
 ### 2.3 为什么不是更低
 
-- 语言面已经过 17 套 CPython 回归逐测试名对拍（15 套零差异），且默认前端**不需要 CPython**；
-- `test_importlib` 335 例、`test_json` 200 例、`test_types` 128 例在本机实测 0 失败 0 错误；
-- 嵌入 API、`-cp` 加载第三方 jar、Python↔Java 双向调用都有可运行 demo 与 JUnit 门禁。
+- 语言面经过 17 套 CPython 回归逐测试名对拍，默认前端**不需要 CPython**；
+- `test_json` 225 例、`test_importlib` 335 例、`test_types` 128 例、`test_decimal` 584 例
+  在本机实测 0 失败 0 错误；
+- `test_bz2` 102 例全绿、`test_lzma` 121 例仅 2 例具名失败；`test_sys_settrace` 448 例
+  仅余 6 例且全部落在既有硬墙；
+- 嵌入 API、`-cp` 加载第三方 jar（含 JDBC 驱动）、Python↔Java 双向调用都有可运行 demo
+  与 JUnit 门禁。
 
-## 3. 实测证据（2026-11-25，本机）
+## 3. 实测证据（2026-11-26，本机）
 
-环境：macOS arm64，JDK 21.0.12.1（另在 JDK 25 下跑过教程示例），默认原生前端，
-安装产物 `embedding/build/install/jy3`。
+环境：macOS arm64，JDK 21.0.12.1，默认原生前端，安装产物 `embedding/build/install/jy3`。
+基线提交 `19a3bee`（M6-e 13g）。
 
 | 项 | 命令 | 实测结果 |
 |---|---|---|
 | 完整门禁 | `env -u PYTHONPATH ./gradlew check --no-watch-fs -Dorg.gradle.vfs.watch=false` | BUILD SUCCESSFUL；JUnit **1960** 例 0F/0E（runtime 759 / embedding 627 / front-native314 574）；harness 12 套 PASS，`surprises: 0` |
-| 297 名普查 | `jy3 census.py`（遍历 `sys.stdlib_module_names`，跳过 `this`/`antigravity`） | **252 OK / 43 ModuleNotFoundError / 2 skip** |
-| `test_json` | `jy3 -m unittest test.test_json.*`（16 个子模块 + `test_tool`） | **200 例：199 pass / 1 skip / 0F / 0E** |
+| 297 名普查 | `jy3 census.py`（遍历 `sys.stdlib_module_names`，跳过 `this`/`antigravity`） | **259 OK / 36 ModuleNotFoundError / 2 skip** |
+| `test_json` | `jy3 -m test.test_json` | **225 例：224 pass / 1 skip / 0F / 0E**（115 s） |
 | `test_importlib` | `jy3 -m test.test_importlib` | **335 例：297 pass / 38 skip / 0F / 0E** |
 | `test_types` | `jy3 --harness test_types` | **128 例：126 pass / 2 skip / 0F / 0E** |
+| `test_decimal` | `jy3 --harness test_decimal` | **584 例：383 pass / 201 skip / 0F / 0E**（skip 全是 `requires_cdecimal`） |
+| `test_pickle` | `jy3 --harness test_pickle` | **1014 例：922 pass / 39 fail / 2 error / 51 skip**（C 状态机布局、并发、引用环终结） |
+| `test_hashlib` | `jy3 --harness test_hashlib` | **90 例：78 pass / 1 fail / 5 error / 6 skip**（余项见硬墙文档 §3.4：`_scproxy` 缺失、blake2 >4GB 等） |
+| `test_sys_settrace` | `jy3 --harness test_sys_settrace` | **448 例：432 pass / 6 fail / 10 skip**，6 例全为确定性终结（`test_13_genexp`×5、`test_reentrancy`） |
+| `test_profile` | `jy3 --harness test_profile` | **7 例：6 pass / 1 fail** |
+| `test_cprofile` | `jy3 --harness test_cprofile` | **27 例：24 pass / 3 fail** |
+| `test_bz2` | `jy3 --harness test_bz2` | **102 例：101 pass / 1 skip / 0F / 0E** |
+| `test_lzma` | `jy3 --harness test_lzma` | **121 例：118 pass / 2 fail / 1 skip**（xz-java 整 chunk 解码，已具名） |
 | `test_runpy` | `jy3 --harness test_runpy` | **40 例：28 pass / 12 error**，12 例全部是 `make_legacy_pyc` 需要真实 CPython `.pyc` |
-| `test_asyncio.test_futures2` | `jy3 -m unittest test.test_asyncio.test_futures2` | **7 例：5 pass / 2 fail**（`__del__` 确定性终结硬墙） |
+| `test_asyncio.test_futures2` | `jy3 -m unittest test.test_asyncio.test_futures2` | **7 例：5 pass / 2 fail**（`__del__` 确定性终结） |
 | `test_asyncio.test_eager_task_factory` | `jy3 -m unittest ...test_eager_task_factory` | **48 例全绿** |
+| 压缩往返 | `bz2`/`lzma` 各 500 字节往返 | 均可解回原文 |
+| trace 基本面 | `sys.settrace` 行事件、`sys.setprofile` call/return、`sys.monitoring` 的 `PY_START`/`CALL`/`PY_RETURN` 回调、`cProfile` 统计 | 行事件 `[13,14,15]`；profile `['call','return']`；monitoring 收到 `call`/`ret`；cProfile 输出正常 |
 | 离线启动 | `jy3 -c "print(1+1)"` | `2`，exit 0 |
 | 教程示例 | `jy3 tutorial/examples/*.py`、`java EmbedDemo` | 全部按文档输出跑通（见 `tutorial/`） |
 
-已在计划文档登记、本次未重跑的终值（来源：[extension-batches.md](plan/extension-batches.md) §2、
-[PLAN.md](../PLAN.md) §4）：
+已在计划文档登记、本次未重跑的终值（来源：[PLAN.md](../PLAN.md) §3 的 M6-e 行与
+[hard-walls-and-deviations.md](plan/hard-walls-and-deviations.md)）：
 
 - `test_xml_etree` 233 例 0F/0E/7S；`test_xml_etree_c` 250 例 0F/3E（`SizeofTest` 需
   `sys.getsizeof`）/7S。
-- `test_locale` 66 例 0F/0E/1S；`test_cmath` 33 例 0F/0E/1S；`test_bisect` 46、`test_heapq` 69
-  全绿；`test_uuid` 120 例 0F/2E/18S；`test_hmac` 146 例 3F/8E/3S。
-- `test_asyncio.test_tasks` 1110 例 25F/16E/2S（M6-e 切片 2 解锁 800 例后的余项）。
+- `test_asyncio.test_tasks` 1110 例 25F/16E/2S（任务状态机与线程状态清理余项）。
+- `test_uuid` 120 例 0F/2E/18S；`test_hmac` 146 例 3F/8E/3S；`test_locale` 66 例 0F/0E/1S；
+  `test_cmath` 33 例 0F/0E/1S；`test_bisect` 46、`test_heapq` 69 全绿。
 
 ## 4. 目前可用的功能
 
@@ -86,21 +111,25 @@
   716 个 `.py`，约 23 MB）。
 - 语法：3.14 全量（含 `match`、PEP 695、PEP 750 t-string、`except*`、`async` 家族）。
 - 导入：包/命名空间包、zipimport（`.zip`/`.jar` 内源码）、自有 `JY3C` 缓存、`py_compile`。
+- 调试/剖析：`sys.settrace`（`call`/`line`/`return`/`exception`/`opcode` 事件、`frame.f_lineno`
+  跳转）、`sys.setprofile`、`sys.monitoring` 的 `PY_START`/`PY_RETURN`/`CALL` 回调（`LINE`
+  事件只经 `settrace` 投递）、`cProfile`/`profile`/`pstats`/`_lsprof`。
 
 ### 4.2 标准库
 
-- 252/297 可导入。常用面实测可用：`json`、`pathlib`、`re`、`csv`、`hashlib`、`decimal`、
+- **259/297 可导入**。常用面实测可用：`json`、`pathlib`、`re`、`csv`、`hashlib`、`decimal`、
   `fractions`、`datetime`、`collections`、`itertools`、`functools`、`enum`、`abc`、`typing`、
   `dataclasses`、`logging`、`unittest`、`argparse`、`configparser`、`pickle`、`weakref`、
-  `zipfile`、`tarfile`、`gzip`、`socket`、`selectors`、`ssl`（JSSE）、`urllib.request`
-  （HTTPS 实测 200）、`xml.etree`、`zoneinfo`、`asyncio`、`threading`、`queue`、
-  `concurrent.futures`。
+  `zipfile`、`tarfile`、`gzip`、`bz2`、`lzma`、`dbm`（`dumb` 后端）、`socket`、`selectors`、
+  `ssl`（JSSE）、`urllib.request`（HTTPS 实测 200）、`xml.etree`、`zoneinfo`、`asyncio`、
+  `threading`、`queue`、`concurrent.futures`、`cProfile`。
 - 缺失面按类归在 [tutorial/02](../tutorial/02-python-language.md#22-可导入面297-名普查)。
 
 ### 4.3 Java 互操作
 
 - Python → Java：`import java.util`、嵌套类、重载选择、bean 属性、集合协议、Java 异常、
-  SAM lambda、`-cp` 第三方目录/jar。
+  SAM lambda、`-cp` 第三方目录/jar（含 JDBC 驱动：计划文档已登记 `jy3 -cp sqlite-jdbc.jar`
+  跑 `zxJDBC` 的 `jdbc:sqlite:` 端到端验证）。
 - Java → Python：`PythonInterpreter` 的 `exec`/`eval`/`invoke`/`set`/`get`/`getPyObject`/
   `export(接口)`；异常统一为 `PyRaise`。
 
@@ -117,15 +146,18 @@
 
 | 项 | 现状 | 建议做法 |
 |---|---|---|
-| `test_asyncio.test_tasks` 余项（25F/16E/2S） | M6-e 切片 2 已解锁 800 例；余项五类与 `_PyTask` 基线同种，另 1 例依赖 `PyThreadState_Clear` | 按失败类别逐类归因（任务状态机、取消传播、线程状态清理），能对齐的对齐，JVM 结构性的登记硬墙 |
-| `test_graph` 2E、`test_futures2` 2F | `__del__`/终结器时点 | 已登记硬墙；不再尝试造假值 |
-| `_pickle` / `PickleBuffer` | 纯 Python `pickle` 可用，C 加速与 `PickleBuffer` 不存在 | 评估 `_pickle` 的收益；`PickleBuffer` 按 PLAN §8 维持不做 |
-| `_decimal` | 走 `_pydecimal`，`decimal` 可用 | 若性能成为需求，再考虑 BigDecimal 后端；当前不排期 |
+| `test_asyncio.test_tasks` 余项（25F/16E/2S） | 任务状态机、取消传播、`PyThreadState_Clear` 相关 | 按失败类别逐类归因；能对齐的对齐，JVM 结构性的登记硬墙 |
+| trace 最后 6 例 | `test_13_genexp`×5 依赖临时生成器引用计数归零即时 `close()`；`test_reentrancy` 依赖 `__del__` | 已全部落在硬墙 §1 第 2 条；不再尝试造假值，等 JVM 侧有可用的确定性回收机制再评估 |
+| `test_profile` 1F / `test_cprofile` 3F | 同源于 `marshal` 不能写 code object（stats 键含假帧的 cmd 对象）、缺 `_multiprocessing`、`__del__`/生成器 close 的同步终结 | 前两项可按需补；终结时点归硬墙 |
+| `test_pickle` 39F/2E | `_pickle` 已存在但转发纯 Python 引擎，没有 C 状态机（`bin`/`fast`/memo proxy、`__sizeof__`、并发竞态、引用环终结） | 已具名；C 布局部分维持不做，并发/终结部分归硬墙 |
+| `test_hashlib` 1F/5E/6S | `_scproxy` 缺失（macOS 系统代理）、blake2 >4GB 等 | `_scproxy` 可补（读系统代理配置）；其余按具名清单收口（硬墙文档 §3.4） |
+| `_decimal` | `_pydecimal` 可用，`test_decimal` 383 ok/201S/0F/0E | 维持硬墙（无 libmpdec，忠实实现等于移植整个 C 库） |
+| `zstd` / `Compression` | `_zstd` 缺失，`compression.zstd` 不可导入 | 纯 Java zstd 库（如 aircompressor）只覆盖部分能力；先评估再排期 |
 | `_zoneinfo` 原生面 | `ZoneInfo("Asia/Shanghai")` 可用（纯 Python 路径） | 依赖 `_lzma` 与纯 Python `datetime`，成本高，维持 hold |
-| `bz2` / `lzma` / `zstd` | 缺失 | 可用 JDK/第三方压缩库补 `_bz2`/`_lzma`；价值中等 |
-| `cProfile` / `_lsprof` | 缺失 | 可用 JVMTI/JFR 或采样实现；排 M6 之后 |
-| `readline` / `curses` | 缺失 | 面向 REPL 体验，可接 JLine；优先级低 |
-| `sqlite3` | 不做 `_sqlite3`，路线是 `zxJDBC` + 用户自带 JDBC 驱动 | 需要补「驱动放进 classpath → `import zxJDBC` → DB-API 2.0」的可用性验证与文档 |
+| `_dbm` / `_gdbm` | `dbm` 走 `dbm.dumb` 可用，缺原生加速 | 价值低；若要补，可用纯 Java B 树/哈希实现，优先级低 |
+| `readline` / `curses` | 缺失 | 面向 REPL 与终端 UI，可接 JLine；优先级低 |
+| `multiprocessing` 进程面 | 模块可导入、`get_context("spawn")` 可用；`Process(...).start()` 报 `No module named '_multiprocessing'` | 若需要多进程，先用 JVM `ProcessBuilder` 或子进程方式替代；纯 JVM 线程池不满足进程隔离需求时再评估 |
+| `sqlite3` | `_sqlite3` 不做；zxJDBC + 自带驱动路线已端到端验证 | 补「驱动打包 + DB-API 2.0 差异」文档与示例；不重开 `_sqlite3` |
 
 ### P1 · 工具链与分发
 
@@ -135,7 +167,7 @@
 | Maven 发布 | 无 | 定 groupId/artifactId，发布 `runtime`/`javainterop`/`embedding`/`front-native314`，供外部 Java 项目依赖 |
 | `.class` 导出 / invokedynamic | D3 明确后置 | 保持后置；先做性能画像再决定 |
 | Windows 平台 | `nt`/`msvcrt`/`_winapi` 等未实现 | 当前支持面是 macOS/Linux；若要 Windows，先补 `nt`/`_winapi` 最小面并加 CI |
-| 全量 regrtest 台账 | 目前 17 套逐测试名对拍 | 扩到全部可跑套件，形成「预期失败清单」基线，防止回归 |
+| 全量 regrtest 台账 | 目前 17 套逐测试名对拍 + 若干单套终值 | 扩到全部可跑套件，形成「预期失败清单」基线，防止回归 |
 
 ### P2 · 互操作与运行时深化
 
@@ -144,21 +176,30 @@
 | 继承 Java 类 / JavaAdapter | 明确不做（PLAN §8） | 维持不做的决定；文档已写明替代方案（组合） |
 | 数组切片、`@Exposed`、`__tojava__` 另一侧 | 残差 | 按需求逐项补，先补数组切片（成本低、收益直接） |
 | 泛型签名与注解反射 | 运行时擦除，Python 侧不可见 | 若要支持框架式用法，再评估 `java.lang.reflect` 桥 |
-| 性能 | 解释执行 | 先做基准（启动、循环、调用、GC），再决定是否投入 JIT |
+| 性能 | 解释执行 | trace/profile 事件源刚落地，正好可做基准（启动、循环、调用、GC），再决定是否投入 JIT |
 | Unicode 版本漂移 | 依赖 JDK 的 Unicode 表 | 固定 ICU4J 版本并加 `str.upper/casefold` 对拍 |
 
 ## 6. 硬墙（不计划实现）
 
-12 条硬墙与具名偏差见 [hard-walls-and-deviations.md](plan/hard-walls-and-deviations.md)。其中三条
-是 JVM 结构性的，任何实现都无法在不造假值的前提下对齐：
+12 条硬墙与具名偏差见 [hard-walls-and-deviations.md](plan/hard-walls-and-deviations.md)。
+本轮的三个变化：
+
+- `bz2`/`lzma` 的原硬墙已拆除（D10 引入 `xz:1.10` + `commons-compress:1.28.0` 两个纯 Java 库）；
+- `cProfile`/`_lsprof` 的原硬墙已拆除（解释器分派循环补帧/行事件源，`_lsprof` 按 `_lsprof.c`
+  同构认领 `sys.monitoring` 工具 2）；
+- `_decimal` 维持硬墙（JVM 无 libmpdec，`java.math.BigDecimal` 不覆盖十进制规范的
+  sNaN/flags/traps/`Context` 可观察面）。
+
+其中三条是 JVM 结构性的，任何实现都无法在不造假值的前提下对齐：
 
 1. `sys.getrefcount` 对普通对象（JVM 无引用计数）——只对长生对象回参考自己的哨兵 `3 << 30`，
    其余明确 `NotImplementedError`；
 2. `weakref` 回调时刻与 `__del__` 的确定性终结（回收由 GC 决定）；
 3. `sys.getsizeof`（对象布局由 JVM 决定，没有对等的大小）。
 
-这三条会持续影响 `test_memoryview`、`test_generators.FinalizationTest`、`test_asyncio.test_futures2`
-等少数用例，属于「已具名余量」，不应当被当作回归。
+这三条会持续影响 `test_memoryview`、`test_generators.FinalizationTest`、
+`test_asyncio.test_futures2`、`test_sys_settrace` 的 6 例 `test_13_genexp`/`test_reentrancy`，
+属于「已具名余量」，不应当被当作回归。
 
 ## 7. 复现本文数字
 
@@ -171,8 +212,13 @@ env -u PYTHONPATH ./gradlew check --no-watch-fs -Dorg.gradle.vfs.watch=false
 jy3 -c "import sys; print(len(sys.stdlib_module_names))"
 
 cd lib-python/3.14
+jy3 -m test.test_json | tail -3
 jy3 -m test.test_importlib | tail -3
 jy3 --harness test_types | tail -3
+jy3 --harness test_decimal | tail -3
+jy3 --harness test_sys_settrace | tail -3
+jy3 --harness test_bz2 | tail -3
+jy3 --harness test_lzma | tail -3
 jy3 --harness test_runpy | tail -3
 ```
 
