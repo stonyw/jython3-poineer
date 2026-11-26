@@ -175,3 +175,14 @@ M6 整体 = Python 扩展模块的兼容。批次按**对目标的实际价值**
 > 余 6 项全部是确定性终结硬墙：`test_13_genexp`×5（临时生成器靠引用计数归零立即 `close()`；
 > 显式 `close()` 已逐事件对齐参考）与 `test_reentrancy`（`__del__`），见
 > [PLAN-progress.md](../../PLAN-progress.md)「trace 收口⑥」。
+
+> **M6-e 切片 13h（2026-11-26）**：`marshal` 的 `TYPE_CODE` 与 `profile` 落盘。`Profile.dump_stats`
+> 的 stats 键里有 code object（`runctx` 收到的是 `compile(...)` 的结果），而 `marshal.dump` 缺
+> `TYPE_CODE` 半边，`-m profile -o` 因此在收尾处 `ValueError: unmarshallable object`。现按参考
+> `w_object` 的字段序写（新增 `PyCode.localKinds()` 答 `co_localspluskinds`），读回由前端
+> `CodeMarshalFormat` 建身体（与 `.pyc` 负载同一立场，不混读另一解释器的记录）。实测
+> `test_profile` **7/7**、`test_cprofile` **25 ok/2F**（余 2 例为 forkserver/spawn，硬墙 §1 第 5 条），
+> `test_sys_setprofile` 27 ok/2F、`test_sys_settrace` 432 ok/6F 不变；Stage A 的记录可被参考读回且
+> 各字段相等，字节差只在按引用计数决定的 `FLAG_REF`。同片修 `UNPACK_SEQUENCE`／`*args` 的两次
+> `__iter__` 与带自由变量生成器创建的误报 `call`，见
+> [PLAN-progress.md](../../PLAN-progress.md)「M6-e 切片 13h」。

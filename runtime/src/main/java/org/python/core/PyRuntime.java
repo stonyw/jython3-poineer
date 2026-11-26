@@ -235,6 +235,9 @@ public final class PyRuntime {
      */
     private static CodeCacheFormat codeCacheFormat;
 
+    /** The builder for a marshal {@code TYPE_CODE} record, when the handed-in format also owns that. */
+    private static CodeMarshalFormat codeMarshalFormat;
+
     /**
      * One item of {@code tstate->exc_info}: the exception a handler is running for, and the item the
      * handler outside it was running for.
@@ -1686,6 +1689,9 @@ public final class PyRuntime {
      */
     public static void setCodeCacheFormat(CodeCacheFormat format) {
         codeCacheFormat = format;
+        // The same hand-in answers the marshal half when it can: a front end that writes its own
+        // cache payload also owns the one way to build a body from a TYPE_CODE record's values.
+        codeMarshalFormat = format instanceof CodeMarshalFormat marshal ? marshal : null;
     }
 
     /**
@@ -1703,6 +1709,15 @@ public final class PyRuntime {
      */
     static PyCode readCachePayload(byte[] payload) {
         return codeCacheFormat == null ? null : codeCacheFormat.decode(payload);
+    }
+
+    /**
+     * The builder for a marshal {@code TYPE_CODE} record, or {@code null} when the installed front end
+     * does not answer that question — which is what {@code marshal.loads} reports rather than guessing
+     * which front end's instruction stream the record holds.
+     */
+    static CodeMarshalFormat codeMarshalFormat() {
+        return codeMarshalFormat;
     }
 
     /** Whether a compiler has been handed in, which {@code _ast} needs to build its node classes. */

@@ -17,12 +17,16 @@ import java.util.Map;
  * the {@code TYPE_FLOAT} text form, the interned string variants — because reading the reference's output
  * is half of the contract.
  *
- * <p>What is absent is named rather than approximated. Code objects ({@code TYPE_CODE}) make up most of a
- * real {@code .pyc}, and this runtime keeps its compiled form in Java objects whose layout is its own; it
- * therefore refuses a {@code TYPE_CODE} with a message of its own instead of inventing a layout. The
- * buffer forms ({@code bytearray}, {@code memoryview}) are written as {@code TYPE_STRING}, which is what
- * the reference does with them. {@code allow_code} is accepted for signature compatibility and has no
- * effect, because nothing here writes or reads a code object to begin with.
+ * <p>Code objects ({@code TYPE_CODE}) make up most of a real {@code .pyc}, so they are part of the
+ * contract in both directions rather than a gap. Every value the record carries is asked for through
+ * {@link PyCode}, and the object a stream describes is built by the front end this interpreter runs
+ * ({@link CodeMarshalFormat}) — which is the same hand-in a {@code .pyc} payload goes through. What
+ * that means in practice is that a record written under Stage A holds CPython 3.14 bytecode and the
+ * reference reads it back, while one written under the native front end holds that front end's own
+ * packing and only this runtime builds a body from it, exactly as its cache form is (D2). The buffer
+ * forms ({@code bytearray}, {@code memoryview}) are written as {@code TYPE_STRING}, which is what the
+ * reference does with them, and {@code allow_code} is the reference's own switch: false refuses a code
+ * object on both halves with the reference's two sentences.
  *
  * <p>The version argument is not validated, and that is the reference's behaviour rather than an
  * oversight: {@code marshal.dumps(1, 5)} and {@code marshal.dumps(1, -1)} both answer, the writer asking
@@ -162,8 +166,7 @@ final class MarshalModule {
      * {@code allow_code}, whose default is True.
      *
      * <p>CPython 3.14 added this keyword to both halves when it made reading marshal data an explicit
-     * trust decision. This runtime cannot read a code object in any case, so the only thing the flag
-     * changes is which of the two refusals a {@code TYPE_CODE} meets.
+     * trust decision, and both halves here answer it with the reference's own sentences.
      */
     private static boolean allowCode(PyObject value) {
         return value == null || Slots.truth(value);
@@ -346,14 +349,34 @@ final class MarshalModule {
                 return;
             }
             if (value instanceof PyCode code) {
-                // The reference has a TYPE_CODE writer, but this runtime's code objects are its own
-                // form; writing one as reference bytes is a gap the milestone notes name rather than a
-                // format invented here. The flag's own refusal is still the reference's sentence.
                 if (!allowCode) {
                     throw PyRaise.raise(
                             ExceptionTypes.VALUE_ERROR, "marshalling code objects is disallowed");
                 }
-                throw PyRaise.raise(ExceptionTypes.VALUE_ERROR, "unmarshallable object");
+                // The record is the reference's field order, and every value in it is the code object's
+                // own: the five counts and the flags, then the body and the two runs it indexes, the
+                // localsplus pair, the three names, the first line and the two tables. What the three
+                // byte runs mean is the front end's business (D2): Stage A's are CPython 3.14's, and the
+                // native front end's are its own packing, which is why a record read back is built by
+                // the installed front end rather than by a reader here (CodeMarshalFormat).
+                putByte(TYPE_CODE | (flag ? FLAG_REF : 0));
+                putInt(code.argCount());
+                putInt(code.posOnlyArgCount());
+                putInt(code.kwOnlyArgCount());
+                putInt(code.stackSize());
+                putInt(code.flags());
+                object(value.getAttr("co_code"));
+                object(code.constants());
+                object(code.names());
+                object(code.localNames());
+                object(code.localKinds());
+                object(PyStr.of(code.fileName()));
+                object(PyStr.of(code.name()));
+                object(PyStr.of(code.qualName()));
+                putInt(code.firstLine());
+                object(value.getAttr("co_linetable"));
+                object(value.getAttr("co_exceptiontable"));
+                return;
             }
             throw PyRaise.raise(ExceptionTypes.VALUE_ERROR, "unmarshallable object");
         }
@@ -658,9 +681,63 @@ final class MarshalModule {
                             ExceptionTypes.VALUE_ERROR,
                             "unmarshalling code objects is disallowed");
                 }
-                throw PyRaise.raise(
-                        ExceptionTypes.VALUE_ERROR,
-                        "cannot unmarshal code objects: this runtime keeps code in its own form");
+                CodeMarshalFormat format = PyRuntime.codeMarshalFormat();
+                if (format == null) {
+                    throw PyRaise.raise(
+                            ExceptionTypes.VALUE_ERROR,
+                            "cannot unmarshal code objects: no front end is installed to build one");
+                }
+                // The reference's r_object order. The record says nothing about which front end's
+                // instruction stream it holds, so the object is built by the one this interpreter runs
+                // — which is also what makes Stage A's records the reference's own and the native
+                // front end's records this runtime's alone.
+                int index = flag == 0 ? -1 : reserved();
+                int argCount = int32();
+                int posOnlyArgCount = int32();
+                int kwOnlyArgCount = int32();
+                int stackSize = int32();
+                int flags = int32();
+                PyBytes coCode = bytesField("co_code");
+                PyTuple constants = tupleField("co_consts");
+                PyTuple names = tupleField("co_names");
+                PyTuple localsPlusNames = tupleField("co_localsplusnames");
+                PyBytes localsPlusKinds = bytesField("co_localspluskinds");
+                String fileName = textField("co_filename");
+                String name = textField("co_name");
+                String qualName = textField("co_qualname");
+                int firstLine = int32();
+                PyBytes lineTable = bytesField("co_linetable");
+                PyBytes exceptionTable = bytesField("co_exceptiontable");
+                PyObject built;
+                try {
+                    built = (PyObject) format.decode(
+                            new CodeMarshalFormat.Fields(
+                                    argCount,
+                                    posOnlyArgCount,
+                                    kwOnlyArgCount,
+                                    // init_code refuses to build a frame that cannot hold a value.
+                                    stackSize == 0 ? 1 : stackSize,
+                                    flags,
+                                    coCode,
+                                    constants,
+                                    names,
+                                    localsPlusNames,
+                                    localsPlusKinds,
+                                    fileName,
+                                    name,
+                                    qualName,
+                                    firstLine,
+                                    lineTable,
+                                    exceptionTable));
+                } catch (PyRaise refused) {
+                    throw refused;
+                } catch (RuntimeException malformed) {
+                    throw bad("bad marshal data (" + malformed.getMessage() + ")");
+                }
+                if (index >= 0) {
+                    refs.set(index, built);
+                }
+                return built;
             }
             throw bad("bad marshal data (unknown type code)");
         }
@@ -671,6 +748,52 @@ final class MarshalModule {
             }
             refs.add(value);
             return refs.size() - 1;
+        }
+
+        /** Claim the slot a code object will occupy, so a constant may refer back to it. */
+        private int reserved() {
+            refs.add(null);
+            return refs.size() - 1;
+        }
+
+        /** One field of a {@code TYPE_CODE} record whose reference reader checks the type. */
+        private PyBytes bytesField(String field) {
+            PyObject value = object();
+            if (value == null) {
+                throw Slots.typeError("NULL object in marshal data for %s", field);
+            }
+            if (!(value instanceof PyBytes bytes)) {
+                throw Slots.typeError(
+                        "bad marshal data (%s must be bytes, not %s)",
+                        field, value.getType().filedName());
+            }
+            return bytes;
+        }
+
+        private PyTuple tupleField(String field) {
+            PyObject value = object();
+            if (value == null) {
+                throw Slots.typeError("NULL object in marshal data for %s", field);
+            }
+            if (!(value instanceof PyTuple tuple)) {
+                throw Slots.typeError(
+                        "bad marshal data (%s must be a tuple, not %s)",
+                        field, value.getType().filedName());
+            }
+            return tuple;
+        }
+
+        private String textField(String field) {
+            PyObject value = object();
+            if (value == null) {
+                throw Slots.typeError("NULL object in marshal data for %s", field);
+            }
+            if (!(value instanceof PyStr text)) {
+                throw Slots.typeError(
+                        "bad marshal data (%s must be str, not %s)",
+                        field, value.getType().filedName());
+            }
+            return text.getValue();
         }
 
         private PyObject checked(PyObject value, int flag) {

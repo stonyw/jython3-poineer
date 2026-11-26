@@ -98,6 +98,18 @@ public interface PyCode {
     /** How many slots {@link #localNames()} has, which is how many a frame must reserve. */
     int localCount();
 
+    /**
+     * {@code co_localspluskinds}: what each slot {@link #localNames()} names is used as.
+     *
+     * <p>One octet a slot, with the bits CPython's {@code pycore_code.h} gives them — {@code 0x20} for
+     * a plain local, {@code 0x40} for a cell, {@code 0x80} for a free variable, and a captured local
+     * carrying both the local and the cell bit. The array is one of the two halves of the localsplus
+     * pair that a marshal {@code TYPE_CODE} record writes, which is why it is asked for here rather
+     * than kept to the front end that produced it: the pairs a front end stores cannot be recovered
+     * from {@code co_varnames} and friends once a captured parameter belongs to two of them.
+     */
+    PyBytes localKinds();
+
     CodeInstructions instructions();
 
     /**

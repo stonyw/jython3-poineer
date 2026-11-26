@@ -365,6 +365,12 @@ public final class Cpython314Code extends PyObject implements PyCode {
         return localsPlusNames.size();
     }
 
+    /** The kinds this object was read with, which are already the octets a {@code TYPE_CODE} record wants. */
+    @Override
+    public PyBytes localKinds() {
+        return PyBytes.wrap(localsPlusKinds);
+    }
+
     int nLocals() {
         return varNames().size();
     }

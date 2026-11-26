@@ -325,6 +325,21 @@ finally 体最后一行、穿过 `with` 落到 `with` 行；`break`/`continue` �
 归零立即 `close()`（显式 `close()` 的追踪面已与参考逐事件一致），`test_reentrancy` 靠
 `__del__`。不改断言、不造值。
 
+**后续（M6-e 切片 13h，2026-11-26）：`marshal` 的 `TYPE_CODE` 与 `profile` 落盘**。
+`profile`／`cProfile` 的最后一个可修项不是事件源，而是 `Profile.dump_stats` 的
+`marshal.dump`：`Profile.runctx` 拿到的是 code object（`main()` 用 `compile(...)`），
+`simulate_call` 把它当 `co_name` 放进 stats 键，`TYPE_CODE` 半边缺失就 `ValueError:
+unmarshallable object`。现按参考 `w_object` 的字段序写、由前端 `CodeMarshalFormat` 读：
+每个值取自 code object 本身（新增 `PyCode.localKinds()` 答 `co_localspluskinds`），
+读回由当前装上的前端建身体（与 `.pyc` 负载同一立场，不混读另一解释器的记录）。
+实测 `test_profile` **7/7**、`test_cprofile` **25 ok/2F**（余 2 例为
+`test_process_forkserver_pickle`／`test_process_spawn_pickle`，§1 第 5 条）；
+`test_sys_setprofile` 27 ok/2F 不变（临时生成器 `close()` 与 `__del__`，§1 第 2 条）。
+Stage A 的记录能被参考 `marshal.loads` 读回且各字段相等，字节数差只在 `FLAG_REF`
+（参考按引用计数唯一性决定，§1 第 1 条）。同片修两处观测面：`UNPACK_SEQUENCE` 与 `*args`
+展开不再把 `__iter__` 跑两次；带自由变量的生成器创建不再误报 `call`（首指令是
+`COPY_FREE_VARS`，参考同样如此）。
+
 ### 3.10 `sqlite3` 仍不做，zxJDBC 的 `-cp` 路线已兑现（2026-11-25）
 
 **偏差本身不变**：`sqlite3`／`_sqlite3` 是 C 绑定 libsqlite3，本运行时不做（§2 表第 3 行，切片

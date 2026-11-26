@@ -5612,3 +5612,47 @@ profile／cprofile／setprofile 不回归。
 `test_task_created_during_thread_state_clear` 已由 §3.1 记录（线程退出没有 context 清理点）。
 
 **结论**：五条全部落在已具名的两条硬墙上，没有一条能靠改实现绕开；不改断言、不造值。
+
+## M6-e 切片 13h：`marshal` 的 `TYPE_CODE` 与 `profile` 落盘（2026-11-26）
+
+**任务**：P0 第 2 项——把 trace/profile 的具名余项收口。
+
+**根因（实测）**：`jy3 -m profile -o out.pstats demo.py` 在 `Profile.dump_stats` 处报
+`ValueError: unmarshallable object`。`profile.main()` 用 `compile(fp.read(), progname, 'exec')`
+得到 code object 交给 `runctx`，`simulate_call` 把它当 `co_name` 放进 stats 键，而 `marshal`
+的 `TYPE_CODE` 半边缺失。用 spy 取证：`dump_stats` 的键是
+`('profile', 0, <code object <module> …>)`，`marshal.dumps` 在 `TYPE_CODE` 处拒绝。
+
+**实现**：
+- `PyCode.localKinds()` 答 `co_localspluskinds`（每槽一 octet）。Stage A 直接答存下的 kinds；
+  原生前端按「局部／单元／自由」三 run 反推，与 `localNames()` 同一规则。
+- `MarshalModule` 写 `TYPE_CODE`：参考 `w_object` 的字段序——五个计数、`co_code`、`co_consts`、
+  `co_names`、localsplus 对、三个名字、`co_firstlineno`、`co_linetable`、`co_exceptiontable`，
+  每个值都取自 code object 本身；`allow_code` 的两种拒绝句与参考同文。
+- 读：新增 core 接口 `CodeMarshalFormat`，由前端实现；`PyRuntime.setCodeCacheFormat` 在同一个
+  交接对象也实现该接口时一并记住。记录里没有「哪个前端」的标记，故只能由当前装上的前端建身体
+  ——与 `.pyc` 负载同一立场，不混读另一解释器的记录。
+- 同片修两处观测面（都由 `-m profile` 的运行暴露）：
+  - `UNPACK_SEQUENCE` 与 `*args` 展开先 `isIterable` 再 `iterator`，把 `__iter__` 跑两次；
+    改为一次 `iteratorOrNull`。
+  - 生成器**创建**误报 `call`：`creation` 只看首指令 `RETURN_GENERATOR`，而带自由变量的 genexpr
+    首指令是 `COPY_FREE_VARS`（参考 `dis` 同样如此）；改为跳过前导 `COPY_FREE_VARS` 再看。
+
+**实测（jy3）**：
+- `test_profile` **7 例 7 ok / 0F**（原 6 ok/1F）。
+- `test_cprofile` **27 例 25 ok / 2F**（原 24/3）。余 2 例是 `TestCommandLine.test_process_forkserver_pickle`
+  与 `test_process_spawn_pickle`（`forkserver start method not available`／`No module named
+  '_multiprocessing'`），§1 第 5 条。
+- `test_sys_setprofile` 27 ok/2F 不变（`test_unfinished_generator` 靠临时生成器 `del` 时立即
+  `close()`、`TestEdgeCases.test_reentrancy` 靠 `__del__`，§1 第 2 条）；`test_sys_settrace`
+  448 ran/432 ok/6F 复测不变。
+- 端到端：`jy3 -m profile -o out.pstats demo.py` 生成约 30 KB stats，`pstats.Stats('out.pstats')`
+  读回 179 条，键里含 code object，与参考同形。
+- Stage A 交叉读：Stage A 写出的记录被参考 CPython `marshal.loads` 读回，五个计数、flags、
+  `co_code`、`co_consts`、`co_names`、三个名字、firstline、两张表逐值相等；字节数 250 vs 240，
+  差异只在 `FLAG_REF`——参考按 `w_ref` 的 `_PyObject_IsUniquelyReferenced` 决定顶层 code object
+  是否加引用位，JVM 无引用计数（§1 第 1 条），不是可对齐的字节差。
+- 原生前端的记录是它自己的 wordcode（与 `.pyc` 同立场）；`marshal.loads` 用当前前端建身体，
+  故只保证本运行时自洽，不保证跨解释器可读。
+
+**测试门禁**：`:runtime:test :embedding:test :front-native314:test` BUILD SUCCESSFUL（7m32s）。

@@ -10,6 +10,7 @@ import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 
 import org.python.core.CodeCacheFormat;
+import org.python.core.CodeMarshalFormat;
 import org.python.core.PyBool;
 import org.python.core.PyBytes;
 import org.python.core.PyCode;
@@ -48,7 +49,7 @@ import org.python.core.PyTuple;
  * be revisited together. The layout here was chosen to keep the reference's header semantics for as
  * long as the suffix still claims to be a {@code .pyc}.
  */
-public final class CodeCacheStream implements CodeCacheFormat {
+public final class CodeCacheStream implements CodeCacheFormat, CodeMarshalFormat {
 
     /** The four bytes every payload begins with; a CPython marshal payload does not start with them. */
     private static final byte[] MARKER = {'J', 'Y', '3', 'C'};
@@ -108,6 +109,38 @@ public final class CodeCacheStream implements CodeCacheFormat {
             return readCode(in);
         } catch (IOException truncated) {
             throw new IllegalArgumentException("truncated payload: " + truncated.getMessage());
+        }
+    }
+
+    /**
+     * The code object a marshal {@code TYPE_CODE} record describes: this front end's own bytecode, read
+     * back through the same constructor a {@code .pyc} payload uses.
+     *
+     * <p>The reference's record holds the localsplus pair directly, so nothing has to be derived from
+     * the three name runs; the constructor is the one place that checks the halves agree.
+     */
+    @Override
+    public PyCode decode(CodeMarshalFormat.Fields fields) {
+        try {
+            return new Cpython314Code(
+                    fields.argCount(),
+                    fields.posOnlyArgCount(),
+                    fields.kwOnlyArgCount(),
+                    fields.stackSize(),
+                    fields.flags(),
+                    fields.code(),
+                    fields.constants(),
+                    fields.names(),
+                    fields.localsPlusNames(),
+                    fields.localsPlusKinds(),
+                    fields.fileName(),
+                    fields.name(),
+                    fields.qualName(),
+                    fields.firstLine(),
+                    fields.lineTable(),
+                    fields.exceptionTable());
+        } catch (MarshalFormatException broken) {
+            throw new IllegalArgumentException(broken.getMessage());
         }
     }
 

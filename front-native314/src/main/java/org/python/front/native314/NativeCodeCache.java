@@ -8,8 +8,11 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 
 import org.python.core.CodeCacheFormat;
+import org.python.core.CodeMarshalFormat;
 import org.python.core.PyBool;
 import org.python.core.PyBytes;
 import org.python.core.PyCode;
@@ -23,6 +26,7 @@ import org.python.core.PyNone;
 import org.python.core.PyObject;
 import org.python.core.PyStr;
 import org.python.core.PyTuple;
+import org.python.core.Slots;
 
 /**
  * The cache form of a {@link NativeCode}: what the runtime writes behind a {@code .pyc} header for
@@ -38,7 +42,7 @@ import org.python.core.PyTuple;
  * three byte tables are length-prefixed, and integer constants keep their sign and width through
  * {@link BigInteger#toByteArray()}. A constant a code object cannot carry is a writer error.
  */
-public final class NativeCodeCache implements CodeCacheFormat {
+public final class NativeCodeCache implements CodeCacheFormat, CodeMarshalFormat {
 
     /** The four bytes every payload begins with, shared with the runtime's other cache form. */
     private static final byte[] MARKER = {'J', 'Y', '3', 'C'};
@@ -99,6 +103,61 @@ public final class NativeCodeCache implements CodeCacheFormat {
         } catch (IOException truncated) {
             throw new IllegalArgumentException("truncated payload: " + truncated.getMessage());
         }
+    }
+
+    /**
+     * The code object a marshal {@code TYPE_CODE} record describes.
+     *
+     * <p>A native body stores three name runs rather than the localsplus pair a {@code .pyc} carries,
+     * so the pair is split here by the kind bits — which is the inverse of the rule
+     * {@link NativeCode#localKinds()} applies. A record whose halves disagree, or whose body is not the
+     * front end's two-octet wordcode, is refused by name rather than built into a body that would fail
+     * when it ran.
+     */
+    @Override
+    public PyCode decode(CodeMarshalFormat.Fields fields) {
+        PyTuple names = fields.localsPlusNames();
+        byte[] kinds = fields.localsPlusKinds().getValue();
+        if (names.size() != kinds.length) {
+            throw Slots.valueError("localsplus names and kinds disagree in length");
+        }
+        List<PyObject> vars = new ArrayList<>();
+        List<PyObject> cells = new ArrayList<>();
+        List<PyObject> frees = new ArrayList<>();
+        for (int i = 0; i < kinds.length; i++) {
+            int kind = kinds[i] & 0xff;
+            if ((kind & 0x20) != 0) {
+                vars.add(names.at(i));
+            }
+            if ((kind & 0x40) != 0) {
+                cells.add(names.at(i));
+            }
+            if ((kind & 0x80) != 0) {
+                frees.add(names.at(i));
+            }
+        }
+        byte[] code = fields.code().getValue();
+        if (code.length % 2 != 0) {
+            throw Slots.valueError("code: co_code is malformed");
+        }
+        return new NativeCode(
+                fields.argCount(),
+                fields.posOnlyArgCount(),
+                fields.kwOnlyArgCount(),
+                fields.stackSize(),
+                fields.flags(),
+                fields.fileName(),
+                fields.name(),
+                fields.qualName(),
+                fields.firstLine(),
+                fields.constants(),
+                fields.names(),
+                PyTuple.of(vars.toArray(new PyObject[0])),
+                PyTuple.of(cells.toArray(new PyObject[0])),
+                PyTuple.of(frees.toArray(new PyObject[0])),
+                code,
+                fields.lineTable().getValue(),
+                fields.exceptionTable().getValue());
     }
 
     private static boolean startsWithMarker(byte[] payload) {

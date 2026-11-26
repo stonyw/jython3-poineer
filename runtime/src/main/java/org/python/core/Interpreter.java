@@ -122,6 +122,23 @@ public final class Interpreter {
     }
 
     /**
+     * Whether this body is a generator's or coroutine's that a call only makes an object out of.
+     *
+     * <p>{@code RETURN_GENERATOR} is what ends that first entry, and it is the first instruction unless
+     * the body closes over something: then {@code COPY_FREE_VARS} comes first, which copies the cells
+     * in and executes nothing of the body. Both orders are the compiler's, and the reference's probes
+     * show the same two — {@code eval("(i for i in x)")} opens with the return, a genexpr inside a
+     * method that references {@code cls} opens with the copy.
+     */
+    private static boolean beginsWithReturnGenerator(CodeInstructions code) {
+        int index = 0;
+        while (index < code.length() && code.opcodeAt(index) == Opcodes.COPY_FREE_VARS) {
+            index++;
+        }
+        return index < code.length() && code.opcodeAt(index) == Opcodes.RETURN_GENERATOR;
+    }
+
+    /**
      * Run {@code frame}, or enter it with an exception already in flight.
      *
      * <p>The second route is CPython's throw flag, and it is how {@code generator.throw} and {@code
@@ -140,14 +157,15 @@ public final class Interpreter {
         EXECUTING.set(frame);
         Gil.enter();
         // Calling a generator function enters its frame only to hand the generator back: `RETURN_GENERATOR`
-        // is the first instruction and nothing of the body runs. CPython reports no call/return for that
-        // creation — the `call` event a generator gets is the first step, whose `f_lineno` is the `def`
-        // line — so the frame is not counted as entered and neither event is fired.
+        // is the first instruction of the body and nothing of it runs. CPython reports no call/return for
+        // that creation — the `call` event a generator gets is the first step, whose `f_lineno` is the
+        // `def` line — so the frame is not counted as entered and neither event is fired. A body that
+        // closes over anything opens with `COPY_FREE_VARS` instead, which is setup rather than the first
+        // executed step, so the run of those is looked past.
         boolean creation =
                 !frame.entered()
                         && frame.ip() == 0
-                        && code.length() > 0
-                        && code.opcodeAt(0) == Opcodes.RETURN_GENERATOR;
+                        && beginsWithReturnGenerator(code);
         boolean resumed = frame.entered();
         if (!creation) {
             frame.markEntered();
@@ -1621,11 +1639,15 @@ public final class Interpreter {
             }
         } else if (source instanceof PyList list) {
             items.addAll(list.getItems());
-        } else if (!Slots.isIterable(source)) {
-            throw Slots.typeError(
-                    "cannot unpack non-iterable %s object", source.getType().name());
         } else {
-            PyIterator iterator = Slots.iterator(source);
+            // One `__iter__` call and one only: asking whether the value is iterable and then asking
+            // for its iterator would run the method twice, and a profiler watching the two would see
+            // one call for a body that ran once.
+            PyIterator iterator = Slots.iteratorOrNull(source);
+            if (iterator == null) {
+                throw Slots.typeError(
+                        "cannot unpack non-iterable %s object", source.getType().name());
+            }
             PyObject item;
             while ((item = iterator.nextOrNull()) != null) {
                 items.add(item);
@@ -1827,11 +1849,13 @@ public final class Interpreter {
         if (positional == null) {
             throw Slots.typeError("argument after * must be an iterable, not NoneType");
         }
-        if (!Slots.isIterable(positional)) {
+        // One `__iter__` call, for the same reason the unpacking opcodes make one: a caller that asks
+        // "is it iterable" and then "give me the iterator" runs the method twice.
+        PyIterator iterator = Slots.iteratorOrNull(positional);
+        if (iterator == null) {
             throw Slots.typeError(
                     "argument after * must be an iterable, not %s", positional.getType().name());
         }
-        PyIterator iterator = Slots.iterator(positional);
         PyObject item;
         while ((item = iterator.nextOrNull()) != null) {
             args.add(item);

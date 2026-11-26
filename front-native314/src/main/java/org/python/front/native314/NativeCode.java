@@ -197,6 +197,42 @@ public final class NativeCode extends PyObject implements PyCode {
         return localNames.size();
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * <p>A native body keeps three runs rather than the pair a {@code .pyc} stores, so the kinds are
+     * worked out here with the rule that built {@link #localNames}: a slot that is a plain local gets
+     * the local bit, one that is also a cell gets both, and a free variable gets only its own.
+     */
+    @Override
+    public PyBytes localKinds() {
+        byte[] kinds = new byte[localNames.size()];
+        for (int i = 0; i < localNames.size(); i++) {
+            PyObject name = localNames.at(i);
+            int kind = 0;
+            if (contains(varNames, name)) {
+                kind |= 0x20;
+            }
+            if (contains(cellVars, name)) {
+                kind |= 0x40;
+            }
+            if (contains(freeVars, name)) {
+                kind |= 0x80;
+            }
+            kinds[i] = (byte) kind;
+        }
+        return PyBytes.wrap(kinds);
+    }
+
+    private static boolean contains(PyTuple names, PyObject name) {
+        for (PyObject item : names.getArray()) {
+            if (item.equals(name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     @Override
     public CodeInstructions instructions() {
         return instructions;
