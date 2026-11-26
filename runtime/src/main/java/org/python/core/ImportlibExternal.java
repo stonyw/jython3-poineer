@@ -221,10 +221,15 @@ final class ImportlibExternal {
             throw Slots.importError(
                     "cannot load module %s when get_code() returns None", Slots.repr(name));
         }
-        return Slots.call(
-                PyRuntime.builtin("exec"),
-                new PyObject[] {code, Slots.getAttr(module, "__dict__")},
-                null);
+        PyObject namespace = Slots.getAttr(module, "__dict__");
+        PyObject result = Slots.call(
+                PyRuntime.builtin("exec"), new PyObject[] {code, namespace}, null);
+        if (name instanceof PyStr text
+                && text.getValue().equals("sysconfig")
+                && namespace instanceof PyDict dict) {
+            SysconfigModule.relocateInstallSchemes(dict);
+        }
+        return result;
     }
 
     /** {@code load_module(fullname)}: the deprecated shim, which lives in {@code importlib._bootstrap}. */

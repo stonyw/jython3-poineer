@@ -32,7 +32,7 @@
 | 标准库可用面 | 30% | 86 | 297 名中 **259 可导入**（87.2%）；`bz2`/`lzma`/`cProfile`/`_pickle` 新落地；仍有 `sqlite3`（改走 zxJDBC）、`tkinter`、`readline`、`curses`、`ctypes`、`dbm` 的原生加速面、`tracemalloc`、`zstd` 等缺口 |
 | C 扩展 / C-API 兼容 | 20% | 8 | 明确不做；已用 Java 重写的部分（`_elementtree`、`_queue`、`_hashlib`、`_bz2`、`_lzma`、`_asyncio` 等）按「Java 实现」计分，不具备 CPython ABI |
 | Java 互操作 | 10% | 78 | MVP 四条达成；缺口：Java 类子类化、`@Exposed`、数组切片、`__tojava__` 另一侧、泛型签名 |
-| 工具链 / 分发 / 嵌入 | 5% | 75 | `installDist`/`distZip`、`-cp`、`PythonInterpreter` 可用；缺：`.class` 导出与 JIT（D3 后置）、Maven 发布、pip 安装第三方包 |
+| 工具链 / 分发 / 嵌入 | 5% | 75 | `installDist`/`distZip`、`-cp`、`PythonInterpreter`、Maven 本地发布与 pip 安装本地 wheel 可用；缺：`.class` 导出与 JIT（D3 后置）、Windows 平台后端 |
 
 加权（口径 A）：`0.35×0.93 + 0.30×0.86 + 0.20×0.08 + 0.10×0.78 + 0.05×0.75 = 0.715 ≈ 72%`。
 
@@ -46,7 +46,7 @@
   （`multiprocessing` 可导入、上下文对象可用，但真正创建进程时报缺 `_multiprocessing`）、
   子解释器三件套、`zstd`，以及 Windows 专属一批。
   `dbm` 本身可用（纯 Python `dbm.dumb` 回退），缺的是 `_dbm`/`_gdbm` 加速面。
-- `pip` 仍不可用（只有 `ensurepip.version()`），第三方纯 Python 包需手工放进 `site-packages`。
+- `pip` 已可用（`jy3 -m ensurepip`／`-m pip`）；`venv` 与 PEP 563 的 future 注解面仍未做，见 §3.13。
 - Java 互操作是「够用」而非「完备」：不能继承 Java 类，数组支持是
   `java.lang.reflect.Array` 级别，集合不支持切片。
 - 没有 JVM 字节码生成/JIT：解释执行，性能不是当前目标。
@@ -163,8 +163,8 @@
 
 | 项 | 现状 | 建议 |
 |---|---|---|
-| `pip` / `ensurepip` | 只有 `ensurepip.version()`，`-m pip` 报 `No module named pip` | 把 pip wheel 装进 `lib/python3.14`（或提供 `jy3 -m ensurepip`），否则第三方纯 Python 包只能手工放入 `site-packages` |
-| Maven 发布 | 无 | 定 groupId/artifactId，发布 `runtime`/`javainterop`/`embedding`/`front-native314`，供外部 Java 项目依赖 |
+| `pip` / `ensurepip` | 已可用：`jy3 -m ensurepip` 装自带 wheel，`jy3 -m pip` 安装本地 wheel（`test_ensurepip` 32/32） | 余项是 `venv`（启动器＋`pyvenv.cfg`＋`os.symlink`）与 `from __future__ import annotations`，具名于 [hard-walls-and-deviations.md](plan/hard-walls-and-deviations.md) §3.13 |
+| Maven 发布 | `org.jython3:{runtime,javainterop,embedding,front-native314}:0.1.0-M0` 可 `publishToMavenLocal`，`mavenLocal` 消费项目实测可用 | 配远端仓库（凭据）后即可发布 |
 | `.class` 导出 / invokedynamic | D3 明确后置 | 保持后置；先做性能画像再决定 |
 | Windows 平台 | `nt`/`msvcrt`/`_winapi` 等未实现 | 当前支持面是 macOS/Linux；若要 Windows，先补 `nt`/`_winapi` 最小面并加 CI |
 | 全量 regrtest 台账 | 目前 17 套逐测试名对拍 + 若干单套终值 | 扩到全部可跑套件，形成「预期失败清单」基线，防止回归 |

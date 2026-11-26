@@ -409,3 +409,37 @@ JDK 21 首次加载的原生访问提示，以及与 CPython `sqlite3` 的差异
 退出；有驱动完成 create／executemany／迭代／`fetchall`／update+commit／`IntegrityError`／rollback，
 `lastrowid=2`、`columns ['id','name','price']`。驱动**不默认捆绑**：它自带平台原生库，与 D10 的
 纯 Java 底线不同，默认捆绑属另一个依赖决策。
+
+### 3.13 `pip`／`ensurepip` 已落地，`venv` 与 `from __future__ import annotations` 仍缺（2026-11-26）
+
+`jy3 -m ensurepip`／`jy3 -m pip` 已能引导与安装本地 wheel（`test_ensurepip` 32/32），逐条修复与实测见
+`PLAN-progress.md`「P1 第 1 项」。下面三件事仍是具名缺口，不是本轮能顺带补的：
+
+- **`venv`（`python -m venv`）**：参考在 POSIX 上 `os.symlink` 建解释器链接，venv 里的
+  `bin/python` 就是链接、`pyvenv.cfg` 与可执行文件同目录，`getpath` 据此把 `sys.prefix` 换成 venv。
+  本运行时：① `os.symlink` 缺席（§1 第 7 条），`venv` 退回复制；② `bin/jy3` 是 Gradle 的 POSIX
+  启动脚本，复制件按 `$0` 求 `APP_HOME`，于是 `java -classpath <venv>/lib/...` 找不到 jar；③ 启动器
+  固定 `-Djy3.prefix=$APP_HOME`，没有 `pyvenv.cfg` 识别，符号链接回去也仍是 base prefix。
+  `test_venv` 现 42 ran／12 ok／4F／16E／10S，余项全部落在这三条上（`EnsurePipTest` 4 例同源）。
+  下一片的验收面：`os.symlink` + 启动器在 `$0` 目录查 `pyvenv.cfg` 并分别传 `jy3.prefix`／
+  `jy3.base_prefix`，`sys.executable` 取 venv 内的名字。
+- **`from __future__ import annotations`**：本运行时编译器不读 future 标志，一律产 PEP 649 的
+  `__annotate_func__`；参考在 future 导入下把注解按字符串存进 `__annotations__`（PEP 563 兼容面）。
+  影响：类体注解里写 `TYPE_CHECKING` 才导入的名字时，参考的 `__annotations__` 是字符串，本运行时按
+  PEP 649 求值、可能 `NameError`。`typing.NamedTuple` 的创建期已由 `FORMAT_FORWARDREF` 补齐（见
+  `PLAN-progress.md` 第 7 条），不再是 blocker；要补的是编译器侧（检测 future 标志 + 注解字符串化，
+  需要 AST→源码文本），属独立切片。
+- **审计事件源**：`sys.addaudithook` 已登记、`sys.audit` 已按序回调；运行时自身（`open`、`import`、
+  `subprocess` 等）不抛事件。`pip` 的 `_prevent_import_hook` 因此不会触发，功能上等价于「钩子永不
+  命中」，但任何依赖 `import`／`open` 事件的用例都看不到。`chmod` 的 `follow_symlinks=False` 也按
+  `NotImplementedError` 明确拒绝（`Files.setPosixFilePermissions` 只能跟随链接）。
+
+### 3.14 Windows 平台：只有一个 POSIX 后端，且未在任何 Windows 主机上实测（2026-11-26）
+
+参考在 Windows 上走 `Modules/posixmodule.c` 的 `MS_WINDOWS` 分支与 `nt`／`msvcrt`／`winreg`，路径分隔
+符、`os.name='nt'`、盘符与 `lib` 布局都不同。本运行时只有一份 `PosixModule`，且 `PyRuntime` 无条件把它
+装成 `posix`（`PyRuntime.java` 第 405 行），所以 Windows 上 `os.name` 会是 `posix`；发行版目录仍是
+`lib/python3.14`＋`bin/jy3`，stdlib 是 macOS 的拷贝（`_sysconfigdata__darwin_darwin`），`Fds` 依赖
+POSIX fd 语义。`jy3.bat` 由 Gradle `startScripts` 生成，`sys.platform` 也已有 `win32` 分支，但这两点
+只说明缺口不在「一个批处理」，不足以宣称支持。本轮在 macOS 主机制作，无法执行任何 Windows 用例，按
+约定停手；要推进需先有 Windows CI 或主机，再补 `nt` 后端、布局与 `sysconfig` 的 Windows scheme。

@@ -48,4 +48,48 @@ final class SysconfigModule {
         config.put(PyStr.interned("Py_DEBUG"), PyInt.of(DEBUG_BUILD ? 1 : 0));
         return config;
     }
+
+    /**
+     * Rewrites {@code sysconfig._INSTALL_SCHEMES} so the install schemes are relative to this
+     * runtime's prefix rather than the reference installation's.
+     *
+     * <p>{@code Lib/} is a copy of the reference standard library, and a macOS framework build writes
+     * its own prefix into the {@code osx_framework_library} scheme as absolute paths (Homebrew's copy
+     * spells {@code /opt/homebrew/...}); a normal CPython keeps those entries as {@code {base}}
+     * templates. Copying the file without the build leaves every path pointing at the reference
+     * installation, so {@code pip} would install third-party packages into it. This hook, run once
+     * right after {@code sysconfig} executes, replaces the leading build prefix of each absolute
+     * entry with {@code {base}}, which is the template form the rest of the file already uses.
+     */
+    static void relocateInstallSchemes(PyDict namespace) {
+        PyObject schemesValue = namespace.get(PyStr.interned("_INSTALL_SCHEMES"));
+        if (!(schemesValue instanceof PyDict schemes)) {
+            return;
+        }
+        for (PyObject value : schemes.getItems().values()) {
+            if (!(value instanceof PyDict scheme)) {
+                continue;
+            }
+            PyObject dataValue = scheme.get(PyStr.interned("data"));
+            if (!(dataValue instanceof PyStr data)) {
+                continue;
+            }
+            String buildPrefix = data.getValue();
+            if (!buildPrefix.startsWith("/")) {
+                // The reference's own non-framework schemes are already templates.
+                continue;
+            }
+            for (var entry : scheme.getItems().entrySet()) {
+                if (!(entry.getValue() instanceof PyStr text)) {
+                    continue;
+                }
+                String path = text.getValue();
+                if (path.equals(buildPrefix)) {
+                    entry.setValue(PyStr.of("{base}"));
+                } else if (path.startsWith(buildPrefix + "/")) {
+                    entry.setValue(PyStr.of("{base}" + path.substring(buildPrefix.length())));
+                }
+            }
+        }
+    }
 }

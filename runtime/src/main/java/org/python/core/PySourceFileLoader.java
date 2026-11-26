@@ -104,6 +104,15 @@ public final class PySourceFileLoader extends PyObject {
         PyObject name = Slots.getAttr(module, "__name__");
         PyCode code = loader.codeFor(name);
         PyRuntime.exec(code, (PyModule) module, null);
+        // `sysconfig` ships with the reference installation's absolute install-scheme paths; they are
+        // made relative to this runtime's prefix before anyone can ask for a path (see
+        // `SysconfigModule.relocateInstallSchemes`).
+        if (name instanceof PyStr text && text.getValue().equals("sysconfig")) {
+            PyObject namespace = Slots.getAttr(module, "__dict__");
+            if (namespace instanceof PyDict dict) {
+                SysconfigModule.relocateInstallSchemes(dict);
+            }
+        }
         return PyNone.INSTANCE;
     }
 

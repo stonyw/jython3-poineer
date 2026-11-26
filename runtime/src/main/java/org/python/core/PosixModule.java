@@ -171,9 +171,6 @@ final class PosixModule {
 
     private static final String[] PATH = {"path"};
 
-    private static final String[] PATH_AND_MODE = {"path", "mode"};
-    private static final PyObject[] PATH_AND_MODE_DEFAULTS = {null, PyInt.of(511)};
-
     private static final String[] PATH_AND_FOLLOW = {"path", "follow_symlinks"};
     private static final PyObject[] PATH_AND_FOLLOW_DEFAULTS = {null, PyBool.TRUE};
 
@@ -518,6 +515,14 @@ final class PosixModule {
                     Fds.truncate(fd, longArgument(args[1]));
                     return PyNone.INSTANCE;
                 }));
+        module.set("fsync", function(
+                "fsync",
+                "fsync($module, fd, /)\n--\n\nForce write of file with filedescriptor to disk.",
+                (args, kwNames) -> {
+                    Arguments.exactlyOne("fsync", args, kwNames);
+                    Fds.sync(Numbers.asIndex(args[0]).intValue());
+                    return PyNone.INSTANCE;
+                }));
         module.set("dup", function(
                 "dup",
                 "dup($module, fd, /)\n--\n\nReturn a duplicate of a file descriptor.",
@@ -819,20 +824,29 @@ final class PosixModule {
                     umask = requested;
                     return PyInt.of(previous);
                 }));
-        // The reference also takes `dir_fd` and `follow_symlinks` as keyword-only arguments; neither
-        // has anything to change here, because there is no directory-fd notion and the Java call
-        // follows a link the way the reference's default does — so both are left out of the signature
-        // rather than accepted and ignored.
+        // `dir_fd` and `follow_symlinks` are accepted as the reference spells them even though
+        // `_have_functions` is empty here: `shutil.copystat` passes `follow_symlinks=True` on its
+        // ordinary path without consulting `os.supports_follow_symlinks`, so the keyword has to be
+        // understood even when the default behaviour is all that can be honoured.
         module.set("chmod", function(
                 "chmod",
-                "chmod($module, path, mode, /)\n--\n\n"
+                "chmod($module, path, mode, *, dir_fd=None, follow_symlinks=True)\n--\n\n"
                         + "Change the access permissions of a file.",
                 (args, kwNames) -> {
                     PyObject[] values = Arguments.parameters(
-                            "chmod", args, kwNames, PATH_AND_MODE,
-                            new PyObject[] {null, null}, 2);
+                            "chmod", args, kwNames,
+                            new String[] {"path", "mode", "dir_fd", "follow_symlinks"},
+                            new PyObject[] {null, null, PyNone.INSTANCE, PyBool.TRUE}, 2);
                     FsPath path = fsPath(values[0], "chmod");
                     int mode = Numbers.asIndex(values[1]).intValueExact();
+                    if (values[2] != null && values[2] != PyNone.INSTANCE) {
+                        throw dirFdUnavailable();
+                    }
+                    if (!Slots.truth(values[3])) {
+                        // Setting the mode of a symbolic link itself has no JVM counterpart:
+                        // `Files.setPosixFilePermissions` always follows the link.
+                        throw Slots.notImplemented("chmod() with follow_symlinks=False");
+                    }
                     try {
                         Files.setPosixFilePermissions(resolve(path.text()), permissions(mode));
                     } catch (IOException e) {
@@ -961,6 +975,31 @@ final class PosixModule {
                             "rename", args, kwNames, TWO_PATHS, NO_DEFAULTS, 2);
                     FsPath src = fsPath(values[0], "rename");
                     FsPath dst = fsPath(values[1], "rename");
+                    try {
+                        Files.move(resolve(src.text()), resolve(dst.text()),
+                                StandardCopyOption.REPLACE_EXISTING);
+                    } catch (IOException e) {
+                        throw failure(e, src);
+                    }
+                    return PyNone.INSTANCE;
+                }));
+        module.set("replace", function(
+                "replace",
+                "replace($module, src, dst, *, src_dir_fd=None, dst_dir_fd=None)\n--\n\n"
+                        + "Rename a file or directory, overwriting the destination.",
+                (args, kwNames) -> {
+                    PyObject[] values = Arguments.parameters(
+                            "replace", args, kwNames,
+                            new String[] {"src", "dst", "src_dir_fd", "dst_dir_fd"},
+                            new PyObject[] {null, null, PyNone.INSTANCE, PyNone.INSTANCE}, 2);
+                    FsPath src = fsPath(values[0], "replace");
+                    FsPath dst = fsPath(values[1], "replace");
+                    if ((values[2] != null && values[2] != PyNone.INSTANCE)
+                            || (values[3] != null && values[3] != PyNone.INSTANCE)) {
+                        throw dirFdUnavailable();
+                    }
+                    // The reference's `replace` is `rename` with an unconditional overwrite, which is
+                    // exactly what `Files.move` does with `REPLACE_EXISTING` and without `ATOMIC_MOVE`.
                     try {
                         Files.move(resolve(src.text()), resolve(dst.text()),
                                 StandardCopyOption.REPLACE_EXISTING);

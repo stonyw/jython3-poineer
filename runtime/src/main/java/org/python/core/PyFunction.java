@@ -630,6 +630,26 @@ public final class PyFunction extends PyObject implements Descriptors.Protocol {
             case "__module__" -> module = value;
             case "__type_params__" -> typeParams = value;
             case "__code__" -> recode(value);
+            case "__defaults__" -> {
+                // `collections.namedtuple` fills `__defaults__` after defining `__new__`, so this
+                // write has to reach the argument binder rather than the instance dictionary.
+                if (value == PyNone.INSTANCE) {
+                    defaults = new PyObject[0];
+                    defaultsGiven = false;
+                } else if (value instanceof PyTuple) {
+                    defaults = tupleItems(value, "defaults");
+                    defaultsGiven = true;
+                } else {
+                    throw Slots.typeError("__defaults__ must be set to a tuple object");
+                }
+            }
+            case "__kwdefaults__" -> {
+                if (value == PyNone.INSTANCE) {
+                    kwDefaults = null;
+                } else {
+                    kwDefaults = mapping(value, "kwdefaults");
+                }
+            }
             default -> attributes().put(PyStr.interned(attribute), value);
         }
         return PyNone.INSTANCE;
@@ -639,11 +659,24 @@ public final class PyFunction extends PyObject implements Descriptors.Protocol {
     public PyObject delAttr(String attribute) {
         // A function's `__module__` is a slot rather than an entry in its dictionary, so removing it
         // clears the slot: the read answers `None` afterwards, as the reference's NULL slot does.
-        if (attribute.equals("__module__")) {
-            module = null;
-            return PyNone.INSTANCE;
+        switch (attribute) {
+            case "__module__" -> {
+                module = null;
+                return PyNone.INSTANCE;
+            }
+            case "__defaults__" -> {
+                defaults = new PyObject[0];
+                defaultsGiven = false;
+                return PyNone.INSTANCE;
+            }
+            case "__kwdefaults__" -> {
+                kwDefaults = null;
+                return PyNone.INSTANCE;
+            }
+            default -> {
+                return super.delAttr(attribute);
+            }
         }
-        return super.delAttr(attribute);
     }
 
     private PyDict attributes() {

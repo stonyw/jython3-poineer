@@ -68,6 +68,8 @@ final class Itertools {
         module.set("pairwise", PyType.PAIRWISE);
         module.set("permutations", PyType.PERMUTATIONS);
         module.set("product", PyType.PRODUCT);
+        module.set("combinations", PyType.COMBINATIONS);
+        module.set("combinations_with_replacement", PyType.COMBINATIONS_WITH_REPLACEMENT);
         return module;
     }
 
@@ -1052,6 +1054,156 @@ final class Itertools {
             }
             return PyTuple.of(items);
         }
+    }
+
+    /** {@code combinations(iterable, r)}: the pool kept, and the lexicographic index walk of the C module. */
+    static final class Combinations extends Cursor {
+        private final PyObject[] pool;
+        private final int r;
+        private final int[] indices;
+        private boolean first = true;
+        private boolean done;
+
+        Combinations(PyObject iterable, int r) {
+            super(PyType.COMBINATIONS);
+            this.pool = drain(iterable);
+            // Any r past the pool is an empty result; clamping keeps a caller's number out of the
+            // array bound the walk would otherwise size.
+            this.r = Math.min(r, pool.length + 1);
+            this.indices = new int[this.r];
+            for (int i = 0; i < this.r; i++) {
+                indices[i] = i;
+            }
+            this.done = this.r > pool.length;
+        }
+
+        @Override
+        public PyObject nextOrNull() {
+            if (done) {
+                return null;
+            }
+            if (first) {
+                first = false;
+                return row();
+            }
+            int last = r - 1;
+            int i = last;
+            while (i >= 0 && indices[i] == i + pool.length - r) {
+                i--;
+            }
+            if (i < 0) {
+                done = true;
+                return null;
+            }
+            indices[i]++;
+            for (int j = i + 1; j < r; j++) {
+                indices[j] = indices[j - 1] + 1;
+            }
+            return row();
+        }
+
+        private PyObject row() {
+            PyObject[] items = new PyObject[r];
+            for (int i = 0; i < r; i++) {
+                items[i] = pool[indices[i]];
+            }
+            return PyTuple.of(items);
+        }
+    }
+
+    /** {@code combinations(iterable, r)}: {@code r} is required and positional, as the reference spells it. */
+    static PyObject combining(PyObject[] args, String[] kwNames) {
+        Arguments.noKeywords("combinations()", kwNames);
+        if (args.length < 2) {
+            throw Slots.typeError("combinations() missing required argument 'r' (pos 2)");
+        }
+        if (args.length > 2) {
+            throw Slots.typeError(
+                    "combinations() takes at most 2 arguments (%d given)", args.length);
+        }
+        return new Combinations(args[0], countOf(args[1]));
+    }
+
+    /**
+     * {@code combinations_with_replacement(iterable, r)}: the same walk over multisets, where an index
+     * may repeat and the repairs after an increment copy the new value to the right.
+     */
+    static final class CombinationsWithReplacement extends Cursor {
+        private final PyObject[] pool;
+        private final int r;
+        private final int[] indices;
+        private boolean first = true;
+        private boolean done;
+
+        CombinationsWithReplacement(PyObject iterable, int r) {
+            super(PyType.COMBINATIONS_WITH_REPLACEMENT);
+            this.pool = drain(iterable);
+            this.r = r;
+            this.indices = new int[r];
+            this.done = r > 0 && pool.length == 0;
+        }
+
+        @Override
+        public PyObject nextOrNull() {
+            if (done) {
+                return null;
+            }
+            if (first) {
+                first = false;
+                return row();
+            }
+            int i = r - 1;
+            while (i >= 0 && indices[i] == pool.length - 1) {
+                i--;
+            }
+            if (i < 0) {
+                done = true;
+                return null;
+            }
+            indices[i]++;
+            for (int j = i + 1; j < r; j++) {
+                indices[j] = indices[i];
+            }
+            return row();
+        }
+
+        private PyObject row() {
+            PyObject[] items = new PyObject[r];
+            for (int i = 0; i < r; i++) {
+                items[i] = pool[indices[i]];
+            }
+            return PyTuple.of(items);
+        }
+    }
+
+    /** {@code combinations_with_replacement(iterable, r)}: {@code r} is required and positional too. */
+    static PyObject combiningWithReplacement(PyObject[] args, String[] kwNames) {
+        Arguments.noKeywords("combinations_with_replacement()", kwNames);
+        if (args.length < 2) {
+            throw Slots.typeError(
+                    "combinations_with_replacement() missing required argument 'r' (pos 2)");
+        }
+        if (args.length > 2) {
+            throw Slots.typeError(
+                    "combinations_with_replacement() takes at most 2 arguments (%d given)",
+                    args.length);
+        }
+        return new CombinationsWithReplacement(args[0], countOf(args[1]));
+    }
+
+    /** The {@code r} both combination constructors read: an index, refused when negative. */
+    private static int countOf(PyObject value) {
+        BigInteger count = Numbers.asIndex(value);
+        if (count.signum() < 0) {
+            throw Slots.valueError("r must be non-negative");
+        }
+        // The reference sizes an index array by `r` and hands a failed allocation back as a
+        // `MemoryError`; this runtime says the same thing at the point its own heap would be asked
+        // for the same order of magnitude.
+        if (count.compareTo(BigInteger.valueOf(1_000_000)) > 0) {
+            throw Slots.memoryError();
+        }
+        return count.intValue();
     }
 
     /** {@code product(*iterables, repeat=1)}: any number of pools, one keyword. */

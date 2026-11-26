@@ -219,6 +219,12 @@ final class Constructors {
         if (type == PyType.PERMUTATIONS) {
             return Itertools.permuting(args, keywordNames);
         }
+        if (type == PyType.COMBINATIONS) {
+            return Itertools.combining(args, keywordNames);
+        }
+        if (type == PyType.COMBINATIONS_WITH_REPLACEMENT) {
+            return Itertools.combiningWithReplacement(args, keywordNames);
+        }
         if (type == PyType.PRODUCT) {
             return Itertools.producing(args, keywordNames);
         }

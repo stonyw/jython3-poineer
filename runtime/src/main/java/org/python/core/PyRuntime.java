@@ -2333,6 +2333,9 @@ public final class PyRuntime {
         // `site` reads before it can finish and what `copyright` prints.
         sys.set("copyright", PyStr.of(COPYRIGHT));
         sys.set("executable", PyStr.of(executable()));
+        // A venv keeps the interpreter it was made from here; this runtime is never itself a venv, so
+        // the two names answer the same path, which is what `venv` copies into a new environment.
+        sys.set("_base_executable", PyStr.of(executable()));
         sys.set("prefix", PyStr.of(System.getProperty("jy3.prefix", "")));
         sys.set("base_prefix", PyStr.of(System.getProperty("jy3.prefix", "")));
         // A normal installation keeps both pairs equal, and `sysconfig` reads all four at module scope.
@@ -2422,20 +2425,16 @@ public final class PyRuntime {
         PyObject unraisableHook = Unraisable.defaultHook();
         sys.set("unraisablehook", unraisableHook);
         sys.set("__unraisablehook__", unraisableHook);
-        // `subprocess` audits every spawn before it forks. This runtime installs no hooks, so the call
-        // is the no-op the reference performs when none are installed — but the name has to exist.
-        sys.set("audit", new PyNativeFunction(
-                        "audit",
-                        (args, kwNames) -> {
-                            Arguments.noKeywords("sys.audit()", kwNames);
-                            if (args.length < 1) {
-                                throw Slots.typeError(
-                                        "audit() takes at least 1 argument (0 given)");
-                            }
-                            return PyNone.INSTANCE;
-                        })
+        // `subprocess` audits every spawn before it forks, and `pip` registers a hook that refuses
+        // imports made after installation starts. The hooks are kept and called the way the reference
+        // calls them; no event of the runtime's own is raised, which is named in the sys section of
+        // `docs/plan/hard-walls-and-deviations.md`.
+        sys.set("audit", new PyNativeFunction("audit", PyRuntime::audit)
                 .documented("audit(event, /, *args)\n--\n\n"
                         + "Passes the event and arguments to all audit hooks."));
+        sys.set("addaudithook", new PyNativeFunction("addaudithook", PyRuntime::addAuditHook)
+                .documented("addaudithook(hook)\n--\n\n"
+                        + "Adds a new audit hook callback."));
         sys.set("getdefaultencoding", noArguments(
                 "getdefaultencoding", () -> PyStr.of("utf-8"),
                 "getdefaultencoding($module, /)\n"
@@ -3085,6 +3084,48 @@ public final class PyRuntime {
             throw Slots.typeError("callable %s expected, got %s", name, value.getType().name());
         }
         return value;
+    }
+
+    /** The audit hooks {@code sys.addaudithook} filed, in the order they were added. */
+    private static final List<PyObject> auditHooks = new ArrayList<>();
+
+    /** {@code sys.addaudithook(hook)}: raise the event, then file the hook. */
+    private static PyObject addAuditHook(PyObject[] args, String[] kwNames) {
+        Arguments.noKeywords("addaudithook()", kwNames);
+        if (args.length < 1) {
+            throw Slots.typeError("addaudithook() missing required argument 'hook' (pos 1)");
+        }
+        if (args.length > 1) {
+            throw Slots.typeError("addaudithook() takes at most 1 argument (%d given)", args.length);
+        }
+        // The reference announces the addition to the hooks already filed, and only then files the
+        // new one, so the hook being added never sees its own event.
+        audit(PyStr.of("sys.addaudithook"), new PyObject[0]);
+        auditHooks.add(args[0]);
+        return PyNone.INSTANCE;
+    }
+
+    /** {@code sys.audit(event, *args)}: hand the event to every hook in the order they were added. */
+    private static PyObject audit(PyObject[] args, String[] kwNames) {
+        Arguments.noKeywords("audit()", kwNames);
+        if (args.length < 1) {
+            throw Slots.typeError("audit expected at least 1 argument, got 0");
+        }
+        PyObject[] eventArgs = new PyObject[args.length - 1];
+        System.arraycopy(args, 1, eventArgs, 0, eventArgs.length);
+        audit(args[0], eventArgs);
+        return PyNone.INSTANCE;
+    }
+
+    private static void audit(PyObject event, PyObject[] eventArgs) {
+        if (auditHooks.isEmpty()) {
+            return;
+        }
+        PyTuple arguments = PyTuple.of(eventArgs);
+        // A hook may add another hook, so the iteration runs over the list as it stood.
+        for (PyObject hook : new ArrayList<>(auditHooks)) {
+            Slots.call(hook, new PyObject[] {event, arguments}, null);
+        }
     }
 
     /**

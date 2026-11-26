@@ -45,17 +45,39 @@ final class PyForwardRef extends PyObject {
 
     private final boolean isClass;
 
+    /**
+     * Whether this reference stands in for a name the {@code FORWARDREF} format could not resolve.
+     *
+     * <p>Such a reference is what a missing global becomes while an annotate function runs in that
+     * format, and reading a name or an item off it has to keep building the expression's text rather
+     * than failing: {@code ssl.SSLContext | None} is one reference spelled that way by the time the
+     * annotation is asked for. A reference a program built itself answers those reads the ordinary way.
+     */
+    private final boolean unresolved;
+
     /** The argument compiled as an expression, which {@code __forward_code__} answers once asked. */
     private PyCode code;
 
     private PyForwardRef(
-            PyStr argument, PyObject module, PyObject owner, boolean isArgument, boolean isClass) {
+            PyStr argument,
+            PyObject module,
+            PyObject owner,
+            boolean isArgument,
+            boolean isClass,
+            boolean unresolved) {
         super(PyType.FORWARD_REF);
         this.argument = argument;
         this.module = module;
         this.owner = owner;
         this.isArgument = isArgument;
         this.isClass = isClass;
+        this.unresolved = unresolved;
+    }
+
+    /** The reference a missing name becomes under {@code FORWARDREF}. */
+    static PyForwardRef unresolved(String name) {
+        return new PyForwardRef(
+                PyStr.of(name), PyNone.INSTANCE, PyNone.INSTANCE, false, false, true);
     }
 
     /** {@code ForwardRef(arg, *, module=None, owner=None, is_argument=True, is_class=False)}. */
@@ -73,7 +95,8 @@ final class PyForwardRef extends PyObject {
                 values[1] == null ? PyNone.INSTANCE : values[1],
                 values[2] == null ? PyNone.INSTANCE : values[2],
                 isArgument,
-                isClass);
+                isClass,
+                false);
     }
 
     @Override
@@ -92,8 +115,40 @@ final class PyForwardRef extends PyObject {
             case "evaluate" -> new PyNativeFunction("evaluate", PyForwardRef::evaluate).withReceiver(this);
             case "__or__" -> new PyNativeFunction("__or__", this::orRow);
             case "__ror__" -> new PyNativeFunction("__ror__", this::rorRow);
-            default -> Slots.DECLINED;
+            default -> unresolved
+                    ? unresolved(argument.getValue() + "." + attribute)
+                    : Slots.DECLINED;
         };
+    }
+
+    /** {@code ref[key]} where the reference stands for a missing name: the text grows a subscript. */
+    @Override
+    public PyObject getItem(PyObject key) {
+        if (!unresolved) {
+            return super.getItem(key);
+        }
+        return unresolved(argument.getValue() + "[" + subscriptText(key) + "]");
+    }
+
+    /** The text a subscript's key spells: a tuple spreads, a string keeps its quotes. */
+    private static String subscriptText(PyObject key) {
+        if (key instanceof PyTuple tuple) {
+            StringBuilder text = new StringBuilder();
+            for (int i = 0; i < tuple.size(); i++) {
+                if (i > 0) {
+                    text.append(", ");
+                }
+                text.append(subscriptText(tuple.at(i)));
+            }
+            return text.toString();
+        }
+        if (key instanceof PyStr) {
+            return key.repr();
+        }
+        if (key instanceof PyForwardRef reference && reference.unresolved) {
+            return reference.argument.getValue();
+        }
+        return key.str();
     }
 
     /** {@code ForwardRef.__or__}: {@code types.UnionType[self, other]}, which is the checked builder. */

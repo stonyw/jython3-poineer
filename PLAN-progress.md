@@ -5720,3 +5720,100 @@ IntegrityError [SQLITE_CONSTRAINT_PRIMARYKEY] A PRIMARY KEY constraint failed �
 
 **打包边界**：驱动**不随发行版打包**——sqlite-jdbc 自带各平台原生库，与 D10 的纯 Java 底线不同；
 由使用者按 §8.1 放进 `-cp` 或 `lib/`。若日后决定默认捆绑，那是另一个依赖决策，不是本轮能顺带做的。
+
+## P1 第 1 项：`pip`／`ensurepip` 收口（2026-11-26）
+
+**目标**：`jy3 -m ensurepip` 能把自带 wheel 装进自己的 `site-packages`，`jy3 -m pip` 能安装第三方纯
+Python 包。落地过程中逐个修掉的运行时缺口（都在 `runtime`，`Lib/` 未改）：
+
+1. `os.chmod` 补 `dir_fd`／`follow_symlinks` 关键字——`shutil.copystat` 普通路径就传
+   `follow_symlinks=True`，不查 `os.supports_follow_symlinks`，旧签名在第一份文件复制时就 `TypeError`。
+2. `PyFunction.__defaults__`／`__kwdefaults__` 的 setter 与 `del`——`collections.namedtuple` 靠
+   `__new__.__defaults__ = defaults` 给默认值（rich 的 `Color(NamedTuple)` 即此形态），旧实现写进了实例
+   字典、读仍是旧槽位，于是 `Color(name="default", type=...)` 报缺参。
+3. `type[int]`（以及 `type[(int, str)]`、`type[...]`）——`PyObject_GetItem` 对 `type` 自身的特例；
+   只对 `type` 本身成立，`M[int]` 与 `int[int]` 仍按参考报 `is not subscriptable`。
+4. `os.replace`（原子覆盖改名，`REPLACE_EXISTING`）。
+5. `os.fsync`（真文件的 `getFD().sync()`；管道／空设备按 `EINVAL`）。
+6. `sys.addaudithook` 真正登记、`sys.audit` 真正按序调用钩子；`addaudithook` 先发
+   `sys.addaudithook` 事件再登记。
+7. `annotationlib` 的 `FORMAT_FORWARDREF`：编译器生成的注解函数不支持非 VALUE 格式时，重跑一次并把
+   「既不在 globals 也不在 builtins 的名字」解析为携带自身文本的 `ForwardRef`（属性读取与下标继续拼
+   文本）。`typing.NamedTuple` 因此能创建只被 `TYPE_CHECKING` 导入的名字所注解的类。
+8. `sysconfig._INSTALL_SCHEMES` 迁到本运行时的 prefix：`Lib/` 是参考 stdlib 的拷贝，Homebrew 的
+   `osx_framework_library` 把 `/opt/homebrew/...` 写成绝对值，直接拷贝会让 `pip` 装进参考解释器。
+   载入 `sysconfig` 后把各 scheme 里以 build prefix 开头的条目改成 `{base}`（`posix_prefix` 的模板
+   形态）；`get_paths()['purelib']` 现为 `<jy3>/lib/python3.14/site-packages`。
+9. `itertools.combinations`／`combinations_with_replacement`（`combinationsmodule.c` 的同序索引走法；
+   `r` 必填、位置参数、负值 `r must be non-negative`）。
+10. `sys._base_executable`（本运行时不是 venv，两名字同值）。
+11. `{**mapping}` 的合并改按 CPython `_PyDict_MergeEx`：先取 `keys()` 再逐键读，`os.environ`
+    （`_Environ`，MutableMapping 包装）因此可展开。
+
+**实测**（安装树 `embedding/build/install/jy3`）：
+
+```
+$ jy3 -m ensurepip
+Successfully installed pip-26.2.2
+$ jy3 -m pip --version
+pip 26.2.2 from …/install/jy3/lib/python3.14/site-packages/pip (python 3.14)
+$ jy3 -m pip install --no-index --force-reinstall pip-26.2.2-py3-none-any.whl
+Uninstalling pip-26.2.2: Successfully uninstalled pip-26.2.2
+Successfully installed pip-26.2.2
+$ jy3 /tmp/run_count.py test.test_ensurepip
+SUMMARY ran=32 ok=32 fail=0 err=0 skip=0
+```
+
+**`test_venv`**：42 ran／12 ok／4F／16E／10S（修前 42 全 error）。余项同一个根因：`venv` 在 POSIX 上
+用 `os.symlink` 建解释器链接，本运行时还没有 `os.symlink`，于是退回复制——而 `bin/jy3` 是 Gradle 生成的
+POSIX 脚本，复制件按 `$0` 求 `APP_HOME`，找不到 `lib/*.jar`（`Could not find or load main class
+org.python.util.jy3`）；即便做成符号链接，启动器也只把 `-Djy3.prefix=$APP_HOME` 传给 JVM，不读
+`pyvenv.cfg`，venv 里仍会报 base prefix。这条具名在
+[hard-walls-and-deviations.md](docs/plan/hard-walls-and-deviations.md) §3.13，下一片要补的是
+`os.symlink`＋启动器/`getpath` 的 `pyvenv.cfg` 识别。
+
+**另一条具名余项**：`from __future__ import annotations` 的 PEP 563 兼容面没有实现（本运行时的编译器
+一律产 `__annotate_func__`）。pip 的 urllib3 依赖「类体注解里写 `TYPE_CHECKING` 才导入的名字」，靠上面
+第 7 条已可创建；但读这种类的 `__annotations__` 时，参考返回字符串、本运行时按 PEP 649 求值并可能
+`NameError`。见 §3.13。
+
+## P1 第 2 项：Maven 发布（2026-11-26）
+
+根 `build.gradle.kts` 给 `runtime`／`javainterop`／`embedding`／`front-native314` 四个模块应用
+`maven-publish`（`front-cpython314` 是可选 Stage A 前端，按 M5 收口时的决定不发布）；坐标沿用 D7 的
+`org.jython3`，版本取工程版本 `0.1.0-M0`，POM 带 `name`／`description`／`url`。`publishToMavenLocal`
+实跑产出四份 POM：
+
+```
+~/.m2/repository/org/jython3/{runtime,javainterop,embedding,front-native314}/0.1.0-M0/*.pom
+```
+
+消费侧复核：`/tmp/m2consumer` 只声明 `repositories { mavenLocal() }` 与
+`implementation("org.jython3:embedding:0.1.0-M0")`，`PythonInterpreter` 跑
+`answer = sum(i * i for i in range(5))` 打印 `answer=30`——依赖图（`runtime`／`javainterop`／
+`front-native314` 与 `xz`／`commons-compress`）由 POM 的 runtime scope 解析，不需要手工补 jar。
+
+未配置远端仓库：仓库没有发布凭据，`publishing.repositories` 留空；要发到 Maven Central／内网仓库，
+只需在根块的 `PublishingExtension` 下加一个 `repositories { maven { url = uri(...) } }` 与凭据，属配置
+而非代码缺口。
+
+## P1 第 3 项：Windows 平台支持（2026-11-26，按证据停手）
+
+本机是 macOS，Windows 行为一条也没有实测过；按「环境不具备就停手给证据」的要求，这一项记为停手，
+可核实的事实如下：
+
+- 启动器不是零：Gradle 的 `startScripts` 已经同时产出 `bin/jy3.bat` 与 `bin/embedding.bat`
+  （安装树实测），POSIX 脚本与 Windows 批处理都随发行版。
+- 平台名已有分支：`PyRuntime.platform()` 对 `os.name` 以 `windows` 开头返回 `win32`、`linux` 返回
+  `linux`、mac 返回 `darwin`（[PyRuntime.java](runtime/src/main/java/org/python/core/PyRuntime.java#L2264-L2276)）。
+- 但 `os` 只有一份实现：`PyRuntime` 无条件把 `PosixModule` 装成 `posix`（同文件 L405），没有
+  `nt`／`msvcrt`／`winreg` 后端，`os.name` 因此在 Windows 上也会是 `posix`，`os.sep`／`os.pathsep`／
+  盘符与 `\\` 路径都没有来源。
+- 发行版布局是 POSIX 的：`lib/python3.14`、`bin/jy3`、`_sysconfigdata__darwin_darwin.py` 与
+  Homebrew 的 `osx_framework_library` scheme（本轮已把它迁到 `{base}`，但仍是 macOS 的 scheme）；
+  `Fds` 建立在 POSIX fd 语义上（`getFD().sync()`、`/dev/null` 一类）。
+- 没有 Windows CI：现有矩阵是 JDK 21/25，不是 OS 矩阵；`./gradlew check` 从未在 Windows 上跑过。
+
+结论：Windows 支持不是「少一个 `.bat`」，而是一个新的平台后端（`nt` 模块、路径分隔符、发行版布局、
+启动器与 `sysconfig`），并且必须在 Windows 主机上实测。本项在拿到 Windows 运行环境前不再推进，
+不写不可验证的代码。

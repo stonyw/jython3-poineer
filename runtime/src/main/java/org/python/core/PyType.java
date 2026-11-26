@@ -1527,6 +1527,22 @@ public class PyType extends PyObject {
                                     + "\n"
                                     + "permutations(range(3), 2) --> (0,1), (0,2), (1,0), (1,2), (2,0),"
                                     + " (2,1)");
+    static final PyType COMBINATIONS =
+            builtin("combinations")
+                    .filedUnder("itertools.combinations")
+                    .documented(
+                            "Return successive r-length combinations of elements in the iterable.\n"
+                                    + "\n"
+                                    + "combinations(range(4), 3) --> (0,1,2), (0,1,3), (0,2,3),"
+                                    + " (1,2,3)");
+    static final PyType COMBINATIONS_WITH_REPLACEMENT =
+            builtin("combinations_with_replacement")
+                    .filedUnder("itertools.combinations_with_replacement")
+                    .documented(
+                            "Return successive r-length combinations of elements in the iterable\n"
+                                    + "allowing individual elements to have successive repeats.\n"
+                                    + "\n"
+                                    + "combinations_with_replacement('ABC', 2) --> AA AB AC BB BC CC");
     static final PyType PRODUCT =
             builtin("product")
                     .filedUnder("itertools.product")
@@ -2656,11 +2672,15 @@ public class PyType extends PyObject {
      * subscriptable by itself: a refusal leaves {@link Slots#getItem} to word it as {@code type 'C' is not
      * subscriptable}, which is what CPython says for {@code int[int]}. The two built-in families that do
      * answer — {@code list[int]} and {@code tuple[int, str]} — file a {@code __class_getitem__} and hand
-     * back a {@link PyGenericAlias}; {@code type[int]} is answered in CPython by a {@code mp_subscript} of
-     * {@code type} itself, which is not a name its dictionary files, and so still refuses here.
+     * back a {@link PyGenericAlias}; {@code type[int]} is the one class CPython answers from the special
+     * case in {@code PyObject_GetItem} ({@code abstract.c:184}), which is checked here for the same reason
+     * and only for {@code type} itself — a subclass of it, {@code M[int]}, is refused like any other.
      */
     @Override
     public PyObject getItem(PyObject key) {
+        if (this == TYPE) {
+            return PyGenericAlias.of(this, key);
+        }
         if (enumeration) {
             PyObject member = PyFormat.members().get(key);
             if (member == null) {

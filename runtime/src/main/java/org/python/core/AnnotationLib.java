@@ -15,8 +15,11 @@ import java.util.Map;
  *
  * <p>What is not carried is named rather than faked. {@code VALUE_WITH_FAKE_GLOBALS} is refused at the
  * door, so the string fallback answers the {@code VALUE} dictionary stringified rather than re-running the
- * annotate function against rewritten globals, and {@code FORWARDREF} falls back on {@code VALUE} the same
- * way. {@code eval_str=True} evaluates each string annotation through {@link AnnotationEval}, which reads
+ * annotate function against rewritten globals. {@code FORWARDREF} resolves defined names to their values
+ * and turns every name it cannot find into a {@link PyForwardRef} that keeps growing its text through
+ * attribute reads and subscripts; the reference's own version is written against a source-shaped
+ * stringifier, so a reference it would spell with source parentheses keeps the text this runtime built.
+ * {@code eval_str=True} evaluates each string annotation through {@link AnnotationEval}, which reads
  * names, attribute paths, subscripts, constants and parentheses — the shapes an annotation is normally
  * written with — and refuses every operator, including the {@code X | Y} union spelling. A caller that
  * needs one of those wider behaviours is told in this paragraph, not by a plausible wrong answer.
@@ -235,9 +238,9 @@ final class AnnotationLib {
     /**
      * {@code FORWARDREF}: a dictionary of forward references.
      *
-     * <p>CPython tries the cached {@code __annotations__} first and then re-runs the annotate function with
-     * globals that make every name a reference. This runtime has no such globals, so it asks for
-     * {@code VALUE} and the fallback is named in the class docstring.
+     * <p>CPython tries the cached {@code __annotations__} first and then re-runs the annotate function
+     * with globals that make every unknown name a reference; this runtime does the same in
+     * {@link #callAnnotateFunction}.
      */
     private static PyObject forwardReferenceAnnotations(PyObject obj) {
         PyObject annotations = null;
@@ -382,12 +385,48 @@ final class AnnotationLib {
             return stringFallback(annotate);
         }
         if (isFormat(format, PyFormat.FORWARDREF)) {
-            return callAnnotateFunction(annotate, PyFormat.VALUE);
+            // A compiler-generated annotate function evaluates its annotations the way `VALUE` does, so
+            // the format is honoured by running it again with every name that is neither in the globals
+            // nor in the builtins becoming a `ForwardRef` carrying its own text. Defined names still
+            // resolve to their real values, which is the first half of the reference's rule.
+            Boolean previous = resolvingForwardReferences.get();
+            resolvingForwardReferences.set(Boolean.TRUE);
+            try {
+                try {
+                    return Slots.call(
+                            annotate, new PyObject[] {PyFormat.VALUE_WITH_FAKE_GLOBALS}, null);
+                } catch (PyRaise refusal) {
+                    if (!refusal.value()
+                            .exceptionType()
+                            .matches(ExceptionTypes.NOT_IMPLEMENTED_ERROR)) {
+                        throw refusal;
+                    }
+                    // Neither FORWARDREF nor VALUE_WITH_FAKE_GLOBALS is supported; the reference
+                    // falls back to the plain VALUE call, which is all such a function answers.
+                    return Slots.call(annotate, new PyObject[] {PyFormat.VALUE}, null);
+                }
+            } finally {
+                if (previous == null) {
+                    resolvingForwardReferences.remove();
+                } else {
+                    resolvingForwardReferences.set(previous);
+                }
+            }
         }
         if (isFormat(format, PyFormat.VALUE)) {
             throw Slots.runtimeError("annotate function does not support VALUE format");
         }
         throw Slots.valueError("Invalid format: %s", format.repr());
+    }
+
+    /** Whether the running annotate call answers unresolved names with {@code ForwardRef}s. */
+    private static final ThreadLocal<Boolean> resolvingForwardReferences = new ThreadLocal<>();
+
+    /** The reference a missing global becomes, or null when no {@code FORWARDREF} call is running. */
+    static PyObject forwardReferenceName(String name) {
+        return Boolean.TRUE.equals(resolvingForwardReferences.get())
+                ? PyForwardRef.unresolved(name)
+                : null;
     }
 
     /**

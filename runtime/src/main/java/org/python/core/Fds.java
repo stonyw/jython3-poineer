@@ -649,6 +649,27 @@ final class Fds {
         }
     }
 
+    /** {@code fsync(2)}: push a real file's buffers to the device. */
+    static void sync(int fd) {
+        Slot slot = slot(fd);
+        if (slot.file == null) {
+            // `fsync` on a pipe or the null device is `EINVAL`, as the reference reports.
+            throw invalidArgument();
+        }
+        int holds = Gil.suspend();
+        try {
+            synchronized (slot) {
+                try {
+                    slot.file.getFD().sync();
+                } catch (IOException error) {
+                    throw ioFailure();
+                }
+            }
+        } finally {
+            Gil.resume(holds);
+        }
+    }
+
     /** {@code EPIPE}, which a write to a pipe whose reader has gone reports. */
     private static PyRaise brokenPipe() {
         return PyRaise.of(PyOSError.create(

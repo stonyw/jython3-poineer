@@ -1540,6 +1540,13 @@ public final class Interpreter {
         if (value != null) {
             return value;
         }
+        // An annotate function called with `FORMAT_FORWARDREF` resolves what it can and spells the
+        // rest as `ForwardRef`s, which is how `typing.NamedTuple` reads an annotation that names a
+        // module the program only imported under `TYPE_CHECKING`.
+        PyObject forward = AnnotationLib.forwardReferenceName(name);
+        if (forward != null) {
+            return forward;
+        }
         throw Slots.nameError(name);
     }
 
@@ -1609,12 +1616,16 @@ public final class Interpreter {
             }
             return;
         }
-        if (!Slots.isMapping(source)) {
+        // `_PyDict_MergeEx` asks the source for `keys()` and reads each key back, which is why an
+        // `os.environ` — a `MutableMapping` wrapper, not a dict — can be unpacked with `{**os.environ}`.
+        PyObject keysMethod = Slots.findAttr(source, "keys");
+        if (keysMethod == null) {
             throw Slots.typeError("'%s' object is not a mapping", source.getType().name());
         }
-        PyIterator keys = Slots.iterator(source);
+        PyObject keys = Slots.call(keysMethod, new PyObject[0], null);
+        PyIterator iterator = Slots.iterator(keys);
         PyObject key;
-        while ((key = keys.nextOrNull()) != null) {
+        while ((key = iterator.nextOrNull()) != null) {
             target.put(key, Slots.getItem(source, key));
         }
     }

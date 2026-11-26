@@ -200,3 +200,12 @@ M6 整体 = Python 扩展模块的兼容。批次按**对目标的实际价值**
 > [`tutorial/examples/sqlite_via_zxjdbc.py`](../../tutorial/examples/sqlite_via_zxjdbc.py)
 > （无驱动打可操作提示并以 0 退出，有驱动端到端断言全过）。驱动不默认捆绑（含平台原生库，
 > 属另一个依赖决策），`test_sqlite3` 仍整包收集期 skip。
+
+> **P1 第 1 项（2026-11-26）：`pip`／`ensurepip` 收口**。`jy3 -m ensurepip` 把自带 wheel 装进发行版
+> 自己的 `site-packages`，`jy3 -m pip` 可安装本地 wheel（`--no-index --force-reinstall` 端到端）；
+> `test_ensurepip` 32/32。沿途修掉 11 处运行时缺口（`chmod` 关键字、`PyFunction.__defaults__` setter、
+> `type[...]`、`os.replace`／`fsync`、真实审计钩子、`FORMAT_FORWARDREF`、`sysconfig` scheme 迁移、
+> `itertools.combinations*`、`sys._base_executable`、`{**mapping}`），明细见
+> [PLAN-progress.md](../../PLAN-progress.md)「P1 第 1 项」。`test_venv` 42 ran／12 ok／4F／16E／10S，
+> 余项与 `from __future__ import annotations` 一并具名于
+> [hard-walls-and-deviations.md](hard-walls-and-deviations.md) §3.13。
