@@ -494,12 +494,16 @@ kinds 分别是 LOCAL 与 FREEVAR）；本运行时的 localsplus 按名字去�
   `coroutine`／`async_generator`、`itertools.chain`、`posix.DirEntry` 可下标，这些 C 类型在本运行时
   还没有 `__class_getitem__`；`test_annotationlib` 余 76F／34E 是 `Format`／`ForwardRef`／求值器等
   annotationlib 自身的既有缺口。
-- **PEP 695 泛型作用域内联推导式（`no slot`，进程级崩溃）**：类型参数作用域内写生成器/列表推导式
-  时，编译器在注解块里找不到类型参数槽位，抛
-  `java.lang.IllegalStateException: no slot for 'T' in C.__annotate__` 并终止进程。挡住
-  `test_type_params` 的 `test_gen_exp_in_generic_method`、`test_gen_exp_in_nested_generic_class`、
-  `test_listcomp_in_nested_generic_class`、`test_nested_scope_in_generic_alias`、`test_nested_free`
-  五例（该模块 109 例：90 ok／14F／5 crash）；属编译器作用域建模的结构缺口，本项不修。
+- **PEP 695 泛型作用域内联推导式（已修，P1 第 7 项）**：类型参数作用域里写生成器/列表推导式曾让
+  编译器找不到类型参数槽位，抛
+  `java.lang.IllegalStateException: no slot for 'T' in C.__annotate__` 并终止进程。三处修正：
+  带 `DEF_FREE_CLASS` 的名字即使本块按类字典/全局查找也进 `co_freevars`（参考
+  `dictbytype(..., FREE, DEF_FREE_CLASS, ...)`）；类型参数块按注解作用域走
+  `LOAD_FROM_DICT_OR_GLOBALS`；符号表未内联的推导式（`ste_can_see_class_scope`）编译成独立函数
+  而不是内联。`test_type_params` 的五个 crash 全部转为通过。
+- **编译器不变式不再漏 Java 异常（P1 第 7 项）**：`Scope.slot` 这类代码生成不变式失败时，
+  编译边界把它译成 Python 的 `SystemError`（参考留给内部错误的类），解释器继续运行，程序可以
+  `except` 或由 unittest 记为 error；不再以 Java 栈终止进程。
 - **嵌套格式说明的二级嵌套字段**：`f'{v:{w:0}.{p:1}}'` 的词法在二级字段的说明段仍发 NUMBER 而非
   `FSTRING_MIDDLE`，解析器据此拒绝。挡住 `test_fstring`。
 - **CPython 格式的 `co_linetable` 等 code 字段替换**：本运行时的 `co_code`／`co_linetable` 是原生

@@ -145,14 +145,21 @@ public final class Compiler {
             for (Map.Entry<String, Integer> symbol : entry.symbols.entrySet()) {
                 String name = symbol.getKey();
                 int scope = (symbol.getValue() >> 12) & 0xF;
-                if (classBody && (symbol.getValue() & Symtable.DEF_FREE_CLASS) != 0) {
+                boolean freeClass = (symbol.getValue() & Symtable.DEF_FREE_CLASS) != 0;
+                if (freeClass && !freeVars.contains(name)) {
+                    // `dictbytype(..., FREE, DEF_FREE_CLASS, ...)`: a name a nested scope closes over
+                    // is a free variable of this block even when this block's own lookup goes to the
+                    // class namespace or the globals. That is how a generator expression inside a
+                    // method's annotation reaches the type parameter while `y: T` beside it still
+                    // reads the class attribute: the annotate function carries T's cell for the
+                    // generator, and its own load of T stays a class-dict-or-globals one.
+                    freeVars.add(name);
+                }
+                if (classBody && freeClass) {
                     // A class body that also binds a name the enclosing function owns keeps the
                     // assignment in the class dictionary (STORE_NAME) but still needs the enclosing
                     // cell: a comprehension in the body and any method that closes over the name
                     // reach it as a free variable. CPython lists it in co_freevars, not co_varnames.
-                    if (!freeVars.contains(name)) {
-                        freeVars.add(name);
-                    }
                     continue;
                 }
                 if (scope == Symtable.LOCAL) {
@@ -167,7 +174,9 @@ public final class Compiler {
                 } else if (scope == Symtable.CELL) {
                     cellVars.add(name);
                 } else if (scope == Symtable.FREE) {
-                    freeVars.add(name);
+                    if (!freeVars.contains(name)) {
+                        freeVars.add(name);
+                    }
                 }
                 if ((symbol.getValue() & Symtable.DEF_COMP_CELL) != 0
                         && !cellVars.contains(name)) {
@@ -312,6 +321,32 @@ public final class Compiler {
 
         Symtable.Entry takeFunctionEntry(String name, Ast node) {
             return takeEntry(Symtable.FUNCTION_BLOCK, name, node, "function");
+        }
+
+        /**
+         * The function entry a comprehension node owns, or {@code null} when the symbol table
+         * inlined it into this block.
+         *
+         * <p>Inlining is decided in the symbol table ({@code compiler_comprehension} asks the same
+         * question of {@code ste_can_see_class_scope}), and an inlined entry is spliced out of the
+         * children. A comprehension entry that is still there is one the compiler must give a code
+         * object of its own.
+         */
+        Symtable.Entry findFunctionEntry(String name, Ast node) {
+            Symtable.Entry bound = entryByNode.get(node);
+            if (bound != null) {
+                return bound;
+            }
+            for (Symtable.Entry child : entry.children) {
+                if (child.type == Symtable.FUNCTION_BLOCK
+                        && child.name.equals(name)
+                        && !usedFunctions.contains(child)) {
+                    usedFunctions.add(child);
+                    entryByNode.put(node, child);
+                    return child;
+                }
+            }
+            return null;
         }
 
         Symtable.Entry takeClassEntry(String name, Ast node) {
@@ -4483,7 +4518,7 @@ public final class Compiler {
             }
             return;
         }
-        if (scope.annotationScope || scope.typeParamValueScope) {
+        if (scope.annotationScope || scope.typeParamValueScope || scope.typeParamsScope) {
             if (fastHidden(name)) {
                 loadFastName(name);
                 return;
@@ -4778,8 +4813,32 @@ public final class Compiler {
         emitFunctionValue(node, arguments, code, freeVarsOf(entry), null);
     }
 
-    /** Compiles a list/set/dict comprehension into an inlined loop, like CPython 3.14. */
+    /** Compiles a list/set/dict comprehension, inlined where the symbol table inlined it. */
     private void comprehension(Ast node) {
+        String scopeName =
+                switch (node.kind()) {
+                    case "ListComp" -> "listcomp";
+                    case "SetComp" -> "setcomp";
+                    default -> "dictcomp";
+                };
+        Symtable.Entry entry = scope.findFunctionEntry(scopeName, node);
+        if (entry != null) {
+            // CPython inlines a comprehension only when the block holding it cannot see a class
+            // namespace; in an annotation scope nested in a class the comprehension keeps its own
+            // function, and the symbol table left that entry a child of this block.
+            int base = exprDepth;
+            NativeCode code = comprehensionCode(node, entry, scopeName);
+            emitFunctionValue(node, implicitArguments(), code, freeVarsOf(entry), null);
+            List<Object> generators = seq(node.field("generators"));
+            exprDepth = base + 1;
+            expression(ast(ast(generators.get(0)).field("iter")));
+            exprDepth = base;
+            builder.at(node);
+            builder.emit(
+                    isAsync(ast(generators.get(0))) ? Opcodes.GET_AITER : Opcodes.GET_ITER);
+            builder.emit(Opcodes.CALL, 0);
+            return;
+        }
         List<Object> generators = seq(node.field("generators"));
         int savedBase = stackBase;
         Ast first = ast(generators.get(0));
@@ -4847,6 +4906,99 @@ public final class Compiler {
         // unaffected.
         stackBase = savedBase;
         exprDepth = savedExprDepth;
+    }
+
+    /**
+     * Compiles a comprehension the symbol table did not inline into its own function, the way
+     * CPython's {@code compiler_comprehension} does.
+     *
+     * <p>The first iterator arrives as the implicit {@code .0} argument; the accumulating list, set
+     * or dict is built here and returned, so the body is the same loop the inlined form emits, with
+     * no saved target names underneath it.
+     */
+    private NativeCode comprehensionCode(Ast node, Symtable.Entry entry, String scopeName) {
+        List<Object> generators = seq(node.field("generators"));
+        String name = "<" + scopeName + ">";
+        Scope parent = scope;
+        CodeBuilder outer = builder;
+        Deque<Loop> outerLoops = loops;
+        List<Cleanup> outerCleanups = new ArrayList<>(cleanups);
+        int outerBase = stackBase;
+        int outerExprDepth = exprDepth;
+        boolean outerExceptStar = inExceptStar;
+        Scope inner = new Scope(parent, entry, qualifiedName(name), null);
+        scope = inner;
+        builder = inner.builder;
+        loops = new ArrayDeque<>();
+        cleanups.clear();
+        stackBase = 0;
+        exprDepth = 0;
+        inExceptStar = false;
+
+        int flags = CO_OPTIMIZED | CO_NEWLOCALS;
+        if (!parent.module && !parent.classBody) {
+            flags |= CO_NESTED;
+        }
+        builder.at(node);
+        if (!inner.freeVars.isEmpty()) {
+            builder.emit(Opcodes.COPY_FREE_VARS, inner.freeVars.size());
+        }
+        for (String cell : inner.cellVars) {
+            builder.emit(Opcodes.MAKE_CELL, inner.slot(cell));
+        }
+        builder.emit(Opcodes.RESUME, 0);
+        switch (node.kind()) {
+            case "ListComp" -> builder.emit(Opcodes.BUILD_LIST, 0);
+            case "SetComp" -> builder.emit(Opcodes.BUILD_SET, 0);
+            default -> builder.emit(Opcodes.BUILD_MAP, 0);
+        }
+        builder.emit(Opcodes.LOAD_FAST, inner.slot(".0"));
+        comprehensionLoop(node, generators, 0, generators.size() + 1, 0);
+        builder.at(node);
+        builder.emit(Opcodes.RETURN_VALUE);
+
+        NativeCode code =
+                builder.build(
+                        fileName,
+                        name,
+                        inner.qualName,
+                        node.lineno() < 0 ? 1 : node.lineno(),
+                        1,
+                        0,
+                        0,
+                        flags,
+                        inner.varNames,
+                        inner.cellVars,
+                        inner.freeVars);
+        scope = parent;
+        builder = outer;
+        loops = outerLoops;
+        cleanups.clear();
+        cleanups.addAll(outerCleanups);
+        stackBase = outerBase;
+        exprDepth = outerExprDepth;
+        inExceptStar = outerExceptStar;
+        return code;
+    }
+
+    /** An {@code arguments} node with no parameters, for calls whose one argument is implicit. */
+    private static Ast implicitArguments() {
+        return Ast.node(
+                "arguments",
+                "posonlyargs",
+                List.of(),
+                "args",
+                List.of(),
+                "vararg",
+                null,
+                "kwonlyargs",
+                List.of(),
+                "kw_defaults",
+                List.of(),
+                "kwarg",
+                null,
+                "defaults",
+                List.of());
     }
 
     /**

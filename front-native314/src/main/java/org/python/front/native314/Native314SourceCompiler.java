@@ -174,6 +174,23 @@ public final class Native314SourceCompiler implements SourceCompiler {
                     null,
                     error.endLineno(),
                     error.endOffset());
+        } catch (IllegalStateException error) {
+            // A code-generation invariant the generator cannot satisfy is this runtime's problem, not
+            // the program's: leaving it as a Java failure would abort the interpreter before Python
+            // could catch anything. It arrives as `SystemError`, the class the reference reserves for
+            // internal errors, with the invariant's own sentence.
+            String message =
+                    error.getMessage() == null ? "compiler invariant failed" : error.getMessage();
+            throw new SourceRefused(
+                    "SystemError: " + message,
+                    "SystemError",
+                    message,
+                    fileName,
+                    SourceRefused.ABSENT,
+                    SourceRefused.ABSENT,
+                    null,
+                    SourceRefused.ABSENT,
+                    SourceRefused.ABSENT);
         }
     }
 

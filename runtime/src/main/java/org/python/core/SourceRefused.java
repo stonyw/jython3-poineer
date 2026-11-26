@@ -74,6 +74,7 @@ public class SourceRefused extends RuntimeException {
                     case "TypeError" -> ExceptionTypes.TYPE_ERROR;
                     case "OverflowError" -> ExceptionTypes.OVERFLOW_ERROR;
                     case "NotImplementedError" -> ExceptionTypes.NOT_IMPLEMENTED_ERROR;
+                    case "SystemError" -> ExceptionTypes.SYSTEM_ERROR;
                     default -> ExceptionTypes.SYNTAX_ERROR;
                 };
         String sentence = message == null ? "" : message;

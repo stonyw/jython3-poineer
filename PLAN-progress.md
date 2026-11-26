@@ -5926,4 +5926,40 @@ org.python.util.jy3`）；即便做成符号链接，启动器也只把 `-Djy3.p
     （`Format`／`ForwardRef`／求值器、typing 的 `lru_cache`／`Protocol`／`ParamSpec` 等），
     星号下标相关的用例已在上述通过项内。
 
+## P1 第 7 项：泛型作用域推导式的类型参数槽位（2026-11-26）
+
+P1 第 6 项遗留的五个进程级崩溃：类型参数作用域里写生成器/列表推导式时，编译器抛
+`java.lang.IllegalStateException: no slot for 'T' in C.__annotate__` 并直接终止 JVM。本项按
+「先兜住、再接对」两件事一起做。
+
+- 兜住：`Native314SourceCompiler.codeOf` 在编译边界捕获代码生成不变式失败
+  （`IllegalStateException`），译成 Python 的 `SystemError`（参考留给内部错误的类），
+  `SourceRefused` 增加 `SystemError` 分支。验证：修正过程中间态的输出是
+  `SystemError: no slot for '_' in C.Alias`，进程继续，unittest 记为 error——不再是 Java 栈终止。
+- 接对（三处，均为参考行为的还原）：
+  1. `Compiler.Scope.collectSymbols` 对带 `DEF_FREE_CLASS` 的名字一律放进 `co_freevars`
+     （参考 `dictbytype(..., FREE, DEF_FREE_CLASS, ...)`），即便本块自己的查找走类字典或全局；
+     这既让注解块里的生成器拿到类型参数 cell，也保持 `y: T` 仍按
+     `LOAD_FROM_DICT_OR_GLOBALS` 读类属性。
+  2. `loadName` 把 `TYPE_PARAMETERS_BLOCK` 与注解/类型值作用域同等对待：`canSeeClassScope` 时按
+     `LOAD_DEREF __classdict__` + `LOAD_FROM_DICT_OR_GLOBALS` 查找，嵌套泛型类的基表达式因此能
+     读外层类属性、找不到才落全局。
+  3. 符号表未内联的推导式（`ste_can_see_class_scope` 为真，如类内注解作用域）编译成独立函数：
+     新增 `comprehensionCode`（`.0` 隐式参数 + 构建累加器 + 同一循环体）与
+     `Scope.findFunctionEntry`，内联路径只在符号表确实把条目摘掉时使用。与 CPython
+     `compiler_comprehension` 的判据一致。
+- 复测（`test_type_params` 逐测试单进程汇总）：**109 例：97 ok／12F／0 crash**
+  （此前 90 ok／14F／5 crash；五个 crash 全转通过，另有两例随之转 ok）。
+  回归对照不变：`test_genericalias` 37 例 15 ok／0F／22E、`test_annotationlib` 118 例
+  8 ok／76F／34E、`test_typing` 715 例 269 ok／126F／320E；门禁
+  `:runtime:test :embedding:test :front-native314:test` BUILD SUCCESSFUL。
+- 余项 12 例具名（均与槽位无关）：`DefaultsTest.test_nondefault_after_default` 与
+  `TypeParamsInvalidTest.test_compile_error_in_type_param_bound` 是缺语法期拒绝；
+  `TestEvaluateFunctions` 四例缺 `TypeAliasType.evaluate_value`／`TypeVar.evaluate_bound`／
+  `evaluate_constraints`；`test_class_access_02` 缺 `__prepare__`；`test_type_special_case` 是
+  `type.__type_params__` 描述符语义；`TypeParamsManglingTest` 两例是基表达式/嵌套作用域的名字改写；
+  `TypeParamsPickleTest.test_pickling_classes` 是泛型类构造参数计数；`TypeParamsWeakRefTest`
+  六例是 TypeVar 不可弱引用。
+
+
 
