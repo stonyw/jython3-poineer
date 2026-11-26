@@ -5963,3 +5963,38 @@ P1 第 6 项遗留的五个进程级崩溃：类型参数作用域里写生成�
 
 
 
+
+## M6-f 切片 1：执行级普查与划批（2026-11-27）
+
+导入级普查已无可做面：433 个 regrtest 模块仍是 **ok 363 / err 69 / crash 1**（`test_dis` 的
+`code.replace(co_linetable=…)` 让 Java 异常终止进程，属 §3.16 已具名的 CPython 格式替换），其中
+69 个 err 全是缺 C 模块、平台专属或模块自己的 skip；`sys.stdlib_module_names` 的 297 名普查为
+**ok 261 / 缺 36**，缺项全部落在已具名硬墙。M6-f 因此把普查下沉到执行级。
+
+**口径**：取导入 ok 的 363 个套件，逐个 `jy3 -m unittest test.<name>`（`JY3_OPTS=-Xmx1g`、cwd 为
+独立临时目录、单套件 240s 超时），记 `Ran`／`OK`／`FAILED(failures/errors/skipped)`；进程在汇总前
+结束且无 `Exception in thread` 记 `no-summary`，有 Java 异常记 `crash`。全量表见
+[docs/plan/exec-census.md](docs/plan/exec-census.md)。
+
+**基线**：363 套 **OK 102 / FAILED 209 / no-summary 36 / crash 16**。
+
+红项分四类（详见 [extension-batches.md](docs/plan/extension-batches.md) §5）：
+
+1. Java 异常终止进程：`datetime`（`Instant.ofEpochSecond` 的 `long overflow`）、`time`
+   （`Index -1 out of bounds for length 12`）、`struct`（`arraycopy destination index -1`）、
+   `select`（`ConcurrentModificationException`）、`itertools`（`PyTuple.eq` 读到 null 槽）。
+   上一轮普查已观察到同一批崩溃（`TimeModule.asctime`/`instant`、`StructModule.writeInto`、
+   `SelectModule.entries`、`PyTuple.eq`），本轮全部复现，按真缺陷处理。
+2. OOM（1g 堆）：`collections`（`test_large_size` 的 15 万字段 namedtuple）、`ast`
+   （`test_stdlib_validates`）、`compile`／`syntax`／`unpack`／`unparse`／`code_module`／
+   `zipimport`／`shutil`／`tarfile`／`longexp`。根因：`Tokenizer.makeToken` 给每个 token 复制整条
+   物理行，长行源码下内存 O(n²)。
+3. 挂起：`random`（`test_getrandbits`）、`zlib`（`check_big_compress_buffer` 的
+   `random.randbytes(10MB)`）。根因：`RandomModule.getRandBits` 逐 32 位
+   `BigInteger.or(shiftLeft)` 组装，位数越多越呈二次方（实测 `randbytes(1MiB)` 43.3s）。
+4. 已具名硬墙／既有缺口，本批不动：`argparse` 145 F 中 138 个是 `FileType` 用例依赖临时文件对象
+   被 `__del__` 立即关闭并冲刷（硬墙第 2 条，复现：写后未 close 的临时文件读回空串）；`array`
+   14 F／42 E 是 `getsizeof`（硬墙第 3 条）与 `weakref`；`annotationlib`／`typing`／`genericalias`
+   见 §3.16。
+
+切片表（8 片）写进 extension-batches.md §5；本切片只做测量与划批，不改运行时。

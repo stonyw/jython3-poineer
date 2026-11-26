@@ -49,6 +49,7 @@ M6 整体 = Python 扩展模块的兼容。批次按**对目标的实际价值**
 | M6-c | asyncgen hooks 真调用；`_hashlib` 家族类型身份（`_md5.md5` 等）；`sys.getrefcount` 最终处置 | hooks 在 `test_asyncio` 子集被实际调用；`type(_md5.md5())` 与参考同名；`test_bug_xmltoolkit63` 不再是一条裸 error | 依赖 M6-a 的 async 运行时 | ✅ 收口 2026-11-23，切片 1–4：1（asyncgen hooks 真调用；`test_asyncgen_finalization_by_gc` 两例 fail→ok）、2（`_hashlib` 家族类型身份：`_md5.md5`/`_sha1.sha1`/`_sha2.SHA*Type`/`_sha3.*`/`_blake2.*` 各自 PyType，clinic 报错顺序、sha3 位属性、`_constructors`；16 个算法差分探针仅余 3 处具名差异）、3（`sys.getrefcount`：只对长生对象回 3.14 的 immortality 哨兵 `3 << 30`，其余对象 `NotImplementedError`；`test_bug_xmltoolkit63` error→ok，`test_xml_etree` 233 例 0F/0E/7S）、4（类作用域 kw-only 默认值 mangle：`Compiler` 的 `__kwdefaults__`/`__annotations__` 键统一 mangle，泛型函数沿用外层类上下文；`test_hashlib` 的 52 个 kw-only error 清零，余 1F/11E/6S；语料 113 覆盖纯函数体/类体内嵌套函数/方法内嵌/闭包/lambda/泛型方法，逐字节一致） |
 | M6-d | 297 名普查后的纯 Java 可实现面：`_sysconfig`（+`_suggestions`）、`cmath`、`_bisect`/`_heapq`、`_uuid`/`_hmac`、`_locale`；`_zoneinfo` 视 pickle 成本后排 | 每片按对应测试套：`test_sysconfig` 39、`test_cmath` 33、`test_bisect` 46、`test_heapq` 69、`test_uuid` 120（skip ≤16）、`test_hmac` 146（skip ≤3）、`test_locale` 66，均 0 error（余项具名）；`test_zoneinfo` 277 例（参考同数；jy3 因 `_lzma` 缺失只能跑同文件两套 property 共 24 例） | 依赖 M5.2 的 `Lib/` 口径 | 切片 1（只测量）：242 OK / 53 缺 / 2 skip，Stage A 逐行相同；53 缺归五类。切片 2（`_sysconfig`+`_suggestions`，2026-11-23）：两模块与 3.14.10 逐字节对拍（文档/签名/字典/错误消息；排序含 749/750 上限与非 ASCII），普查 244/51/2，新增嵌入测试 3 例；`test_sysconfig` 39 例余 1 failure（无 `Makefile`）+ 35 error，全部为既有 `os.uname_result` 缺口；门禁 758/613/574 全绿。切片 3（`cmath`，2026-11-23）：`CmathModule` 17 个函数 + 7 常量，11 张特殊值表由脚本从 `cmathmodule.c` 生成并由 `CmathModuleTest`（16 函数 × 49 相位）做漂移校验；对拍修掉 complex 构造器丢虚部负零与 `abs(complex)` 溢出未抛 `OverflowError` 两处共享路径缺陷；`test_cmath` 33 例 0 failure、1 error（既有 `os.uname` 缺口）、1 skip；门禁 758/614/574 全绿。切片 4（`_bisect`+`_heapq`，2026-11-23）：`BisectModule` 四个循环（clinic 签名/文档逐字复刻，`get_sq_item` 的序列/映射/不可索引三种拒绝）与 `HeapqModule` 10 个导出（含 `_max` 五个）；2328 行对拍输出与 3.14.10 零差异（key、lo/hi、插入截断、随机堆操作、异常文本）；`test_bisect` 46 例 + `test_heapq` 69 例全绿；新增 `BisectModuleTest` 1 例守住标准套件测不到的截断与缺 `insert` 边界；门禁 758/615/574 全绿。切片 5（`_uuid`+`_hmac`，2026-11-23）：`UuidModule`（本机参考构建配置面：`has_uuid_generate_time_safe=0`、`has_stable_extractable_node=0`、`generate_time_safe` 返回 `(v1 bytes, None)`，节点取第一个网卡 MAC 或随机多播位）与 `HmacModule`（18 行名称表 + 12 个 one-shot + `new`/`compute_digest`/`_GIL_MINSIZE`/`UnknownHashError`，HMAC 类型 filed under `_hmac.HMAC` 并复用 `HashlibModule.HmacEngine`）；`ALGORITHMS`/`ONE_SHOT` 从 `Modules/_hmacmodule.c` 誊写，来源写在类注释、漂移由 `HmacModuleTest` 与 3.14.10 逐字对拍校验；123 行差分探针仅 1 处既有 `object()` repr 差异；`test_hmac` 146 例 3F/8E/3S（`Builtin*` 全绿，余项具名）、`test_uuid` 120 例 0F/4E/16S、`test_hashlib` 90 例 1F/11E/6S；门禁 758/617/574 全绿。切片 6（`_locale`+`posix.uname`，2026-11-23）：`LocaleModule` 70 个公开名（63 常量 + `Error` + 6 函数，签名/文档逐字复刻；名称校验复刻 macOS libc：`locale -a` 大小写不敏感、非 `LC_CTYPE` 接受任意 `C.` 前缀、`LC_ALL` 斜杠分段列表原子应用；`nl_langinfo` 的 C 表 0..56 与 `localeconv` 的 C/en_US 表来源写在类注释），`PyUnameResult` + `posix.uname`/`uname_result`（`/usr/bin/uname -snrvm`，失败回落 JVM 属性；structseq 面逐项对齐）；222 行差分探针零差异，`LocaleModuleTest` 2 例（与参考逐字对拍 + 无参考时的表形状自检）守住漂移；`test_locale` 66 例 0F/0E/1S（原 43 例 3F/9E/2S），`test_cmath` 33 例 0F/0E/1S、`test_uuid` 120 例 0F/2E/18S、`test_sysconfig` 39 例 5F/2E/5S（余项均为安装布局缺口）；门禁 758/619/574 全绿。切片 7（`method.__reduce__` 与 `_zoneinfo` 成本判断，2026-11-23）：`TypeDict` 为 `method` 类型补 `{"__reduce__", method_reduce, METH_NOARGS}` 等价行，返回 `(getattr, (self.__self__, self.__func__.__name__))`，参数拒绝走 `Arguments.none`；补前 `test_zoneinfo` 24 例报 99 errors（`copyreg._reduce_ex` 无法 pickle 绑定方法），补后 **24 例 0F/0E/1S**；参考同套 277 例 0F/0E/30S，差距为 `test_zoneinfo.py` 模块级 `import_module('lzma')` 受 `_lzma` 缺失阻塞。25 行差分探针仅 `method.__dict__` 成员布置 1 处既有差异；`test_pickle` 471 例 68F/209E/34S（去掉本行为 68F/377E/34S，关闭 168 个 error，failure 不变）、`test_descr` 163 例 4F/6E/8S 与既有记录一致；原生 `_zoneinfo` hold（验收被 `_lzma` 挡住，且纯 Python `datetime.tzinfo` 使原生版需重写整套协议，`Lib/zoneinfo/_zoneinfo.py` 已可用）；新增 `BoundMethodTableTest` 1 例；门禁 759/619/574 全绿。M6-d 收口 |
 | M6-e | `_asyncio` 的 `_CTask`/`_CFuture` 加速面（从 M6-c 摘出，单列一批） | `asyncio.Task`/`Future` 的 C 加速类型与参考同名；纯 Python 回退的可观察语义不变，`test_asyncio` 子集不回归 | 依赖 M6-a 的 async 运行时 | 切片 1 完成（类型层，不注册模块）：`PyType.ASYNC_FUTURE`/`ASYNC_TASK`/`ASYNC_FUTURE_ITER` + `AsyncioModule` 全量 C 语义；主动驱动测试 3 例（真实 `asyncio` 事件循环 + Java Task/Future），`test_asyncio` 六套基线与切片前逐项相同。切片 2 完成（模块注册，2026-11-24）：`_asyncio` 一次注册 `Future`/`Task` 与 15 个模块函数（`current_task`/`all_tasks`/注册表/loop 存取/`future_*_awaited_by`），避免 `Lib/asyncio` 的 `else:` 裸属性访问断链；`Lib/` 未改动；`test_tasks` 由 6F/4E/802S 变为 1110 例 25F/16E/2S（解锁 800 例，余项五类 × 8 组合与 `_PyTask` 基线同种 + 1 例线程态清理终结依赖 JVM）；`test_free_threading` 24 全绿、`test_eager_task_factory` 48 全绿、`test_futures2` 7 例 3F、`test_graph` 28 例 2E；切片 3 完成（混用矩阵，2026-11-24）：新增 `33_asyncio_mixing.py` 与 `AsyncioMixingTest`（4 例），覆盖 C Task await `_PyFuture`、`_PyTask` await `_CFuture`、两实现 `all_tasks` 各自可见范围（互不可见）、`gather`/`wait`/`TaskGroup` 混入两种 Task、`current_task` 只认原生 Task、取消跨实现传播，跨实现不记 `awaited_by`；语料 33 例与 3.14.10 逐字节一致，`Lib/` 未改动。切片 3 补记（2026-11-25）：`Future.result()` 按 `future_get_result` 一次性移交并清空 `exception_tb`，`test_futures2.CFutureTests.test_future_traceback` 转 ok（模块 3F→2F）；`test_task_created_during_thread_state_clear` 记入 `hard-walls-and-deviations.md` §3.1；两模块导入正常（`test_futures2` 7 例／`test_eager_task_factory` 48 例），`test_futures2` 余 2F 归因 `__del__` 确定性终结缺失（硬墙 §3.2）；切片 3 补记二（2026-11-25）：补齐内建 `aiter`/`anext`（两参形式为独立 `anext_awaitable`），`test_tasks` 的 8 个 `anext` NameError 转绿（1110 例 25F/8E/2S，余项＝`__del__` 24F／§3.2、`sys.getrefcount` 8E、线程态清理 1F／§3.1）；`frame.f_generator` 对异步生成器改答 wrapper，`test_graph` 28 全绿（原 2E）；`test_futures2` 7 例 2F。切片 8 为 JVM 结构性硬墙：`cProfile` 依赖 C `_lsprof` 的帧事件投递（3.14 建在 PEP 669 `sys.monitoring` 上），本运行时 `settrace` 未实现、`monitoring` 只有登记簿、`setprofile` 永不回调；`test_cprofile` 维持整模块导入失败（参考 27 例全绿），`test_profile` 维持 4 ok/3F，具名于「M6-e 切片 8」。切片 12 推翻切片 6／7 的压缩硬墙（2026-11-25）：`_bz2`／`_lzma` 改由纯 Java 库承载（`org.tukaani:xz:1.10` 0BSD、`org.apache.commons:commons-compress:1.28.0` Apache-2.0，见 PLAN D10），`test_bz2` 101 ok/1S/0F/0E、`test_lzma` 118 ok/1S/2F/0E；余 2 例同源于 xz-java 按整 LZMA2 chunk 解码（半个流不吐字节，`test_decompressor_chunks_maxsize`；raw 子例的损坏检测被同一行为藏住），具名于 `hard-walls-and-deviations.md` §3.8 与「M6-e 切片 12」 |
+| M6-f | 扩展兼容 第 6 批（执行级普查与崩溃收口） | 导入 ok 的 363 个 regrtest 套件在 `jy3` 下逐个执行，把 crash／OOM／挂起按真缺陷修掉 | 执行级普查落盘并给切片判据（§5）；切片 2–7 各自以对应套件不再终止／不再挂起收口 | 切片 1 完成（2026-11-27）：普查与划批，363 套 **102 OK / 209 FAILED / 36 no-summary / 16 crash**；切片 2–8 见 §5 | — | 同上 §5 |
 
 > **运行时补记（2026-11-25）**：M6-e 切片 3 之后收掉四处运行时小缺口——datagram `recvfrom`
 > 的双次 `receive`、macOS `_scproxy`、`typing` 按需导入、类体内私有类型参数名的 mangle。逐项根因、
@@ -209,3 +210,47 @@ M6 整体 = Python 扩展模块的兼容。批次按**对目标的实际价值**
 > [PLAN-progress.md](../../PLAN-progress.md)「P1 第 1 项」。`test_venv` 42 ran／12 ok／4F／16E／10S，
 > 余项与 `from __future__ import annotations` 一并具名于
 > [hard-walls-and-deviations.md](hard-walls-and-deviations.md) §3.13。
+
+## 5. M6-f：执行级普查与崩溃收口（2026-11-27 新增）
+
+M6-a…M6-e 的普查口径只到「模块能否导入」。全量导入台账（433 个模块）已连续两批稳定在
+**ok 363 / err 69 / crash 1**（`test_dis` 的 `code.replace(co_linetable=…)` 让 Java 异常终止进程，
+见 [hard-walls-and-deviations.md](hard-walls-and-deviations.md) §3.16「CPython 格式的 `co_linetable`」）；
+`sys.stdlib_module_names` 的 297 名普查为 **ok 261 / 缺 36**，缺项全部是已具名硬墙
+（`_ctypes`、`_tkinter`、`_sqlite3`、`_decimal`、`_zstd`、子解释器、`_multiprocessing`、
+Windows 专属、`faulthandler`／`_tracemalloc`／`_remote_debugging` 等）。
+导入级没有新的可做面，M6-f 因此把普查下沉到**执行级**。
+
+**执行级普查**（[exec-census.md](exec-census.md)）：导入 ok 的 **363 个套件**逐个
+`jy3 -m unittest test.<name>`，结果 **OK 102 / FAILED 209 / no-summary 36 / crash 16**。
+红项按性质归三类：
+
+1. **Java 异常终止进程（crash／部分 no-summary）**：`datetime`（`Instant.ofEpochSecond` 的
+   `ArithmeticException: long overflow`）、`time`（`ArrayIndexOutOfBoundsException: Index -1`）、
+   `struct`（`arraycopy: destination index -1`）、`select`（`ConcurrentModificationException`）、
+   `itertools`（`PyTuple.eq` 读到 null 槽）、`dis`（`co_linetable`，已具名）。
+   这些不是环境问题，按真缺陷修；**不采用「边界统一把 Java 异常转成 Python 异常」的兜底**，
+   因为 `Interpreter` 明确让未预期的 Java 异常带现场穿透（[Interpreter.java](../../runtime/src/main/java/org/python/core/Interpreter.java) 第 1288 行注释），
+   兜底会把运行时 bug 藏进普通错误里。
+2. **OOM（1g 堆）**：`collections`（`test_large_size`：15 万字段的 namedtuple）、`ast`
+   （`test_stdlib_validates`）、`compile`／`syntax`／`unpack`／`unparse`／`code_module`／
+   `zipimport`／`shutil`／`tarfile`／`longexp`。根因是 `Tokenizer.makeToken` 给**每个 token**
+   复制整条物理行，长行源码下内存 O(n²)。
+3. **挂起（超时）**：`random`（`test_getrandbits`）与 `zlib`（`check_big_compress_buffer` 里的
+   `random.randbytes(10MB)`）。根因是 `RandomModule.getRandBits` 逐 32 位
+   `BigInteger.or(shiftLeft)` 组装结果，位数越多越呈二次方。
+4. **大量 FAILED 但属已具名硬墙或既有缺口**（本批不动）：`argparse` 的 145 F 里 138 个是
+   `FileType` 用例依赖「临时文件对象被 `__del__` 立即关闭并冲刷」（硬墙第 2 条）；
+   `array` 的 14 F／42 E 是 `getsizeof` 与 `weakref`（硬墙第 3 条与既有缺口）；
+   `annotationlib`／`typing`／`generic_alias` 等见 §3.16 既有具名。
+
+| 切片 | 内容 | 验收判据 |
+|---|---|---|
+| 1 | 普查与划批 | 本文件 §5 与 [exec-census.md](exec-census.md) 落盘；PLAN.md 登记 M6-f 与切片表 |
+| 2 | tokenizer 行去重 | 15 万字段 namedtuple 可建（`collections` 越过 `test_large_size`）；`ast`／`compile`／`syntax`／`unpack`／`unparse`／`code_module`／`zipimport`／`shutil`／`tarfile`／`longexp` 在 1g 下不再 OOM；tokenizer 语料与 JSONL 逐字节不变 |
+| 3 | `getrandbits` 线性化 | `getrandbits(2**23)` 与 `randbytes(10MB)` 秒级；`test_random`、`test_zlib` 给出汇总数字而不再挂起 |
+| 4 | `datetime` 溢出 | `date.fromtimestamp(10**30)` 等抛 `OverflowError`（与 3.14 同型同文案）；`test_datetime` 不再以 rc=70 终止 |
+| 5 | `time` 的 AIOOBE | `time.asctime`／`time.ctime`／`time.gmtime` 的越界索引按参考抛 `ValueError`／`OverflowError`；`test_time` 不再终止进程 |
+| 6 | `struct` + `select` | `struct.pack_into` 负偏移抛 `struct.error`；`select.epoll`／`kqueue` 一类 `entries` 迭代中修改不再抛 CME；两套不再终止进程 |
+| 7 | `itertools` 空槽 | 定位产生 null 元素的构造路径并修根因（不靠 `PyTuple.eq` 吞 null）；`test_itertools` 跑到汇总 |
+| 8 | 复核与残余 crash | 重跑执行级普查，crash 数下降并逐套归因；仍未修的按既有口径具名 |
