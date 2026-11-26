@@ -370,3 +370,32 @@ Task/Future 组合类复制（`test_task_created_during_thread_state_clear` 只�
 
 四条 8 组合类用例在 C 与纯 Python 两种实现上成对失败，故不是 `_asyncio` 组装缺陷；`test_proper_refcounts`
 的 `sys.getrefcount` 拒绝文案见 §1 第 1 条。五条都不改断言、不造值，除非 JVM 出现归零时点与真实计数。
+
+### 3.12 `compression.zstd` 仍缺 `_zstd`：JDK 无 codec，纯 Java 依赖待决策（2026-11-26 复核）
+
+**参考怎么做**：3.14 的 `compression.zstd` 只是 `Lib/compression/zstd` 的纯 Python 外壳，全部编解码
+在 C 模块 `_zstd`（libzstd 1.5.7）。`test_zstd` 与 `test_tarfile`／`test_shutil` 里的 zstd 用例都经
+`test.support.import_zstd()` 门控。
+
+**我方现状（实测）**：
+
+- `import _zstd` → `ModuleNotFoundError`；`compression.zstd` 因 `__init__.py` 首行
+  `from _zstd import …` 连模块都建不起来，`test_zstd` 在导入期失败、**0 例可收集**（参考 121 例）。
+- 受影响的量：`test_tarfile` 768 ran / 624 ok / 8F / 1E / **135S**，其中 **101** 条 skip 的原文是
+  `requires zstd`；`test_shutil` 另有 1 条。`compression.zstd` 的探针仍报
+  `No module named '_zstd'`。
+
+**为什么本轮没落地**：这不是「结构上做不到」，而是依赖决策，两种路线各有代价：
+
+- JDK 21 的 `java.util.zip` 只有 DEFLATE/GZIP（`javap java.util.zip.ZstdCompressor` →
+  `class not found`），没有可用的 zstd codec。
+- `commons-compress` 有 zstd 流包装，但把编解码转给 `com.github.luben:zstd-jni`——JNI 依赖，
+  jar 内 18 个平台原生库、7.4 MB，与 D10 记的「两库都无 JNI/原生代码」不是同一类依赖。
+- 纯 Java 的 `io.airlift:aircompressor:0.27` 有 zstd 帧编解码（255 KB，无原生代码），可以按 D10
+  的方式引入；但 `_zstd` 的面（流式 `compress(data, mode)`／`flush(mode)`、`max_length`、
+  `eof`／`unused_data`／`needs_input`、`ZstdDict`、`CompressionParameter`／
+  `DecompressionParameter`／`Strategy`、`get_frame_info`、`train_dict`／`finalize_dict`）是一个
+  独立切片，不是同片可附带的小改动。
+
+**结论**：停手并具名，不引入 JNI 依赖、不写半套外壳。若决策采用 aircompressor，下一片的验收口径
+是 `test_zstd` 的可收集例数（0 → 121）与 `test_tarfile` 那 101 条 `requires zstd` 的 skip 转实跑。

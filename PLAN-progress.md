@@ -5656,3 +5656,27 @@ profile／cprofile／setprofile 不回归。
   故只保证本运行时自洽，不保证跨解释器可读。
 
 **测试门禁**：`:runtime:test :embedding:test :front-native314:test` BUILD SUCCESSFUL（7m32s）。
+
+## P0 第 3 项：`compression.zstd` 复核（2026-11-26，未落地，具名）
+
+**任务**：P0 第 3 项——评估 `compression.zstd` 能否落地。本切片不含代码改动。
+
+**实测现状**：
+
+- `import _zstd` → `ModuleNotFoundError: No module named '_zstd'`；`compression.zstd` 在
+  `__init__.py` 首行 `from _zstd import …` 处就失败，`test_zstd` **0 例可收集**（参考 121 例）。
+- `test_tarfile` **768 ran / 624 ok / 8F / 1E / 135S**，其中 **101** 条 skip 的原文是
+  `requires zstd`；`test_shutil` **225 ran / 114 ok / 0F / 29E / 82S**，其中 1 条属 zstd 门控。
+
+**为什么不落地**：不是结构上做不到，而是依赖决策（详见
+[hard-walls-and-deviations.md](docs/plan/hard-walls-and-deviations.md) §3.12）：
+
+- JDK 21 的 `java.util.zip` 只有 DEFLATE/GZIP（`javap java.util.zip.ZstdCompressor` →
+  class not found）。
+- `commons-compress` 的 zstd 流转给 `com.github.luben:zstd-jni`，后者是 JNI（18 个平台原生库、
+  jar 7.4 MB），与 D10 的纯 Java 底线不是一类。
+- 纯 Java 的 `io.airlift:aircompressor:0.27`（255 KB，无原生代码）可以按 D10 引入，但 `_zstd`
+  的面（流式模式、`max_length`／`eof`／`unused_data`／`needs_input`、字典、参数枚举、
+  `get_frame_info`、字典训练）是独立切片。
+
+**结论**：本轮停手并具名，不引入 JNI 依赖、不写半套外壳；下一片的验收口径已写在 §3.12。

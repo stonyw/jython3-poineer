@@ -186,3 +186,10 @@ M6 整体 = Python 扩展模块的兼容。批次按**对目标的实际价值**
 > 各字段相等，字节差只在按引用计数决定的 `FLAG_REF`。同片修 `UNPACK_SEQUENCE`／`*args` 的两次
 > `__iter__` 与带自由变量生成器创建的误报 `call`，见
 > [PLAN-progress.md](../../PLAN-progress.md)「M6-e 切片 13h」。
+
+> **P0 第 3 项（2026-11-26）：`compression.zstd` 复核，未落地**。`_zstd` 仍缺，`compression.zstd`
+> 在 `from _zstd import …` 处失败，`test_zstd` 0 例可收集（参考 121 例），`test_tarfile` 有 101 条
+> `requires zstd` 的 skip。JDK 无 zstd codec；`commons-compress` 的 zstd 流转给 JNI 的
+> `com.github.luben:zstd-jni`（18 个平台原生库），与 D10 的纯 Java 底线不同；纯 Java 的
+> `io.airlift:aircompressor:0.27` 可作 D10 式依赖，但 `_zstd` 的流式/参数/字典面是独立切片。
+> 本轮停手并具名，下一片验收口径见 [hard-walls-and-deviations.md](hard-walls-and-deviations.md) §3.12。
