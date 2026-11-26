@@ -736,10 +736,14 @@ final class PosixModule {
                         + "Return a bytes object containing random bytes of length size.",
                 (args, kwNames) -> {
                     Arguments.exactlyOne("urandom", args, kwNames);
-                    int size = Numbers.asIndex(args[0]).intValueExact();
-                    if (size < 0) {
+                    long requested = Numbers.size(args[0]);
+                    if (requested < 0) {
                         throw Slots.valueError("negative argument not allowed");
                     }
+                    if (requested > Integer.MAX_VALUE - 8) {
+                        throw Slots.memoryError();
+                    }
+                    int size = (int) requested;
                     byte[] bytes = new byte[size];
                     RANDOM.nextBytes(bytes);
                     return PyBytes.of(bytes);

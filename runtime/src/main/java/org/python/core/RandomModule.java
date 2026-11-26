@@ -395,9 +395,16 @@ final class RandomModule {
             return PyInt.of(word >>> (32 - bits));
         }
         // More than one word: taken least-significant first, and the top word trimmed to the bits
-        // that were asked for rather than to a whole word.
-        BigInteger answer = BigInteger.ZERO;
+        // that were asked for rather than to a whole word. The words are written straight into a
+        // byte run, as `_random` does: shifting a growing BigInteger once per word is quadratic and
+        // a 10 MiB `randbytes` took over a minute before this.
         BigInteger remaining = k;
+        if (remaining.bitLength() > 31) {
+            throw Slots.memoryError();
+        }
+        int bits = remaining.intValue();
+        int bytes = (bits + 7) / 8;
+        byte[] run = new byte[bytes];
         int shift = 0;
         while (remaining.signum() > 0) {
             int take = remaining.min(BigInteger.valueOf(32)).intValue();
@@ -405,11 +412,15 @@ final class RandomModule {
             if (take < 32) {
                 word >>>= 32 - take;
             }
-            answer = answer.or(BigInteger.valueOf(word).shiftLeft(shift));
+            int byteOffset = shift / 8;
+            for (int b = 0; b < 4 && byteOffset + b < bytes; b++) {
+                // The run reads least-significant byte first, and the int is read from the far end.
+                run[bytes - 1 - (byteOffset + b)] = (byte) (word >>> (8 * b));
+            }
             remaining = remaining.subtract(BigInteger.valueOf(take));
             shift += take;
         }
-        return PyInt.of(answer);
+        return PyInt.of(new BigInteger(1, run));
     }
 
     /** {@code genrand_uint32}: twist when the state has run out, then temper the next word. */

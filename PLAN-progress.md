@@ -6036,3 +6036,28 @@ O(n²)（12 万字段 namedtuple 十分钟不结束）。同一行的 token 共�
 JSONL）与参考逐字节一致。另记：`embedding` 的 `StdlibDistributionTest` 对
 `~/.local/lib/python3.14/site-packages` 是否存在敏感，本轮该空目录被外部创建导致 4 个用例失败，
 删掉空目录后全绿——这是环境项，不是代码回归。
+
+## M6-f 切片 3：`getrandbits` 线性化（2026-11-27）
+
+**根因**：`RandomModule.getRandBits` 用 `BigInteger.or(word.shiftLeft(shift))` 逐 32 位拼结果，
+每轮都复制整个已积累的大整数，位数越多越二次方：实测 `randbytes(1MiB)` 43.3s，`test_random`
+的 `test_getrandbits` 与 `test_zlib` 的 `check_big_compress_buffer`（内部
+`random.randbytes(10MB)`）因此挂起。
+
+**修法**：在没有现成 `_PyLong_FromByteArray` 的情况下按参考的字节序直接落盘——按
+`(k+7)//8` 分配 byte 串，每个 32 位字取 `genrand_uint32` 后按需右移裁剪，低字在前，
+一次 `new BigInteger(1, run)` 出来。附带修了首版把「位数」当「字节下标」的错位（k=33 起
+对拍立刻暴露，孤立用例对拍是必要步骤）。
+
+**顺带真缺陷**：`test_random` 的 `SystemRandom.getrandbits` 走 `os.urandom`，而
+`PosixModule.urandom` 用 `intValueExact()`，`os.urandom(1<<1000)` 抛 Java
+`ArithmeticException` 终止进程；参考是 `OverflowError: Python int too large to convert to
+C ssize_t`。改用 `Numbers.size`（ssize_t 语义）并把超过 `Integer.MAX_VALUE-8` 的长度报
+`MemoryError`；`os.urandom(-1)` 仍是 `ValueError: negative argument not allowed`。
+
+**对拍**：`random.Random(12345)` 在 k=0/1/5/31/32/33/63/64/65/100/255/256/1000/100000/2^20
+下的 `getrandbits` 结果与 `randbytes(10MB)` 的 SHA-256 与 python3.14 完全一致；
+`randbytes(10MB)` 0.10s，`getrandbits(8Mbit)` 0.01s。
+
+**实测**：`test_random` 由挂起（240s 超时）变为 Ran 116，2F／4E／3S；`test_zlib` 由挂起变为
+Ran 79，2F／3E／2S。门禁 `:runtime:test :embedding:test` 全绿。
