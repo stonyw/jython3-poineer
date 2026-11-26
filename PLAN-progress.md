@@ -6096,3 +6096,24 @@ OverflowError；`nan` → ValueError。`test_datetime` 由 rc=70 变为 Ran 3614
 1，被这两个脚本立刻抓到并修回）。
 
 门禁 `:runtime:test :embedding:test` 全绿。
+
+## M6-f 切片 6：`struct` 与 `select` 的越界路径（2026-11-27）
+
+**`struct`**：`test_struct` 连吃两个 Java 异常，均是越界位置未按参考拒绝。
+
+- `pack_into(fmt, buf, sys.maxsize, …)`：`normalize` 用 `at + needed > length` 判容量，
+  `at = sys.maxsize` 时求和溢出成负数，条件为假，随后 `(int) at` 变 -1 → `arraycopy`
+  `destination index -1`。改为 `at > length || needed > length - at`（不再溢出），
+  报错文案里的「至少 N 字节」用 `BigInteger` 求 `at + needed`，与参考打印的
+  `9223372036854775811` 一致。
+- `unpack_from('0p', b'')`：宽度 0 的 Pascal 串走 `min(data[at], width-1)` 得到 -1，
+  `copyOfRange(at+1, at+0)` 抛 `length -1`。宽度 0 直接返回 `b''`，与参考一致。
+
+**`select`**：`test_select_mutated` 用 SIGALRM 在 `select.select()` 建立监视集期间清空传入
+列表，`SelectModule.items` 返回的是 `PyList.getItems()` 的**活列表**，迭代时抛
+`ConcurrentModificationException` 终止进程。改为进入调用时复制（参考的 `seq2set` 同样先把
+序列拷进自己的数组）。
+
+**实测**：`test_struct` 由 rc=70 变为 Ran 44，9F／7E／2S；`test_select` 由 rc=70 变为
+Ran 6，1F／2E／1S（余项是 epoll／kqueue／poll／devpoll 未实现，属已知缺口）。
+门禁 `:runtime:test :front-native314:test :embedding:test` 全绿。

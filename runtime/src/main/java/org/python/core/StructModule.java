@@ -250,17 +250,21 @@ final class StructModule {
         if (at < 0) {
             throw fail("offset %d out of range for %d-byte buffer", offset, length);
         }
-        if (at + needed > length) {
+        if (at > length || needed > length - at) {
             if (offset < 0) {
                 throw fail(writing ? "no space to pack %d bytes at offset %d"
                         : "not enough data to unpack %d bytes at offset %d", needed, offset);
             }
+            // `at + needed` overflows a long for an offset near sys.maxsize; the reference prints the
+            // sum it computed in a Python int, so the message keeps the exact number.
+            java.math.BigInteger required =
+                    java.math.BigInteger.valueOf(at).add(java.math.BigInteger.valueOf(needed));
             throw fail(unpacking
-                    ? "unpack_from requires a buffer of at least %d bytes for unpacking %d bytes "
+                    ? "unpack_from requires a buffer of at least %s bytes for unpacking %d bytes "
                             + "at offset %d (actual buffer size is %d)"
-                    : "pack_into requires a buffer of at least %d bytes for packing %d bytes "
+                    : "pack_into requires a buffer of at least %s bytes for packing %d bytes "
                             + "at offset %d (actual buffer size is %d)",
-                    at + needed, needed, offset, length);
+                    required, needed, offset, length);
         }
         return (int) at;
     }
@@ -506,7 +510,10 @@ final class StructModule {
             case 'c' -> PyBytes.of(new byte[] {data[at]});
             case 's' -> PyBytes.of(Arrays.copyOfRange(data, at, at + item.width));
             case 'p' -> {
-                int length = item.width == 0 ? 0 : Math.min(data[at] & 0xff, item.width - 1);
+                if (item.width == 0) {
+                    yield PyBytes.of(new byte[0]);
+                }
+                int length = Math.min(data[at] & 0xff, item.width - 1);
                 yield PyBytes.of(Arrays.copyOfRange(data, at + 1, at + 1 + length));
             }
             case 'e' -> PyFloat.of(fromHalf((int) bits(data, at, 2, little)));

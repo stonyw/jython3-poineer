@@ -291,7 +291,9 @@ final class SelectModule {
 
     private static List<PyObject> items(PyObject sequence) {
         if (sequence instanceof PyList list) {
-            return list.getItems();
+            // Snapshot: a signal handler may clear the list while the call is being set up, which the
+            // reference never sees because it copies the sequence into its fd set first.
+            return new ArrayList<>(list.getItems());
         }
         if (sequence instanceof PyTuple tuple) {
             List<PyObject> items = new ArrayList<>(tuple.size());
