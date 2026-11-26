@@ -108,6 +108,12 @@ public final class Symtable {
         Entry annotationBlock;
         final LinkedHashMap<String, Integer> symbols = new LinkedHashMap<>();
         final List<String> varnames = new ArrayList<>();
+        /**
+         * Names an inlined comprehension binds here but that this block otherwise reaches as a
+         * global. CPython gives the target its own fast local anyway, so the loop's writes stay
+         * inside the comprehension; this list tells the compiler to reserve one.
+         */
+        final List<String> shadowTargets = new ArrayList<>();
         final List<Entry> children = new ArrayList<>();
         final List<Directive> directives = new ArrayList<>();
 
@@ -715,6 +721,18 @@ public final class Symtable {
                     if (!isFreeInAnyChild(comp, name)) {
                         compFree.remove(name);
                     }
+                }
+            }
+            if ((onlyFlags & DEF_COMP_ITER) != 0) {
+                Integer parentScope = scopes.get(name);
+                // A target this block only sees as a global still gets a fast local of its own:
+                // CPython's inlined loop writes to it and restores the global afterwards. A
+                // nonlocal target cannot be shadowed here because a localsplus entry carries one
+                // name and this runtime keys its slots by name; that gap is named in the
+                // hard-wall list.
+                if (parentScope != null && parentScope != LOCAL && parentScope != CELL
+                        && parentScope != FREE && !ste.shadowTargets.contains(name)) {
+                    ste.shadowTargets.add(name);
                 }
             }
         }

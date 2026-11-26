@@ -36,7 +36,7 @@ import java.util.zip.GZIPInputStream;
  * separators programs guess at are the two the reference does not accept. Named sequences are a
  * {@code unicodedata.lookup} feature only; {@code \N{...}} refuses them, and so does this table.
  */
-final class UnicodeNames {
+public final class UnicodeNames {
 
     private UnicodeNames() {}
 
@@ -55,7 +55,7 @@ final class UnicodeNames {
     }
 
     /** The character a name stands for, or {@code -1} where the reference knows no such name. */
-    static int codePointOf(String name) {
+    public static int codePointOf(String name) {
         String folded = fold(name);
         Integer known = Table.CODES.get(folded);
         if (known != null) {

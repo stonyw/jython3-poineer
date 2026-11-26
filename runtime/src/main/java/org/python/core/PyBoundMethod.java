@@ -186,7 +186,11 @@ public final class PyBoundMethod extends PyObject {
             case "__get__" -> function == null && wrapped == null
                     ? Slots.DECLINED
                     : new PyNativeFunction("__get__", (args, kwNames) -> rebind(args, kwNames));
-            default -> Slots.DECLINED;
+            // `method_getattro` falls back to the wrapped function for every name the method type
+            // does not own, so `m.__code__`, `m.__globals__` and `m.__defaults__` answer the
+            // function's own attribute and a missing one is refused in the function's words
+            // ("'function' object has no attribute ..."). A built-in method has no such fallback.
+            default -> function != null ? function.getAttr(attribute) : Slots.DECLINED;
         };
     }
 

@@ -201,6 +201,14 @@ public final class Compiler {
             if (entry.type == Symtable.FUNCTION_BLOCK && !varNames.contains(RETURN_TEMP)) {
                 varNames.add(RETURN_TEMP);
             }
+            for (String name : entry.shadowTargets) {
+                // An inlined comprehension's target gets its own fast local even where this block
+                // only reaches the name as a global; the loop saves and restores it, so the
+                // global itself is untouched.
+                if (!varNames.contains(name)) {
+                    varNames.add(name);
+                }
+            }
             if ((annotationScope || typeParamValueScope) && parent != null) {
                 // CPython lists a type parameter ahead of the other free variables in the code
                 // objects that carry a generic declaration's body (annotations, `type` values and
@@ -1211,6 +1219,11 @@ public final class Compiler {
         CodeBuilder.Label loop = builder.newLabel();
         CodeBuilder.Label otherwise = builder.newLabel();
         CodeBuilder.Label end = builder.newLabel();
+        // A loop body inside an `except*` block may break or continue: the jump never leaves the
+        // handler, so the reference's refusal (checked by `break`/`continue`/`return`) does not
+        // apply here. A `try ... except*` nested in the body sets the flag again for its handlers.
+        boolean outerExceptStar = inExceptStar;
+        inExceptStar = false;
         builder.mark(loop);
         expression(ast(node.field("test")));
         builder.at(node);
@@ -1247,6 +1260,7 @@ public final class Compiler {
             // even the conditional jump, so the rest of the block has no source line to land on.
             deadCode = true;
         }
+        inExceptStar = outerExceptStar;
         return tail;
     }
 
@@ -1335,6 +1349,10 @@ public final class Compiler {
         CodeBuilder.Label loop = builder.newLabel();
         CodeBuilder.Label exhausted = builder.newLabel();
         CodeBuilder.Label end = builder.newLabel();
+        // `break`/`continue` in a loop nested in an `except*` handler never leave the handler, so
+        // the refusal does not reach them; see `whileStatement`.
+        boolean outerExceptStar = inExceptStar;
+        inExceptStar = false;
         builder.mark(loop);
         builder.emitJump(Opcodes.FOR_ITER, exhausted);
         int savedBase = stackBase;
@@ -1367,6 +1385,7 @@ public final class Compiler {
             builder.atLine(state.breakLine);
             emitImplicitReturn();
         }
+        inExceptStar = outerExceptStar;
         return tail;
     }
 
@@ -1379,6 +1398,9 @@ public final class Compiler {
         expression(ast(node.field("iter")));
         builder.at(node);
         builder.emit(Opcodes.GET_AITER);
+        // Same rule as the two synchronous loops: a loop inside an `except*` handler may break.
+        boolean outerExceptStar = inExceptStar;
+        inExceptStar = false;
 
         int savedBase = stackBase;
         CodeBuilder.Label loop = builder.newLabel();
@@ -1425,6 +1447,7 @@ public final class Compiler {
         builder.emit(Opcodes.END_ASYNC_FOR);
         block(node.field("orelse"));
         builder.mark(end);
+        inExceptStar = outerExceptStar;
     }
 
     private void returnStatement(Ast node) {
@@ -4428,7 +4451,7 @@ public final class Compiler {
         if (scope.classBody && inlinedComp > 0) {
             // A class namespace is not visible inside an inlined comprehension: only the
             // comprehension's own targets and genuine free variables stay in the frame.
-            if (fastHidden(name)) {
+            if (fastHidden(name) && where != Symtable.FREE) {
                 loadFastName(name);
             } else if (scope.isClassFree(name) || where == Symtable.CELL
                     || where == Symtable.FREE) {
@@ -4484,6 +4507,13 @@ public final class Compiler {
             } else {
                 builder.emit(Opcodes.LOAD_NAME, builder.addName(name));
             }
+            return;
+        }
+        if (fastHidden(name) && where != Symtable.FREE) {
+            // Inside an inlined comprehension the loop's target shadows the same name's ordinary
+            // binding here, including a global one. A free variable keeps its cell: the slot holds
+            // the box, so `LOAD_FAST` would hand out the cell itself.
+            loadFastName(name);
             return;
         }
         switch (where) {

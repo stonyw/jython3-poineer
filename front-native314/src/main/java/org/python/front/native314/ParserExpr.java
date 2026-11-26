@@ -135,7 +135,10 @@ abstract class ParserExpr extends Peg {
             int start = mark();
             if (isOp("*")) {
                 advance();
-                Ast value = bitwiseOr();
+                // `starred_expression` — the form calls and displays use — takes a full
+                // `expression` after the star, which is why `f(*[] or [2])` parses. The star of an
+                // assignment target (`star_expression`) stays at `bitwise_or`.
+                Ast value = expression();
                 return at(Ast.node("Starred", "value", value, "ctx", Ast.node("Load")), start);
             }
             return namedExpression();
@@ -498,12 +501,13 @@ abstract class ParserExpr extends Peg {
             if (isOp("**")) {
                 int kstart = mark();
                 advance();
-                Ast value = bitwiseOr();
+                // `kwargs` takes a full `expression`, so `f(**{} or {'a': 2})` parses.
+                Ast value = expression();
                 keywords.add(at(Ast.node("keyword", "arg", null, "value", value), kstart));
             } else if (isOp("*")) {
                 int astart = mark();
                 advance();
-                Ast value = bitwiseOr();
+                Ast value = expression();
                 args.add(at(Ast.node("Starred", "value", value, "ctx", Ast.node("Load")),
                         astart));
             } else if (isIdentifier() && isOpAt(1, "=")) {
@@ -552,7 +556,8 @@ abstract class ParserExpr extends Peg {
         int start = mark();
         if (isOp("*")) {
             advance();
-            Ast value = bitwiseOr();
+            // `starred_expression` again: the star of a subscript takes an `expression`.
+            Ast value = expression();
             return at(Ast.node("Starred", "value", value, "ctx", Ast.node("Load")), start);
         }
         return slice();
@@ -1569,10 +1574,17 @@ abstract class ParserExpr extends Peg {
             }
             if (isOp("(")) {
                 int saved = mark();
-                expectOp("(");
-                Ast inner = pattern();
-                if (eatOp(")")) {
-                    return inner;
+                // `group_pattern` is one choice and `sequence_pattern` the next; a `()` that cannot
+                // be a group is a zero-element sequence pattern, which is why the attempt has to
+                // give the tokens back rather than end the rule.
+                try {
+                    expectOp("(");
+                    Ast inner = pattern();
+                    if (eatOp(")")) {
+                        return inner;
+                    }
+                } catch (Fail fail) {
+                    // not a group pattern; fall through to the sequence form
                 }
                 reset(saved);
                 return sequencePattern('(', ')');
@@ -1596,16 +1608,20 @@ abstract class ParserExpr extends Peg {
 
     private Ast literalPattern() {
         int start = mark();
+        return at(Ast.node("MatchValue", "value", complexNumber()), start);
+    }
+
+    /** {@code complex_number}: a signed real part, optionally followed by {@code ± imaginary}. */
+    private Ast complexNumber() {
+        int start = mark();
         Ast first = signedNumber();
         if (isOp("+") || isOp("-")) {
             String op = isOp("-") ? "Sub" : "Add";
             advance();
             Ast imag = signedNumber();
-            Ast binOp = at(Ast.node("BinOp", "left", first, "op", Ast.node(op), "right", imag),
-                    start);
-            return at(Ast.node("MatchValue", "value", binOp), start);
+            return at(Ast.node("BinOp", "left", first, "op", Ast.node(op), "right", imag), start);
         }
-        return at(Ast.node("MatchValue", "value", first), start);
+        return first;
     }
 
     /** {@code signed_number}/{@code signed_real_number}: a NUMBER, optionally prefixed by '-'. */
@@ -1695,7 +1711,8 @@ abstract class ParserExpr extends Peg {
             return span(Ast.node("Constant", "value", Boolean.FALSE, "kind", null), start, start);
         }
         if (type() == Tokens.NUMBER || isOp("-")) {
-            return signedNumber();
+            // A mapping key is a `literal_expr`, so a complex literal such as `-0-0j` is a key.
+            return complexNumber();
         }
         if (type() == Tokens.STRING || type() == Tokens.FSTRING_START) {
             return strings();

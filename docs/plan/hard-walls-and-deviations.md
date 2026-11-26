@@ -115,16 +115,20 @@ datagram `recvfrom` 的双次 `receive`（NPE 根因）已在 2026-11-25 修掉�
   `_ssl` 如实报告自己不是 OpenSSL（文件头已说明版本常量不给 OpenSSL 放假版本），因此这 4 例按参考
   的版本门 skip。另外 2 个 skip（`test_case_md5_huge`／`_uintmax`）与参考相同，是机器内存不足。
 
-### 3.5 `method.__type_params__` 未回落 `__func__`（观察，未修）
+### 3.5 `method.__type_params__` 未回落 `__func__`（观察，已修 2026-11-26）
 
 **参考怎么做**：`method_getattro` 在方法对象自身的属性表里找不到名字时，转去 `__func__` 上找，
 因此 `E().m.__type_params__` 能读出被绑函数的类型参数。
 
-**我方为什么做不到（当前）**：`PyBoundMethod.getAttr` 只答 `__self__`／`__name__`／`__doc__`／
+**我方为什么做不到（当时）**：`PyBoundMethod.getAttr` 只答 `__self__`／`__name__`／`__doc__`／
 `__qualname__` 等少数自有属性，未知属性直接 `AttributeError`，没有走 `__func__` 回落。
 
-**影响哪些用例**：本轮探针 `/tmp/p_mangle2.py` 的最后一行；未见于已跑测试的红项。属独立缺口，
-与类型参数 mangle 本身无关（mangle 已与参考逐行一致）。
+**处置**：`PyBoundMethod.getAttr` 的落空分支改为把问题交给被绑函数，与参考同一语义与同一句
+`AttributeError`（`'function' object has no attribute ...`）；`__type_params__`、`__code__`、
+`__globals__`、`__defaults__`、`__kwdefaults__`、`__dict__` 一并可读。内建方法（`list.append` 一类）
+没有函数可回落，行为不变。`test_dis` 的导入因此越过 `Method.__code__` 一行，见 §3.16。
+
+**影响哪些用例**：原探针的最后一行已转正；`test_dis` 的下一处阻断是 `co_linetable`（§3.16）。
 
 ### 3.6 `_pickle` 用参考纯 Python 引擎承载，缺 C 状态机的可观察面（2026-11-25）
 
@@ -444,12 +448,66 @@ POSIX fd 语义。`jy3.bat` 由 Gradle `startScripts` 生成，`sys.platform` �
 只说明缺口不在「一个批处理」，不足以宣称支持。本轮在 macOS 主机制作，无法执行任何 Windows 用例，按
 约定停手；要推进需先有 Windows CI 或主机，再补 `nt` 后端、布局与 `sysconfig` 的 Windows scheme。
 
-### 3.15 推导式的 `global` 目标名（2026-11-26）
+### 3.15 推导式的 `global`／`nonlocal` 目标名（2026-11-26）
 
-参考给列表/集合/字典推导式各建一个符号表块，目标名在块内一律是快速局部，所以
-`{g: None for g in range(10)}` 不会碰到外层 `global g`。本运行时的推导式是内联循环，目标名只在
-「外层作用域有快速槽位」时才能保存/恢复（`Compiler.slotOrNone`）；外层把目标名声明成 `global`／
-`nonlocal` 时 `storeName` 仍按外层找槽位并抛 `IllegalStateException: no slot for 'g'`。影响：
-`test_dictcomps` 的两个 `test_scope_isolation_from_global` 导入即失败（模块级用例因此整块不可发现），
-台账停在 `test_dictcomps`。`Subscript`／`Attribute` 目标（`[v for d[k] in pairs]`）与「外层是普通
-局部」的遮蔽已在本轮修好，见 `PLAN-progress.md`「P1 第 4 项」。
+参考给每个内联推导式的目标在自己那个块里当快速局部，于是 `{g: None for g in range(10)}` 不碰外层
+`global g`，而 `co_varnames` 里确实多出一个 `g`。
+
+**已修（global／类体／模块）**：符号表把推导式并回外层块时，若外层只把目标当全局，就给该块记一条
+`shadowTargets`；`Compiler.collectSymbols` 据此在 `co_varnames` 末尾留一个快速槽位，`loadName` 在
+函数作用域也先看 `fastHidden`（原先只有模块/类体看），循环进出用这个槽位保存与恢复，全局原值不变。
+`test_dictcomps` 的两个 `test_scope_isolation_from_global`、同一份代码的模块级与类体版本，在 jy3 与
+3.14.10 下同解（`{g: None for g in range(3)}` 后 `g` 仍是原值）。
+
+**未修（nonlocal）**：参考此处让同一个名字同时占 `co_varnames` 与 `co_freevars` 两格（localsplus
+kinds 分别是 LOCAL 与 FREEVAR）；本运行时的 localsplus 按名字去重
+（`NativeCode.buildLocalNames`），一格不能既是快速局部又是自由变量，`nonlocal` 目标因此仍按自由
+变量读写。影响：`test_listcomps` 经 `compile()` 跑的 `test_in_class_scope_with_nonlocal` 一类执行级
+用例（导入级台账看不到）；修法要把局部表从「按名字」改成「按槽位」，属运行时结构改动。
+
+### 3.16 全量导入台账余下的红项（2026-11-26）
+
+全量 433 个模块的导入结果见 [regrtest-ledger.md](regrtest-ledger.md)。除缺 C 模块与平台专属，
+以下红项是本运行时自己的缺口，按性质分三类。
+
+**本轮顺带修掉的 9 处**（导入级可见，明细见「P1 第 4 项」）：
+
+| # | 症状 | 修法 |
+|---|---|---|
+| 1 | 推导式目标名在外层是 `global` 时 `no slot for 'g'` | 见 §3.15（符号表记 `shadowTargets`，编译器留槽位） |
+| 2 | `except*` 处理器里嵌 `for`／`while`／`async for` 的 `break`／`continue` 被误判 SyntaxError | 三个循环编译时暂关 `inExceptStar`，处理器边界仍由内层 `try/except*` 重新置位 |
+| 3 | 绑定方法没有 `__code__`／`__globals__` 一类 | `PyBoundMethod.getAttr` 落空转给 `__func__`，见 §3.5 |
+| 4 | `'\N{RS}'` 报 unknown Unicode character name | 字面量解码改用运行时的 `UnicodeNames.codePointOf`（含 CPython 的别名表），不再直连 `Character.codePointOf` |
+| 5 | `spec_from_file_location(..., pathlib.Path)` 报 `expected str, bytes or os.PathLike` | `Importlib.pathString` 先走 `Open.fspath`（`__fspath__` 与 bytes） |
+| 6 | `sys.is_remote_debug_enabled` 缺失，`test_sys`／`test_audit`／`test_remote_pdb` 导入即 AttributeError | 补 `sys.is_remote_debug_enabled()` 恒 False（本运行时没有远端调试钩子，这是诚实的答案） |
+| 7 | `f(*[] or [2])` 报 invalid syntax | `starred_expression`／`kwargs`／星号下标取完整 `expression`（赋值目标仍取 `bitwise_or`） |
+| 8 | `case ():` 报 invalid syntax | 分组模式失败时回退到零元素序列模式 |
+| 9 | `case {-0-0j: ...}` 报 invalid syntax | 映射键按 `literal_expr` 解析复数字面量 |
+
+**结构性（本片不做，具名）**：
+
+- **PEP 646 星号下标**：`tuple[*Ts]`、`(*tuple[int],)`、`Generic[*Ts]` 需要星号别名与
+  `generic_alias_iterator`（参考 3.14 让 `tuple[int]` 迭代出 `*tuple[int]`）。本运行时的编译器在
+  「星号表达式出现在调用/显示/目标之外」处仍抛 `NotImplementedError: ... until slice 5b`。挡住
+  `test_annotationlib`、`test_typing`、`test_type_params`（`class Class3[X, *Y, **Z]` 定义时失败）、
+  `test_genericalias` 四个模块的导入。
+- **嵌套格式说明的二级嵌套字段**：`f'{v:{w:0}.{p:1}}'` 的词法在二级字段的说明段仍发 NUMBER 而非
+  `FSTRING_MIDDLE`，解析器据此拒绝。挡住 `test_fstring`。
+- **CPython 格式的 `co_linetable` 等 code 字段替换**：本运行时的 `co_code`／`co_linetable` 是原生
+  格式（每 unit 16 字节），`code.replace(co_linetable=b'\\xf8')` 这类按 CPython 格式构造的替换无法
+  接受。挡住 `test_dis`（第 228 行 `bug42562`）。
+- **`sys.getsizeof`**：硬墙第 3 条，挡住 `test_marshal`、`test_sys_settrace` 的余项。
+- **内建类型子类化**：M3 切片 2 的具名偏差，`list`／`str` 等作基类仍被拒绝。挡住 `test_enumerate`、
+  `test_functools`（模块级 `class ... (list)`）。
+- **`sys.int_info`**：本运行时的 `int` 是 `BigInteger`，没有「每 digit 30 bit／4 字节」的 C 布局，
+  不编一个数字冒充；`default_max_str_digits` 一类真实字段可由 `Numbers.maxStrDigits` 提供，但缺
+  structseq 面。挡住 `test_embed`、`test_long`。
+- **`sys.thread_info`**：线程是 JVM 线程，不是 `pthread` + `semaphore` 的 C 组合，同样不冒充。
+  挡住 `test_threadsignals`。
+
+**环境／平台（非缺陷，不修）**：`test_subprocess`（macOS 上 `launchctl` 权限）、`test_syslog`
+（无 syslog）、`test_startfile`（Windows）、`test_eintr` 一类信号时序，以及所有缺 C 扩展的模块
+（`_ctypes`、`_tkinter`、`curses`、`_sqlite3`、`_zstd`、`_dbm`、`_gdbm`、`_testlimitedcapi`、
+`_testmultiphase`、`_testcapi`、`_testinternalcapi`、`xxlimited`、`faulthandler`、`_tracemalloc`、
+`_remote_debugging` 等），以及模块自己的 skip 条件（`test_free_threading` 的 GIL、`test_asdl_parser`
+的「非安装版 Python」等）。

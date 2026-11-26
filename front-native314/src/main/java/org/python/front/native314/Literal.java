@@ -287,12 +287,12 @@ final class Literal {
                             "malformed \\N character escape");
                 }
                 next[0] = close + 1;
-                try {
-                    return Character.codePointOf(name);
-                } catch (IllegalArgumentException ex) {
+                int codePoint = org.python.core.UnicodeNames.codePointOf(name);
+                if (codePoint < 0) {
                     throw Decode.unicode(position(body, start), position(body, close),
                             "unknown Unicode character name");
                 }
+                return codePoint;
             }
             default:
                 if (e >= '0' && e <= '7') {

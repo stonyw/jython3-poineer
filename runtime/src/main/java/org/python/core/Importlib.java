@@ -531,8 +531,14 @@ final class Importlib {
     }
 
     private static String pathString(PyObject value) {
-        if (value instanceof PyStr text) {
+        // `spec_from_file_location` runs its location through `os.fspath`, so a `pathlib.Path` (or
+        // anything else answering `__fspath__`) arrives here as the string it stands for.
+        PyObject path = Open.fspath(value);
+        if (path instanceof PyStr text) {
             return text.getValue();
+        }
+        if (path instanceof PyBytes bytes) {
+            return new String(bytes.getValue(), java.nio.charset.StandardCharsets.UTF_8);
         }
         throw Slots.typeError(
                 "expected str, bytes or os.PathLike object, not %s",

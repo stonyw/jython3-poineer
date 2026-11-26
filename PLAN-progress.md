@@ -5818,24 +5818,31 @@ org.python.util.jy3`）；即便做成符号链接，启动器也只把 `-Djy3.p
 启动器与 `sysconfig`），并且必须在 Windows 主机上实测。本项在拿到 Windows 运行环境前不再推进，
 不写不可验证的代码。
 
-## P1 第 4 项：全量 regrtest 台账（2026-11-26，导入级，跑到 `test_dictcomps` 停手）
+## P1 第 4 项：全量 regrtest 台账（2026-11-26，导入级，433 个模块跑完）
 
 台账文件：[regrtest-ledger.md](docs/plan/regrtest-ledger.md)。口径只到「模块能否导入」——逐个在 `jy3` 里
-`import test.<name>`，`ok` 表示用例可被发现，`err` 记异常首行；执行级数字仍由各专题章节记账。本轮跑到
-`test_dict` 为止 **94 个：ok 77／err 17**，都是既有缺失（`_ctypes`、`msvcrt`、`curses`、`_tkinter`、
-`xxsubtype` 一类），没有新的执行级结论。
+`import test.<name>`，`ok` 表示用例可被发现，`err` 记异常首行；执行级数字仍由各专题章节记账。**全部
+433 个模块：ok 357／err 76**（上一批停在 `test_dict`，94 个）。`err` 中绝大多数是缺 C 模块、平台专属
+或模块自己的 skip 条件，逐类见 [hard-walls-and-deviations.md](docs/plan/hard-walls-and-deviations.md) §3.16。
 
-停在 `test_dictcomps` 是编译器的一处真缺口，台账顺带把它挖了出来：**推导式目标不限于名字**。
+全量导入顺带挖出 **9 处真缺陷**，全部当场修掉（不改 `Lib/`、不改断言、不把 skip 记成通过）：
 
-- 已修：`[v for d[k] in pairs]`／`[v for c.attr in pairs]` 的 `Subscript`／`Attribute` 目标原先直接
-  `IllegalStateException`（`collectTargetNames` 只认 Name/Tuple/List/Starred），现在照 `storeTarget`
-  落成下标／属性赋值，且这类目标没有快速局部可保存（不参与 `LOAD_FAST_AND_CLEAR` 的进出）。
-  `test_coroutines` 的导入由此恢复。
-- 已修一半：`{k: v for v in range(3) for k in (v,)}` 这类**目标名在外层已是快速局部**的推导式，
-  现在只保存有槽位的名字（`slotOrNone`），`test_scope_isolation` 的局部遮蔽正确。
-- 未修：`{g: None for g in range(10)}`，外层把 `g` 声明成 `global` 时，内联推导式仍按外层作用域找
-  `g` 的快速槽位（`storeName` 抛 `no slot for 'g'`）。参考给推导式建自己的符号表块、目标名在块内是
-  局部；本运行时的内联实现只在有槽位时才能遮蔽。修它要把推导式目标名放进推导式自己的块（或按
-  「目标一律当作块内局部」处理），属编译器下一片，具名于
-  [hard-walls-and-deviations.md](docs/plan/hard-walls-and-deviations.md) §3.15。台账因此停在
-  `test_dictcomps`，其余 200 余个模块未测，不以「导入过 94 个」冒充全量。
+- 编译器 2 处：推导式目标名在外层是 `global` 时按外层找快速槽位而抛 `no slot`（改为符号表记
+  `shadowTargets`、编译器在 `co_varnames` 末尾留槽位，`test_dictcomps` 的两个
+  `test_scope_isolation_from_global` 与模块级/类体同解，§3.15）；`except*` 处理器里嵌
+  `for`／`while`／`async for` 的 `break`／`continue` 被误判 SyntaxError（三个循环编译时暂关
+  `inExceptStar`，`test_except_star` 导入恢复）。
+- 运行时 4 处：`PyBoundMethod.getAttr` 落空转给 `__func__`（`m.__code__`／`__globals__` 一类，
+  §3.5）；`\N{...}` 字面量改用 `UnicodeNames` 的 CPython 别名表（`\N{RS}`，`test_configparser`）；
+  `Importlib.pathString` 先走 `os.fspath`（`spec_from_file_location` 收 `pathlib.Path`，
+  `test_build_details`）；补 `sys.is_remote_debug_enabled()` 恒 False（`test_sys`／`test_audit`／
+  `test_remote_pdb`）。
+- 解析器 3 处：`*`／`**` 实参与星号下标取完整 `expression`（`f(*[] or [2])`，`test_grammar`）；
+  `case ():` 在分组模式失败时回退零元素序列模式（`test_patma`）；映射键按 `literal_expr` 解析复数
+  （`case {-0-0j: ...}`，`test_patma`）。
+
+仍红的导入缺口按结构性具名于 §3.16，本片不做：PEP 646 星号下标（`tuple[*Ts]`／`Generic[*Ts]`，挡住
+`test_annotationlib`、`test_typing`、`test_type_params`、`test_genericalias`）、二级嵌套格式说明
+（`test_fstring`）、CPython 格式的 `co_linetable` 替换（`test_dis`）、`sys.getsizeof`（硬墙第 3 条，
+`test_marshal`）、内建类型子类化（`test_enumerate`／`test_functools`）、`sys.int_info`
+（`test_embed`／`test_long`）、`sys.thread_info`（`test_threadsignals`）。

@@ -2614,6 +2614,15 @@ public final class PyRuntime {
                         + "conversion.\n"
                         + "\n"
                         + "If maxdigits is 0, the limit is disabled."));
+        // 3.14 added `sys.is_remote_debug_enabled()` for the remote-debugging hooks a build may
+        // carry. This runtime compiles none, so the answer is False; `test_sys`, `test_audit` and
+        // `test_remote_pdb` all read it at module scope before deciding what to test.
+        sys.set("is_remote_debug_enabled", noArguments(
+                "is_remote_debug_enabled", () -> PyBool.FALSE,
+                "is_remote_debug_enabled($module, /)\n"
+                        + "--\n"
+                        + "\n"
+                        + "Return True if the interpreter was built with remote debugging support."));
         // `asyncio.base_events` reads this pair around `run_forever`; the value is bookkeeping here for
         // the reason the field comment gives.
         sys.set("get_coroutine_origin_tracking_depth", noArguments(
