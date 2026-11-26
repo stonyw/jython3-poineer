@@ -5846,3 +5846,35 @@ org.python.util.jy3`）；即便做成符号链接，启动器也只把 `-Djy3.p
 （`test_fstring`）、CPython 格式的 `co_linetable` 替换（`test_dis`）、`sys.getsizeof`（硬墙第 3 条，
 `test_marshal`）、内建类型子类化（`test_enumerate`／`test_functools`）、`sys.int_info`
 （`test_embed`／`test_long`）、`sys.thread_info`（`test_threadsignals`）。
+
+## P1 第 5 项：内建类型子类化（2026-11-26，`enumerate`／`functools.partial` 做实）
+
+台账把 `test_enumerate`（模块级 `class MyEnum(enumerate)`）与 `test_functools`
+（`class CPartialSubclass(c_functools.partial)`）记成 import 失败，原因是 `Classes.canDeriveFrom`
+只放行 `deque` 一类。本项按 `PyDequeSubclass` 的既有模板把这两个类型做实：值仍由原生字段承载，
+子类只多一个字典。
+
+- `enumerate`：`Enumerate.Cursor` 由 `final` 改为包内可继承，构造带 `PyType kind`，`__repr__` 用
+  `getType().qualifiedName()`；`counted(kind, …)`／`viaNew(kind, …)` 在 `kind == PyType.ENUMERATE`
+  时建 `Cursor`，否则建新的 `PyEnumSubclass`（`PyDict dictionary` + `SubclassValue` 六个覆写）；
+  `__reduce__` 首元素改为 `cursor.getType()`，子类 pickle 保留类型。
+- `functools.partial`：`Partial` 改为可继承并实现 `Descriptors.Protocol`，构造带 `PyType kind`；
+  补 `dictionary`、`bound`（保持 `p.args is p.args`）、`placeholders`；`getAttr`／`setAttr`／
+  `delAttr` 走 `SubclassValue`，只读字段 `func`／`args`／`keywords` 仍按参考抛
+  `AttributeError("readonly attribute")`；`__call__` 在类里声明时走 `SubclassValue`，否则走原
+  `partialCall`；`__reduce__` 带上 `bound`／`dictionary` 并在 `restored` 里校验、复制；
+  `asAttribute` 让 `p.func` 这类读取绑到实例（`obj == null` 时返回自身）。
+- 门点：`Classes.canDeriveFrom` 增 `ENUMERATE`／`PARTIAL`；`Classes.construct` 的 kind 分支接
+  `Enumerate.viaNew`／`FunctoolsModule.newPartial`；`TypeDict.enumeratesNew` 传 `kind`；
+  `TypeDict.makesItsOwnValues` 放行两者；`PyType.hasWeakRefList()` 放行 `PARTIAL`；
+  `Weakref.isWeakrefable` 放行 `FunctoolsModule.Partial`；`Slots.Indexed.nextOrNull` 把
+  `StopIteration` 当结束、`Slots.lengthHint` 走 `__length_hint__` 特殊方法。
+- 复测（`jy3 -m test.test_enumerate`／`-m test.test_functools`，同一份 Homebrew CPython 3.14.10
+  标准库）：`test_enumerate` **105 例：97 ok／7F／1E**；`test_functools` **325 例：284 ok／
+  22F／18E／1S**。此前两模块均在 import 即失败（0 例可跑）。
+- 余项具名（与本项无关，未动）：`test_enumerate` 的 7 个 `test_tuple_reuse` 与
+  `test_bug1229429` 依赖 CPython 的引用计数与 tuple 复用（JVM 无引用计数，结构性，见 §3.16）；
+  `test_functools` 的余项集中在 `_functools.reduce` 缺失、`cmp_to_key`、`lru_cache`、
+  `singledispatch`、`update_wrapper` 与 lazy import 等既有缺口。
+- `list`／`str` 等其余内建仍拒绝作基类，与 M3 切片 2 的具名偏差一致，本项不改。
+

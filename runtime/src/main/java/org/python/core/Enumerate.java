@@ -44,11 +44,6 @@ final class Enumerate {
     private Enumerate() {
     }
 
-    /** {@code enum_new_impl}: the count already read, and the source not yet walked. */
-    static PyObject over(PyObject source, BigInteger at) {
-        return new Cursor(Slots.iterator(source), at);
-    }
-
     /** The two parameters of {@code enumerate}, in the order both of its argument paths name them. */
     private static final String[] NAMES = {"iterable", "start"};
 
@@ -71,18 +66,18 @@ final class Enumerate {
             } else if (keywords == 2) {
                 if ("start".equals(kwNames[0])) {
                     named(kwNames, 1, "iterable");
-                    return counted(args[1], args[0]);
+                    return counted(PyType.ENUMERATE, args[1], args[0]);
                 }
                 named(kwNames, 0, "iterable");
                 named(kwNames, 1, "start");
             }
-            return counted(args[0], args[1]);
+            return counted(PyType.ENUMERATE, args[0], args[1]);
         }
         if (given == 1) {
             if (keywords == 1) {
                 named(kwNames, 0, "iterable");
             }
-            return counted(args[0], null);
+            return counted(PyType.ENUMERATE, args[0], null);
         }
         if (positional == 0) {
             throw Slots.typeError("enumerate() missing required argument 'iterable'");
@@ -98,9 +93,9 @@ final class Enumerate {
      * names the call did use are looked at, so {@code enumerate.__new__(enumerate, x=1)} is about the
      * argument that never arrived rather than the one that has no name.
      */
-    static PyObject viaNew(PyObject[] args, String[] kwNames) {
+    static PyObject viaNew(PyType kind, PyObject[] args, String[] kwNames) {
         PyObject[] given = Arguments.unpackKeywords("enumerate", args, kwNames, NAMES, 1, 2);
-        return counted(given[0], given[1]);
+        return counted(kind, given[0], given[1]);
     }
 
     /** {@code check_keyword}: the name that position of this hand-written path allows. */
@@ -118,18 +113,28 @@ final class Enumerate {
      * iterable, and the absence of a start is the parameter's own default rather than a value to be read, so
      * {@code enumerate(1, start='x')} complains about the string and never asks the integer to be walked.
      */
-    private static PyObject counted(PyObject source, PyObject start) {
-        return over(source, start == null ? BigInteger.ZERO : Numbers.asIndex(start));
+    private static PyObject counted(PyType kind, PyObject source, PyObject start) {
+        BigInteger at = start == null ? BigInteger.ZERO : Numbers.asIndex(start);
+        PyIterator walk = Slots.iterator(source);
+        return kind == PyType.ENUMERATE
+                ? new Cursor(kind, walk, at)
+                : new PyEnumSubclass(kind, walk, at);
     }
 
     /** {@code enum_reduce}: {@code "O(On)"}, the type as its own callable and the count it would resume at. */
     private static PyObject reduce(PyObject self) {
         Cursor cursor = (Cursor) self;
-        return PyTuple.of(PyType.ENUMERATE, PyTuple.of(cursor.source, PyInt.of(cursor.at)));
+        return PyTuple.of(cursor.getType(), PyTuple.of(cursor.source, PyInt.of(cursor.at)));
     }
 
-    /** CPython's {@code en_sit} and {@code en_index}, the cursor and the count the next pair carries. */
-    private static final class Cursor extends PyIterator {
+    /**
+     * CPython's {@code en_sit} and {@code en_index}, the cursor and the count the next pair carries.
+     *
+     * <p>Not final, and its constructor takes the class it is made as, because a class Python writes
+     * under {@code enumerate} is the same cursor with a dictionary beside it — see
+     * {@link PyEnumSubclass}.
+     */
+    static class Cursor extends PyIterator {
 
         private static final BigInteger ONE = BigInteger.ONE;
 
@@ -138,8 +143,8 @@ final class Enumerate {
 
         private BigInteger at;
 
-        Cursor(PyIterator source, BigInteger at) {
-            super(PyType.ENUMERATE);
+        Cursor(PyType kind, PyIterator source, BigInteger at) {
+            super(kind);
             this.source = source;
             this.at = at;
         }
@@ -151,7 +156,7 @@ final class Enumerate {
 
         @Override
         public String repr() {
-            return "<enumerate object at 0x"
+            return "<" + getType().qualifiedName() + " object at 0x"
                     + Integer.toHexString(System.identityHashCode(this)) + ">";
         }
 

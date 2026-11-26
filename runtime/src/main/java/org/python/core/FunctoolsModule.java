@@ -121,6 +121,11 @@ final class FunctoolsModule {
      * arguments rather than of all of them: {@code partial(func=len)} is refused in the reference too.
      */
     static PyObject newPartial(PyObject[] args, String[] kwNames) {
+        return newPartial(PyType.PARTIAL, args, kwNames);
+    }
+
+    /** {@code partial_new} for a class Python wrote under {@code partial}: the same arguments, its type. */
+    static PyObject newPartial(PyType kind, PyObject[] args, String[] kwNames) {
         int names = kwNames == null ? 0 : kwNames.length;
         int positional = args.length - names;
         if (positional < 1) {
@@ -132,7 +137,78 @@ final class FunctoolsModule {
         for (int i = 0; i < names; i++) {
             keywords.put(PyStr.interned(kwNames[i]), args[positional + i]);
         }
-        return new Partial(args[0], bound, keywords);
+        PyObject function = args[0];
+        if (!Slots.isCallable(function)) {
+            throw Slots.typeError("the first argument must be callable");
+        }
+        if (bound.length > 0 && bound[bound.length - 1] == PLACEHOLDER) {
+            throw Slots.typeError("trailing Placeholders are not allowed");
+        }
+        PyIterator given = Slots.iterator(keywords);
+        PyObject key;
+        while ((key = given.nextOrNull()) != null) {
+            if (keywords.get(key) == PLACEHOLDER) {
+                throw Slots.typeError("Placeholder cannot be passed as a keyword argument");
+            }
+        }
+        if (function instanceof Partial inner) {
+            // `partial(partial(f, a), b)` is the flat pair, which is what `test_nested_optimization`
+            // reads: the inner function, the two argument lists joined, and the outer keywords winning.
+            PyObject[] merged = merged(inner, bound);
+            PyDict both = PyDict.empty();
+            PyIterator stored = Slots.iterator(inner.keywords);
+            PyObject name;
+            while ((name = stored.nextOrNull()) != null) {
+                both.put(name, inner.keywords.get(name));
+            }
+            PyIterator outer = Slots.iterator(keywords);
+            while ((name = outer.nextOrNull()) != null) {
+                both.put(name, keywords.get(name));
+            }
+            Partial flat = new Partial(kind, inner.function, merged, both);
+            if (merged == inner.arguments) {
+                flat.bound = inner.bound;
+            }
+            return flat;
+        }
+        return new Partial(kind, function, bound, keywords);
+    }
+
+    /**
+     * The argument list a nested partial flattens to: the placeholders of the inner list filled from the
+     * outer one, anything the outer list has left over appended.
+     *
+     * <p>{@code _partial_new}'s merger does the same thing with an {@code itemgetter} at call time; the
+     * joined list is what it would produce once the outer values are known, and the count of what is
+     * still open is recomputed from it. An outer list with nothing in it leaves the inner list untouched,
+     * identity and all.
+     */
+    private static PyObject[] merged(Partial inner, PyObject[] outer) {
+        if (outer.length == 0) {
+            return inner.arguments;
+        }
+        if (inner.placeholders == 0) {
+            PyObject[] all = new PyObject[inner.arguments.length + outer.length];
+            System.arraycopy(inner.arguments, 0, all, 0, inner.arguments.length);
+            System.arraycopy(outer, 0, all, inner.arguments.length, outer.length);
+            return all;
+        }
+        java.util.List<PyObject> joined = new java.util.ArrayList<>(
+                inner.arguments.length + outer.length);
+        int taken = 0;
+        for (PyObject argument : inner.arguments) {
+            if (argument == PLACEHOLDER) {
+                joined.add(taken < outer.length ? outer[taken] : PLACEHOLDER);
+                taken++;
+            } else {
+                joined.add(argument);
+            }
+        }
+        int consumed = Math.min(inner.placeholders, outer.length);
+        for (int i = consumed; i < outer.length; i++) {
+            joined.add(outer[i]);
+        }
+        return joined.toArray(new PyObject[0]);
     }
 
     private static PyObject updateWrapper(PyObject[] args, String[] kwNames) {
@@ -360,15 +436,19 @@ final class FunctoolsModule {
      * writes the same three-item tuple the C partial writes, and {@code __setstate__} reads it back,
      * so a partial survives a pickle round trip with its function, arguments and keywords.
      */
-    static final class Partial extends PyObject {
+    static class Partial extends PyObject implements Descriptors.Protocol {
 
         private static final Members METHODS = Members.of(PyType.PARTIAL)
                 .addField("func", "The function to be used by this partial.",
                         self -> ((Partial) self).function)
                 .addField("args", "The positional arguments to be used by this partial.",
-                        self -> PyTuple.of(((Partial) self).arguments))
+                        self -> ((Partial) self).bound)
                 .addField("keywords", "The keyword arguments to be used by this partial.",
                         self -> ((Partial) self).keywords)
+                .addClassNamed("__class_getitem__", (type, args, names) -> {
+                    Arguments.exactlyOne("__class_getitem__()", args, names);
+                    return PyGenericAlias.of((PyType) type, args[0]);
+                })
                 .addNoArgument("__reduce__", Partial::reduced)
                 .addOne("__setstate__", Partial::restored);
 
@@ -376,13 +456,19 @@ final class FunctoolsModule {
 
         private PyObject[] arguments;
 
+        /** The same arguments as a tuple, kept because {@code p.args is p.args} in the reference. */
+        private PyTuple bound;
+
         private PyDict keywords;
+
+        /** {@code partial}'s instance dictionary, which the reference gives every partial a pointer to. */
+        private PyDict dictionary = PyDict.empty();
 
         /** How many of the bound arguments are {@code Placeholder}, or zero for the usual case. */
         private int placeholders;
 
-        Partial(PyObject function, PyObject[] arguments, PyDict keywords) {
-            super(PyType.PARTIAL);
+        Partial(PyType kind, PyObject function, PyObject[] arguments, PyDict keywords) {
+            super(kind);
             if (arguments.length > 0 && arguments[arguments.length - 1] == PLACEHOLDER) {
                 throw Slots.typeError("trailing Placeholders are not allowed");
             }
@@ -401,12 +487,118 @@ final class FunctoolsModule {
             }
             this.function = function;
             this.arguments = arguments;
+            this.bound = PyTuple.of(arguments);
             this.keywords = keywords;
             this.placeholders = holes;
         }
 
+        // --- the descriptor half ---------------------------------------------------------------
+
+        /**
+         * {@code partial_get}: CPython 3.14 made a partial a descriptor, so one stored on a class binds
+         * like a function does.
+         *
+         * <p>A read off the class itself hands back the partial unchanged; a read off a value answers a
+         * {@code method} whose call puts that value after the arguments the partial already holds — which
+         * is what {@code test_partial_as_method} expects of {@code a.meth}.
+         */
+        @Override
+        public PyObject asAttribute(PyObject obj, PyObject owner) {
+            if (obj == null) {
+                return this;
+            }
+            return new PyBoundMethod(obj, this, (receiver, callArgs, callNames) -> {
+                PyObject[] withSelf = new PyObject[callArgs.length + 1];
+                withSelf[0] = receiver;
+                System.arraycopy(callArgs, 0, withSelf, 1, callArgs.length);
+                return Slots.call(this, withSelf, PyBoundMethod.keywordTuple(callNames));
+            });
+        }
+
+        // --- attributes ----------------------------------------------------------------------
+
+        /**
+         * A partial keeps a dictionary, so a read is the class first and the value's own entry after it.
+         *
+         * <p>{@code __dict__} is answered here rather than filed as a row, because the reference's
+         * pointer is on the struct: a subclass files its own descriptor when it introduces the storage,
+         * and the base's answer is this one.
+         */
+        @Override
+        public PyObject getAttr(String name) {
+            if (name.equals("__dict__")) {
+                return dictionary;
+            }
+            return SubclassValue.getAttr(this, dictionary, name);
+        }
+
+        /** The three names {@code partial_getset} files as read-only fields. */
+        private static final java.util.Set<String> READ_ONLY =
+                java.util.Set.of("func", "args", "keywords");
+
+        @Override
+        public PyObject setAttr(String name, PyObject value) {
+            PyObject hook = Specials.lookUp(getType(), "__setattr__");
+            if (hook instanceof PyFunction function) {
+                return function.call(new PyObject[] {this, PyStr.of(name), value}, null);
+            }
+            if (READ_ONLY.contains(name)) {
+                throw Slots.attributeError("readonly attribute");
+            }
+            if (name.equals("__dict__")) {
+                if (!(value instanceof PyDict replacement)) {
+                    throw Slots.typeError(
+                            "__dict__ must be set to a dictionary, not a '%s'",
+                            value.getType().filedName());
+                }
+                dictionary = replacement;
+                return PyNone.INSTANCE;
+            }
+            GenericAttributes.write(this, name, value, dictionary);
+            return PyNone.INSTANCE;
+        }
+
+        @Override
+        public PyObject delAttr(String name) {
+            PyObject hook = Specials.lookUp(getType(), "__delattr__");
+            if (hook instanceof PyFunction function) {
+                return function.call(new PyObject[] {this, PyStr.of(name)}, null);
+            }
+            if (name.equals("__dict__")) {
+                throw Slots.typeError("cannot delete __dict__");
+            }
+            if (READ_ONLY.contains(name)) {
+                throw Slots.attributeError("readonly attribute");
+            }
+            GenericAttributes.delete(this, name, dictionary);
+            return PyNone.INSTANCE;
+        }
+
+        @Override
+        PyDict attributeStore() {
+            return dictionary;
+        }
+
+        @Override
+        void replaceAttributeStore(PyDict store) {
+            dictionary = store;
+        }
+
+        @Override
+        boolean filedByItsClass(String name) {
+            return SubclassValue.filedByItsClass(getType(), name);
+        }
+
         @Override
         public PyObject call(PyObject[] args, PyTuple kwNames) {
+            // A class that declares `__call__` owns the slot, exactly as it does in the reference, where
+            // `type_new` points `tp_call` at `slot_tp_call` for a heap type that overrides the name.
+            return Specials.lookUp(getType(), "__call__") == null
+                    ? partialCall(args, kwNames)
+                    : SubclassValue.call(this, args, kwNames);
+        }
+
+        private PyObject partialCall(PyObject[] args, PyTuple kwNames) {
             int names = kwNames == null ? 0 : kwNames.size();
             int positional = args.length - names;
             PyObject[] all;
@@ -450,6 +642,11 @@ final class FunctoolsModule {
             PyIterator entries = Slots.iterator(merged);
             int index = 0;
             while ((key = entries.nextOrNull()) != null) {
+                if (!(key instanceof PyStr)) {
+                    // `PyObject_Call` refuses the names before the function sees them, which is what a
+                    // keyword added to `p.keywords` after the fact reaches.
+                    throw Slots.typeError("keywords must be strings");
+                }
                 mergedNames[index] = key;
                 values[index] = merged.get(key);
                 index++;
@@ -463,19 +660,48 @@ final class FunctoolsModule {
             return true;
         }
 
+        /**
+         * {@code partial_repr}: {@code functools.partial(...)} with the class's own name first.
+         *
+         * <p>The name is the type's module and qualname, which is why a subclass prints itself rather
+         * than its base. The {@code ...} is CPython's {@code Py_ReprEnter}: a partial that reaches
+         * itself through its own function, an argument or a keyword value is written as an ellipsis.
+         */
         @Override
         public String repr() {
-            StringBuilder text = new StringBuilder("functools.partial(").append(Slots.repr(function));
-            for (PyObject argument : arguments) {
-                text.append(", ").append(Slots.repr(argument));
+            if (enteringRepr(this)) {
+                return "...";
             }
-            PyIterator keys = Slots.iterator(keywords);
-            PyObject key;
-            while ((key = keys.nextOrNull()) != null) {
-                text.append(", ").append(Slots.str(key)).append('=')
-                        .append(Slots.repr(keywords.get(key)));
+            try {
+                // Everything the answer is made of is read before anything is formatted: a `__repr__`
+                // or `__str__` reached below may set state on this partial (GH-144475), and the answer
+                // has to describe the partial as it was when the read began.
+                PyType kind = getType();
+                String name = kind instanceof PyClass ? kind.qualifiedName() : kind.filedName();
+                PyObject callable = function;
+                PyObject[] shown = arguments.clone();
+                PyObject[] names = new PyObject[keywords.size()];
+                PyObject[] values = new PyObject[keywords.size()];
+                PyIterator keys = Slots.iterator(keywords);
+                PyObject key;
+                int index = 0;
+                while ((key = keys.nextOrNull()) != null) {
+                    names[index] = key;
+                    values[index] = keywords.get(key);
+                    index++;
+                }
+                StringBuilder text = new StringBuilder(name).append('(').append(Slots.repr(callable));
+                for (PyObject argument : shown) {
+                    text.append(", ").append(Slots.repr(argument));
+                }
+                for (int i = 0; i < index; i++) {
+                    text.append(", ").append(Slots.str(names[i])).append('=')
+                            .append(Slots.repr(values[i]));
+                }
+                return text.append(')').toString();
+            } finally {
+                leavingRepr(this);
             }
-            return text.append(')').toString();
         }
 
         /**
@@ -489,10 +715,8 @@ final class FunctoolsModule {
          */
         private static PyObject reduced(PyObject self) {
             Partial partial = (Partial) self;
-            PyObject dictionary = Slots.findAttr(partial, "__dict__");
-            PyObject state = PyTuple.of(partial.function, PyTuple.of(partial.arguments),
-                    partial.keywords,
-                    dictionary == null ? PyNone.INSTANCE : dictionary);
+            PyObject state = PyTuple.of(partial.function, partial.bound,
+                    partial.keywords, partial.dictionary);
             return PyTuple.of(partial.getType(), PyTuple.of(partial.function), state);
         }
 
@@ -501,21 +725,58 @@ final class FunctoolsModule {
             if (!(state instanceof PyTuple items) || items.size() != 4) {
                 throw Slots.typeError("invalid partial state");
             }
-            if (!(items.at(1) instanceof PyTuple bound)) {
+            PyObject function = items.at(0);
+            if (!Slots.isCallable(function) || !(items.at(1) instanceof PyTuple supplied)) {
                 throw Slots.typeError("invalid partial state");
             }
-            Partial partial = (Partial) self;
-            partial.function = items.at(0);
-            partial.arguments = bound.elements();
-            partial.keywords = items.at(2) instanceof PyDict keywords ? keywords : PyDict.empty();
+            PyDict keywords = plainDict(items.at(2));
+            PyDict dictionary = plainDict(items.at(3));
+            // A tuple subclass is copied to a plain tuple, which is what `test_setstate_subclasses`
+            // reads off `signature()`; an exact one is kept, so `copy.copy` shares the argument list.
+            PyTuple bound = supplied.getType() == PyType.TUPLE
+                    ? supplied
+                    : PyTuple.of(supplied.elements());
+            if (bound.size() > 0 && bound.at(bound.size() - 1) == PLACEHOLDER) {
+                throw Slots.typeError("trailing Placeholders are not allowed");
+            }
             int holes = 0;
-            for (PyObject argument : partial.arguments) {
-                if (argument == PLACEHOLDER) {
+            for (int i = 0; i < bound.size(); i++) {
+                if (bound.at(i) == PLACEHOLDER) {
                     holes++;
                 }
             }
+            Partial partial = (Partial) self;
+            partial.function = function;
+            partial.bound = bound;
+            partial.arguments = bound.elements();
+            partial.keywords = keywords;
+            partial.dictionary = dictionary;
             partial.placeholders = holes;
             return PyNone.INSTANCE;
+        }
+
+        /**
+         * One of the two mappings a state carries: {@code None} is the empty dict, a dict subclass is
+         * copied to a plain one, and anything else is not a state at all.
+         */
+        private static PyDict plainDict(PyObject value) {
+            if (value == PyNone.INSTANCE) {
+                return PyDict.empty();
+            }
+            PyDict body = PyDict.bodyOf(value);
+            if (body == null) {
+                throw Slots.typeError("invalid partial state");
+            }
+            if (value.getType() == PyType.DICT) {
+                return body;
+            }
+            PyDict copy = PyDict.empty();
+            PyIterator keys = Slots.iterator(body);
+            PyObject key;
+            while ((key = keys.nextOrNull()) != null) {
+                copy.put(key, body.get(key));
+            }
+            return copy;
         }
     }
 }

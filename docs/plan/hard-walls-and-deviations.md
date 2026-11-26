@@ -497,8 +497,12 @@ kinds 分别是 LOCAL 与 FREEVAR）；本运行时的 localsplus 按名字去�
   格式（每 unit 16 字节），`code.replace(co_linetable=b'\\xf8')` 这类按 CPython 格式构造的替换无法
   接受。挡住 `test_dis`（第 228 行 `bug42562`）。
 - **`sys.getsizeof`**：硬墙第 3 条，挡住 `test_marshal`、`test_sys_settrace` 的余项。
-- **内建类型子类化**：M3 切片 2 的具名偏差，`list`／`str` 等作基类仍被拒绝。挡住 `test_enumerate`、
-  `test_functools`（模块级 `class ... (list)`）。
+- **内建类型子类化（已收窄）**：`enumerate` 与 `functools.partial` 已可作基类（P1 第 5 项），
+  `test_enumerate`、`test_functools` 因此可导入并分别跑到 105／325 例；`list`／`str` 等其余内建
+  仍按 M3 切片 2 的具名偏差拒绝作基类，本项不做。
+- **引用计数与 tuple 复用**：`test_enumerate` 的 `test_tuple_reuse`×7 与 `test_bug1229429` 依赖
+  CPython 的 `sys.getrefcount` 与「tuple 释放后复用同一对象」的分配器行为；JVM 没有引用计数，
+  也无法观测对象复用，属于结构性硬墙，不做。
 - **`sys.int_info`**：本运行时的 `int` 是 `BigInteger`，没有「每 digit 30 bit／4 字节」的 C 布局，
   不编一个数字冒充；`default_max_str_digits` 一类真实字段可由 `Numbers.maxStrDigits` 提供，但缺
   structseq 面。挡住 `test_embed`、`test_long`。

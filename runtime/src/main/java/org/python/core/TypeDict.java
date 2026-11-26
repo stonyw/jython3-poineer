@@ -4104,8 +4104,8 @@ final class TypeDict {
      * there, which is the only reason the two would ever disagree about a good call.
      */
     private static PyObject enumeratesNew(PyObject[] args, String[] kwNames, String qualified) {
-        declaredClass(PyType.ENUMERATE, args, kwNames);
-        return Enumerate.viaNew(tail(args, kwNames), kwNames);
+        PyType kind = declaredClass(PyType.ENUMERATE, args, kwNames);
+        return Enumerate.viaNew(kind, tail(args, kwNames), kwNames);
     }
 
     /**
@@ -6500,7 +6500,12 @@ final class TypeDict {
                     || owner == PyType.FILE_IO
                     || owner == PyType.BUFFERED_READER
                     || owner == PyType.BUFFERED_WRITER
-                    || owner == PyType.BUFFERED_RANDOM) {
+                    || owner == PyType.BUFFERED_RANDOM
+                    // `enumerate.__new__` and `partial`'s creator read their arguments before
+                    // `object.__init__` is reached, so a class under either takes extras and throws
+                    // them away: `class MyEnum(enumerate): pass; MyEnum('ab')` is fine.
+                    || owner == PyType.ENUMERATE
+                    || owner == PyType.PARTIAL) {
                 return true;
             }
         }

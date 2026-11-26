@@ -411,7 +411,9 @@ class CursorBuiltinTypesTest {
         assertThat(PyRuntime.builtins().get(PyStr.interned("iter")).getType())
                 .isSameAs(PyType.BUILTIN_FUNCTION);
         assertThat(zipped().getType()).isSameAs(PyType.ZIP);
-        assertThat(Enumerate.over(PyIterator.of(new PyObject[0]), BigInteger.ZERO).getType())
+        assertThat(Enumerate.viaNew(
+                        PyType.ENUMERATE, new PyObject[] {PyIterator.of(new PyObject[0])}, null)
+                .getType())
                 .isSameAs(PyType.ENUMERATE);
     }
 

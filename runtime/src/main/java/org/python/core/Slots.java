@@ -305,13 +305,13 @@ public final class Slots {
                 throw refusal;
             }
         }
-        PyObject declared = Specials.lookUp(source.getType(), "__length_hint__");
+        PyObject special = Dirs.lookupSpecial(source, "__length_hint__");
         // A declaration that cannot be called is no declaration at all: `__length_hint__ = None` on a
         // class is answered by the default, the way CPython's `PyCallable_Check` makes it.
-        if (declared == null || !isCallable(declared)) {
+        if (special == null || !isCallable(special)) {
             return fallback;
         }
-        PyObject answer = Specials.invoke(source, "__length_hint__");
+        PyObject answer = Slots.call(special, new PyObject[0], null);
         if (answer == DECLINED) {
             return fallback;
         }
@@ -535,7 +535,12 @@ public final class Slots {
             try {
                 return Slots.getItem(source, PyInt.of(at++));
             } catch (PyRaise past) {
-                if (!past.value().exceptionType().matches(ExceptionTypes.INDEX_ERROR)) {
+                // `PySeqIter_Next` clears both refusals: `IndexError` is the sequence running out, and
+                // `StopIteration` from a `__getitem__` is the older spelling of the same thing — which is
+                // what `test_enumerate`'s hand-written `A.__getitem__` writes.
+                PyType kind = past.value().exceptionType();
+                if (!kind.matches(ExceptionTypes.INDEX_ERROR)
+                        && !kind.matches(ExceptionTypes.STOP_ITERATION)) {
                     throw past;
                 }
                 return null;

@@ -5,7 +5,8 @@
 > 及异常首行。**这不是用例执行结果**；执行级数字见各专题章节（`test_ensurepip` 32/32、
 > `test_venv` 42 ran/12 ok/4F/16E/10S、`test_bz2` 101 ok/1S 等）。
 >
-> 全部 **433 个模块：ok 357／err 76**。`err` 里绝大多数是缺 C 模块（`_ctypes`、
+> 全部 **433 个模块：ok 359／err 74**（`test_enumerate`／`test_functools` 于 P1 第 5 项转 ok）。`err`
+> 里绝大多数是缺 C 模块（`_ctypes`、
 > `_tkinter`、`curses`、`_sqlite3`、`_zstd`…）、平台专属（`msvcrt`、`winreg`、`epoll`、
 > `kqueue`、`devpoll`、`osx`…）或模块自己的 skip 条件，不构成执行级结论。
 >
@@ -14,9 +15,9 @@
 > 「P1 第 4 项」。仍红的导入缺口按同节具名，其中结构性的是：PEP 646 星号下标
 > （`tuple[*Ts]`，挡住 `test_annotationlib`／`test_typing`／`test_genericalias`）、
 > 嵌套格式说明里的二级嵌套字段（`test_fstring`）、CPython 格式的 `co_linetable` 替换
-> （`test_dis`）、`sys.getsizeof`（硬墙第 3 条，`test_marshal`）、内建类型子类化
-> （`test_enumerate`／`test_functools`）、`sys.int_info`（`test_embed`／`test_long`）与
-> `sys.thread_info`（`test_threadsignals`）。
+> （`test_dis`）、`sys.getsizeof`（硬墙第 3 条，`test_marshal`）、其余内建类型拒作基类
+> （`list`／`str` 等，`test_enumerate`／`test_functools` 已由 P1 第 5 项解锁）、`sys.int_info`
+> （`test_embed`／`test_long`）与 `sys.thread_info`（`test_threadsignals`）。
 
 | # | 模块 | 状态 | 异常（首行） |
 |---|---|---|---|
@@ -135,7 +136,7 @@
 | 113 | `test.test_embed` | err | AttributeError: module 'sys' has no attribute 'int_info'. Did you mean: 'exc_info'? |
 | 114 | `test.test_ensurepip` | ok |  |
 | 115 | `test.test_enum` | ok |  |
-| 116 | `test.test_enumerate` | err | NotImplementedError: subclassing 'enumerate' is not implemented |
+| 116 | `test.test_enumerate` | ok |  |
 | 117 | `test.test_eof` | ok |  |
 | 118 | `test.test_epoll` | err | unittest.case.SkipTest: test works only on Linux 2.6 |
 | 119 | `test.test_errno` | ok |  |
@@ -167,7 +168,7 @@
 | 145 | `test.test_fstring` | err | SyntaxError: invalid syntax |
 | 146 | `test.test_ftplib` | ok |  |
 | 147 | `test.test_funcattrs` | ok |  |
-| 148 | `test.test_functools` | err | NotImplementedError: subclassing 'partial' is not implemented |
+| 148 | `test.test_functools` | ok |  |
 | 149 | `test.test_future_stmt` | ok |  |
 | 150 | `test.test_gc` | ok |  |
 | 151 | `test.test_gdb` | err | unittest.case.SkipTest: test_gdb only works on source builds at the moment. |

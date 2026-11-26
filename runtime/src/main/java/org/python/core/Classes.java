@@ -400,6 +400,12 @@ final class Classes {
                 // `deque` keeps its element list in the same subclass the class dictionary sits beside;
                 // `test_deque` writes `class X(deque)` with `__init__`, `__iter__` and `__slots__`.
                 || base == PyType.DEQUE
+                // `enumerate` and `functools.partial` are the two callables a class Python writes under
+                // directly: `test_enumerate` is `class MyEnum(enumerate)` and `test_functools` is
+                // `class CPartialSubclass(c_functools.partial)`. Both keep their native fields in the
+                // subclass and add only a dictionary.
+                || base == PyType.ENUMERATE
+                || base == PyType.PARTIAL
                 // A module's state is the dictionary it owns, which is exactly what a class Python
                 // writes can keep beside it: `types.ModuleType` is a base the reference's own tests
                 // (and `runpy`) rely on, and `PyModule` reads class members when its type is a class.
@@ -1750,6 +1756,14 @@ final class Classes {
         // bound afterwards, in the receiver's own name.
         if (kind.matches(PyType.DEQUE)) {
             return new PyDequeSubclass(kind, -1);
+        }
+        // `enumerate` and `partial` have no `__new__` of their own to declare, so a class written under
+        // either takes the creator the base would have run, with the subclass as the value's type.
+        if (kind.matches(PyType.ENUMERATE)) {
+            return Enumerate.viaNew(kind, args, names);
+        }
+        if (kind.matches(PyType.PARTIAL)) {
+            return FunctoolsModule.newPartial(kind, args, names);
         }
         // `frozenset.__new__` reads its one argument into the value it makes — there is no initialiser to
         // fill it afterwards — so the argument is consumed here, in the receiver's own name.

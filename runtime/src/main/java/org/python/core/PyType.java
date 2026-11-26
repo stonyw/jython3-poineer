@@ -2397,7 +2397,12 @@ public class PyType extends PyObject {
      * answer of whichever class in its order first introduced it, which {@link PyClass} stores.
      */
     boolean hasWeakRefList() {
-        return this == TYPE || this == ExceptionTypes.EXCEPTION_GROUP || this == LOCAL;
+        return this == TYPE
+                || this == ExceptionTypes.EXCEPTION_GROUP
+                || this == LOCAL
+                // `partialobject.c` gives the type a weak list, which is what `test_functools`'s
+                // `test_weakref` takes a reference through.
+                || this == PARTIAL;
     }
 
     /**
