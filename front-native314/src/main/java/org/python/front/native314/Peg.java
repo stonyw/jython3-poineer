@@ -78,6 +78,8 @@ public abstract class Peg {
     protected int pos;
     private final Map<Key, Memo> memo = new HashMap<>();
     private final java.util.Set<Key> inProgress = new java.util.HashSet<>();
+    /** Per physical line, the UTF-8 byte offset of each code point prefix (see {@link #byteCol}). */
+    private final Map<String, int[]> lineBytePrefix = new java.util.IdentityHashMap<>();
 
     protected Peg(String source, List<Token> tokens) {
         this.source = source;
@@ -104,12 +106,18 @@ public abstract class Peg {
     }
 
     /** UTF-8 byte length of the first {@code col} code points of the requested physical line. */
-    private static int byteCol(Token token, int row, int col) {
+    private int byteCol(Token token, int row, int col) {
         String line = token.line();
         if (line == null || line.isEmpty() || col <= 0) {
             return 0;
         }
         int currentRow = token.startRow();
+        if (row == currentRow) {
+            // Columns inside one physical line are the common case: one prefix table per line
+            // keeps the conversion linear in the source size instead of quadratic in its tokens.
+            int[] prefix = codePointBytePrefix(line);
+            return prefix[Math.min(col, prefix.length - 1)];
+        }
         int offset = 0;
         if (row > currentRow) {
             for (int i = 0; i < line.length() && currentRow < row; i++) {
@@ -135,6 +143,30 @@ public abstract class Peg {
             remaining--;
         }
         return bytes;
+    }
+
+    /**
+     * UTF-8 byte length of the first {@code i} code points, for every {@code i} of {@code line}.
+     *
+     * <p>The table is keyed by the shared line string the tokenizer hands to every token on that
+     * line, so a long line costs one pass rather than one pass per token.
+     */
+    private int[] codePointBytePrefix(String line) {
+        int[] prefix = lineBytePrefix.get(line);
+        if (prefix == null) {
+            prefix = new int[line.length() + 1];
+            int cp = 0;
+            for (int i = 0; i < line.length(); ) {
+                int ch = line.codePointAt(i);
+                prefix[cp + 1] = prefix[cp] + utf8Length(ch);
+                cp++;
+                i += Character.charCount(ch);
+            }
+            // Trailing entries repeat the last value so callers can clamp by code point count.
+            java.util.Arrays.fill(prefix, cp + 1, prefix.length, prefix[cp]);
+            lineBytePrefix.put(line, prefix);
+        }
+        return prefix;
     }
 
     private static int utf8Length(int cp) {

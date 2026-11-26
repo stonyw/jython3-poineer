@@ -118,6 +118,12 @@ public final class Tokenizer {
 
     /* ---- output ---- */
     private final List<Token> out = new ArrayList<>();
+    /**
+     * Shared line slices: every token on the same physical line used to get its own copy, which is
+     * quadratic in memory on a long line ({@code collections.namedtuple} with 150k fields). The
+     * key packs the slice bounds; the value is immutable, so sharing is safe.
+     */
+    private final java.util.Map<Long, String> lineSlices = new java.util.HashMap<>();
 
     /* ---- current token span (p_start/p_end locals in the C code) ---- */
     private int pStart = NULL_POS;
@@ -212,6 +218,8 @@ public final class Tokenizer {
             bufStart = 0;
             cur = 0;
             inp = 0;
+            // Offsets restart at zero for the next line, so cached line slices would alias.
+            lineSlices.clear();
         }
         if (lineIndex >= lines.size()) {
             done = E_EOF;
@@ -1138,7 +1146,7 @@ public final class Tokenizer {
             if (size >= 1 && implicitNewline) {
                 size -= 1;
             }
-            line = slice(lineStartParam, lineStartParam + size);
+            line = lineSlice(lineStartParam, lineStartParam + size);
         }
 
         int col = -1;
@@ -1178,6 +1186,17 @@ public final class Tokenizer {
 
     private String slice(int from, int to) {
         return new String(buf, from, to - from);
+    }
+
+    /** {@link #slice} with sharing: tokens on one physical line all get the same string. */
+    private String lineSlice(int from, int to) {
+        long key = ((long) from << 32) ^ (to & 0xFFFFFFFFL);
+        String cached = lineSlices.get(key);
+        if (cached == null) {
+            cached = slice(from, to);
+            lineSlices.put(key, cached);
+        }
+        return cached;
     }
 
     /* ############################ errors ############################ */

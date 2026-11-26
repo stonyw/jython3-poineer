@@ -1653,14 +1653,17 @@ public final class Interpreter {
         } else {
             // One `__iter__` call and one only: asking whether the value is iterable and then asking
             // for its iterator would run the method twice, and a profiler watching the two would see
-            // one call for a body that ran once.
+            // one call for a body that ran once. A non-starred target stops one past its count:
+            // CPython's `unpack_iterable` reports "too many values" without draining an iterator
+            // that may never end (`__getitem__` returning forever), so reading it out is wrong.
             PyIterator iterator = Slots.iteratorOrNull(source);
             if (iterator == null) {
                 throw Slots.typeError(
                         "cannot unpack non-iterable %s object", source.getType().name());
             }
+            int limit = starred ? Integer.MAX_VALUE : before + after + 1;
             PyObject item;
-            while ((item = iterator.nextOrNull()) != null) {
+            while (items.size() < limit && (item = iterator.nextOrNull()) != null) {
                 items.add(item);
             }
         }
@@ -1671,8 +1674,17 @@ public final class Interpreter {
                     starred ? "at least " : "", wanted, items.size());
         }
         if (!starred && items.size() > wanted) {
-            throw Slots.valueError(
-                    "too many values to unpack (expected %d, got %d)", wanted, items.size());
+            // `unpack_iterable` names the total only for the three exact containers it can measure;
+            // a plain iterator is stopped one past the count, so its total is unknown.
+            if (source instanceof PyTuple || source instanceof PyList) {
+                throw Slots.valueError(
+                        "too many values to unpack (expected %d, got %d)", wanted, items.size());
+            }
+            if (source instanceof PyDict dict) {
+                throw Slots.valueError(
+                        "too many values to unpack (expected %d, got %d)", wanted, dict.size());
+            }
+            throw Slots.valueError("too many values to unpack (expected %d)", wanted);
         }
         for (int i = items.size() - 1; i >= items.size() - after; i--) {
             frame.push(items.get(i));

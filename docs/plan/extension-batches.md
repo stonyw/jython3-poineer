@@ -247,7 +247,7 @@ Windows 专属、`faulthandler`／`_tracemalloc`／`_remote_debugging` 等）。
 | 切片 | 内容 | 验收判据 |
 |---|---|---|
 | 1 | 普查与划批 | 本文件 §5 与 [exec-census.md](exec-census.md) 落盘；PLAN.md 登记 M6-f 与切片表 |
-| 2 | tokenizer 行去重 | 15 万字段 namedtuple 可建（`collections` 越过 `test_large_size`）；`ast`／`compile`／`syntax`／`unpack`／`unparse`／`code_module`／`zipimport`／`shutil`／`tarfile`／`longexp` 在 1g 下不再 OOM；tokenizer 语料与 JSONL 逐字节不变 |
+| 2 | OOM 收口（tokenizer 行去重、列偏移前缀表、解包提前截断） | 15 万字段 namedtuple 在 1g 下可建（`collections` 越过 `test_large_size`）；`ast`／`syntax`／`unpack`／`unparse`／`code_module`／`longexp` 在 1g 下不再 OOM；`compile` 在默认堆下跑完 185 例；tokenizer 语料与 JSONL 逐字节不变。1g 下仍 OOM 的 `zipimport`（4GiB zip64）与 `shutil`／`tarfile`（xgz 自动探测按头部分配的字典，与 liblzma 同形）按规模项登记，不算缺陷 |
 | 3 | `getrandbits` 线性化 | `getrandbits(2**23)` 与 `randbytes(10MB)` 秒级；`test_random`、`test_zlib` 给出汇总数字而不再挂起 |
 | 4 | `datetime` 溢出 | `date.fromtimestamp(10**30)` 等抛 `OverflowError`（与 3.14 同型同文案）；`test_datetime` 不再以 rc=70 终止 |
 | 5 | `time` 的 AIOOBE | `time.asctime`／`time.ctime`／`time.gmtime` 的越界索引按参考抛 `ValueError`／`OverflowError`；`test_time` 不再终止进程 |

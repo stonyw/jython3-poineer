@@ -5998,3 +5998,41 @@ P1 第 6 项遗留的五个进程级崩溃：类型参数作用域里写生成�
    见 §3.16。
 
 切片表（8 片）写进 extension-batches.md §5；本切片只做测量与划批，不改运行时。
+
+## M6-f 切片 2：OOM 收口（2026-11-27）
+
+**根因一：tokenizer 给每个 token 复制整条物理行。** `Tokenizer.makeToken` 原先把
+`slice(lineStart, inp)` 直接塞进 `Token.line`，长单行源码（`collections.namedtuple` 生成
+15 万字段的类、`test_ast` 的 stdlib 全量解析）下每个 token 一份前缀拷贝，内存 O(n²)。
+改为 `lineSlice` 按 `(from,to)` 共享同一条行串；行缓冲在 `underflow` 里从头复用时清空缓存，
+避免跨行偏移别名（首版没清，9 个 tokenizer 语料立刻对不上，靠逐行清缓存修掉）。
+
+**根因二：`Peg.byteCol` 每个 token 从行首逐码点扫一遍。** 上一步去掉内存拷贝后 CPU 仍是
+O(n²)（12 万字段 namedtuple 十分钟不结束）。同一行的 token 共享同一个行串，故按行缓存
+「前 i 个码点的 UTF-8 字节数」前缀表（`IdentityHashMap`，因为共享的是同一对象），换算降为 O(1)。
+
+**根因三：`Interpreter.unpack` 把可迭代对象读空再判长度。** `__len__` 报 5、
+`__getitem__` 永不抛 `IndexError` 的对象（`test_unpack` 的 `LengthTooLong`）会让解包一直读到
+堆耗尽。改为非星号目标只读到 `expected+1` 个就停，与 `unpack_iterable` 一致；顺带把
+「too many values」的文案对齐参考：只有 tuple／list／dict 附带 `got N`，普通迭代器只报
+`expected N`，dict 的 `got` 取字典长度。
+
+**实测（`-Xmx1g`，单套件）**：
+
+| 套件 | 切片前 | 切片后 |
+|---|---|---|
+| test_collections | OOM（约 75 例处） | Ran 116，24F／7E |
+| test_ast | OOM（73 例） | Ran 217，400F／312E（不再 OOM；余项是 AST 面缺口） |
+| test_syntax | OOM | Ran 48，32F／4E |
+| test_unpack | OOM | **OK** |
+| test_unparse | OOM／超时 | Ran 79，3F／10E |
+| test_code_module | OOM | Ran 18，4F |
+| test_longexp | OOM | **OK** |
+| test_compile | OOM | 1g 仍 OOM（500k 层嵌套要建 50 万 token）；默认堆 Ran 185，67F／4E／33S |
+| test_zipimport | OOM | 仍 OOM：`testZip64LargeFile` 造 4GiB zip，属规模项 |
+| test_shutil／test_tarfile | OOM | 1g 仍 OOM；3g 下分别 Ran 225／768，均属 xz 自动探测按头部分配大字典（liblzma 同形），规模项 |
+
+**门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿；tokenizer 语料（ok/err 全部
+JSONL）与参考逐字节一致。另记：`embedding` 的 `StdlibDistributionTest` 对
+`~/.local/lib/python3.14/site-packages` 是否存在敏感，本轮该空目录被外部创建导致 4 个用例失败，
+删掉空目录后全绿——这是环境项，不是代码回归。
