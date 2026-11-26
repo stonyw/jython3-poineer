@@ -3114,7 +3114,9 @@ public final class Compiler {
             }
             builder.emit(Opcodes.BUILD_TUPLE, seq(value.field("elts")).size());
         } else {
-            expression(value);
+            // A `TypeVarTuple` default may be written `= *tuple[int]`, which is the same one-item
+            // unpack an annotation's `*Ts` is; anything else falls through unchanged.
+            annotationExpression(value);
         }
         builder.at(node);
         builder.emit(Opcodes.RETURN_VALUE);
@@ -3960,7 +3962,7 @@ public final class Compiler {
             collectSignatureAnnotations(arguments, returns, keys, values);
             for (int i = 0; i < keys.size(); i++) {
                 builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyStr.of(keys.get(i))));
-                expression(values.get(i));
+                annotationExpression(values.get(i));
             }
             builder.emit(Opcodes.BUILD_MAP, keys.size());
         } else {
@@ -3991,7 +3993,7 @@ public final class Compiler {
                     builder.emitJump(Opcodes.POP_JUMP_IF_FALSE, skipped);
                     builder.at(annotated);
                 }
-                expression(ast(annotated.field("annotation")));
+                annotationExpression(ast(annotated.field("annotation")));
                 builder.emit(Opcodes.COPY, 2);
                 builder.emit(
                         Opcodes.LOAD_CONST,
@@ -4067,6 +4069,26 @@ public final class Compiler {
         }
         keys.add(mangle(str(argument.field("arg"))));
         values.add(ast(argument.field("annotation")));
+    }
+
+    /**
+     * An annotation's value, where {@code *Ts} is allowed.
+     *
+     * <p>{@code def f(*args: *Ts)} is the one place the grammar leaves a {@code Starred} node for an
+     * expression to compile, and CPython's {@code codegen_argannotation} answers it by visiting the
+     * starred value and then unpacking exactly one item out of it — which is how a bare
+     * {@code TypeVarTuple} becomes {@code Unpack[Ts]}, and why {@code *a} with a two-item tuple raises
+     * {@code ValueError: too many values to unpack}. Everywhere else a {@code Starred} is still refused
+     * by {@link #expression}.
+     */
+    private void annotationExpression(Ast node) {
+        if ("Starred".equals(node.kind())) {
+            expression(ast(node.field("value")));
+            builder.at(node);
+            builder.emit(Opcodes.UNPACK_SEQUENCE, 1);
+            return;
+        }
+        expression(node);
     }
 
     /** Emits the annotate function object, closing over the free variables it needs. */

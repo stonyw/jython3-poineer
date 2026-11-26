@@ -1809,15 +1809,33 @@ abstract class ParserExpr extends Peg {
         if (isOp("*")) {
             advance();
             String name = expectIdentifier();
+            if (isOp(":")) {
+                // The grammar lets the colon be written; the refusal is a named one, the way CPython's
+                // `ast.c` reports a bound — or a tuple of them — on a starred parameter.
+                advance();
+                Ast bound = expression();
+                throw error("SyntaxError",
+                        ("Tuple".equals(bound.kind())
+                                ? "cannot use constraints with TypeVarTuple"
+                                : "cannot use bound with TypeVarTuple"), tok());
+            }
             Ast default_ = (Ast) optional(() -> {
                 expectOp("=");
-                return expression();
+                return typeParamDefault();
             });
             return at(Ast.node("TypeVarTuple", "name", name, "default_value", default_), start);
         }
         if (isOp("**")) {
             advance();
             String name = expectIdentifier();
+            if (isOp(":")) {
+                advance();
+                Ast bound = expression();
+                throw error("SyntaxError",
+                        ("Tuple".equals(bound.kind())
+                                ? "cannot use constraints with ParamSpec"
+                                : "cannot use bound with ParamSpec"), tok());
+            }
             Ast default_ = (Ast) optional(() -> {
                 expectOp("=");
                 return expression();
@@ -1835,6 +1853,21 @@ abstract class ParserExpr extends Peg {
         });
         return at(Ast.node("TypeVar", "name", name, "bound", bound, "default_value", default_),
                 start);
+    }
+
+    /**
+     * {@code star_expression}, the shape CPython's grammar allows after a {@code TypeVarTuple}'s
+     * {@code =}: {@code *tuple[int]} is a default written with the star, and it is the only place a
+     * {@code Starred} node is wanted rather than refused.
+     */
+    private Ast typeParamDefault() {
+        int start = mark();
+        if (isOp("*")) {
+            advance();
+            Ast value = expression();
+            return at(Ast.node("Starred", "value", value), start);
+        }
+        return expression();
     }
 
     // ------------------------------------------------------------------ lambdas

@@ -1155,6 +1155,16 @@ public class PyType extends PyObject {
     /** {@code type(iter(()))}, which keeps its index when it runs out and drops only the tuple. */
     static final PyType TUPLE_ITERATOR = builtin("tuple_iterator").withoutNew();
 
+    /**
+     * {@code type(iter(tuple[int]))}: CPython's {@code generic_alias_iterator}, the cursor that hands a
+     * starred alias out once.
+     *
+     * <p>It needs a type of its own because pickling it has to answer {@code (iter, (alias,))} and then
+     * rebuild a cursor over the <em>plain</em> alias — a tuple cursor would hand the plain alias back and
+     * lose the star {@code ga_iternext} put on it.
+     */
+    static final PyType GENERIC_ALIAS_ITERATOR = builtin("generic_alias_iterator").withoutNew();
+
     /** {@code type(iter(b''))}, whose items are the numbers of the octets. */
     static final PyType BYTES_ITERATOR = builtin("bytes_iterator").withoutNew();
 

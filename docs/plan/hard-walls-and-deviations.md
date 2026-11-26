@@ -486,11 +486,20 @@ kinds 分别是 LOCAL 与 FREEVAR）；本运行时的 localsplus 按名字去�
 
 **结构性（本片不做，具名）**：
 
-- **PEP 646 星号下标**：`tuple[*Ts]`、`(*tuple[int],)`、`Generic[*Ts]` 需要星号别名与
-  `generic_alias_iterator`（参考 3.14 让 `tuple[int]` 迭代出 `*tuple[int]`）。本运行时的编译器在
-  「星号表达式出现在调用/显示/目标之外」处仍抛 `NotImplementedError: ... until slice 5b`。挡住
-  `test_annotationlib`、`test_typing`、`test_type_params`（`class Class3[X, *Y, **Z]` 定义时失败）、
-  `test_genericalias` 四个模块的导入。
+- **PEP 646 星号下标（已做实，余项具名）**：`tuple[*Ts]`、`(*tuple[int],)`、`Generic[*Ts]`、星号
+  别名的迭代与 pickle 已按参考实现（P1 第 6 项），`test_annotationlib`／`test_typing`／
+  `test_type_params`／`test_genericalias` 四个模块均可导入。余项都属既有面而非星号语法：
+  `test_genericalias` 的 `test_subscriptable`／`test_weakref` 各 11 例要求 `re.Pattern`、
+  `re.Match`、`weakref.ReferenceType`、`_contextvars.ContextVar`／`Token`、`generator`／
+  `coroutine`／`async_generator`、`itertools.chain`、`posix.DirEntry` 可下标，这些 C 类型在本运行时
+  还没有 `__class_getitem__`；`test_annotationlib` 余 76F／34E 是 `Format`／`ForwardRef`／求值器等
+  annotationlib 自身的既有缺口。
+- **PEP 695 泛型作用域内联推导式（`no slot`，进程级崩溃）**：类型参数作用域内写生成器/列表推导式
+  时，编译器在注解块里找不到类型参数槽位，抛
+  `java.lang.IllegalStateException: no slot for 'T' in C.__annotate__` 并终止进程。挡住
+  `test_type_params` 的 `test_gen_exp_in_generic_method`、`test_gen_exp_in_nested_generic_class`、
+  `test_listcomp_in_nested_generic_class`、`test_nested_scope_in_generic_alias`、`test_nested_free`
+  五例（该模块 109 例：90 ok／14F／5 crash）；属编译器作用域建模的结构缺口，本项不修。
 - **嵌套格式说明的二级嵌套字段**：`f'{v:{w:0}.{p:1}}'` 的词法在二级字段的说明段仍发 NUMBER 而非
   `FSTRING_MIDDLE`，解析器据此拒绝。挡住 `test_fstring`。
 - **CPython 格式的 `co_linetable` 等 code 字段替换**：本运行时的 `co_code`／`co_linetable` 是原生

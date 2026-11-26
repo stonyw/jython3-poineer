@@ -5878,3 +5878,52 @@ org.python.util.jy3`）；即便做成符号链接，启动器也只把 `-Djy3.p
   `singledispatch`、`update_wrapper` 与 lazy import 等既有缺口。
 - `list`／`str` 等其余内建仍拒绝作基类，与 M3 切片 2 的具名偏差一致，本项不改。
 
+## P1 第 6 项：PEP 646 星号下标（2026-11-26，四个台账模块做实）
+
+台账把 `test_annotationlib`／`test_typing`／`test_type_params`／`test_genericalias` 记成 import 失败：
+编译器对「星号表达式出现在调用/显示/目标之外」抛 `NotImplementedError`，运行时也还没有星号别名。
+本项按参考 3.14 的 `genericaliasobject.c`／`typevarobject.c` 把这条链路做实。
+
+- 编译器：新增 `annotationExpression(Ast)`，签名注解与 `annassign` 遇到 `Starred` 先求值再
+  `UNPACK_SEQUENCE 1`；`typeValueCode` 的非 tuple 分支改走它（类型参数默认值 `= *tuple[int]`）。
+- 解析器：`*name`／`**name` 的 bound／constraints 按参考分别拒绝
+  （`cannot use constraints with TypeVarTuple`、`cannot use bound with TypeVarTuple`，ParamSpec 同理）；
+  星号默认值用 `typeParamDefault()`。
+- 星号别名（`PyGenericAlias`）：加 `starred`，`iterator()` 交出 `*alias` 副本；新增
+  `PyType.GENERIC_ALIAS_ITERATOR` 与 `PyGenericAlias.Cursor`（`__reduce__` 指向 `iter(plain)`，
+  pickle／`copy.copy`／`deepcopy` 都回到带星别名）；`__unpacked__`、
+  `__typing_unpacked_tuple_args__`、`__origin__`／`__args__` 的 `dir()` 行、`eq`／`hash`／`repr`
+  按参考；`_unpack_args` 忠实展开 starred tuple（末尾 `...` 不展开，非 tuple 的 `Unpack[...]`
+  保留 `TypeError: Unpack[...] must be used with a tuple type`）；`_Py_make_parameters` 走
+  `PyObject_GetOptionalAttr` 语义（`typing.Unpack` 的 `__getattr__` 拒绝不再是错误）；
+  `displayed()` 对同时带 `__origin__`／`__args__` 的值直接用 repr。
+- 类型变量（`TypingModule`）：`TypeVarTuple.__iter__` 产出 `typing.Unpack[Ts]`；`Generic[*Ts]`
+  的基类参数先换成 `Unpack[Ts]`；`TypeAliasTypeValue.getItem` 对带类型参数的名字返回
+  `types.GenericAlias`（`X[[T]]`，无参数才抛 `Only generic type aliases are subscriptable`）；
+  `__typing_prepare_subst__` 在参数已就位时原样返回传入的序列（`typing._GenericAlias.__getitem__`
+  传的是 list，原样保留，`list[List[T]][int] == list[List[int]]`）。
+- 其他门点：`AnnotationEval` 读前导 `*`（等价 `annotationlib._rewrite_star_unpack` 的
+  `(*X,)[0]`）；`Weakref.isWeakrefable` 放行 `PyGenericAlias`；`genericAliasNew` 先拒关键字
+  （`_PyArg_NoKeywords`）。
+- 行为对照（与 CPython 3.14.10 逐条相同，见验证脚本）：`list[*tuple[int, str]]` 的
+  `__args__ == (*tuple[int, str],)`；`repr` 为 `list[*tuple[int, str]]`；`tuple[*Ts]` 为
+  `tuple[typing.Unpack[Ts]]`；`list[T][*typing.Mapping[..., ...]]` 抛上述 TypeError；
+  starred 别名的 pickle／copy 往返保持 `*`。
+- 复测（`jy3` 直接跑 Homebrew CPython 3.14.10 标准库；此前四模块 import 即失败）：
+  - `test_genericalias`：**37 例：15 ok／0F／22E**；
+  - `test_annotationlib`（`-m unittest`）：**118 例：8 ok／76F／34E**；
+  - `test_type_params`（逐测试单进程汇总，5 例进程级崩溃）：**109 例：90 ok／14F／5 crash**；
+  - `test_typing`（`-m test.test_typing`）：**715 例：269 ok／126F／320E**。
+- 余项具名（不改 `Lib/`、不改断言）：
+  - `test_genericalias` 的 22E 全部来自 `test_subscriptable`／`test_weakref`：`re.Pattern`、
+    `re.Match`、`weakref.ReferenceType`、`_contextvars.ContextVar`／`Token`、`generator`／
+    `coroutine`／`async_generator`、`itertools.chain`、`posix.DirEntry` 在本运行时还没有
+    `__class_getitem__`，与星号下标无关。
+  - `test_type_params` 的 5 crash 是同一条编译器缺口：泛型作用域内联生成器/列表推导式取不到类型
+    参数槽位，`java.lang.IllegalStateException: no slot for 'T' in C.__annotate__`，进程终止；
+    余下 14F 为默认值顺序、`_evaluate` 函数、名字改写、weakref/pickle 等既有面。
+  - `test_annotationlib` 的 76F／34E 与 `test_typing` 的 126F／320E 是两模块自身的既有缺口
+    （`Format`／`ForwardRef`／求值器、typing 的 `lru_cache`／`Protocol`／`ParamSpec` 等），
+    星号下标相关的用例已在上述通过项内。
+
+

@@ -443,7 +443,37 @@ final class TypingModule {
      */
     static PyObject genericBase(PyObject params) {
         return typingCall("_generic_class_getitem",
-                new PyObject[] {PyType.TYPING_GENERIC, params}, null);
+                new PyObject[] {PyType.TYPING_GENERIC, unpackTypeVarTuples(params)}, null);
+    }
+
+    /**
+     * {@code unpack_typevartuples}: every {@code TypeVarTuple} in the list becomes {@code Unpack[Ts]}.
+     *
+     * <p>The class statement's parameters travel as one tuple, and a bare {@code Ts} is not a parameter
+     * {@code Generic} accepts — {@code Generic[*Ts]} is. CPython's intrinsic does the same rewrite before
+     * it hands the tuple on, which is why {@code class C[*Ts]} is a legal class and {@code Generic[Ts]}
+     * is not.
+     */
+    private static PyObject unpackTypeVarTuples(PyObject params) {
+        if (!(params instanceof PyTuple tuple)) {
+            return params;
+        }
+        PyObject[] unpacked = new PyObject[tuple.size()];
+        boolean changed = false;
+        PyObject unpack = null;
+        for (int i = 0; i < unpacked.length; i++) {
+            PyObject parameter = tuple.at(i);
+            if (parameter.getType() == PyType.TYPE_VAR_TUPLE) {
+                if (unpack == null) {
+                    unpack = PyRuntime.importModule("typing").getAttr("Unpack");
+                }
+                unpacked[i] = Slots.getItem(unpack, parameter);
+                changed = true;
+            } else {
+                unpacked[i] = parameter;
+            }
+        }
+        return changed ? PyTuple.of(unpacked) : params;
     }
 
     /** {@code INTRINSIC_TYPEALIAS}: a {@code type} statement, whose value waits for a read. */
@@ -639,6 +669,15 @@ final class TypingModule {
             return System.identityHashCode(this);
         }
 
+        @Override
+        public PyObject iterator() {
+            // `TypeVarTuple.__iter__` is `unpack_iter`: one item, `typing.Unpack[self]`, which is what
+            // makes `(*Ts,)` a one-element tuple and `def f(*args: *Ts)` an `Unpack[Ts]` annotation.
+            // The form is subscripted, never called — `Unpack` refuses to be instantiated.
+            PyObject unpack = PyRuntime.importModule("typing").getAttr("Unpack");
+            return Slots.iterator(PyTuple.of(Slots.getItem(unpack, this)));
+        }
+
         private PyObject prepareSubst(PyObject[] args, String[] kwNames) {
             return TypingModule.prepareSubst(this, args, kwNames);
         }
@@ -713,9 +752,18 @@ final class TypingModule {
             return op == BinaryOp.OR ? PyUnionType.checked(other, this) : super.reflectedOp(op, other);
         }
 
+        /**
+         * {@code typealias_subscript}: a generic alias whose origin is this name.
+         *
+         * <p>{@code X[[T]]} keeps the key exactly as it was written — a list stays a list, a tuple
+         * spreads — and a name with no type parameters is refused in the reference's sentence.
+         */
         @Override
         public PyObject getItem(PyObject key) {
-            throw Slots.typeError("Only generic type aliases are subscriptable");
+            if (typeParams.length == 0) {
+                throw Slots.typeError("Only generic type aliases are subscriptable");
+            }
+            return PyGenericAlias.ofValue(this, key);
         }
 
         @Override
@@ -875,21 +923,51 @@ final class TypingModule {
     private static PyObject prepareSubst(PyObject parameter, PyObject[] args, String[] kwNames) {
         Arguments.exactly("typevar.__typing_prepare_subst__", args, kwNames, 2);
         PyObject alias = args[0];
-        PyObject[] given = args[1] instanceof PyTuple tuple ? tuple.elements()
-                : new PyObject[] {args[1]};
+        PyObject sequence = args[1];
+        // The reference answers the argument list unchanged when the parameter already has a value.
+        // `typing._GenericAlias.__getitem__` hands a list here, and a list stays a list so that the
+        // substitution that follows sees the same argument objects it was given.
+        int length = sequenceLength(sequence);
         int at = indexOf(alias, parameter);
         if (at < 0) {
             throw Slots.typeError("%s is not in %s", parameter.repr(), alias.repr());
         }
-        if (at == given.length && hasDefault(parameter)) {
-            PyObject[] extended = Arrays.copyOf(given, given.length + 1);
-            extended[given.length] = defaultValue(parameter);
-            given = extended;
+        if (at < length) {
+            return sequence;
         }
-        if (at >= given.length) {
-            throw Slots.typeError("Too few arguments for %s", alias.repr());
+        if (at == length && hasDefault(parameter)) {
+            return appended(sequence, defaultValue(parameter));
         }
-        return PyTuple.of(given);
+        throw Slots.typeError("Too few arguments for %s", alias.repr());
+    }
+
+    /** {@code len(sequence)} for the two sequence shapes an argument list arrives in. */
+    private static int sequenceLength(PyObject sequence) {
+        if (sequence instanceof PyTuple tuple) {
+            return tuple.size();
+        }
+        if (sequence instanceof PyList list) {
+            return list.size();
+        }
+        return Constructors.materialise(sequence).size();
+    }
+
+    /** {@code PySequence_Concat(sequence, (value,))}, keeping the shape the caller passed. */
+    private static PyObject appended(PyObject sequence, PyObject value) {
+        if (sequence instanceof PyList list) {
+            PyObject[] items = new PyObject[list.size() + 1];
+            for (int i = 0; i < items.length - 1; i++) {
+                items[i] = list.at(i);
+            }
+            items[items.length - 1] = value;
+            return PyList.of(items);
+        }
+        PyObject[] given = sequence instanceof PyTuple tuple
+                ? tuple.elements()
+                : Constructors.materialise(sequence).toArray(new PyObject[0]);
+        PyObject[] extended = Arrays.copyOf(given, given.length + 1);
+        extended[given.length] = value;
+        return PyTuple.of(extended);
     }
 
     private static int indexOf(PyObject alias, PyObject parameter) {

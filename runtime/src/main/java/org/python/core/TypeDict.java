@@ -1056,6 +1056,10 @@ final class TypeDict {
             genericAliasTable(into);
             return;
         }
+        if (owner == PyType.GENERIC_ALIAS_ITERATOR) {
+            genericAliasCursorTable(owner, into);
+            return;
+        }
         if (owner.matches(ExceptionTypes.BASE_EXCEPTION)) {
             exceptionTable(owner, into);
             return;
@@ -1130,6 +1134,24 @@ final class TypeDict {
         // `object.__reduce_ex__` dispatches to a `__reduce__` declared in the type's dictionary, so the
         // reduction has to be filed here as well as answered by `PyGenericAlias.getAttr`.
         table.method("__reduce__", null, (Receiver) args -> ((PyGenericAlias) args[0]).reduction());
+        // `ga_dir`: the origin's names plus the alias's own, which is what `test_dir` reads.
+        table.method("__dir__", null, (Receiver) args -> ((PyGenericAlias) args[0]).directory());
+    }
+
+    /**
+     * {@code ga_iterator}'s dictionary: the two slot rows every cursor files, and its own reduction.
+     *
+     * <p>{@code ga_iter_reduce} answers {@code (iter, (alias,))} while the cursor still holds the plain
+     * alias, and {@code (iter, ())} once it has handed the starred one out — that is how a pickled
+     * starred alias comes back as a starred alias rather than as its unstarred original.
+     */
+    private static void genericAliasCursorTable(PyType owner, PyDict into) {
+        Table table = new Table(owner, into);
+        table.wrapper("__iter__", ITER_DOC, args -> args[0].iterator());
+        table.wrapper("__next__", NEXT_DOC, args -> ((PyIterator) args[0]).stepped());
+        table.method("__reduce__", null, (Receiver) args ->
+                ((PyGenericAlias.Cursor) args[0]).reduction());
+        table.value("__doc__", docValue(owner));
     }
 
     /**
@@ -1140,6 +1162,11 @@ final class TypeDict {
      */
     private static PyObject genericAliasNew(PyObject[] args, String[] kwNames, String qualified) {
         PyType declared = declaredClass(PyType.GENERIC_ALIAS, args, kwNames);
+        if (kwNames != null && kwNames.length != 0) {
+            // `_PyArg_NoKeywords` is the reference's first question, so a keyword is refused even when
+            // the positions line up.
+            throw Slots.typeError("GenericAlias() takes no keyword arguments");
+        }
         int given = Arguments.positional(args, kwNames);
         if (given != 3) {
             throw Slots.typeError("GenericAlias() takes exactly 2 arguments (%d given)", given - 1);

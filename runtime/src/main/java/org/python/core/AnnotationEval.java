@@ -35,12 +35,33 @@ final class AnnotationEval {
      */
     static PyObject evaluate(String source, PyObject globals, PyObject locals) {
         AnnotationEval reader = new AnnotationEval(source);
+        reader.skipSpace();
+        // `annotationlib._rewrite_star_unpack` turns a leading `*X` into `(*X,)[0]`, because a star
+        // unpack is not an expression on its own. The rewritten form's meaning is the first item of the
+        // unpacking, which is read here directly.
+        boolean starred = reader.index < source.length() && source.charAt(reader.index) == '*';
+        if (starred) {
+            reader.index++;
+        }
         PyObject value = reader.expression(globals, locals);
+        if (starred) {
+            value = reader.firstUnpacked(value);
+        }
         reader.skipSpace();
         if (reader.index != source.length()) {
             throw reader.refusal();
         }
         return value;
+    }
+
+    /** {@code (*value,)[0]}: the first item of the unpacking, refused as the empty tuple's index is. */
+    private PyObject firstUnpacked(PyObject value) {
+        PyIterator iterator = Slots.iterator(value);
+        java.util.List<PyObject> items = new java.util.ArrayList<>();
+        for (PyObject item = iterator.nextOrNull(); item != null; item = iterator.nextOrNull()) {
+            items.add(item);
+        }
+        return Slots.getItem(PyTuple.of(items.toArray(new PyObject[0])), PyInt.of(0));
     }
 
     /** The sentence CPython's compiler raises for a source it cannot parse in an annotation. */

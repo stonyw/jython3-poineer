@@ -27,12 +27,29 @@ import java.util.List;
  */
 public final class PyGenericAlias extends PyObject {
 
-    private final PyType origin;
+    /**
+     * What was subscripted: usually a type, and a {@code TypeAliasType} after {@code X[[T]]}.
+     *
+     * <p>CPython keeps the origin as a plain object; the type alias is the one value of the standard
+     * library that gets here without being a class.
+     */
+    private final PyObject origin;
     private final PyObject[] arguments;
     /** {@code __parameters__}, computed once from the arguments the first time it is asked for. */
     private PyTuple parameters;
+    /** Whether this is the {@code *tuple[int]} one {@code iter()} hands out, written with a star. */
+    private boolean starred;
 
-    private PyGenericAlias(PyType origin, PyObject[] arguments) {
+    /** The names {@code ga_getattro} answers itself rather than forwarding to the origin. */
+    private static final java.util.Set<String> OWN = java.util.Set.of(
+            "__class__", "__origin__", "__args__", "__unpacked__", "__parameters__",
+            "__typing_unpacked_tuple_args__", "__mro_entries__", "__reduce_ex__", "__reduce__");
+
+    /** The names {@code ga_getattro} refuses to forward even when the origin has them. */
+    private static final java.util.Set<String> BLOCKED =
+            java.util.Set.of("__bases__", "__copy__", "__deepcopy__");
+
+    private PyGenericAlias(PyObject origin, PyObject[] arguments) {
         super(PyType.GENERIC_ALIAS);
         this.origin = origin;
         this.arguments = arguments;
@@ -40,6 +57,11 @@ public final class PyGenericAlias extends PyObject {
 
     /** {@code origin[key]}: a tuple key spreads into arguments and any other key is an argument alone. */
     static PyGenericAlias of(PyType origin, PyObject key) {
+        return ofValue(origin, key);
+    }
+
+    /** {@code origin[key]} for an origin that need not be a type, which is how {@code X[[T]]} is built. */
+    static PyGenericAlias ofValue(PyObject origin, PyObject key) {
         return new PyGenericAlias(
                 origin, key instanceof PyTuple pair ? pair.getArray() : new PyObject[] {key});
     }
@@ -53,10 +75,65 @@ public final class PyGenericAlias extends PyObject {
      * {@code __repr__} and {@code __reduce__} while {@code __origin__} and {@code __args__} still come from
      * this class.
      */
-    static PyGenericAlias ofType(PyType type, PyType origin, PyObject[] arguments) {
+    static PyGenericAlias ofType(PyType type, PyObject origin, PyObject[] arguments) {
         PyGenericAlias alias = new PyGenericAlias(origin, arguments);
         alias.type = type;
         return alias;
+    }
+
+    /**
+     * {@code ga_iternext}: the same alias with the star set, which is the one item {@code iter(alias)}
+     * yields.
+     *
+     * <p>CPython 3.14 makes an alias iterable so that {@code (*tuple[int],)} and {@code tuple[*Ts]}
+     * can be written: the one item is a fresh alias of the same origin and arguments whose
+     * {@code __unpacked__} is true, and it compares equal only to other unpacked aliases.
+     */
+    private PyGenericAlias unpacked() {
+        PyGenericAlias alias = new PyGenericAlias(origin, arguments);
+        alias.type = type;
+        alias.starred = true;
+        return alias;
+    }
+
+    @Override
+    public PyObject iterator() {
+        return new Cursor(this);
+    }
+
+    /**
+     * {@code gaiterator}: one item, the starred alias, and the plain alias kept until it is handed out.
+     *
+     * <p>Nulling the source when the item is yielded is CPython's {@code ga_iternext}, and it is what
+     * makes a spent cursor pickle as {@code iter(())} rather than as a cursor that would hand the star
+     * out twice.
+     */
+    static final class Cursor extends PyIterator {
+
+        private PyGenericAlias source;
+
+        Cursor(PyGenericAlias alias) {
+            super(PyType.GENERIC_ALIAS_ITERATOR);
+            this.source = alias;
+        }
+
+        @Override
+        public PyObject nextOrNull() {
+            if (source == null) {
+                return null;
+            }
+            PyGenericAlias alias = source;
+            source = null;
+            return alias.unpacked();
+        }
+
+        /** {@code ga_iter_reduce}: {@code iter(alias)} before the step, {@code iter(())} after it. */
+        PyObject reduction() {
+            PyObject iter = PyRuntime.builtins().get(PyStr.interned("iter"));
+            return source == null
+                    ? PyTuple.of(iter, PyTuple.EMPTY)
+                    : PyTuple.of(iter, PyTuple.of(source));
+        }
     }
 
     /**
@@ -108,6 +185,15 @@ public final class PyGenericAlias extends PyObject {
 
     /** The reduction itself, shared with the dictionary row {@code object.__reduce_ex__} dispatches to. */
     PyObject reduction() {
+        if (starred) {
+            // `ga_reduce` for the starred half: pickle is told to take the first item of `iter(alias)`,
+            // which rebuilds an unpacked alias without filing a sentence about stars anywhere.
+            PyGenericAlias plain = new PyGenericAlias(origin, arguments);
+            plain.type = type;
+            return PyTuple.of(
+                    PyRuntime.builtins().get(PyStr.interned("next")),
+                    PyTuple.of(Slots.iterator(plain)));
+        }
         return PyTuple.of(getType(), PyTuple.of(origin, PyTuple.of(arguments)));
     }
 
@@ -134,11 +220,11 @@ public final class PyGenericAlias extends PyObject {
             if (argument instanceof PyType) {
                 continue;
             }
-            if (Slots.findAttr(argument, "__typing_subst__") != null) {
+            if (optional(argument, "__typing_subst__") != null) {
                 addIdentity(parameters, argument);
                 continue;
             }
-            PyObject nested = Slots.findAttr(argument, "__parameters__");
+            PyObject nested = optional(argument, "__parameters__");
             if (nested == null && (argument instanceof PyTuple || argument instanceof PyList)) {
                 nested = PyTuple.of(makeParameters(itemsOf(argument)));
             }
@@ -149,6 +235,24 @@ public final class PyGenericAlias extends PyObject {
             }
         }
         return parameters.toArray(new PyObject[0]);
+    }
+
+    /**
+     * {@code _PyObject_LookupAttr}: the read with one refusal turned into "no such name".
+     *
+     * <p>{@code typing.Unpack} is a special form whose {@code __getattr__} raises for the two hooks
+     * below, which is exactly the case CPython's helper exists for: {@code tuple[Unpack]} has no
+     * parameters rather than an error.
+     */
+    private static PyObject optional(PyObject value, String name) {
+        try {
+            return Slots.findAttr(value, name);
+        } catch (PyRaise refusal) {
+            if (!refusal.value().matches(ExceptionTypes.ATTRIBUTE_ERROR)) {
+                throw refusal;
+            }
+            return null;
+        }
     }
 
     /**
@@ -198,7 +302,7 @@ public final class PyGenericAlias extends PyObject {
             }
             boolean unpacked = isUnpackedTypeVarTuple(arg);
             PyObject replacement;
-            PyObject subst = Slots.findAttr(arg, "__typing_subst__");
+            PyObject subst = optional(arg, "__typing_subst__");
             if (subst != null) {
                 int index = indexOfIdentity(parameters, arg);
                 if (index < 0) {
@@ -235,7 +339,7 @@ public final class PyGenericAlias extends PyObject {
      */
     private static PyObject subsTypeVariables(
             PyObject value, PyObject[] parameters, PyObject[] items) {
-        PyObject nested = Slots.findAttr(value, "__parameters__");
+        PyObject nested = optional(value, "__parameters__");
         if (!(nested instanceof PyTuple tuple) || tuple.size() == 0) {
             return value;
         }
@@ -260,17 +364,45 @@ public final class PyGenericAlias extends PyObject {
         return value.getItem(PyTuple.of(arguments.toArray(new PyObject[0])));
     }
 
-    /** {@code _unpack_args}: a tuple key spreads into its items and any other key is one item. */
+    /**
+     * {@code _unpack_args}: the key with every {@code Unpack}-shaped argument spread into its items.
+     *
+     * <p>A starred {@code *tuple[int, str]} contributes its two items; a starred alias ending in an
+     * ellipsis stays one item, because {@code *tuple[int, ...]} is a single unbounded element. Anything
+     * else — including typing's own {@code Unpack[Mapping[..., ...]]}, whose hook refuses a non-tuple
+     * origin — keeps its refusal, which is why {@code list[T][*Mapping[..., ...]]} raises the sentence
+     * {@code Unpack[...] must be used with a tuple type} rather than becoming a one-element key.
+     */
     private static PyObject[] unpackArgs(PyObject item) {
-        if (item instanceof PyTuple tuple) {
-            return tuple.getArray();
+        List<PyObject> items = new ArrayList<>();
+        PyObject[] source = item instanceof PyTuple tuple ? tuple.getArray() : new PyObject[] {item};
+        for (PyObject value : source) {
+            if (!(value instanceof PyType)) {
+                PyObject spread = unpackedTupleArgs(value);
+                if (spread instanceof PyTuple tuple && !(tuple.size() > 0
+                        && tuple.at(tuple.size() - 1) == PyEllipsis.INSTANCE)) {
+                    for (int i = 0; i < tuple.size(); i++) {
+                        items.add(tuple.at(i));
+                    }
+                    continue;
+                }
+            }
+            items.add(value);
         }
-        return new PyObject[] {item};
+        return items.toArray(new PyObject[0]);
+    }
+
+    /** {@code _unpacked_tuple_args}: what a starred tuple alias spreads into, or null for the rest. */
+    private static PyObject unpackedTupleArgs(PyObject value) {
+        if (value instanceof PyGenericAlias alias && alias.starred && alias.origin == PyType.TUPLE) {
+            return PyTuple.of(alias.arguments);
+        }
+        return optional(value, "__typing_unpacked_tuple_args__");
     }
 
     /** {@code _is_unpacked_typevartuple}: whether the argument was written {@code *Ts}. */
     private static boolean isUnpackedTypeVarTuple(PyObject arg) {
-        PyObject flag = Slots.findAttr(arg, "__typing_is_unpacked_typevartuple__");
+        PyObject flag = optional(arg, "__typing_is_unpacked_typevartuple__");
         return flag != null && Slots.truth(flag);
     }
 
@@ -333,15 +465,51 @@ public final class PyGenericAlias extends PyObject {
 
     @Override
     public PyObject getAttr(String attribute) {
-        return switch (attribute) {
-            case "__origin__" -> origin;
-            case "__args__" -> PyTuple.of(arguments);
-            // The parameters are the type variables the arguments were left as, so `list[T]` holds T
-            // while `list[int]` holds none — which is also why only the second refuses a second subscript.
-            case "__parameters__" -> PyTuple.of(parameters());
-            case "__reduce__" -> new PyNativeFunction("__reduce__", this::reduce);
-            default -> Slots.DECLINED;
-        };
+        if (OWN.contains(attribute)) {
+            return switch (attribute) {
+                case "__origin__" -> origin;
+                case "__args__" -> PyTuple.of(arguments);
+                // The parameters are the type variables the arguments were left as, so `list[T]` holds T
+                // while `list[int]` holds none — which is also why only the second refuses a second subscript.
+                case "__parameters__" -> PyTuple.of(parameters());
+                case "__unpacked__" -> PyBool.of(starred);
+                // `ga_unpacked_tuple_args`: only a starred tuple alias answers its arguments here, which
+                // is the hook typing reads to splice `*tuple[int, ...]` into a parameter list.
+                case "__typing_unpacked_tuple_args__" ->
+                        starred && origin == PyType.TUPLE ? PyTuple.of(arguments) : PyNone.INSTANCE;
+                case "__reduce__" -> new PyNativeFunction("__reduce__", this::reduce);
+                default -> Slots.DECLINED;
+            };
+        }
+        if (BLOCKED.contains(attribute)) {
+            return Slots.DECLINED;
+        }
+        // `ga_getattro` forwards everything else to the origin, which is what makes `list[int].append`
+        // the unbound method and `dir()` of the alias the origin's names.
+        PyObject found = Slots.findAttr(origin, attribute);
+        return found == null ? Slots.DECLINED : found;
+    }
+
+    /**
+     * {@code ga_dir}: the origin's names, with the alias's own half added after them.
+     *
+     * <p>The names the alias blocks are not in the origin's {@code dir()} either — {@code __bases__} lives
+     * on the metatype and the two copy hooks are looked up specially — so nothing has to be removed.
+     */
+    PyObject directory() {
+        java.util.List<String> names = new java.util.ArrayList<>(Dirs.defaultNames(origin));
+        for (String name : java.util.List.of("__class__", "__origin__", "__args__", "__unpacked__",
+                "__parameters__", "__typing_unpacked_tuple_args__", "__mro_entries__",
+                "__reduce_ex__", "__reduce__")) {
+            if (!names.contains(name)) {
+                names.add(name);
+            }
+        }
+        PyObject[] list = new PyObject[names.size()];
+        for (int i = 0; i < list.length; i++) {
+            list[i] = PyStr.interned(names.get(i));
+        }
+        return PyList.of(list);
     }
 
     /**
@@ -370,7 +538,8 @@ public final class PyGenericAlias extends PyObject {
 
     @Override
     public boolean eq(PyObject other) {
-        if (!(other instanceof PyGenericAlias alias) || alias.origin != origin) {
+        if (!(other instanceof PyGenericAlias alias) || alias.origin != origin
+                || alias.starred != starred) {
             return false;
         }
         if (alias.arguments.length != arguments.length) {
@@ -393,7 +562,11 @@ public final class PyGenericAlias extends PyObject {
 
     @Override
     public String repr() {
-        StringBuilder out = new StringBuilder(displayed(origin)).append('[');
+        StringBuilder out = new StringBuilder();
+        if (starred) {
+            out.append('*');
+        }
+        out.append(displayed(origin)).append('[');
         for (int i = 0; i < arguments.length; i++) {
             if (i > 0) {
                 out.append(", ");
@@ -413,8 +586,16 @@ public final class PyGenericAlias extends PyObject {
 
     /** {@code ga_repr_items_list}: the items of a list argument, each written as an argument is. */
     private static String shown(PyList items) {
+        // `ga_repr_items_list` fixes the length before the first item is written; a callback that
+        // shortens the list makes the next read go past its end, which is the `IndexError` the
+        // reference raises rather than a shorter answer.
+        int count = items.size();
         StringBuilder out = new StringBuilder("[");
-        for (int i = 0; i < items.size(); i++) {
+        for (int i = 0; i < count; i++) {
+            if (i >= items.size()) {
+                // `PyList_GetItemRef` past the end is the `IndexError` a shrunken list raises.
+                throw Slots.indexError("list index out of range");
+            }
             if (i > 0) {
                 out.append(", ");
             }
@@ -451,11 +632,18 @@ public final class PyGenericAlias extends PyObject {
         if (value instanceof PyUnionType) {
             return value.repr();
         }
-        PyObject qualified = Slots.findAttr(value, "__qualname__");
+        // `_Py_typing_type_repr`: a value carrying both `__origin__` and `__args__` is printed by its
+        // own `__repr__` before its name is looked at — which is how `typing.Unpack[Mapping[..., ...]]`
+        // keeps its shape as an argument instead of collapsing to the bare special form's name.
+        if (optional(value, "__origin__") != null
+                && optional(value, "__args__") != null) {
+            return value.repr();
+        }
+        PyObject qualified = optional(value, "__qualname__");
         if (qualified == null) {
             return value.repr();
         }
-        PyObject module = Slots.findAttr(value, "__module__");
+        PyObject module = optional(value, "__module__");
         if (module == null || module == PyNone.INSTANCE) {
             return value.repr();
         }

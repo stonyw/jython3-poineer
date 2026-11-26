@@ -5,19 +5,21 @@
 > 及异常首行。**这不是用例执行结果**；执行级数字见各专题章节（`test_ensurepip` 32/32、
 > `test_venv` 42 ran/12 ok/4F/16E/10S、`test_bz2` 101 ok/1S 等）。
 >
-> 全部 **433 个模块：ok 359／err 74**（`test_enumerate`／`test_functools` 于 P1 第 5 项转 ok）。`err`
+> 全部 **433 个模块：ok 363／err 70**（P1 第 5 项转 ok：`test_enumerate`／`test_functools`；
+> P1 第 6 项转 ok：`test_annotationlib`／`test_genericalias`／`test_type_params`／`test_typing`）。`err`
 > 里绝大多数是缺 C 模块（`_ctypes`、
 > `_tkinter`、`curses`、`_sqlite3`、`_zstd`…）、平台专属（`msvcrt`、`winreg`、`epoll`、
 > `kqueue`、`devpoll`、`osx`…）或模块自己的 skip 条件，不构成执行级结论。
 >
 > 全量导入顺带挖出并修掉 9 处真缺陷（编译器 2、解析器 3、运行时 4），逐条见
 > [hard-walls-and-deviations.md](hard-walls-and-deviations.md) §3.16 与 `PLAN-progress.md`
-> 「P1 第 4 项」。仍红的导入缺口按同节具名，其中结构性的是：PEP 646 星号下标
-> （`tuple[*Ts]`，挡住 `test_annotationlib`／`test_typing`／`test_genericalias`）、
-> 嵌套格式说明里的二级嵌套字段（`test_fstring`）、CPython 格式的 `co_linetable` 替换
-> （`test_dis`）、`sys.getsizeof`（硬墙第 3 条，`test_marshal`）、其余内建类型拒作基类
-> （`list`／`str` 等，`test_enumerate`／`test_functools` 已由 P1 第 5 项解锁）、`sys.int_info`
-> （`test_embed`／`test_long`）与 `sys.thread_info`（`test_threadsignals`）。
+> 「P1 第 4 项」。P1 第 6 项随后做实 PEP 646 星号下标，`test_annotationlib`／`test_typing`／
+> `test_type_params`／`test_genericalias` 四个模块转为可导入（执行级数字见「P1 第 6 项」）。
+> 仍红的导入缺口按同节具名，其中结构性的是：嵌套格式说明里的二级嵌套字段（`test_fstring`）、
+> CPython 格式的 `co_linetable` 替换（`test_dis`）、`sys.getsizeof`（硬墙第 3 条，
+> `test_marshal`）、其余内建类型拒作基类（`list`／`str` 等，`test_enumerate`／
+> `test_functools` 已由 P1 第 5 项解锁）、`sys.int_info`（`test_embed`／`test_long`）与
+> `sys.thread_info`（`test_threadsignals`）。
 
 | # | 模块 | 状态 | 异常（首行） |
 |---|---|---|---|
@@ -31,7 +33,7 @@
 | 8 | `test.test_abc` | ok |  |
 | 9 | `test.test_abstract_numbers` | ok |  |
 | 10 | `test.test_android` | err | unittest.case.SkipTest: Android-specific |
-| 11 | `test.test_annotationlib` | err | NotImplementedError: ('starred expressions outside calls, displays and targets is not implemented until slice 5b', ('/opt/homebrew/Cellar/python@3.14/3.14.10/Frameworks/Python.framework/Versions/3.14/lib/python3.14/test/test_annotationlib.py', 295, 19, None, 295, 21)) |
+| 11 | `test.test_annotationlib` | ok |  |
 | 12 | `test.test_apple` | ok |  |
 | 13 | `test.test_argparse` | ok |  |
 | 14 | `test.test_array` | ok |  |
@@ -175,7 +177,7 @@
 | 152 | `test.test_generated_cases` | err | unittest.case.SkipTest: cases_generator directory could not be found |
 | 153 | `test.test_generator_stop` | ok |  |
 | 154 | `test.test_generators` | ok |  |
-| 155 | `test.test_genericalias` | err | TypeError: Value after * must be an iterable, not GenericAlias |
+| 155 | `test.test_genericalias` | ok |  |
 | 156 | `test.test_genericclass` | ok |  |
 | 157 | `test.test_genericpath` | ok |  |
 | 158 | `test.test_genexps` | ok |  |
@@ -394,10 +396,10 @@
 | 371 | `test.test_type_annotations` | ok |  |
 | 372 | `test.test_type_cache` | err | unittest.case.SkipTest: No module named '_testcapi' |
 | 373 | `test.test_type_comments` | ok |  |
-| 374 | `test.test_type_params` | err | TypeError: Parameters to Generic[...] must all be type variables or parameter specification variables. |
+| 374 | `test.test_type_params` | ok |  |
 | 375 | `test.test_typechecks` | ok |  |
 | 376 | `test.test_types` | ok |  |
-| 377 | `test.test_typing` | err | NotImplementedError: ('starred expressions outside calls, displays and targets is not implemented until slice 5b', ('/opt/homebrew/Cellar/python@3.14/3.14.10/Frameworks/Python.framework/Versions/3.14/lib/python3.14/test/test_typing.py', 1617, 25, None, 1617, 28)) |
+| 377 | `test.test_typing` | ok |  |
 | 378 | `test.test_ucn` | ok |  |
 | 379 | `test.test_unary` | ok |  |
 | 380 | `test.test_unicode_file` | ok |  |
