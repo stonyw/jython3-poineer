@@ -338,3 +338,20 @@ finally 体最后一行、穿过 `with` 落到 `with` 行；`break`/`continue` �
 context loader，`ZxJdbcModule` 经 context loader 取驱动并直接 `Driver.connect`，失败才落回
 `DriverManager`。实测同一脚本 8 行断言全过（改前失败），无驱动时文案不变。细节见
 `docs/sqlite3-inventory.md` §7 与 `PLAN-progress.md`「M6-e 切片 9」。
+
+### 3.11 `test_asyncio.test_tasks` 的余项（2026-11-26 复核）
+
+`test_tasks` 实测 **1110 ran / 1076 ok / 25F / 8E / 1S**。25F+8E 只是 5 个不同用例，按 8 个
+Task/Future 组合类复制（`test_task_created_during_thread_state_clear` 只定义在 C Task 组合类，
+1 例），逐条归到已具名硬墙：
+
+| 用例 | 数量 | 表面 | 根因 |
+|---|---|---|---|
+| `test_log_destroyed_pending_task` | 8F | `mock_handler` 未被调用 | §3.2（`Task.__del__` 在归零时记日志） |
+| `test_error_in_call_soon` | 8F | `assertTrue(m_log.error.called)` → `False is not true` | §3.2（半成品 Task 靠归零报 `Task was destroyed but it is pending`） |
+| `test_shield_cancel_outer_exception_never_retrieved` | 8F | `Expected 'mock' to have been called once. Called 0 times.` | §3.2（gh-156321：`Future.__del__` 报 never retrieved） |
+| `test_proper_refcounts` | 8E | `NotImplementedError: sys.getrefcount of a mortal object …` | §1 第 1 条 |
+| `test_task_created_during_thread_state_clear` | 1F | `task` 恒 `None` | §3.1（`PyThreadState_Clear` 清理点） |
+
+四条 8 组合类用例在 C 与纯 Python 两种实现上成对失败，故不是 `_asyncio` 组装缺陷；`test_proper_refcounts`
+的 `sys.getrefcount` 拒绝文案见 §1 第 1 条。五条都不改断言、不造值，除非 JVM 出现归零时点与真实计数。

@@ -5585,3 +5585,30 @@ profile／cprofile／setprofile 不回归。
 
 **已知偏差**：完成度仍是带权重的估计；分项打分依据与待办优先级已写进评估文档，后续切片
 推进时按同表刷新。
+
+## 硬墙复核 A：`test_asyncio.test_tasks` 的余项（2026-11-26）
+
+**任务**：P0 第 1 项——把 `test_tasks` 的余项逐条归因，能修的修，修不了的具名。本切片不含代码
+改动，只重测并把归因写进 [hard-walls-and-deviations.md](docs/plan/hard-walls-and-deviations.md) §3.11。
+
+**实测（jy3，默认原生前端）**：`test.test_asyncio.test_tasks` **1110 ran / 1076 ok / 25F / 8E / 1S**
+（11-25 补记二为 25F/8E/2S；本轮唯一的 skip 是
+`CTask_CFuture_Tests.test_refleaks_in_task___init__`，按参考门控要 `sys.gettotalrefcount`，
+§1 第 1 条已具名）。参考同模块 1110 例全绿。
+
+**25F+8E 只有 5 个不同用例**，其余是 8 个 Task/Future 组合类的复制：
+
+| 用例 | 数量 | 表面 | 根因 |
+|---|---|---|---|
+| `test_log_destroyed_pending_task` | 8F | `mock_handler` 未被调用 | §3.2 `Task.__del__` |
+| `test_error_in_call_soon` | 8F | `assertTrue(m_log.error.called)` → `False is not true` | §3.2 `Task.__del__` |
+| `test_shield_cancel_outer_exception_never_retrieved` | 8F | `Expected 'mock' to have been called once. Called 0 times.` | §3.2 gh-156321 `Future.__del__` |
+| `test_proper_refcounts` | 8E | `NotImplementedError: sys.getrefcount of a mortal object …` | §1 第 1 条 |
+| `test_task_created_during_thread_state_clear` | 1F | `task` 恒 `None` | §3.1 `PyThreadState_Clear` |
+
+**取证**：前三条都在 `gc.collect()` 之后断言「日志／异常处理器已被调用」，而调用点就是对象归零时的
+`tp_finalize`；我方 `gc.collect()` 实测释放 0 个对象（`GcModule` 无终结钩子），日志保持 0 次。
+`test_proper_refcounts` 在第一次 `sys.getrefcount(obj)` 就按 §1 第 1 条的文案拒绝。
+`test_task_created_during_thread_state_clear` 已由 §3.1 记录（线程退出没有 context 清理点）。
+
+**结论**：五条全部落在已具名的两条硬墙上，没有一条能靠改实现绕开；不改断言、不造值。
