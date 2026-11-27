@@ -453,20 +453,28 @@ final class Open {
         try {
             if (parsed.reading && !parsed.updating) {
                 // A RandomAccessFile even for reading: a FileInputStream cannot be positioned, and
-                // `BufferedReader.seek`/`tell` are part of what a `'rb'` stream answers.
-                RandomAccessFile reader = new RandomAccessFile(resolved, "r");
+                // `BufferedReader.seek`/`tell` are part of what a `'rb'` stream answers. Opening a
+                // FIFO waits for the other end, so the interpreter lock is given up for the open:
+                // the reference releases it too, and a thread that kept it would deadlock the peer.
+                RandomAccessFile reader = Gil.blockingIO(() -> new RandomAccessFile(resolved, "r"));
                 return new PyFileIO(kind, path, reader, true, false, false, ioMode(parsed));
             }
             if (parsed.creating && new File(resolved).exists()) {
                 throw osFailure(ExceptionTypes.FILE_EXISTS_ERROR, 17, "File exists", path);
             }
-            RandomAccessFile file = new RandomAccessFile(resolved, "rw");
-            if (parsed.writing) {
-                file.setLength(0);
-            }
-            if (parsed.appending) {
-                // libc opens an append stream at the end, which is why `a+` reads nothing until it seeks.
-                file.seek(file.length());
+            RandomAccessFile file = Gil.blockingIO(() -> new RandomAccessFile(resolved, "rw"));
+            try {
+                if (parsed.writing) {
+                    file.setLength(0);
+                }
+                if (parsed.appending) {
+                    // libc opens an append stream at the end, which is why `a+` reads nothing until
+                    // it seeks. A FIFO has no length and refuses both; the reference's O_TRUNC and
+                    // O_APPEND are flags on the descriptor, and neither needs a positioning call.
+                    file.seek(file.length());
+                }
+            } catch (IOException notSeekable) {
+                // A named pipe: length and truncation do not apply, and the open has succeeded.
             }
             return new PyFileIO(
                     kind, path, file, parsed.readable(), parsed.writable(), parsed.appending, ioMode);

@@ -21,7 +21,20 @@ final class PyAsyncGenAThrow extends PyIterator {
                         return ((PyAsyncGenAThrow) self).throwAt(args);
                     })
             .addNoArgument("close", self -> ((PyAsyncGenAThrow) self).close())
-            .addNoArgument("__await__", self -> self);
+            .addNoArgument("__await__", self -> self)
+            // `async_gen_athrow_iternext`: like the asend object, this awaitable can be driven with
+            // `next()` as well as stepped by an awaiting frame.
+            .addNoArgument("__next__", self -> {
+                PyAsyncGenAThrow step = (PyAsyncGenAThrow) self;
+                PyObject yielded = step.nextOrNull();
+                if (yielded != null) {
+                    return yielded;
+                }
+                PyBaseException stop = step.exhaustion();
+                throw stop == null
+                        ? PyRaise.raise(ExceptionTypes.STOP_ITERATION)
+                        : PyRaise.reraise(stop);
+            });
 
     private final PyAsyncGenerator generator;
 

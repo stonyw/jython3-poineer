@@ -254,3 +254,80 @@ Windows 专属、`faulthandler`／`_tracemalloc`／`_remote_debugging` 等）。
 | 6 | `struct` + `select` | `struct.pack_into` 负偏移抛 `struct.error`；`select.epoll`／`kqueue` 一类 `entries` 迭代中修改不再抛 CME；两套不再终止进程 |
 | 7 | `itertools` 空槽 | 定位产生 null 元素的构造路径并修根因（不靠 `PyTuple.eq` 吞 null）；`test_itertools` 跑到汇总 |
 | 8 | 复核与残余 crash | 重跑执行级普查，crash 数下降并逐套归因；仍未修的按既有口径具名 |
+
+**切片 8 实测（2026-11-27）**：切片 2–7 已把普查里点名的 `datetime`／`time`／`struct`／
+`select`／`itertools`／`random`／`zlib` 全部从 crash／挂起改为给出汇总。切片 8 重新逐套跑完
+363 套，又暴露出十一个真实缺陷，均已修：
+
+1. **`_socket.gethostbyaddr` 缺失**：`socket.getfqdn()`（即 `Lib/socket.py` 的 `getfqdn`）调用
+   模块级 `gethostbyaddr`，而 `_socket.py` 只装配了 `gethostbyname`。`test_httpservers` 的
+   `BaseHTTPSServerTestCase` 因此在服务线程里 `NameError`。补 `SocketModule.hostByAddress`
+   （空串按参考抛 `OSError: wildcard resolved to multiple address`，查不到抛 `herror(1, …)`，
+   成功返回 `(name, [], [ip])`——JDK 没有别名表，别名按空表回答）并在 `_socket.py` 装配。
+2. **UDP 阻塞收包后通道停留在阻塞模式**：`receiveDatagram` 在 `limit == null` 时把
+   `DatagramChannel` 设为阻塞、取完不恢复；下一次 `select.select()` 注册它即抛
+   `IllegalBlockingModeException`（`test_logging` 的 `DatagramHandlerTest`）。在 `finally`
+   里恢复非阻塞，与流读写的做法一致。
+3. **命名管道上 `open()` 持锁阻塞**：`Open.descriptor` 直接 `new RandomAccessFile(...)`，
+   打开 FIFO 会等到对端打开；这期间 GIL 没释放，对端线程又拿不到 GIL，`test_logging` 的
+   `test_should_not_rollover_named_pipe` 因此死锁。开文件改走 `Gil.blockingIO`（参考在
+   `io.open` 里同样释放 GIL）。
+4. **FIFO 的定位语义**：`PyFileIO.seekable()` 原回答 `file != null`，管道也答真；`a` 模式
+   打开和写入前都 `seek(length())`，管道上抛 `OSError`。改为用 `getFilePointer()` 探测
+   （对管道即 `ESPIPE`，与参考的 `lseek` 判据相同），管道上的长度／截断调用按无效果跳过，
+   于是 `RotatingFileHandler.shouldRollover` 走参考的 `io.UnsupportedOperation` 分支。
+5. **`dict` 子类的 `__missing__` 只对下标生效**：继承方法绑定在 `entries` 上（见
+   `PyDictInstance.adaptedFor`），显式 `d.__getitem__(k)`／`dict.__getitem__(d, k)` 丢掉类，
+   缺键直接 `KeyError`；`urllib.parse._Quoter` 正是这样调用，`test_httpservers` 的目录列表
+   因此 `KeyError: 64`。`PyDict` 记住所属子类实例，缺键时按 `dict_subscript` 查
+   `__missing__`；`d[k]` 路径不变。
+
+6. **`async_generator_asend`／`athrow` 缺 `__next__`**：两者都继承 `PyIterator`，但各自的
+成员表只登记了 `send`／`throw`／`close`／`__await__`。`test_asyncgen` 的 `compare_generators`
+用 `g.__anext__()` 取到 asend 后以 `an.__next__()` 驱动，缺名字就 `AttributeError`，外层
+`while True` 每轮再建一个 asend 并往结果列表追加—直到 1g／3g 堆都耗尽（基线里表现为
+no-summary，这次重跑在 41s 处 OOM）。按 CPython 的 `async_gen_asend_iternext`／
+`async_gen_athrow_iternext` 给两者补 `__next__`（取到值即返回，结束则重抛记下的
+`StopIteration`／`StopAsyncIteration`）。`ag.py` 的六步序列与 3.14 逐项一致。
+
+7. **多字节编解码器的错误回调位置**：错误处理器返回 `(replacement, None)`（`test_codecencodings_*`
+   的 `test_callback_None_index`）时 `Numbers.longOf` 得 null，
+   `resumePoint` 直接 `answer.signum()` 空指针。按参考在入口拒绝：`TypeError("encoding/
+   decoding error handler must return (str, int) tuple")`。
+8. **`except*` 的后继子句被空槽打成 CCE**：前一个子句取走全部异常后，栈上留 `None`，下一个
+   `CHECK_EG_MATCH` 仍强转 `(PyBaseException)`。按 `_PyEval_ExceptionGroupMatch` 开头的
+   `Py_IsNone(exc_value)` 分支处理为 `(None, None)`。修后 `test_except_star` 由 crash 变 60 例
+   全部通过。
+
+9. **`frozenset` 的哈希没有缓存**：`PyFrozenSet.hash()` 每次都重算整个内容，而
+   `test_hash_effectiveness` 构造的链里每一层都包含下面所有层，重算使 2^17 级组合的成本
+   指数增长（240s 未出汇总）。按 CPython 的 `so->hash` 在值里缓存，`-1` 作未计算标记
+   （`contentHash` 永不返回 -1），并在构造期的 `add`／`update` 后失效。修后该用例及整套
+   15s 跑完。
+10. **删掉 `__next__` 后 `for` 死循环**：`test_iter.test_3720` 的迭代器在 `__next__` 里删掉
+   自己；`PyInstance.Walking.nextOrNull` 每步重新查名，查不到时 `Specials.invoke` 回
+   `DECLINED`，而 `FOR_ITER` 只把 null 当结束，于是把 `DECLINED` 当元素推栈，循环永不结束。
+    按参考在被删后抛 `TypeError("'X' object is not an iterator")`（CPython 的类型槽随删名
+    一起失效）。
+11. **迭代器 `__reduce__` 读到已被 `__eq__` 清空的指针**：`test_iter` 的
+    `test_reduce_mutating_builtins_iter`（issue #101765）在 builtins 键比较的 `__eq__` 里
+    耗尽迭代器；`SequenceIterators.Cursor.reported` 先判 `live()`、再取 builtin、最后读
+    `source`，此时 `source` 已是 null，`PyTuple.of(null, …)` 造出空槽元组，比较时 NPE。
+    改为先取 builtin、再读指针（与 `_PyEval_GetBuiltin` 的注释同一理由）。
+
+另修 `test_patma` 的序列星号通配：`Compiler.matchSequence` 之前把 `[*_]`／`[x, *_]` 当定长
+解包编译，长度不等就失败。补 CPython 的三支：全是通配时只弹出主体；有星号且星号为通配时逐项
+按下标取（前后段分别从 0 与 `len - n` 计）；其余仍走 `UNPACK_SEQUENCE`／`UNPACK_EX`。
+
+残余项按既有口径登记，不在本批修：`test_coroutines` 的 `test_nested_comp` 仍在嵌套的异步
+推导处 NPE（`MAP_ADD` 读到空槽，`asDict` 收到 null；同步嵌套推导正常，问题在异步层的栈深度，
+属编译器项）；`test_code` 的 `co_linetable` 是硬墙 §3.16，`test_compile` 的 1g OOM 是规模项
+（默认堆 185 例通过）；`test_shutil`／`test_tarfile` 在 1g 下的 OOM 与
+`test_zipimport` 的 4GiB zip64 是规模项（3g／默认堆可跑）；`test_logging` 现在能跑完
+（1g 下 279 例约 6 分钟，超过普查的 240s 上限，按超时记录）；`test_httpservers` 的剩余挂起在
+`RequestHandlerLoggingTestCase.test_get`——未读的临时 `HTTPResponse` 靠引用计数即时关闭它
+dup 出的 fd，JVM 的 GC 不即时，服务线程的 keep-alive 读永远等不到 EOF，属硬墙第 2 条
+（`__del__` 时点），与 `argparse` 的 `FileType` 同源。挂起项修掉两个：
+`test_iter` 与 `test_set` 现在都给汇总（57 ran/8F/8E 与 630 ran/4F/6E），余项是普通断言与
+`copyreg` 面（Python 类实例的 `__reduce_ex__`、`int.__hash__(self)` 一类未绑定内建方法的
+分派），按既有口径登记，不在本批修。

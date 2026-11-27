@@ -1254,6 +1254,7 @@ final class MultibyteCodecModule {
                 ErrorHandlers.lookup(errors), new PyObject[] {failure.value()}, null);
         PyObject replacement = Slots.getItem(answer, PyInt.of(0));
         int resume = resumePoint(
+                "encoding",
                 Numbers.longOf(Slots.getItem(answer, PyInt.of(1))),
                 text.codePointCount(0, text.length()));
         int units = text.offsetByCodePoints(0, resume);
@@ -1695,7 +1696,8 @@ final class MultibyteCodecModule {
         PyObject answer = Slots.call(
                 ErrorHandlers.lookup(errors), new PyObject[] {failure.value()}, null);
         PyObject replacement = Slots.getItem(answer, PyInt.of(0));
-        int resume = resumePoint(Numbers.longOf(Slots.getItem(answer, PyInt.of(1))), data.length);
+        int resume = resumePoint(
+                "decoding", Numbers.longOf(Slots.getItem(answer, PyInt.of(1))), data.length);
         if (replacement instanceof PyStr str) {
             text.append(str.getValue());
         } else if (replacement instanceof PyBytes bytes) {
@@ -1709,7 +1711,12 @@ final class MultibyteCodecModule {
      * index counts from the end of the buffer, and anything outside it is an {@code IndexError} rather
      * than a silent wrap.
      */
-    private static int resumePoint(BigInteger answer, int length) {
+    private static int resumePoint(String side, BigInteger answer, int length) {
+        if (answer == null) {
+            // A handler that answers a position which is not an int — `None` included — gets the
+            // refusal the reference words as the tuple shape it expected.
+            throw Slots.typeError("%s error handler must return (str, int) tuple", side);
+        }
         BigInteger resume = answer.signum() < 0
                 ? answer.add(BigInteger.valueOf(length))
                 : answer;

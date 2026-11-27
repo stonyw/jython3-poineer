@@ -26,6 +26,9 @@ final class PyDictInstance extends PyInstance {
 
     PyDictInstance(PyType kind) {
         super(kind);
+        // `__missing__` must stay reachable from the entries, because the inherited `__getitem__`
+        // is a method of `dict` and is bound to them rather than to this instance.
+        entries.ownedBy(this);
     }
 
     /** The dictionary this value contributes where a {@code PyDict} is expected. */

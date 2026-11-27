@@ -1118,9 +1118,15 @@ public final class Interpreter {
                         // refused rather than left to catch nothing.
                         PyObject clause = frame.peek(0);
                         PyBaseExceptionGroup.checkClause(clause);
+                        PyObject value = frame.peek(1);
+                        // `_PyEval_ExceptionGroupMatch` starts with a None test: a clause that took
+                        // everything leaves None in this slot for the ones after it, and those
+                        // simply match nothing.
                         PyObject[] halves =
-                                PyBaseExceptionGroup.clause(
-                                        (PyBaseException) frame.peek(1), clause, frame);
+                                value == PyNone.INSTANCE
+                                        ? new PyObject[] {PyNone.INSTANCE, PyNone.INSTANCE}
+                                        : PyBaseExceptionGroup.clause(
+                                                (PyBaseException) value, clause, frame);
                         if (halves[1] != PyNone.INSTANCE) {
                             // `PyErr_SetHandledException`: the part that matched is what the body runs for,
                             // so `sys.exc_info()` and a bare `raise` inside an `except*` clause read the

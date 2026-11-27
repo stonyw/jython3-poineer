@@ -36,6 +36,17 @@ public final class PyDict extends PyObject {
      */
     private PyInstance inlineOwner;
 
+    /**
+     * The subclass instance whose entries this dictionary is, so a missing key can ask its {@code
+     * __missing__} the way {@code dict_subscript} does.
+     *
+     * <p>The inherited methods are bound to the entries rather than to the instance (see {@code
+     * PyDictInstance.adaptedFor}), so without this the class would be out of reach exactly where
+     * CPython hands it over: {@code d.__getitem__(k)} and {@code dict.__getitem__(d, k)} would raise
+     * {@code KeyError} where {@code d[k]} answers from {@code __missing__}.
+     */
+    private PyObject missingOwner;
+
     private PyDict(Map<PyObject, PyObject> items) {
         super(PyType.DICT);
         this.items = items;
@@ -48,6 +59,11 @@ public final class PyDict extends PyObject {
     /** Files {@code owner} as the value this dictionary stands in for; see {@link #inlineOwner}. */
     void ownInlineValues(PyInstance owner) {
         this.inlineOwner = owner;
+    }
+
+    /** Files {@code owner} as the subclass instance these entries belong to; see {@link #missingOwner}. */
+    void ownedBy(PyObject owner) {
+        this.missingOwner = owner;
     }
 
     /**
@@ -121,10 +137,14 @@ public final class PyDict extends PyObject {
     @Override
     public PyObject getItem(PyObject key) {
         PyObject value = get(key);
-        if (value == null) {
-            throw Slots.keyError(key);
+        if (value != null) {
+            return value;
         }
-        return value;
+        if (missingOwner != null
+                && Specials.lookUp(missingOwner.getType(), "__missing__") != null) {
+            return Specials.invoke(missingOwner, "__missing__", key);
+        }
+        throw Slots.keyError(key);
     }
 
     @Override

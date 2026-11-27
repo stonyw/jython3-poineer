@@ -63,6 +63,19 @@ public class PySet extends PyObject {
 
     public void add(PyObject element) {
         insert(items, element);
+        itemsChanged();
+    }
+
+    /**
+     * Called after {@link #items} is filled, which only a frozenset has anything to do with.
+     *
+     * <p>{@code frozenset_hash} caches its answer in the value, as CPython's {@code so->hash} does,
+     * because a nested frozenset is hashed once per enclosing set and recomputing it turns a deeply
+     * nested chain exponential. A frozenset is never mutable once visible to Python, but every
+     * constructor fills one through {@code add}/{@code update} first, so those two are where a cache
+     * filled early would have to be thrown away.
+     */
+    void itemsChanged() {
     }
 
     public Set<PyObject> getItems() {
@@ -219,6 +232,7 @@ public class PySet extends PyObject {
             }
         }
         items = grown;
+        itemsChanged();
         return this;
     }
 

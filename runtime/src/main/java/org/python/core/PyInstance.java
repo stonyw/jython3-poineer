@@ -636,7 +636,15 @@ public class PyInstance extends PyObject {
         public PyObject nextOrNull() {
             stopped = null;
             try {
-                return Specials.invoke(PyInstance.this, "__next__");
+                PyObject next = Specials.invoke(PyInstance.this, "__next__");
+                if (next == Slots.DECLINED) {
+                    // CPython drops the type's iteration slot the moment `__next__` is deleted, so
+                    // the loop's next step is told it is no longer driving an iterator. Answering
+                    // the sentinel as a value would hand the loop a DECLINED item for ever.
+                    throw Slots.typeError(
+                            "'%s' object is not an iterator", PyInstance.this.getType().name());
+                }
+                return next;
             } catch (PyRaise raised) {
                 if (!raised.value().exceptionType().matches(ExceptionTypes.STOP_ITERATION)) {
                     throw raised;

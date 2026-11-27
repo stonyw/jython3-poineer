@@ -1,12 +1,17 @@
 # regrtest 执行级普查（M6-f 切片 1）
 
-> 2026-11-27 实测。口径：上表 [regrtest-ledger.md](regrtest-ledger.md) 里 433 个模块中**导入 ok 的 363 个**，
-> 逐个在 `jy3` 下以 `-m unittest test.<name>` 执行（`JY3_OPTS=-Xmx1g`，cwd 为独立临时目录，
-> 单个套件超时 240s）。`FAILED` 记 unittest 汇总的 failures/errors；`no-summary` 表示进程在打印
-> 汇总前结束且没有 `Exception in thread` 行；`crash` 表示 Java 异常（`Exception in thread` /
-> `jy3: internal error`）终止了进程。
+> 2026-11-27 实测（基线），2026-11-27 切片 8 复核后按同一口径重跑并重分类。口径：上表
+> [regrtest-ledger.md](regrtest-ledger.md) 里 433 个模块中**导入 ok 的 363 个**，逐个在 `jy3` 下以
+> `-m unittest test.<name>` 执行（`JY3_OPTS=-Xmx1g`，cwd 为独立临时目录，单个套件超时 240s）。
+> `FAILED` 记 unittest 汇总的 failures/errors；`no-summary` 表示进程在打印汇总前结束；
+> `crash` 只计 Java 层终止（`jy3: internal error`、`Exception in thread ...: java.*`/`org.python.*`、
+> `OutOfMemoryError`）——测试线程自己的 Python traceback（`Exception in thread Thread-N:`）不算；
+> `timeout` 记 240s 内未打印汇总的进程。
 >
-> **363 套：OK 102 / FAILED 209 / no-summary 36 / crash 16。**
+> **363 套：OK 111 / FAILED 228 / no-summary 4 / crash 10 / timeout 10。**
+>
+> 其中 `test_iter`、`test_set` 由切片 8 修掉挂起后重跑（前者 57 ran/8F/8E，后者 630 ran/4F/6E），
+> 状态从 `timeout` 变为 `FAILED`。
 >
 > 本表只登记执行结果，不判断余项性质；逐类归因与切片划分见
 > [extension-batches.md](extension-batches.md) §5。
@@ -24,9 +29,9 @@
 | 9 | `test.test_apple` | FAILED | 12 | 4 | 0 | 0 |
 | 10 | `test.test_argparse` | FAILED | 1654 | 145 | 0 | 1 |
 | 11 | `test.test_array` | FAILED | 893 | 14 | 42 | 14 |
-| 12 | `test.test_ast` | crash | 0 | 0 | 0 | 0 |
-| 13 | `test.test_asyncgen` | no-summary | 0 | 0 | 0 | 0 |
-| 14 | `test.test_asyncio` | no-summary | 0 | 0 | 0 | 0 |
+| 12 | `test.test_ast` | FAILED | 217 | 400 | 312 | 1 |
+| 13 | `test.test_asyncgen` | FAILED | 85 | 13 | 15 | 0 |
+| 14 | `test.test_asyncio` | timeout | 0 | 0 | 0 | 0 |
 | 15 | `test.test_atexit` | FAILED | 8 | 2 | 0 | 5 |
 | 16 | `test.test_audit` | FAILED | 30 | 22 | 0 | 8 |
 | 17 | `test.test_augassign` | OK | 7 | 0 | 0 | 0 |
@@ -54,16 +59,16 @@
 | 39 | `test.test_cmath` | OK | 33 | 0 | 0 | 1 |
 | 40 | `test.test_cmd` | OK | 5 | 0 | 0 | 1 |
 | 41 | `test.test_cmd_line` | FAILED | 1 | 0 | 1 | 0 |
-| 42 | `test.test_cmd_line_script` | no-summary | 0 | 0 | 0 | 0 |
-| 43 | `test.test_code` | no-summary | 0 | 0 | 0 | 0 |
-| 44 | `test.test_code_module` | crash | 0 | 0 | 0 | 0 |
+| 42 | `test.test_cmd_line_script` | timeout | 0 | 0 | 0 | 0 |
+| 43 | `test.test_code` | crash | 0 | 0 | 0 | 0 |
+| 44 | `test.test_code_module` | FAILED | 18 | 4 | 0 | 0 |
 | 45 | `test.test_codeccallbacks` | FAILED | 44 | 15 | 73 | 0 |
-| 46 | `test.test_codecencodings_cn` | no-summary | 0 | 0 | 0 | 0 |
-| 47 | `test.test_codecencodings_hk` | no-summary | 0 | 0 | 0 | 0 |
-| 48 | `test.test_codecencodings_iso2022` | no-summary | 0 | 0 | 0 | 0 |
-| 49 | `test.test_codecencodings_jp` | no-summary | 0 | 0 | 0 | 0 |
-| 50 | `test.test_codecencodings_kr` | no-summary | 0 | 0 | 0 | 0 |
-| 51 | `test.test_codecencodings_tw` | no-summary | 0 | 0 | 0 | 0 |
+| 46 | `test.test_codecencodings_cn` | FAILED | 76 | 5 | 16 | 2 |
+| 47 | `test.test_codecencodings_hk` | FAILED | 19 | 1 | 5 | 0 |
+| 48 | `test.test_codecencodings_iso2022` | FAILED | 95 | 6 | 50 | 1 |
+| 49 | `test.test_codecencodings_jp` | FAILED | 133 | 12 | 31 | 0 |
+| 50 | `test.test_codecencodings_kr` | FAILED | 57 | 5 | 12 | 0 |
+| 51 | `test.test_codecencodings_tw` | FAILED | 19 | 1 | 4 | 0 |
 | 52 | `test.test_codecmaps_cn` | FAILED | 9 | 1 | 1 | 0 |
 | 53 | `test.test_codecmaps_hk` | OK | 3 | 0 | 0 | 0 |
 | 54 | `test.test_codecmaps_jp` | FAILED | 15 | 1 | 5 | 0 |
@@ -71,10 +76,10 @@
 | 56 | `test.test_codecmaps_tw` | FAILED | 6 | 0 | 1 | 0 |
 | 57 | `test.test_codecs` | FAILED | 288 | 53 | 264 | 14 |
 | 58 | `test.test_codeop` | FAILED | 13 | 8 | 5 | 0 |
-| 59 | `test.test_collections` | crash | 0 | 0 | 0 | 0 |
+| 59 | `test.test_collections` | FAILED | 116 | 24 | 7 | 0 |
 | 60 | `test.test_colorsys` | OK | 8 | 0 | 0 | 0 |
 | 61 | `test.test_compare` | FAILED | 16 | 4 | 0 | 0 |
-| 62 | `test.test_compile` | crash | 0 | 0 | 0 | 0 |
+| 62 | `test.test_compile` | FAILED | 185 | 67 | 4 | 33 |
 | 63 | `test.test_compiler_assemble` | FAILED | 3 | 0 | 3 | 0 |
 | 64 | `test.test_compiler_codegen` | FAILED | 5 | 0 | 5 | 0 |
 | 65 | `test.test_complex` | FAILED | 38 | 20 | 4 | 1 |
@@ -86,11 +91,11 @@
 | 71 | `test.test_contextlib_async` | FAILED | 58 | 2 | 0 | 0 |
 | 72 | `test.test_copy` | OK | 81 | 0 | 0 | 0 |
 | 73 | `test.test_copyreg` | OK | 6 | 0 | 0 | 0 |
-| 74 | `test.test_coroutines` | no-summary | 0 | 0 | 0 | 0 |
+| 74 | `test.test_coroutines` | crash | 0 | 0 | 0 | 0 |
 | 75 | `test.test_cprofile` | FAILED | 27 | 2 | 0 | 0 |
 | 76 | `test.test_csv` | OK | 134 | 0 | 0 | 4 |
 | 77 | `test.test_dataclasses` | FAILED | 280 | 34 | 3 | 1 |
-| 78 | `test.test_datetime` | no-summary | 0 | 0 | 0 | 0 |
+| 78 | `test.test_datetime` | FAILED | 3614 | 811 | 1500 | 54 |
 | 79 | `test.test_dbm` | OK | 18 | 0 | 0 | 3 |
 | 80 | `test.test_dbm_dumb` | OK | 27 | 0 | 0 | 0 |
 | 81 | `test.test_decimal` | OK | 584 | 0 | 0 | 201 |
@@ -115,11 +120,11 @@
 | 100 | `test.test_enumerate` | FAILED | 105 | 7 | 1 | 0 |
 | 101 | `test.test_eof` | no-summary | 0 | 0 | 0 | 0 |
 | 102 | `test.test_errno` | OK | 3 | 0 | 0 | 0 |
-| 103 | `test.test_except_star` | no-summary | 0 | 0 | 0 | 0 |
+| 103 | `test.test_except_star` | OK | 60 | 0 | 0 | 0 |
 | 104 | `test.test_exception_group` | OK | 53 | 0 | 0 | 0 |
 | 105 | `test.test_exception_hierarchy` | OK | 16 | 0 | 0 | 1 |
 | 106 | `test.test_exception_variations` | OK | 30 | 0 | 0 | 0 |
-| 107 | `test.test_exceptions` | no-summary | 0 | 0 | 0 | 0 |
+| 107 | `test.test_exceptions` | timeout | 0 | 0 | 0 | 0 |
 | 108 | `test.test_extcall` | FAILED | 1 | 1 | 0 | 0 |
 | 109 | `test.test_file` | FAILED | 36 | 1 | 1 | 2 |
 | 110 | `test.test_file_eintr` | FAILED | 18 | 3 | 15 | 0 |
@@ -135,7 +140,7 @@
 | 120 | `test.test_fractions` | FAILED | 50 | 2 | 4 | 0 |
 | 121 | `test.test_frame` | FAILED | 61 | 6 | 12 | 9 |
 | 122 | `test.test_frozen` | FAILED | 3 | 2 | 0 | 0 |
-| 123 | `test.test_ftplib` | FAILED | 96 | 0 | 8 | 1 |
+| 123 | `test.test_ftplib` | FAILED | 96 | 0 | 9 | 1 |
 | 124 | `test.test_funcattrs` | FAILED | 38 | 9 | 7 | 0 |
 | 125 | `test.test_functools` | FAILED | 325 | 22 | 17 | 1 |
 | 126 | `test.test_future_stmt` | FAILED | 31 | 1 | 4 | 0 |
@@ -160,10 +165,10 @@
 | 145 | `test.test_hmac` | FAILED | 146 | 3 | 8 | 3 |
 | 146 | `test.test_html` | OK | 2 | 0 | 0 | 0 |
 | 147 | `test.test_htmlparser` | FAILED | 68 | 0 | 1 | 0 |
-| 148 | `test.test_http_cookiejar` | FAILED | 81 | 0 | 6 | 0 |
-| 149 | `test.test_http_cookies` | FAILED | 33 | 0 | 5 | 0 |
-| 150 | `test.test_httplib` | FAILED | 148 | 3 | 4 | 1 |
-| 151 | `test.test_httpservers` | crash | 0 | 0 | 0 | 0 |
+| 148 | `test.test_http_cookiejar` | OK | 81 | 0 | 0 | 0 |
+| 149 | `test.test_http_cookies` | FAILED | 33 | 0 | 2 | 0 |
+| 150 | `test.test_httplib` | FAILED | 148 | 3 | 2 | 1 |
+| 151 | `test.test_httpservers` | timeout | 0 | 0 | 0 | 0 |
 | 152 | `test.test_imaplib` | FAILED | 234 | 2 | 53 | 0 |
 | 153 | `test.test_importlib` | OK | 335 | 0 | 0 | 38 |
 | 154 | `test.test_index` | FAILED | 55 | 1 | 0 | 0 |
@@ -174,9 +179,9 @@
 | 159 | `test.test_io` | FAILED | 675 | 72 | 57 | 20 |
 | 160 | `test.test_ipaddress` | FAILED | 211 | 1 | 0 | 0 |
 | 161 | `test.test_isinstance` | FAILED | 23 | 0 | 14 | 0 |
-| 162 | `test.test_iter` | no-summary | 0 | 0 | 0 | 0 |
+| 162 | `test.test_iter` | FAILED | 57 | 8 | 8 | 0 |
 | 163 | `test.test_iterlen` | FAILED | 22 | 4 | 1 | 0 |
-| 164 | `test.test_itertools` | no-summary | 0 | 0 | 0 | 0 |
+| 164 | `test.test_itertools` | FAILED | 136 | 10 | 46 | 4 |
 | 165 | `test.test_json` | OK | 225 | 0 | 0 | 1 |
 | 166 | `test.test_keyword` | OK | 11 | 0 | 0 | 0 |
 | 167 | `test.test_keywordonlyarg` | FAILED | 11 | 1 | 0 | 0 |
@@ -186,8 +191,8 @@
 | 171 | `test.test_listcomps` | FAILED | 66 | 3 | 7 | 0 |
 | 172 | `test.test_lltrace` | OK | 3 | 0 | 0 | 3 |
 | 173 | `test.test_locale` | OK | 66 | 0 | 0 | 1 |
-| 174 | `test.test_logging` | crash | 0 | 0 | 0 | 0 |
-| 175 | `test.test_longexp` | crash | 0 | 0 | 0 | 0 |
+| 174 | `test.test_logging` | timeout | 0 | 0 | 0 | 0 |
+| 175 | `test.test_longexp` | OK | 1 | 0 | 0 | 0 |
 | 176 | `test.test_lzma` | FAILED | 121 | 2 | 0 | 1 |
 | 177 | `test.test_mailbox` | FAILED | 378 | 4 | 4 | 5 |
 | 178 | `test.test_math` | FAILED | 1 | 0 | 1 | 0 |
@@ -207,7 +212,7 @@
 | 192 | `test.test_named_expressions` | FAILED | 74 | 8 | 0 | 0 |
 | 193 | `test.test_netrc` | OK | 24 | 0 | 0 | 2 |
 | 194 | `test.test_ntpath` | FAILED | 108 | 1 | 1 | 26 |
-| 195 | `test.test_nturl2path` | FAILED | 6 | 0 | 4 | 0 |
+| 195 | `test.test_nturl2path` | OK | 6 | 0 | 0 | 0 |
 | 196 | `test.test_numeric_tower` | FAILED | 9 | 1 | 0 | 0 |
 | 197 | `test.test_opcache` | FAILED | 73 | 2 | 69 | 0 |
 | 198 | `test.test_opcodes` | OK | 8 | 0 | 0 | 0 |
@@ -217,13 +222,13 @@
 | 202 | `test.test_ordered_dict` | FAILED | 299 | 27 | 50 | 0 |
 | 203 | `test.test_os` | FAILED | 385 | 12 | 10 | 192 |
 | 204 | `test.test_osx_env` | FAILED | 1 | 1 | 0 | 0 |
-| 205 | `test.test_pathlib` | FAILED | 1369 | 5 | 35 | 412 |
-| 206 | `test.test_patma` | crash | 0 | 0 | 0 | 0 |
-| 207 | `test.test_pdb` | no-summary | 0 | 0 | 0 | 0 |
-| 208 | `test.test_peepholer` | crash | 0 | 0 | 0 | 0 |
+| 205 | `test.test_pathlib` | FAILED | 1369 | 4 | 22 | 412 |
+| 206 | `test.test_patma` | FAILED | 328 | 58 | 8 | 0 |
+| 207 | `test.test_pdb` | timeout | 0 | 0 | 0 | 0 |
+| 208 | `test.test_peepholer` | FAILED | 142 | 101 | 6460 | 0 |
 | 209 | `test.test_peg_generator` | OK | 4 | 0 | 0 | 4 |
 | 210 | `test.test_pep646_syntax` | FAILED | 1 | 1 | 0 | 0 |
-| 211 | `test.test_pickle` | FAILED | 1014 | 39 | 2 | 51 |
+| 211 | `test.test_pickle` | FAILED | 1014 | 38 | 2 | 51 |
 | 212 | `test.test_picklebuffer` | FAILED | 9 | 0 | 1 | 3 |
 | 213 | `test.test_pickletools` | OK | 190 | 0 | 0 | 13 |
 | 214 | `test.test_pkg` | OK | 8 | 0 | 0 | 0 |
@@ -243,30 +248,30 @@
 | 228 | `test.test_pty` | FAILED | 6 | 0 | 4 | 1 |
 | 229 | `test.test_pulldom` | FAILED | 11 | 3 | 4 | 0 |
 | 230 | `test.test_py_compile` | FAILED | 34 | 6 | 6 | 0 |
-| 231 | `test.test_pydoc` | no-summary | 0 | 0 | 0 | 0 |
+| 231 | `test.test_pydoc` | crash | 0 | 0 | 0 | 0 |
 | 232 | `test.test_pyexpat` | FAILED | 86 | 15 | 5 | 17 |
 | 233 | `test.test_pyrepl` | FAILED | 62 | 0 | 10 | 15 |
 | 234 | `test.test_queue` | OK | 164 | 0 | 0 | 6 |
 | 235 | `test.test_quopri` | FAILED | 11 | 6 | 0 | 0 |
 | 236 | `test.test_raise` | FAILED | 37 | 1 | 2 | 0 |
-| 237 | `test.test_random` | no-summary | 0 | 0 | 0 | 0 |
+| 237 | `test.test_random` | FAILED | 116 | 2 | 4 | 3 |
 | 238 | `test.test_range` | FAILED | 29 | 1 | 0 | 0 |
 | 239 | `test.test_re` | FAILED | 166 | 21 | 12 | 4 |
 | 240 | `test.test_repl` | FAILED | 18 | 15 | 1 | 1 |
 | 241 | `test.test_reprlib` | FAILED | 33 | 5 | 0 | 2 |
-| 242 | `test.test_resource` | no-summary | 0 | 0 | 0 | 0 |
+| 242 | `test.test_resource` | crash | 0 | 0 | 0 | 0 |
 | 243 | `test.test_richcmp` | FAILED | 11 | 0 | 1 | 0 |
 | 244 | `test.test_rlcompleter` | FAILED | 11 | 0 | 1 | 0 |
-| 245 | `test.test_robotparser` | FAILED | 104 | 0 | 32 | 0 |
+| 245 | `test.test_robotparser` | OK | 110 | 0 | 0 | 0 |
 | 246 | `test.test_runpy` | FAILED | 40 | 0 | 12 | 0 |
 | 247 | `test.test_sax` | FAILED | 191 | 0 | 93 | 1 |
 | 248 | `test.test_sched` | OK | 11 | 0 | 0 | 0 |
 | 249 | `test.test_scope` | FAILED | 41 | 3 | 3 | 0 |
 | 250 | `test.test_script_helper` | OK | 10 | 0 | 0 | 0 |
 | 251 | `test.test_secrets` | FAILED | 11 | 1 | 0 | 0 |
-| 252 | `test.test_select` | no-summary | 0 | 0 | 0 | 0 |
+| 252 | `test.test_select` | FAILED | 6 | 1 | 2 | 1 |
 | 253 | `test.test_selectors` | FAILED | 121 | 0 | 2 | 89 |
-| 254 | `test.test_set` | no-summary | 0 | 0 | 0 | 0 |
+| 254 | `test.test_set` | FAILED | 630 | 4 | 6 | 0 |
 | 255 | `test.test_setcomps` | FAILED | 2 | 2 | 0 | 0 |
 | 256 | `test.test_shelve` | FAILED | 182 | 12 | 0 | 0 |
 | 257 | `test.test_shlex` | OK | 45 | 0 | 0 | 0 |
@@ -274,13 +279,13 @@
 | 259 | `test.test_signal` | FAILED | 57 | 9 | 3 | 38 |
 | 260 | `test.test_site` | FAILED | 43 | 7 | 0 | 4 |
 | 261 | `test.test_slice` | OK | 11 | 0 | 0 | 0 |
-| 262 | `test.test_smtplib` | FAILED | 85 | 0 | 6 | 0 |
-| 263 | `test.test_smtpnet` | FAILED | 8 | 0 | 8 | 0 |
-| 264 | `test.test_socket` | crash | 0 | 0 | 0 | 0 |
-| 265 | `test.test_socketserver` | FAILED | 27 | 0 | 4 | 7 |
+| 262 | `test.test_smtplib` | FAILED | 85 | 0 | 4 | 0 |
+| 263 | `test.test_smtpnet` | OK | 8 | 0 | 0 | 0 |
+| 264 | `test.test_socket` | FAILED | 749 | 8 | 23 | 505 |
+| 265 | `test.test_socketserver` | FAILED | 27 | 0 | 2 | 7 |
 | 266 | `test.test_sort` | FAILED | 21 | 1 | 0 | 0 |
 | 267 | `test.test_source_encoding` | FAILED | 94 | 39 | 17 | 1 |
-| 268 | `test.test_ssl` | no-summary | 0 | 0 | 0 | 0 |
+| 268 | `test.test_ssl` | timeout | 0 | 0 | 0 | 0 |
 | 269 | `test.test_stat` | OK | 22 | 0 | 0 | 2 |
 | 270 | `test.test_statistics` | OK | 400 | 0 | 0 | 0 |
 | 271 | `test.test_str` | FAILED | 139 | 2 | 8 | 7 |
@@ -290,14 +295,14 @@
 | 275 | `test.test_stringprep` | OK | 1 | 0 | 0 | 0 |
 | 276 | `test.test_strptime` | FAILED | 57 | 28 | 83 | 48 |
 | 277 | `test.test_strtod` | OK | 9 | 0 | 0 | 1 |
-| 278 | `test.test_struct` | no-summary | 0 | 0 | 0 | 0 |
+| 278 | `test.test_struct` | FAILED | 44 | 9 | 7 | 2 |
 | 279 | `test.test_structseq` | FAILED | 25 | 8 | 5 | 0 |
 | 280 | `test.test_subclassinit` | FAILED | 17 | 0 | 2 | 0 |
 | 281 | `test.test_sundry` | OK | 1 | 0 | 0 | 0 |
 | 282 | `test.test_super` | FAILED | 40 | 1 | 5 | 0 |
 | 283 | `test.test_support` | FAILED | 72 | 41 | 0 | 4 |
-| 284 | `test.test_symtable` | no-summary | 0 | 0 | 0 | 0 |
-| 285 | `test.test_syntax` | crash | 0 | 0 | 0 | 0 |
+| 284 | `test.test_symtable` | crash | 0 | 0 | 0 | 0 |
+| 285 | `test.test_syntax` | FAILED | 48 | 32 | 4 | 0 |
 | 286 | `test.test_sys` | FAILED | 103 | 13 | 23 | 35 |
 | 287 | `test.test_sys_setprofile` | FAILED | 29 | 2 | 0 | 0 |
 | 288 | `test.test_sys_settrace` | FAILED | 448 | 6 | 0 | 10 |
@@ -310,9 +315,9 @@
 | 295 | `test.test_thread` | FAILED | 35 | 0 | 3 | 2 |
 | 296 | `test.test_thread_local_bytecode` | OK | 6 | 0 | 0 | 6 |
 | 297 | `test.test_threadedtempfile` | OK | 1 | 0 | 0 | 1 |
-| 298 | `test.test_threading` | no-summary | 0 | 0 | 0 | 0 |
+| 298 | `test.test_threading` | timeout | 0 | 0 | 0 | 0 |
 | 299 | `test.test_threading_local` | FAILED | 22 | 1 | 1 | 2 |
-| 300 | `test.test_time` | no-summary | 0 | 0 | 0 | 0 |
+| 300 | `test.test_time` | FAILED | 64 | 3 | 5 | 17 |
 | 301 | `test.test_timeit` | OK | 41 | 0 | 0 | 0 |
 | 302 | `test.test_timeout` | OK | 14 | 0 | 0 | 1 |
 | 303 | `test.test_tokenize` | FAILED | 132 | 50 | 6 | 0 |
@@ -320,7 +325,7 @@
 | 305 | `test.test_tools` | OK | 8 | 0 | 0 | 8 |
 | 306 | `test.test_trace` | FAILED | 27 | 4 | 8 | 0 |
 | 307 | `test.test_traceback` | FAILED | 377 | 52 | 92 | 134 |
-| 308 | `test.test_tstring` | no-summary | 0 | 0 | 0 | 0 |
+| 308 | `test.test_tstring` | crash | 0 | 0 | 0 | 0 |
 | 309 | `test.test_tty` | OK | 4 | 0 | 0 | 4 |
 | 310 | `test.test_tuple` | FAILED | 39 | 6 | 1 | 0 |
 | 311 | `test.test_type_aliases` | FAILED | 31 | 14 | 139 | 0 |
@@ -336,18 +341,18 @@
 | 321 | `test.test_unicode_file_functions` | OK | 30 | 0 | 0 | 10 |
 | 322 | `test.test_unicode_identifiers` | FAILED | 3 | 2 | 1 | 0 |
 | 323 | `test.test_unicodedata` | FAILED | 61 | 4 | 20 | 0 |
-| 324 | `test.test_unittest` | no-summary | 0 | 0 | 0 | 0 |
+| 324 | `test.test_unittest` | crash | 0 | 0 | 0 | 0 |
 | 325 | `test.test_univnewlines` | FAILED | 34 | 1 | 0 | 0 |
-| 326 | `test.test_unpack` | crash | 0 | 0 | 0 | 0 |
+| 326 | `test.test_unpack` | OK | 2 | 0 | 0 | 0 |
 | 327 | `test.test_unpack_ex` | FAILED | 1 | 1 | 0 | 0 |
-| 328 | `test.test_unparse` | crash | 0 | 0 | 0 | 0 |
-| 329 | `test.test_urllib` | FAILED | 106 | 0 | 38 | 2 |
-| 330 | `test.test_urllib2` | FAILED | 84 | 0 | 30 | 1 |
-| 331 | `test.test_urllib2_localnet` | FAILED | 21 | 0 | 21 | 0 |
-| 332 | `test.test_urllib2net` | FAILED | 16 | 0 | 1 | 1 |
+| 328 | `test.test_unparse` | FAILED | 79 | 3 | 10 | 0 |
+| 329 | `test.test_urllib` | FAILED | 106 | 0 | 3 | 2 |
+| 330 | `test.test_urllib2` | FAILED | 84 | 0 | 26 | 1 |
+| 331 | `test.test_urllib2_localnet` | FAILED | 21 | 0 | 2 | 0 |
+| 332 | `test.test_urllib2net` | OK | 16 | 0 | 0 | 1 |
 | 333 | `test.test_urllib_response` | OK | 4 | 0 | 0 | 0 |
 | 334 | `test.test_urllibnet` | FAILED | 12 | 0 | 1 | 1 |
-| 335 | `test.test_urlparse` | FAILED | 77 | 0 | 3 | 5 |
+| 335 | `test.test_urlparse` | FAILED | 77 | 0 | 1 | 5 |
 | 336 | `test.test_userdict` | FAILED | 28 | 1 | 0 | 0 |
 | 337 | `test.test_userlist` | FAILED | 54 | 2 | 5 | 0 |
 | 338 | `test.test_userstring` | FAILED | 71 | 0 | 3 | 2 |
@@ -361,18 +366,18 @@
 | 346 | `test.test_weakset` | FAILED | 46 | 9 | 1 | 0 |
 | 347 | `test.test_webbrowser` | OK | 58 | 0 | 0 | 4 |
 | 348 | `test.test_with` | FAILED | 54 | 1 | 0 | 0 |
-| 349 | `test.test_wsgiref` | FAILED | 45 | 0 | 2 | 1 |
+| 349 | `test.test_wsgiref` | OK | 45 | 0 | 0 | 1 |
 | 350 | `test.test_xml_dom_minicompat` | FAILED | 11 | 0 | 2 | 0 |
 | 351 | `test.test_xml_dom_xmlbuilder` | FAILED | 4 | 0 | 2 | 0 |
 | 352 | `test.test_xml_etree` | OK | 233 | 0 | 0 | 7 |
 | 353 | `test.test_xml_etree_c` | FAILED | 250 | 0 | 3 | 7 |
-| 354 | `test.test_xmlrpc` | no-summary | 0 | 0 | 0 | 0 |
+| 354 | `test.test_xmlrpc` | timeout | 0 | 0 | 0 | 0 |
 | 355 | `test.test_xpickle` | OK | 0 | 0 | 0 | 26 |
 | 356 | `test.test_yield_from` | FAILED | 43 | 0 | 1 | 0 |
 | 357 | `test.test_zipapp` | OK | 36 | 0 | 0 | 0 |
 | 358 | `test.test_zipfile` | FAILED | 388 | 4 | 25 | 36 |
-| 359 | `test.test_zipfile64` | no-summary | 0 | 0 | 0 | 0 |
+| 359 | `test.test_zipfile64` | timeout | 0 | 0 | 0 | 0 |
 | 360 | `test.test_zipimport` | crash | 0 | 0 | 0 | 0 |
 | 361 | `test.test_zipimport_support` | FAILED | 4 | 2 | 1 | 0 |
-| 362 | `test.test_zlib` | no-summary | 0 | 0 | 0 | 0 |
+| 362 | `test.test_zlib` | FAILED | 79 | 2 | 3 | 2 |
 | 363 | `test.test_zoneinfo` | FAILED | 277 | 6 | 37 | 32 |

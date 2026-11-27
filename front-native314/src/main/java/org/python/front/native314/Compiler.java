@@ -2325,14 +2325,33 @@ public final class Compiler {
         builder.mark(done);
     }
 
+    /**
+     * Whether {@code pattern} is the wildcard {@code _}, which binds nothing and therefore needs no
+     * value taken off the subject.
+     */
+    private static boolean isWildcard(Ast pattern) {
+        if (!pattern.kind().equals("MatchAs") || pattern.field("name") != null) {
+            return false;
+        }
+        Object inner = pattern.field("pattern");
+        return inner == null;
+    }
+
     /** A list or tuple pattern, fixed-length or with a {@code *rest}. */
     private void matchSequence(Ast pattern, CodeBuilder.Label fail) {
         List<Object> patterns = seq(pattern.field("patterns"));
         int starIndex = -1;
+        boolean onlyWildcard = true;
+        boolean starWildcard = false;
         for (int i = 0; i < patterns.size(); i++) {
-            if (ast(patterns.get(i)).kind().equals("MatchStar")) {
+            Ast item = ast(patterns.get(i));
+            if (item.kind().equals("MatchStar")) {
                 starIndex = i;
+                starWildcard = item.field("name") == null;
+                onlyWildcard &= starWildcard;
+                continue;
             }
+            onlyWildcard &= isWildcard(item);
         }
         CodeBuilder.Label wrongShape = builder.newLabel();
         CodeBuilder.Label done = builder.newLabel();
@@ -2344,40 +2363,83 @@ public final class Compiler {
             builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyInt.of(patterns.size())));
             builder.emit(Opcodes.COMPARE_OP, (CompareOp.EQ.ordinal() << 5) | COMPARE_BOOL);
             builder.emitJump(Opcodes.POP_JUMP_IF_FALSE, wrongShape);
-            builder.emit(Opcodes.UNPACK_SEQUENCE, patterns.size());
         } else {
             int before = starIndex;
             int after = patterns.size() - starIndex - 1;
             builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyInt.of(before + after)));
             builder.emit(Opcodes.COMPARE_OP, (CompareOp.GE.ordinal() << 5) | COMPARE_BOOL);
             builder.emitJump(Opcodes.POP_JUMP_IF_FALSE, wrongShape);
-            builder.emit(Opcodes.UNPACK_EX, before | (after << 8));
         }
-        // The unpack leaves the items in source order from the top down, so a sub-pattern that
-        // fails still has every later item on the stack and has to pop them all before failing.
-        for (int i = 0; i < patterns.size(); i++) {
-            Ast item = ast(patterns.get(i));
-            CodeBuilder.Label itemFail = builder.newLabel();
-            if (item.kind().equals("MatchStar")) {
-                Object name = item.field("name");
-                if (name == null) {
+        if (onlyWildcard) {
+            // `case [_, _]` / `case [_, *_]`: the shape check above is the whole pattern, and the
+            // reference only pops the subject instead of taking it apart.
+            builder.emit(Opcodes.POP_TOP);
+        } else if (starWildcard) {
+            // A star that binds nothing gets one subscript per named item: unpacking `range(1 << 30)`
+            // into `x, y, *_` must not walk a billion items to discard them.
+            for (int i = 0; i < patterns.size(); i++) {
+                if (i == starIndex) {
+                    continue;
+                }
+                Ast item = ast(patterns.get(i));
+                if (isWildcard(item)) {
+                    continue;
+                }
+                builder.at(item);
+                builder.emit(Opcodes.COPY, 1);
+                if (i < starIndex) {
+                    builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyInt.of(i)));
+                } else {
+                    // The subject need not support negative indexing, so count from the front.
+                    builder.emit(Opcodes.GET_LEN);
+                    builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyInt.of(patterns.size() - i)));
+                    builder.emit(Opcodes.BINARY_OP, BinaryOp.SUB.ordinal());
+                }
+                builder.emit(Opcodes.BINARY_OP, BinaryOp.SUBSCR_ARG);
+                CodeBuilder.Label itemFail = builder.newLabel();
+                compilePattern(item, itemFail);
+                CodeBuilder.Label nextItem = builder.newLabel();
+                builder.emitJump(Opcodes.JUMP_FORWARD, nextItem);
+                builder.mark(itemFail);
+                builder.emit(Opcodes.POP_TOP);
+                builder.emitJump(Opcodes.JUMP_FORWARD, fail);
+                builder.mark(nextItem);
+            }
+            builder.emit(Opcodes.POP_TOP);
+        } else {
+            if (starIndex < 0) {
+                builder.emit(Opcodes.UNPACK_SEQUENCE, patterns.size());
+            } else {
+                int before = starIndex;
+                int after = patterns.size() - starIndex - 1;
+                builder.emit(Opcodes.UNPACK_EX, before | (after << 8));
+            }
+            // The unpack leaves the items in source order from the top down, so a sub-pattern that
+            // fails still has every later item on the stack and has to pop them all before failing.
+            for (int i = 0; i < patterns.size(); i++) {
+                Ast item = ast(patterns.get(i));
+                CodeBuilder.Label itemFail = builder.newLabel();
+                if (item.kind().equals("MatchStar")) {
+                    Object name = item.field("name");
+                    if (name == null) {
+                        builder.at(item);
+                        builder.emit(Opcodes.POP_TOP);
+                    } else {
+                        storeCapture(item, str(name));
+                    }
+                } else {
+                    compilePattern(item, itemFail);
+                }
+                CodeBuilder.Label nextItem = builder.newLabel();
+                builder.emitJump(Opcodes.JUMP_FORWARD, nextItem);
+                builder.mark(itemFail);
+                for (int j = i + 1; j < patterns.size(); j++) {
                     builder.at(item);
                     builder.emit(Opcodes.POP_TOP);
-                } else {
-                    storeCapture(item, str(name));
                 }
-            } else {
-                compilePattern(item, itemFail);
+                builder.emitJump(Opcodes.JUMP_FORWARD, fail);
+                builder.mark(nextItem);
             }
-            CodeBuilder.Label nextItem = builder.newLabel();
-            builder.emitJump(Opcodes.JUMP_FORWARD, nextItem);
-            builder.mark(itemFail);
-            for (int j = i + 1; j < patterns.size(); j++) {
-                builder.at(item);
-                builder.emit(Opcodes.POP_TOP);
-            }
-            builder.emitJump(Opcodes.JUMP_FORWARD, fail);
-            builder.mark(nextItem);
         }
         builder.emitJump(Opcodes.JUMP_FORWARD, done);
         builder.mark(wrongShape);

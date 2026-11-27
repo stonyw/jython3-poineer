@@ -152,6 +152,7 @@ final class SocketModule {
         nativeFunction(globals, "_pair", "socketpair", SocketModule::pair);
         nativeFunction(globals, "_gethostname", "gethostname", SocketModule::hostName);
         nativeFunction(globals, "_gethostbyname", "gethostbyname", SocketModule::hostByName);
+        nativeFunction(globals, "_gethostbyaddr", "gethostbyaddr", SocketModule::hostByAddress);
         nativeFunction(globals, "_getaddrinfo", "getaddrinfo", SocketModule::addressInfo);
         nativeFunction(globals, "_inet_aton", "inet_aton", SocketModule::aton);
         nativeFunction(globals, "_inet_ntoa", "inet_ntoa", SocketModule::ntoa);
@@ -950,7 +951,14 @@ final class SocketModule {
         try {
             if (limit == null) {
                 datagram.configureBlocking(true);
-                return Gil.blockingIO(() -> datagram.receive(buffer));
+                try {
+                    return Gil.blockingIO(() -> datagram.receive(buffer));
+                } finally {
+                    // Channels stay non-blocking between calls, or select cannot register them: a
+                    // UDP server that received once would otherwise fail its next select with
+                    // IllegalBlockingModeException.
+                    datagram.configureBlocking(false);
+                }
             }
             datagram.configureBlocking(false);
             if (limit != 0.0 && !ready(datagram, SelectionKey.OP_READ, limit)) {
@@ -1302,6 +1310,34 @@ final class SocketModule {
             return PyStr.of(InetAddress.getByName(name).getHostAddress());
         } catch (UnknownHostException e) {
             throw gaiError(8, NODENAME);
+        }
+    }
+
+    /**
+     * {@code gethostbyaddr}: reverse lookup as {@code (name, aliases, addresses)}.
+     *
+     * <p>The aliases list cannot be filled from the JDK: {@link InetAddress} exposes the canonical name
+     * but not the other names a PTR record carries, so it stays empty where the reference would list
+     * them.
+     */
+    private static PyObject hostByAddress(PyObject[] args) {
+        Arguments.exactlyOne("gethostbyaddr", args, null);
+        String name = text(args[0]);
+        if (name.isEmpty()) {
+            throw PyRaise.of(PyOSError.create(
+                    ExceptionTypes.OS_ERROR,
+                    new PyObject[] {PyStr.of("wildcard resolved to multiple address")}));
+        }
+        try {
+            InetAddress address = InetAddress.getByName(name);
+            return PyTuple.of(
+                    PyStr.of(address.getHostName()),
+                    PyList.of(),
+                    PyList.of(PyStr.of(address.getHostAddress())));
+        } catch (UnknownHostException e) {
+            throw PyRaise.of(PyOSError.create(
+                    ExceptionTypes.HER_ERROR,
+                    new PyObject[] {PyInt.of(1), PyStr.of("Unknown host")}));
         }
     }
 

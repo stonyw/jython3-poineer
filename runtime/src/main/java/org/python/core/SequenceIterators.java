@@ -298,9 +298,13 @@ final class SequenceIterators {
          * them a one-item argument tuple, which is what makes the payload {@code (iter, (seq,), index)}.
          */
         final PyObject reported(String name, PyObject spent) {
+            // The builtin is fetched before any pointer is read: the lookup compares keys, and a
+            // `__eq__` it runs may exhaust this very cursor (issue #101765, which test_iter
+            // reproduces). Reading `source` afterwards would then file the null `it_seq` in the tuple.
+            PyObject builtin = PyRuntime.builtin(name);
             return live()
-                    ? PyTuple.of(PyRuntime.builtin(name), PyTuple.of(source), PyInt.of(at))
-                    : PyTuple.of(PyRuntime.builtin(name), PyTuple.of(spent));
+                    ? PyTuple.of(builtin, PyTuple.of(source), PyInt.of(at))
+                    : PyTuple.of(builtin, PyTuple.of(spent));
         }
 
         /** The clip C writes as two comparisons, pulling the number inside {@code [low, high]}. */

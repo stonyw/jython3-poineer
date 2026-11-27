@@ -84,13 +84,32 @@ public class PyFrozenSet extends PySet {
     }
 
     /**
+     * The stored hash, with {@code -1} the "not computed" mark CPython's {@code so->hash} uses.
+     *
+     * <p>{@link #contentHash} never answers {@code -1}, so the mark cannot be mistaken for an answer.
+     */
+    private long hash = -1L;
+
+    /**
      * CPython's {@code frozenset_hash_impl}: every element hash shuffled and XORed together, the
      * length folded in, and the result dispersed twice so that nested frozensets do not land on the
      * same value. Order-independent by construction, as equality is.
+     *
+     * <p>Cached after the first read: {@code test_hash_effectiveness} builds a chain where each level
+     * holds all the ones below it, and recomputing each hash makes the chain exponential.
      */
     @Override
     public long hash() {
-        return contentHash(items);
+        if (hash == -1L) {
+            hash = contentHash(items);
+        }
+        return hash;
+    }
+
+    /** A frozenset under construction had its contents filled in, so the stored hash is stale. */
+    @Override
+    void itemsChanged() {
+        hash = -1L;
     }
 
     /** The same mix over any collection of values, which is how a set with no hash of its own is found. */

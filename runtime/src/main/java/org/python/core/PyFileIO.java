@@ -380,7 +380,13 @@ public final class PyFileIO extends PyIOStream {
             Gil.blockingIO(() -> {
                 if (file != null) {
                     if (appending) {
-                        file.seek(file.length());
+                        try {
+                            file.seek(file.length());
+                        } catch (IOException notSeekable) {
+                            // A FIFO has no length and no position: every write already lands at the
+                            // end, which is all O_APPEND asks for. The reference's lseek would fail
+                            // with ESPIPE, but the append flag means it never calls it.
+                        }
                     }
                     file.write(octets);
                 } else {
@@ -511,7 +517,17 @@ public final class PyFileIO extends PyIOStream {
 
     private PyObject seekable() {
         checkGetter();
-        return PyBool.of(file != null);
+        if (file == null) {
+            return PyBool.FALSE;
+        }
+        try {
+            // A FIFO answers ESPIPE to lseek, which is how the reference decides FileIO.seekable();
+            // asking for the current position is that same lseek(SEEK_CUR) question to the JDK.
+            file.getFilePointer();
+            return PyBool.TRUE;
+        } catch (IOException notSeekable) {
+            return PyBool.FALSE;
+        }
     }
 
     /**

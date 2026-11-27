@@ -245,6 +245,10 @@ def gethostbyname(hostname):
     return _jy3_gethostbyname(hostname)
 
 
+def gethostbyaddr(ip_address):
+    return _jy3_gethostbyaddr(ip_address)
+
+
 def getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
     return _jy3_getaddrinfo(host, port, family, type, proto, flags)
 

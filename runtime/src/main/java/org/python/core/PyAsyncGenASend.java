@@ -28,7 +28,21 @@ final class PyAsyncGenASend extends PyIterator {
             .addNoArgument("close", self -> ((PyAsyncGenASend) self).close())
             // `am_await` is `PyObject_SelfIter`, so the object is its own iterator and its own
             // awaitable; the difference between `next(x)` and `await x` is only where the value goes.
-            .addNoArgument("__await__", self -> self);
+            .addNoArgument("__await__", self -> self)
+            // `async_gen_asend_iternext`: `__anext__()` is also an iterator, so a caller may drive it
+            // with `next()` instead of stepping the awaitable. Without this, the test's drive loop sees
+            // AttributeError and spins forever making steps.
+            .addNoArgument("__next__", self -> {
+                PyAsyncGenASend step = (PyAsyncGenASend) self;
+                PyObject yielded = step.nextOrNull();
+                if (yielded != null) {
+                    return yielded;
+                }
+                PyBaseException stop = step.exhaustion();
+                throw stop == null
+                        ? PyRaise.raise(ExceptionTypes.STOP_ITERATION)
+                        : PyRaise.reraise(stop);
+            });
 
     private final PyAsyncGenerator generator;
 

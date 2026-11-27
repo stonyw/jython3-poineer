@@ -6136,3 +6136,81 @@ Ran 6，1F／2E／1S（余项是 epoll／kqueue／poll／devpoll 未实现，属
 修 `tee` 后 Ran 136，10F／46E／4S。`test_pairwise`、`test_pairwise_reenter`、
 `test_tee_concurrent` 三个用例单独跑均 OK。门禁
 `:runtime:test :front-native314:test :embedding:test` 全绿。
+
+## M6-f 切片 8：复核与残余 crash（2026-11-27）
+
+**复核口径**：仍是导入 ok 的 363 套，`JY3_OPTS=-Xmx1g`、独立临时 cwd、单套 240s。
+切片 2–7 之后全部重跑，结果见 [docs/plan/exec-census.md](docs/plan/exec-census.md)
+（表已按本次重跑改写，汇总数字在文件头）。
+
+**重跑中又定位并修掉的真实缺陷**（不是跳过，也不是环境问题）：
+
+- `_socket.gethostbyaddr` 缺失：`socket.getfqdn()` 在 `Lib/socket.py` 里调用模块级
+  `gethostbyaddr`，`test_httpservers` 的服务线程报 `NameError`。补
+  `SocketModule.hostByAddress`（空串 → `OSError("wildcard resolved to multiple address")`，
+  失败 → `herror(1, "Unknown host")`，成功 → `(name, [], [ip])`）与 `_socket.py` 的
+  `gethostbyaddr` 包装。与 3.14 对拍：`gethostbyaddr('127.0.0.1')`、
+  `gethostbyaddr('')`、`gethostbyaddr('no.such.host.invalid')` 的类型与文案一致
+  （别名表 JDK 不提供，按空表回答）。
+- UDP 收包后通道未复位：`receiveDatagram` 的阻塞分支把 `DatagramChannel` 设为阻塞后不恢复，
+  下一次 `select` 注册抛 `IllegalBlockingModeException`（`test_logging` 的
+  `DatagramHandlerTest.test_output`，线程异常后该套件挂住）。在 `finally` 中恢复非阻塞。
+- `open()` 在 FIFO 上持 GIL 阻塞：`test_should_not_rollover_named_pipe` 死锁——读线程卡在
+  `RandomAccessFile` 的阻塞 open（等写端），主线程建 handler 时又等 GIL。`Open` 的两次
+  `new RandomAccessFile` 改为 `Gil.blockingIO`。
+- FIFO 的 `seekable`／append 定位：`PyFileIO.seekable()` 改用 `getFilePointer()` 探测
+  （管道 `ESPIPE` → False），`Open` 的 `setLength(0)`／`seek(length())` 与
+  `PyFileIO` 写入前的 `seek(length())` 对不可定位文件跳过。修后
+  `RotatingFileHandler.shouldRollover` 在管道上答 False（与 3.14 一致），写入正常，
+  读线程可 join。
+- `dict` 子类显式 `__getitem__` 绕过 `__missing__`：`d.__getitem__(k)`、
+  `dict.__getitem__(d, k)` 均直接 `KeyError`（`d[k]` 正常）。根因是继承方法绑定在
+  `PyDictInstance.entries` 上。`PyDict` 记录所属子类实例，缺键时按 `dict_subscript` 查
+  `__missing__` 再抛 `KeyError`；`d.get(k, default)` 不受影响。`urllib.parse.quote('a@b')`
+  由 `KeyError: 64` 变为 `a%40b`（与 3.14 一致），`test_httpservers` 的目录列表不再报错。
+- `test_patma` 的序列星号通配：`match [x, *_]`／`[1,2,3]` 配 `[x,y,*_]` 等此前编译为定长
+  解包。`Compiler.matchSequence` 按参考补三支（全通配只弹栈；星号通配逐项按下标取；
+  其余保持 `UNPACK_SEQUENCE`／`UNPACK_EX`）。
+- 多字节编解码器错误回调返回非 int 位置（`test_codecencodings_*` 的
+  `test_callback_None_index`）：`Numbers.longOf` 对 `None` 给 null，`resumePoint` 空指针。
+  入口按参考拒绝为 `TypeError("encoding/decoding error handler must return (str, int) tuple")`；
+  修后该套由 crash 变 FAILED（5F／16E）。
+- `except*` 后继子句：前一子句取走全部异常后槽位是 `None`，`CHECK_EG_MATCH` 仍强转
+  `PyBaseException`。按参考 `Py_IsNone(exc_value)` 走 `(None, None)`；`test_except_star`
+  由 crash 变 **60 例全 OK**。
+- `async_generator_asend`／`athrow` 缺 `__next__`：`compare_generators` 用
+  `an.__next__()` 驱动 `g.__anext__()` 的返回值，缺名字抛 `AttributeError` 后外层循环无限
+  新建 asend 并追加结果，1g 与 3g 都 OOM（基线记 no-summary）。按
+  `async_gen_asend_iternext`／`async_gen_athrow_iternext` 补 `__next__`。修后最小序列
+  （1、2、3、`ZeroDivisionError`、两次 `StopAsyncIteration`）与 3.14 逐项一致。
+- `frozenset` 哈希每次重算：`PyFrozenSet.hash()` 不缓存，`test_hash_effectiveness` 的嵌套链
+  让成本指数增长（240s 未出汇总）。按 CPython 的 `so->hash` 缓存，`-1` 为未计算标记，
+  `PySet.add`／`update` 后经 `itemsChanged()` 失效。修后 `hash(zf_range(17)[-1])` 即时返回，
+  `test_set` 15s 跑完（630 ran／4F／6E）。
+- 删掉 `__next__` 后 `for` 死循环：`test_iter.test_3720` 的 `BadIterator.__next__` 在首次调用
+  里删自己；`PyInstance.Walking.nextOrNull` 查不到名字时 `Specials.invoke` 回 `DECLINED`，
+  `FOR_ITER` 只把 null 当结束，于是把 `DECLINED` 当元素推栈、无限循环。改为按参考抛
+  `TypeError("'BadIterator' object is not an iterator")`。
+- 迭代器 `__reduce__` 的空槽元组：`test_reduce_mutating_builtins_iter`（issue #101765）在
+  builtins 键比较的 `__eq__` 里耗尽迭代器；`Cursor.reported` 先判 `live()` 再取 builtin、最后
+  读 `source`，读到 null 就造出空槽元组（比较时 NPE）。改为先取 builtin 再读指针。
+
+**逐套结果（本轮）**：
+
+| 套件 | 基线 | 本轮 |
+|---|---|---|
+| `test_patma` | crash（1g 下 OOM） | Ran 328，58F／8E／8S（余项是模式语义与语法校验，不再有 Java 异常） |
+| `test_asyncgen` | no-summary（本次重跑在 41s 处 OOM，3g 仍 OOM） | Ran 85，13F／15E（1.2s）；余项是 unawaited 警告与 gc 时点 |
+| `test_except_star` | no-summary（本次重跑 CCE） | 60 例全 OK |
+| `test_codecencodings_cn` 等 | no-summary（本次重跑 NPE） | Ran 76，5F／16E／2S；余项是回调替换串的细节 |
+| `test_coroutines` | no-summary（本次重跑 NPE） | 仍在 `test_nested_comp` 的嵌套异步推导处 NPE（`MAP_ADD` 空槽），已具名待编译器层修 |
+| `test_logging` | crash（`IllegalBlockingModeException`，随后挂住） | 1g 下 Ran 279，6F／3E／10S，约 362s（超 240s 上限，按超时记录）；失败项是 multiprocessing／SMTP／HTTP handler 等普通断言 |
+| `test_httpservers` | crash（`gethostbyaddr` NameError） | CGI／HTTP 各用例正常；仅 `RequestHandlerLoggingTestCase.test_get` 挂住，属硬墙第 2 条（见上） |
+| `test_shutil`／`test_tarfile` | crash（1g OOM） | 规模项：xz 自动探测按头部分配约 759MB 字典，3g 下正常 |
+| `test_zipimport` | crash（1g OOM） | 规模项：`testZip64LargeFile` 需要 4GiB |
+| `test_set` | timeout（`test_hash_effectiveness` 指数重算） | Ran 630，4F／6E（15s）；余项是 `int.__hash__(self)` 分派与 slots 子类 pickle |
+| `test_iter` | timeout（`test_3720` 删 `__next__` 后死循环） | Ran 57，8F／8E（1.8s）；余项是 `copyreg`／`__reduce_ex__` 面与例外位置文案 |
+
+**门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。期间 `embedding` 的
+`StdlibDistributionTest` 4 例因 `~/.local/lib/python3.14/site-packages` 空目录再次出现而失败
+（与之前同因），删掉该空目录后重跑 BUILD SUCCESSFUL；这是环境残留，不是代码回归。
