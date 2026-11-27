@@ -612,11 +612,14 @@ final class Formats {
 
         /** Pad to the width CPython was asked for, on the side the alignment selects. */
         String align(String body, boolean numeric) {
-            if (width < 0 || body.length() >= width) {
+            // Width counts code points, as `PyUnicode_GET_LENGTH` does; a non-BMP character is two
+            // Java chars but one column.
+            int length = body.codePointCount(0, body.length());
+            if (width < 0 || length >= width) {
                 return body;
             }
             char pad = fill.length() == 1 ? fill.charAt(0) : ' ';
-            int missing = Numbers.total(width - body.length());
+            int missing = Numbers.total(width - length);
             char alignment =
                     align != 0
                             ? align

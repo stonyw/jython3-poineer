@@ -93,6 +93,7 @@ final class Decoder {
             case "cp1251" -> tabled(out, data, errors, Encoder.CP1251_HIGH);
             case "cp437" -> tabled(out, data, errors, Encoder.CP437_HIGH);
             case "iso8859_7" -> tabled(out, data, errors, Encoder.ISO8859_7_HIGH);
+            case "iso8859_15" -> tabled(out, data, errors, Encoder.ISO8859_15_HIGH);
             case "unicode_escape" -> unicodeEscape(out, data, errors);
             case "raw_unicode_escape" -> rawUnicodeEscape(out, data, errors);
             default -> throw new AssertionError(encoding);

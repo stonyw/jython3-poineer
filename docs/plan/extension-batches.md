@@ -50,6 +50,7 @@ M6 整体 = Python 扩展模块的兼容。批次按**对目标的实际价值**
 | M6-d | 297 名普查后的纯 Java 可实现面：`_sysconfig`（+`_suggestions`）、`cmath`、`_bisect`/`_heapq`、`_uuid`/`_hmac`、`_locale`；`_zoneinfo` 视 pickle 成本后排 | 每片按对应测试套：`test_sysconfig` 39、`test_cmath` 33、`test_bisect` 46、`test_heapq` 69、`test_uuid` 120（skip ≤16）、`test_hmac` 146（skip ≤3）、`test_locale` 66，均 0 error（余项具名）；`test_zoneinfo` 277 例（参考同数；jy3 因 `_lzma` 缺失只能跑同文件两套 property 共 24 例） | 依赖 M5.2 的 `Lib/` 口径 | 切片 1（只测量）：242 OK / 53 缺 / 2 skip，Stage A 逐行相同；53 缺归五类。切片 2（`_sysconfig`+`_suggestions`，2026-11-23）：两模块与 3.14.10 逐字节对拍（文档/签名/字典/错误消息；排序含 749/750 上限与非 ASCII），普查 244/51/2，新增嵌入测试 3 例；`test_sysconfig` 39 例余 1 failure（无 `Makefile`）+ 35 error，全部为既有 `os.uname_result` 缺口；门禁 758/613/574 全绿。切片 3（`cmath`，2026-11-23）：`CmathModule` 17 个函数 + 7 常量，11 张特殊值表由脚本从 `cmathmodule.c` 生成并由 `CmathModuleTest`（16 函数 × 49 相位）做漂移校验；对拍修掉 complex 构造器丢虚部负零与 `abs(complex)` 溢出未抛 `OverflowError` 两处共享路径缺陷；`test_cmath` 33 例 0 failure、1 error（既有 `os.uname` 缺口）、1 skip；门禁 758/614/574 全绿。切片 4（`_bisect`+`_heapq`，2026-11-23）：`BisectModule` 四个循环（clinic 签名/文档逐字复刻，`get_sq_item` 的序列/映射/不可索引三种拒绝）与 `HeapqModule` 10 个导出（含 `_max` 五个）；2328 行对拍输出与 3.14.10 零差异（key、lo/hi、插入截断、随机堆操作、异常文本）；`test_bisect` 46 例 + `test_heapq` 69 例全绿；新增 `BisectModuleTest` 1 例守住标准套件测不到的截断与缺 `insert` 边界；门禁 758/615/574 全绿。切片 5（`_uuid`+`_hmac`，2026-11-23）：`UuidModule`（本机参考构建配置面：`has_uuid_generate_time_safe=0`、`has_stable_extractable_node=0`、`generate_time_safe` 返回 `(v1 bytes, None)`，节点取第一个网卡 MAC 或随机多播位）与 `HmacModule`（18 行名称表 + 12 个 one-shot + `new`/`compute_digest`/`_GIL_MINSIZE`/`UnknownHashError`，HMAC 类型 filed under `_hmac.HMAC` 并复用 `HashlibModule.HmacEngine`）；`ALGORITHMS`/`ONE_SHOT` 从 `Modules/_hmacmodule.c` 誊写，来源写在类注释、漂移由 `HmacModuleTest` 与 3.14.10 逐字对拍校验；123 行差分探针仅 1 处既有 `object()` repr 差异；`test_hmac` 146 例 3F/8E/3S（`Builtin*` 全绿，余项具名）、`test_uuid` 120 例 0F/4E/16S、`test_hashlib` 90 例 1F/11E/6S；门禁 758/617/574 全绿。切片 6（`_locale`+`posix.uname`，2026-11-23）：`LocaleModule` 70 个公开名（63 常量 + `Error` + 6 函数，签名/文档逐字复刻；名称校验复刻 macOS libc：`locale -a` 大小写不敏感、非 `LC_CTYPE` 接受任意 `C.` 前缀、`LC_ALL` 斜杠分段列表原子应用；`nl_langinfo` 的 C 表 0..56 与 `localeconv` 的 C/en_US 表来源写在类注释），`PyUnameResult` + `posix.uname`/`uname_result`（`/usr/bin/uname -snrvm`，失败回落 JVM 属性；structseq 面逐项对齐）；222 行差分探针零差异，`LocaleModuleTest` 2 例（与参考逐字对拍 + 无参考时的表形状自检）守住漂移；`test_locale` 66 例 0F/0E/1S（原 43 例 3F/9E/2S），`test_cmath` 33 例 0F/0E/1S、`test_uuid` 120 例 0F/2E/18S、`test_sysconfig` 39 例 5F/2E/5S（余项均为安装布局缺口）；门禁 758/619/574 全绿。切片 7（`method.__reduce__` 与 `_zoneinfo` 成本判断，2026-11-23）：`TypeDict` 为 `method` 类型补 `{"__reduce__", method_reduce, METH_NOARGS}` 等价行，返回 `(getattr, (self.__self__, self.__func__.__name__))`，参数拒绝走 `Arguments.none`；补前 `test_zoneinfo` 24 例报 99 errors（`copyreg._reduce_ex` 无法 pickle 绑定方法），补后 **24 例 0F/0E/1S**；参考同套 277 例 0F/0E/30S，差距为 `test_zoneinfo.py` 模块级 `import_module('lzma')` 受 `_lzma` 缺失阻塞。25 行差分探针仅 `method.__dict__` 成员布置 1 处既有差异；`test_pickle` 471 例 68F/209E/34S（去掉本行为 68F/377E/34S，关闭 168 个 error，failure 不变）、`test_descr` 163 例 4F/6E/8S 与既有记录一致；原生 `_zoneinfo` hold（验收被 `_lzma` 挡住，且纯 Python `datetime.tzinfo` 使原生版需重写整套协议，`Lib/zoneinfo/_zoneinfo.py` 已可用）；新增 `BoundMethodTableTest` 1 例；门禁 759/619/574 全绿。M6-d 收口 |
 | M6-e | `_asyncio` 的 `_CTask`/`_CFuture` 加速面（从 M6-c 摘出，单列一批） | `asyncio.Task`/`Future` 的 C 加速类型与参考同名；纯 Python 回退的可观察语义不变，`test_asyncio` 子集不回归 | 依赖 M6-a 的 async 运行时 | 切片 1 完成（类型层，不注册模块）：`PyType.ASYNC_FUTURE`/`ASYNC_TASK`/`ASYNC_FUTURE_ITER` + `AsyncioModule` 全量 C 语义；主动驱动测试 3 例（真实 `asyncio` 事件循环 + Java Task/Future），`test_asyncio` 六套基线与切片前逐项相同。切片 2 完成（模块注册，2026-11-24）：`_asyncio` 一次注册 `Future`/`Task` 与 15 个模块函数（`current_task`/`all_tasks`/注册表/loop 存取/`future_*_awaited_by`），避免 `Lib/asyncio` 的 `else:` 裸属性访问断链；`Lib/` 未改动；`test_tasks` 由 6F/4E/802S 变为 1110 例 25F/16E/2S（解锁 800 例，余项五类 × 8 组合与 `_PyTask` 基线同种 + 1 例线程态清理终结依赖 JVM）；`test_free_threading` 24 全绿、`test_eager_task_factory` 48 全绿、`test_futures2` 7 例 3F、`test_graph` 28 例 2E；切片 3 完成（混用矩阵，2026-11-24）：新增 `33_asyncio_mixing.py` 与 `AsyncioMixingTest`（4 例），覆盖 C Task await `_PyFuture`、`_PyTask` await `_CFuture`、两实现 `all_tasks` 各自可见范围（互不可见）、`gather`/`wait`/`TaskGroup` 混入两种 Task、`current_task` 只认原生 Task、取消跨实现传播，跨实现不记 `awaited_by`；语料 33 例与 3.14.10 逐字节一致，`Lib/` 未改动。切片 3 补记（2026-11-25）：`Future.result()` 按 `future_get_result` 一次性移交并清空 `exception_tb`，`test_futures2.CFutureTests.test_future_traceback` 转 ok（模块 3F→2F）；`test_task_created_during_thread_state_clear` 记入 `hard-walls-and-deviations.md` §3.1；两模块导入正常（`test_futures2` 7 例／`test_eager_task_factory` 48 例），`test_futures2` 余 2F 归因 `__del__` 确定性终结缺失（硬墙 §3.2）；切片 3 补记二（2026-11-25）：补齐内建 `aiter`/`anext`（两参形式为独立 `anext_awaitable`），`test_tasks` 的 8 个 `anext` NameError 转绿（1110 例 25F/8E/2S，余项＝`__del__` 24F／§3.2、`sys.getrefcount` 8E、线程态清理 1F／§3.1）；`frame.f_generator` 对异步生成器改答 wrapper，`test_graph` 28 全绿（原 2E）；`test_futures2` 7 例 2F。切片 8 为 JVM 结构性硬墙：`cProfile` 依赖 C `_lsprof` 的帧事件投递（3.14 建在 PEP 669 `sys.monitoring` 上），本运行时 `settrace` 未实现、`monitoring` 只有登记簿、`setprofile` 永不回调；`test_cprofile` 维持整模块导入失败（参考 27 例全绿），`test_profile` 维持 4 ok/3F，具名于「M6-e 切片 8」。切片 12 推翻切片 6／7 的压缩硬墙（2026-11-25）：`_bz2`／`_lzma` 改由纯 Java 库承载（`org.tukaani:xz:1.10` 0BSD、`org.apache.commons:commons-compress:1.28.0` Apache-2.0，见 PLAN D10），`test_bz2` 101 ok/1S/0F/0E、`test_lzma` 118 ok/1S/2F/0E；余 2 例同源于 xz-java 按整 LZMA2 chunk 解码（半个流不吐字节，`test_decompressor_chunks_maxsize`；raw 子例的损坏检测被同一行为藏住），具名于 `hard-walls-and-deviations.md` §3.8 与「M6-e 切片 12」 |
 | M6-f | 扩展兼容 第 6 批（执行级普查与崩溃收口） | 导入 ok 的 363 个 regrtest 套件在 `jy3` 下逐个执行，把 crash／OOM／挂起按真缺陷修掉 | 执行级普查落盘并给切片判据（§5）；切片 2–7 各自以对应套件不再终止／不再挂起收口 | 切片 1 完成（2026-11-27）：普查与划批，363 套 **102 OK / 209 FAILED / 36 no-summary / 16 crash**；切片 2–8 见 §5 | — | 同上 §5 |
+| M6-g | 扩展兼容 第 7 批（`test_tokenize` 的 tokenizer 修复） | `_tokenize.TokenizerIter` 与参考 3.14 C tokenizer 对齐：`extra_tokens=False` 形态、数字字面量校验、括号／嵌套／非法字符错误、续行缩进列、字面量前缀、f-string 续行与代理对列、解码面 | 切片 1–7 各自以 `test_tokenize` 里对应用例转 ok 收口；整套给出 0F/0E 或余项具名 | 切片表见 §6 | ⑤ | 同上 §6 |
 
 > **运行时补记（2026-11-25）**：M6-e 切片 3 之后收掉四处运行时小缺口——datagram `recvfrom`
 > 的双次 `receive`、macOS `_scproxy`、`typing` 按需导入、类体内私有类型参数名的 mangle。逐项根因、
@@ -331,3 +332,62 @@ dup 出的 fd，JVM 的 GC 不即时，服务线程的 keep-alive 读永远等�
 `test_iter` 与 `test_set` 现在都给汇总（57 ran/8F/8E 与 630 ran/4F/6E），余项是普通断言与
 `copyreg` 面（Python 类实例的 `__reduce_ex__`、`int.__hash__(self)` 一类未绑定内建方法的
 分派），按既有口径登记，不在本批修。
+
+## 6. M6-g：`test_tokenize` 的 tokenizer 修复（2026-11-27 新增）
+
+M6-f 的执行级普查里，`test.test_tokenize` 是失败面最集中的单套件：**132 ran / 50F / 6E（69s）**。
+失败全部落在 Java 侧 `_tokenize.TokenizerIter`（[Tokenizer.java](../../runtime/src/main/java/org/python/core/Tokenizer.java)）
+与它的包装（[PyTokenizerIter.java](../../runtime/src/main/java/org/python/core/PyTokenizerIter.java)），
+不是环境问题；3.14 的 `tokenize.tokenize`／`generate_tokens` 已经统一走这条 C tokenizer 路径，
+所以三套测试类（`TokenizeTest`／`GenerateTokensTest`／`CTokenizeTest`）实际都压在同一台扫描器上。
+
+**根因分类**（2026-11-27 逐条实测）：
+
+1. **`extra_tokens=False` 没有实现**：参考在该模式下不投递 COMMENT／NL，NEWLINE 是零宽空串
+   （行尾注释并入 `NEWLINE.string`，含 CRLF 的 `\r`），INDENT／DEDENT／ENDMARKER 的行列报
+   `(lineno, -1)`。我们始终按 `tokenize.py` 的形态输出，`CTokenizeTest` 全部走这个模式。
+2. **数字字面量完全不校验**：`1_`／`1.2_`／`1e2_`／`1e+`／`0_`／`0x`／`0b12`／`0o18`／`012`
+   都按 NUMBER 放行；参考在尾随 `_`、进制非法位、空进制、指数缺数字处抛 SyntaxError
+   （wrapper 转成 TokenError）。
+3. **括号匹配与词法级校验缺失**：非 extra 模式下 `]`、`(1+2]` 应抛 `unmatched`／
+   `does not match opening`；200 层括号应抛 `too many nested parentheses`；`€`／`\xa0` 应抛
+   `invalid character`／`invalid non-printable character`。
+4. **反斜杠续行的缩进列（`cont_line_col`）没记**：`  \` 续行时应取第一次反斜杠前的列，
+   我们按续行后的累计列算，多出 DEDENT。
+5. **字面量前缀**：接受 `ur`／`ru` 等参考拒绝的组合（`eval(f'ur""')` 未抛 SyntaxError）。
+6. **f-string 字面量**：raw f-string 里的 `\`+换行被判成 unterminated；非 BMP 字符（代理对）
+   在 `FSTRING_MIDDLE` 列偏移上按 UTF-16 计数，比参考多 1。
+7. **解码与周边**：非法 UTF-8 源码没有以 SyntaxError 结束；`iso-8859-15` 编解码器缺失。
+
+| 切片 | 内容 | 验收判据 |
+|---|---|---|
+| 1 | `extra_tokens=False` 形态 | `CTokenizeTest` 的 `test_async`(7)、`test_method`、`test_tabs`、`test_selector`、`test_unicode`、`test_string` 的 3 个多行 f-string 用例与 `test_continuation_lines_indentation` 转 ok；`extra_tokens=True` 输出不变 |
+| 2 | 数字字面量校验 | `test_underscore_literals`(2) 与 `test_invalid_syntax` 的 20 个数字用例抛 TokenError |
+| 3 | 括号匹配／嵌套深度／非法字符 | `test_invalid_syntax` 余下 8 个用例（4 个括号、`€`、`\xa0`、1000 层括号、`]`）抛 TokenError |
+| 4 | 续行缩进列 | `UntokenizeTest.test_backslash_continuation` 转 ok |
+| 5 | 字面量前缀 | `StringPrefixTest.test_prefixes` 转 ok（`ur`／`ru` 组合抛 SyntaxError） |
+| 6 | f-string 字面量 | `test_string` 的 3 个 ERROR（raw f-string 续行）与 `test_multiline_non_ascii_fstring_with_expr`(2) 转 ok |
+| 7 | 解码与周边 | `test_invalid_character_in_fstring_middle`、`test_open`、`TestRoundtrip.test_random_files` 转 ok；整套 `test_tokenize` 给出 0F/0E 或余项具名 |
+
+**完成情况（2026-11-27）**：切片 1–7 全部完成，`test_tokenize` 从 **132 ran / 50F / 6E**
+收敛到 **132 ran / OK**。落点与两处「不在扫描器里但拦在同一个套件前」的真缺陷：
+
+- 切片 1：`Tokenizer.nextToken()` 拆成「分发 + `readToken()`」，非 extra 流过滤 COMMENT／NL，
+  NEWLINE 改零宽（行尾注释并入 `string`，CRLF 连 `\r` 一起），INDENT／DEDENT／ENDMARKER 报
+  `(lineno, -1)`；14 个用例一次性转 ok。
+- 切片 2：`number()` 重写为参考的 `tok_decimal_tail`／分数／指数／虚数尾部，`radixDigits()`
+  按进制校验并给 `invalid digit 'x' in … literal`／`invalid … literal` 的位点；
+  `verifyEndOfNumber()` 只在非 extra 流拒绝「数字后紧跟标识符」，并对 `1if` 一类关键字放行。
+- 切片 3：`closing()` 在非 extra 流抛 `unmatched`／`does not match opening`，`opening()` 的
+  嵌套上限改抛 SyntaxError（原先借 `E_TOODEEP` 落成 IndentationError）；`identifier()` 增加
+  参考的 `verify_identifier`（`€`／`\xa0` → `invalid character`／`invalid non-printable character`）。
+- 切片 4：`indentation()` 补 `cont_line_col`：反斜杠续行时取第一次反斜杠前的列。
+- 切片 5：`front-native314.Tokenizer` 的 `maybeRaisePrefixError` 补 `u`+`r` 组合。
+- 切片 6：`fstringLiteral()` 的反斜杠分支对 raw 与非 raw 统一处理——`\`+换行（含 CRLF）让
+  单引号字面量继续、`\`+引号不结束字面量；列偏移全部改按码点（`emit`／`emitFStringToken`／
+  `noExtrasNewline` 走 `codePoints()`）。同时修 **`Formats.align` 的宽度按 UTF-16 计数**：
+  非 BMP 字符的 `str` 格式化会比参考少补空格，这是 `test_multiline_non_ascii_fstring_with_expr`
+  的另一半。
+- 切片 7：`SourceEncoding.decode` 改为严格解码，非法字节在编译前以 SyntaxError 结束
+  （`tokenize` 模块的字节输入仍是 replace，两条路径各有归属）；`Encoder`／`Decoder` 补
+  `iso8859_15`（€ 与 Š／š／Ž／ž／Œ／œ／Ÿ 八个替换位），`test_open` 的 coding cookie 往返可用。

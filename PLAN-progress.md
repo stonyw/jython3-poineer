@@ -6214,3 +6214,23 @@ Ran 6，1F／2E／1S（余项是 epoll／kqueue／poll／devpoll 未实现，属
 **门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。期间 `embedding` 的
 `StdlibDistributionTest` 4 例因 `~/.local/lib/python3.14/site-packages` 空目录再次出现而失败
 （与之前同因），删掉该空目录后重跑 BUILD SUCCESSFUL；这是环境残留，不是代码回归。
+
+## M6-g 切片 1–7：`test_tokenize` 的 tokenizer 修复（2026-11-27）
+
+**起点**：执行级普查里 `test.test_tokenize` 为 **132 ran / 50F / 6E（69s）**，失败全部落在
+Java 侧 `_tokenize.TokenizerIter`（3.14 的 `tokenize`／`generate_tokens` 已统一走 C tokenizer），
+按 §6 的根因分类划 7 个切片。**终点：132 ran / OK**。
+
+- 切片 1：非 extra 流（`extra_tokens=False`）形态——COMMENT／NL 不投递、NEWLINE 零宽且行尾
+  注释并入 `string`（CRLF 连 `\r`）、INDENT／DEDENT／ENDMARKER 报 `(lineno, -1)`。14 例一次转 ok。
+- 切片 2：数字字面量按参考校验——`_` 必须夹在数字间、进制非法位与空进制、`1e+`、非 extra 的
+  前导零与 `verify_end_of_number`；`test_underscore_literals` 与 `test_invalid_syntax` 的数字面收口。
+- 切片 3：非 extra 的括号匹配（`unmatched`／`does not match`）、200 层括号的 SyntaxError
+  （原先错落成 IndentationError）、`€`／`\xa0` 的 `invalid character`／`invalid non-printable`。
+- 切片 4：`indentation()` 的 `cont_line_col`——反斜杠续行取第一次反斜杠前的列，退掉多出的 DEDENT。
+- 切片 5：前端拒绝 `ur`／`ru` 前缀组合（`StringPrefixTest.test_prefixes`）。
+- 切片 6：f-string 反斜杠分支统一 raw／非 raw（`\`+换行续行、`\`+引号不结束字面量），列偏移改按
+  码点；另一半是 `Formats.align` 的宽度从 UTF-16 改为码点，非 BMP 字符的 `str` 格式化不再少补空格。
+- 切片 7：`SourceEncoding.decode` 改严格（非法字节在编译前 SyntaxError；`tokenize` 的字节路径
+  仍按 replace），`Encoder`／`Decoder` 补 `iso8859_15`（€ 与 8 个替换位），`test_open` 可用。
+

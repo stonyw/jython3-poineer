@@ -789,6 +789,8 @@ public final class Tokenizer {
         String reason = null;
         if (sawB != 0 && sawU != 0) {
             reason = "'u' and 'b' prefixes are incompatible";
+        } else if (sawU != 0 && sawR != 0) {
+            reason = "'u' and 'r' prefixes are incompatible";
         } else if (sawB != 0 && sawF != 0) {
             reason = "cannot combine a 'b' prefix with an 'f' prefix";
         } else if (sawF != 0 && sawU != 0) {

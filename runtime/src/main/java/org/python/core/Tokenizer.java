@@ -159,6 +159,16 @@ final class Tokenizer {
     private boolean atbol = true;
     private boolean blankline;
 
+    /**
+     * Where the last skipped comment began, or -1.
+     *
+     * <p>Only the lean stream uses it: a line whose logical content ends with a comment reports that
+     * comment as the {@code NEWLINE} token's text, so it is remembered until the newline arrives and
+     * dropped when a blank line's {@code NL} shows the comment owned no logical line.
+     */
+    private int commentStart = -1;
+    private int commentLine;
+
     /** The buffer offset each line starts at, so a token can name the line it began on. */
     private int[] lineStarts = new int[64];
     private int lineCount;
@@ -223,8 +233,72 @@ final class Tokenizer {
      *
      * <p>{@link #ENDMARKER} is the last token; asking again is the iterator's business, because the
      * reference leaves that decision to {@code TokenizerIter} too.
+     *
+     * <p>{@code extra_tokens=False} is the compiler's stream, which the reference's C tokenizer
+     * trims: no {@code COMMENT}/{@code NL}, a zero-width {@code NEWLINE} that carries a trailing
+     * comment as its text, and {@code INDENT}/{@code DEDENT}/{@code ENDMARKER} at column -1
+     * ({@code Python-tokenize.c}'s {@code tok_extra_tokens} branches). The scanner always produces
+     * the {@code tokenize.py} shape; this filter folds it to the leaner one.
      */
     int nextToken() {
+        if (extraTokens) {
+            return readToken();
+        }
+        for (;;) {
+            int tokenType = readToken();
+            if (tokenType == COMMENT) {
+                // A comment is not a token here; the newline that ends its line reports it.
+                commentStart = start;
+                commentLine = lineno;
+                continue;
+            }
+            if (tokenType == NL) {
+                commentStart = -1;
+                continue;
+            }
+            if (tokenType == NEWLINE) {
+                noExtrasNewline();
+                return NEWLINE;
+            }
+            if (tokenType == INDENT || tokenType == DEDENT) {
+                text = "";
+                startLine = endLine = lineno;
+                startCol = endCol = -1;
+                return tokenType;
+            }
+            if (tokenType == ENDMARKER) {
+                text = "";
+                startLine = endLine = lineno;
+                startCol = endCol = -1;
+                lineText = currentLine();
+                return ENDMARKER;
+            }
+            return tokenType;
+        }
+    }
+
+    /**
+     * Restates a {@code NEWLINE} the way the lean stream wants it: zero width at the newline, or the
+     * trailing comment's span when one was skipped. A comment at end of line makes the reference's
+     * {@code NEWLINE} start at the {@code #} and run to the newline, CR included for CRLF.
+     */
+    private void noExtrasNewline() {
+        int end = cur - 1;
+        if (commentStart >= 0) {
+            text = buf.substring(commentStart, end);
+            startLine = endLine = commentLine;
+            startCol = codePoints(lineStart, commentStart);
+            endCol = codePoints(lineStart, end);
+            commentStart = -1;
+        } else {
+            text = buf.substring(start, end);
+            startLine = endLine = lineno;
+            startCol = codePoints(lineStart, start);
+            endCol = codePoints(lineStart, end);
+        }
+    }
+
+    private int readToken() {
         if (pendingCount > 0) {
             return nextPendingToken();
         }
@@ -427,6 +501,7 @@ final class Tokenizer {
     private void indentation() {
         int col = 0;
         int altcol = 0;
+        int contLineCol = 0;
         int c;
         for (;;) {
             c = nextc();
@@ -440,6 +515,11 @@ final class Tokenizer {
                 col = 0;
                 altcol = 0;
             } else if (c == '\\') {
+                // Indentation cannot be split over physical lines: the first backslash settles the
+                // column of the logical line, whatever the continuation line adds after it.
+                if (contLineCol == 0) {
+                    contLineCol = col;
+                }
                 int c2 = nextc();
                 if (c2 == '\n' || c2 == '\r') {
                     if (c2 == '\r') {
@@ -467,6 +547,10 @@ final class Tokenizer {
         }
         if (level > 0 || blankline) {
             return;
+        }
+        if (contLineCol != 0) {
+            col = contLineCol;
+            altcol = contLineCol;
         }
         if (col == indstack[indent]) {
             // No change in the visual column, but a tab in the line can still have moved the
@@ -563,7 +647,48 @@ final class Tokenizer {
             c = nextc();
         }
         backup(c);
+        if (!extraTokens) {
+            verifyIdentifier(start, cur);
+        }
         return emit(NAME, start, cur);
+    }
+
+    /**
+     * The reference's {@code verify_identifier}, in the compiler stream only: a name that carries
+     * non-ASCII is re-checked code point by code point, and the first one outside the identifier
+     * grammar is refused where it stands.
+     */
+    private void verifyIdentifier(int from, int to) {
+        int i = from;
+        boolean first = true;
+        while (i < to) {
+            int cp = buf.codePointAt(i);
+            boolean valid =
+                    first
+                            ? Character.isUnicodeIdentifierStart(cp)
+                            : Character.isUnicodeIdentifierPart(cp);
+            if (!valid) {
+                int offset = i + Character.charCount(cp) - lineStart;
+                String message =
+                        isPrintable(cp)
+                                ? "invalid character '"
+                                        + new String(Character.toChars(cp))
+                                        + "' (U+"
+                                        + String.format("%04X", cp)
+                                        + ")"
+                                : "invalid non-printable character U+" + String.format("%04X", cp);
+                throw syntaxError(
+                        message,
+                        ExceptionTypes.SYNTAX_ERROR,
+                        lineno,
+                        offset,
+                        currentLine(),
+                        lineno,
+                        -1);
+            }
+            first = false;
+            i += Character.charCount(cp);
+        }
     }
 
     /**
@@ -786,62 +911,69 @@ final class Tokenizer {
             if (c == EOF) {
                 throw unterminatedFString(f);
             }
-            if (c == '\\' && !f.raw) {
+            if (c == '\\') {
                 int c2 = nextc();
-                if (c2 == EOF) {
-                    throw unterminatedFString(f);
+                if (c2 == '\r') {
+                    c2 = nextc();
                 }
-                if (c2 == '{') {
+                if (c2 == '{' || c2 == '}') {
                     // `\{` does not escape the brace: the backslash is text and the brace still
-                    // opens a field. `\N{...}` is the one escape that spans one.
+                    // opens a field. `\N{...}` (below) is the one escape that spans one.
                     backup(c2);
-                } else if (c2 == 'N') {
-                    int c3 = nextc();
-                    if (c3 == '{') {
-                        // A `\N{...}` name ends the text run where its closing brace is, because
-                        // the reference hands the name to the parser as a token of its own. A
-                        // quote reached first means the literal ends there, and the name is
-                        // left as plain text; a newline in a single-quoted literal or EOF is
-                        // the ordinary unterminated case.
-                        boolean closed = false;
-                        for (;;) {
-                            int c4 = nextc();
-                            if (c4 == EOF) {
-                                throw unterminatedFString(f);
-                            }
-                            if (c4 == '}') {
-                                closed = true;
-                                break;
-                            }
-                            if (c4 == f.quote) {
-                                if (f.quoteSize == 1) {
-                                    backup(c4);
+                    continue;
+                }
+                if (!f.raw) {
+                    if (c2 == 'N') {
+                        int c3 = nextc();
+                        if (c3 == '{') {
+                            // A `\N{...}` name ends the text run where its closing brace is, because
+                            // the reference hands the name to the parser as a token of its own. A
+                            // quote reached first means the literal ends there, and the name is
+                            // left as plain text; a newline in a single-quoted literal or EOF is
+                            // the ordinary unterminated case.
+                            boolean closed = false;
+                            for (;;) {
+                                int c4 = nextc();
+                                if (c4 == EOF) {
+                                    throw unterminatedFString(f);
+                                }
+                                if (c4 == '}') {
+                                    closed = true;
                                     break;
                                 }
-                                int q = cur - 1;
-                                int c5 = nextc();
-                                if (c5 == f.quote) {
-                                    int c6 = nextc();
-                                    if (c6 == f.quote) {
-                                        cur = q;
+                                if (c4 == f.quote) {
+                                    if (f.quoteSize == 1) {
+                                        backup(c4);
                                         break;
                                     }
+                                    int q = cur - 1;
+                                    int c5 = nextc();
+                                    if (c5 == f.quote) {
+                                        int c6 = nextc();
+                                        if (c6 == f.quote) {
+                                            cur = q;
+                                            break;
+                                        }
+                                    }
+                                    continue;
                                 }
-                                continue;
+                                if ((c4 == '\n' || c4 == '\r') && f.quoteSize == 1) {
+                                    throw unterminatedFString(f);
+                                }
                             }
-                            if ((c4 == '\n' || c4 == '\r') && f.quoteSize == 1) {
-                                throw unterminatedFString(f);
+                            if (closed) {
+                                pushPending(f.middleType, f.textStart, cur);
+                                f.textStart = cur;
+                                return nextPendingToken();
                             }
+                        } else {
+                            backup(c3);
                         }
-                        if (closed) {
-                            pushPending(f.middleType, f.textStart, cur);
-                            f.textStart = cur;
-                            return nextPendingToken();
-                        }
-                    } else {
-                        backup(c3);
                     }
                 }
+                // Raw or not, the escaped character is part of the text and cannot end the
+                // literal: a backslash before the quote keeps it open, and one before a newline
+                // lets a single-quoted literal span a physical line (the text keeps both).
                 continue;
             }
             if (c == f.quote) {
@@ -995,9 +1127,9 @@ final class Tokenizer {
     private int emitFStringToken(int tokenType, int startPos, int endPos) {
         text = buf.substring(startPos, endPos);
         startLine = lineOf(startPos);
-        startCol = startPos - lineStarts[startLine - 1];
+        startCol = codePoints(lineStarts[startLine - 1], startPos);
         endLine = endPos > startPos ? lineOf(endPos) : startLine;
-        endCol = endPos - lineStarts[endLine - 1];
+        endCol = codePoints(lineStarts[endLine - 1], endPos);
         int base = lineStarts[startLine - 1];
         int end = inp - (implicitNewline ? 1 : 0);
         lineText = buf.substring(base, Math.max(base, end));
@@ -1072,66 +1204,199 @@ final class Tokenizer {
         if (c == '0') {
             int c2 = nextc();
             if (c2 == 'x' || c2 == 'X') {
-                radix(16);
+                radixDigits(16);
                 return emit(NUMBER, start, cur);
             }
             if (c2 == 'o' || c2 == 'O') {
-                radix(8);
+                radixDigits(8);
                 return emit(NUMBER, start, cur);
             }
             if (c2 == 'b' || c2 == 'B') {
-                radix(2);
+                radixDigits(2);
                 return emit(NUMBER, start, cur);
             }
-            backup(c2);
+            // Old-style octal, and plain zero-led decimals. `c2` is what the reference calls `c`
+            // here: the first character after the zero.
+            boolean nonzero = false;
+            int ch = c2;
+            for (;;) {
+                if (ch == '_') {
+                    ch = nextc();
+                    if (!isDigit(ch)) {
+                        backup(ch);
+                        throw literalError("invalid decimal literal");
+                    }
+                }
+                if (ch != '0') {
+                    break;
+                }
+                ch = nextc();
+            }
+            int zerosEnd = cur;
+            if (isDigit(ch)) {
+                nonzero = true;
+                ch = decimalTail();
+            }
+            if (ch == '.' || ch == 'e' || ch == 'E' || ch == 'j' || ch == 'J') {
+                return finishNumber(ch);
+            }
+            if (nonzero && !extraTokens) {
+                // Old-style octal is refused only in the compiler's stream; tokenize.py stays
+                // liberal so old code still round-trips.
+                backup(ch);
+                throw syntaxError(
+                        "leading zeros in decimal integer literals are not permitted; use an 0o "
+                                + "prefix for octal integers",
+                        ExceptionTypes.SYNTAX_ERROR,
+                        lineno,
+                        start + 1 - lineStart,
+                        currentLine(),
+                        lineno,
+                        zerosEnd - lineStart);
+            }
+            verifyEndOfNumber(ch, "decimal");
+            backup(ch);
+            return emit(NUMBER, start, cur);
         }
-        while (isDigit(c) || c == '_') {
+        return finishNumber(decimalTail());
+    }
+
+    /** The digits of a plain decimal, and the `_` rule: an underscore must separate two digits. */
+    private int decimalTail() {
+        for (;;) {
+            int c;
+            do {
+                c = nextc();
+            } while (isDigit(c));
+            if (c != '_') {
+                return c;
+            }
             c = nextc();
+            if (!isDigit(c)) {
+                backup(c);
+                throw literalError("invalid decimal literal");
+            }
         }
+    }
+
+    /**
+     * The tail shared by every decimal spelling: fraction, exponent, imaginary suffix.
+     *
+     * <p>{@code c} is the character after the digit run. An exponent with a sign but no digits is
+     * always refused; without a sign the {@code e} is handed back so the caller reads it as a name
+     * (the reference does the same, and only the compiler stream calls that invalid).
+     */
+    private int finishNumber(int c) {
         if (c == '.') {
             c = nextc();
-            while (isDigit(c) || c == '_') {
-                c = nextc();
+            if (isDigit(c)) {
+                c = decimalTail();
             }
         }
         if (c == 'e' || c == 'E') {
             int marker = c;
-            int c2 = nextc();
-            if (c2 == '+' || c2 == '-') {
-                c2 = nextc();
-            }
-            if (isDigit(c2)) {
-                c = c2;
-                while (isDigit(c) || c == '_') {
-                    c = nextc();
+            c = nextc();
+            if (c == '+' || c == '-') {
+                c = nextc();
+                if (!isDigit(c)) {
+                    backup(c);
+                    throw literalError("invalid decimal literal");
                 }
-            } else {
-                backup(c2);
+            } else if (!isDigit(c)) {
+                backup(c);
+                verifyEndOfNumber(marker, "decimal");
                 backup(marker);
-                c = marker;
+                return emit(NUMBER, start, cur);
             }
+            c = decimalTail();
         }
         if (c == 'j' || c == 'J') {
             c = nextc();
+            verifyEndOfNumber(c, "imaginary");
+        } else {
+            verifyEndOfNumber(c, "decimal");
         }
         backup(c);
         return emit(NUMBER, start, cur);
     }
 
-    /** The digits after {@code 0x}, {@code 0o} or {@code 0b}, underscores included. */
-    private void radix(int base) {
+    /** The digits after {@code 0x}, {@code 0o} or {@code 0b}, with the reference's own refusals. */
+    private void radixDigits(int base) {
+        String kind = base == 16 ? "hexadecimal" : base == 8 ? "octal" : "binary";
         int c = nextc();
         for (;;) {
+            if (c == '_') {
+                c = nextc();
+            }
             boolean isRadixDigit =
                     base == 16
                             ? isHexDigit(c)
                             : base == 8 ? c >= '0' && c <= '7' : c == '0' || c == '1';
-            if (!isRadixDigit && c != '_') {
+            if (!isRadixDigit) {
+                if (isDigit(c)) {
+                    throw literalError("invalid digit '" + (char) c + "' in " + kind + " literal");
+                }
+                backup(c);
+                throw literalError("invalid " + kind + " literal");
+            }
+            do {
+                c = nextc();
+            } while (base == 16
+                    ? isHexDigit(c)
+                    : base == 8 ? c >= '0' && c <= '7' : c == '0' || c == '1');
+            if (c != '_') {
                 break;
             }
-            c = nextc();
         }
+        if (isDigit(c)) {
+            throw literalError("invalid digit '" + (char) c + "' in " + kind + " literal");
+        }
+        verifyEndOfNumber(c, kind);
         backup(c);
+    }
+
+    /**
+     * The reference's {@code verify_end_of_number}, in the compiler stream only: a literal that runs
+     * straight into an identifier is refused, except for the keywords that can legitimately follow
+     * a number, where the reference only warns.
+     */
+    private void verifyEndOfNumber(int c, String kind) {
+        if (extraTokens || c >= 128) {
+            return;
+        }
+        if (isIdentifierPart(c) && !keywordAfterNumber(c)) {
+            backup(c);
+            throw literalError("invalid " + kind + " literal");
+        }
+    }
+
+    /** Whether the text after a number spells a keyword that may follow it ({@code 1if …}). */
+    private boolean keywordAfterNumber(int c) {
+        if (c == 'a') {
+            return lookahead("nd");
+        }
+        if (c == 'e') {
+            return lookahead("lse");
+        }
+        if (c == 'f') {
+            return lookahead("or");
+        }
+        if (c == 'i') {
+            return lookahead("f") || lookahead("n") || lookahead("s");
+        }
+        if (c == 'o') {
+            return lookahead("r");
+        }
+        if (c == 'n') {
+            return lookahead("ot");
+        }
+        return false;
+    }
+
+    /** Whether {@code rest} is next in the buffer, without reading or consuming anything. */
+    private boolean lookahead(String rest) {
+        int end = cur + rest.length();
+        return end <= inp && buf.substring(cur, end).contentEquals(rest);
     }
 
     /* ----------------------------------------------------------- punctuation */
@@ -1291,7 +1556,18 @@ final class Tokenizer {
             default:
                 // A graphic character that begins no token is still a token: the reference's
                 // `tokenize` hands `$` and `?` back as OP so that callers such as
-                // `inspect._signature_strip_non_python_syntax` can see them.
+                // `inspect._signature_strip_non_python_syntax` can see them. Control characters are
+                // the exception in both streams.
+                if (!isPrintable(c)) {
+                    throw syntaxError(
+                            "invalid non-printable character U+" + String.format("%04X", c),
+                            ExceptionTypes.SYNTAX_ERROR,
+                            lineno,
+                            cur - lineStart,
+                            currentLine(),
+                            lineno,
+                            -1);
+                }
                 return emit(OP, start, cur);
         }
     }
@@ -1326,7 +1602,16 @@ final class Tokenizer {
 
     private int opening(int c) {
         if (level >= MAXLEVEL) {
-            throw generalError("too many nested parentheses", E_TOODEEP);
+            // The reference calls this a SyntaxError, not an IndentationError: the nesting depth of
+            // brackets has nothing to do with indentation.
+            throw syntaxError(
+                    "too many nested parentheses",
+                    ExceptionTypes.SYNTAX_ERROR,
+                    lineno,
+                    cur - lineStart,
+                    currentLine(),
+                    lineno,
+                    -1);
         }
         parenstack[level] = (char) c;
         parenlinenostack[level] = lineno;
@@ -1338,15 +1623,45 @@ final class Tokenizer {
     /**
      * A closing bracket, which pops the stack when there is one.
      *
-     * <p>The reference hands a closer that does not match the opener, and one with nothing open,
-     * back as a plain OP; refusing it is the parser's job, and {@code tokenize} never sees the
-     * refusal. That is why {@code x = [1)} tokenises without complaint.
+     * <p>In the compiler's stream the reference refuses a closer that matches nothing and one that
+     * disagrees with the innermost opener. {@code tokenize.py}'s stream is left liberal — that is
+     * why {@code x = [1)} tokenises without complaint there — because the parser does that check.
      */
     private int closing(int c) {
+        if (!extraTokens) {
+            if (level == 0) {
+                throw bracketError("unmatched '" + (char) c + "'");
+            }
+            char opener = parenstack[level - 1];
+            boolean matches =
+                    (opener == '(' && c == ')')
+                            || (opener == '[' && c == ']')
+                            || (opener == '{' && c == '}');
+            if (!matches) {
+                int openerLine = parenlinenostack[level - 1];
+                String where =
+                        openerLine != lineno
+                                ? " on line " + openerLine
+                                : "";
+                throw bracketError(
+                        "closing parenthesis '"
+                                + (char) c
+                                + "' does not match opening parenthesis '"
+                                + opener
+                                + "'"
+                                + where);
+            }
+        }
         if (level > 0) {
             level--;
         }
         return emit(c == ')' ? RPAR : c == ']' ? RSQB : RBRACE, start, cur);
+    }
+
+    /** A bracket error, pointing just past the offending closer like the reference. */
+    private PyRaise bracketError(String message) {
+        return syntaxError(
+                message, ExceptionTypes.SYNTAX_ERROR, lineno, cur - lineStart, currentLine(), lineno, -1);
     }
 
     /* ----------------------------------------------------------------- tokens */
@@ -1380,9 +1695,9 @@ final class Tokenizer {
                 text = "";
             }
             startLine = baseLine;
-            startCol = startPos - base;
+            startCol = codePoints(base, startPos);
             endLine = lineno;
-            endCol = endPos - lineStart;
+            endCol = codePoints(lineStart, endPos);
             int end = inp - (implicitNewline ? 1 : 0);
             lineText = buf.substring(base, Math.max(base, end));
         }
@@ -1401,6 +1716,18 @@ final class Tokenizer {
             end--;
         }
         return buf.substring(lineStart, Math.max(lineStart, end));
+    }
+
+    /** A malformed literal: the reference points at the character just read. */
+    private PyRaise literalError(String message) {
+        return syntaxError(
+                message,
+                ExceptionTypes.SYNTAX_ERROR,
+                lineno,
+                cur - lineStart,
+                currentLine(),
+                lineno,
+                -1);
     }
 
     /**
@@ -1497,5 +1824,33 @@ final class Tokenizer {
 
     private static boolean isIdentifierPart(int c) {
         return isIdentifierStart(c) || isDigit(c);
+    }
+
+    /** CPython counts columns in code points, not in Java's UTF-16 units. */
+    private int codePoints(int from, int to) {
+        if (to <= from) {
+            return 0;
+        }
+        return Character.codePointCount(buf, from, to);
+    }
+
+    /** CPython's {@code Py_UNICODE_ISPRINTABLE}: everything but controls, separators and the like. */
+    private static boolean isPrintable(int c) {
+        if (c == ' ') {
+            return true;
+        }
+        switch (Character.getType(c)) {
+            case Character.CONTROL:
+            case Character.FORMAT:
+            case Character.SURROGATE:
+            case Character.PRIVATE_USE:
+            case Character.UNASSIGNED:
+            case Character.LINE_SEPARATOR:
+            case Character.PARAGRAPH_SEPARATOR:
+            case Character.SPACE_SEPARATOR:
+                return false;
+            default:
+                return true;
+        }
     }
 }

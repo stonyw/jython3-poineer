@@ -5,6 +5,7 @@ import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
 import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CoderResult;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.regex.Matcher;
@@ -14,10 +15,11 @@ import java.util.regex.Pattern;
  * Port of {@code Lib/tokenize.py:detect_encoding} plus the decode step performed by
  * {@code _tokenize.TokenizerIter} for byte input.
  *
- * <p>CPython decodes each line with {@code errors="replace"} after validating the first one or two
- * lines; we decode the whole buffer at once, which is equivalent for every stateless codec the
- * cookie grammar can name. Known divergences (charset alias table, codec set) are recorded in
- * {@code docs/plan/native-frontend.md}.
+ * <p>CPython decodes each line with {@code errors="replace"} inside the tokenize iterator, but a
+ * script compiled from a file is decoded strictly and refused when a byte cannot be read. This port
+ * decodes the whole buffer at once — equivalent for every stateless codec the cookie grammar can
+ * name — and follows the compiling path. Known divergences (charset alias table, codec set) are
+ * recorded in {@code docs/plan/native-frontend.md}.
  */
 public final class SourceEncoding {
 
@@ -79,7 +81,14 @@ public final class SourceEncoding {
         return new Detection(defaultEncoding, data);
     }
 
-    /** Decodes byte input the way CPython's tokenizer does: per line, {@code errors="replace"}. */
+    /**
+     * Decodes byte input to compile it.
+     *
+     * <p>A source file is decoded strictly: a byte its encoding cannot read is a SyntaxError before
+     * a single token is made, which is what the reference does — {@code _PyPegen_run_parser_from_file_pointer}
+     * refuses the file rather than replacing the byte. (The {@code tokenize} module's byte input is
+     * a different reader and does replace; that lives in the runtime.)
+     */
     public static String decode(byte[] data, String encoding) {
         Charset charset = charsetFor(encoding);
         if (charset == null) {
@@ -87,14 +96,43 @@ public final class SourceEncoding {
             charset = StandardCharsets.UTF_8;
         }
         CharsetDecoder decoder = charset.newDecoder()
-                .onMalformedInput(CodingErrorAction.REPLACE)
-                .onUnmappableCharacter(CodingErrorAction.REPLACE);
-        try {
-            CharBuffer chars = decoder.decode(ByteBuffer.wrap(data));
-            return chars.toString();
-        } catch (CharacterCodingException e) {
-            throw new IllegalStateException(e);
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT);
+        ByteBuffer input = ByteBuffer.wrap(data);
+        CharBuffer chars = CharBuffer.allocate(
+                (int) Math.ceil(data.length * (double) decoder.maxCharsPerByte()) + 1);
+        CoderResult decoded = decoder.decode(input, chars, true);
+        if (decoded.isError()) {
+            throw refuseDecoding(data, encoding, input.position());
         }
+        CoderResult flushed = decoder.flush(chars);
+        if (flushed.isError()) {
+            throw refuseDecoding(data, encoding, data.length);
+        }
+        chars.flip();
+        return chars.toString();
+    }
+
+    /** The SyntaxError a byte no codec can read earns, pointing at its line. */
+    private static TokenizerException refuseDecoding(byte[] data, String encoding, int badAt) {
+        int at = Math.min(Math.max(badAt, 0), Math.max(data.length - 1, 0));
+        int line = 1;
+        for (int index = 0; index < at; index++) {
+            if (data[index] == '\n') {
+                line++;
+            }
+        }
+        String hex = String.format("%02X", data.length == 0 ? 0 : data[at] & 0xFF);
+        return encodingError(
+                "'"
+                        + encoding
+                        + "' codec can't decode byte 0x"
+                        + hex
+                        + " in position "
+                        + at
+                        + " (line "
+                        + line
+                        + ")");
     }
 
     /**

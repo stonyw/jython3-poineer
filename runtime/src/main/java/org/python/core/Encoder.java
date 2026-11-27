@@ -52,7 +52,7 @@ final class Encoder {
     private static final Set<String> CODECS = Set.of(
             "ascii", "latin_1", "utf_8", "utf_8_sig", "utf_16", "utf_16_le", "utf_16_be",
             "utf_32", "utf_32_le", "utf_32_be", "utf_7", "cp1252", "cp1251", "cp437",
-            "iso8859_7", "unicode_escape", "raw_unicode_escape");
+            "iso8859_7", "iso8859_15", "unicode_escape", "raw_unicode_escape");
 
     /** The lines of {@code aliases.py} whose target is one of the seventeen. */
     private static final Map<String, String> ALIASES = Map.ofEntries(
@@ -108,6 +108,9 @@ final class Encoder {
             Map.entry("iso_8859_7", "iso8859_7"),
             Map.entry("iso_8859_7_1987", "iso8859_7"),
             Map.entry("iso_ir_126", "iso8859_7"),
+            Map.entry("iso_8859_15", "iso8859_15"),
+            Map.entry("l9", "iso8859_15"),
+            Map.entry("latin9", "iso8859_15"),
             Map.entry("u8", "utf_8"),
             Map.entry("utf", "utf_8"),
             Map.entry("utf8", "utf_8"),
@@ -187,6 +190,28 @@ final class Encoder {
             + "\u03a0\u03a1\u0000\u03a3\u03a4\u03a5\u03a6\u03a7\u03a8\u03a9\u03aa\u03ab\u03ac\u03ad\u03ae\u03af"
             + "\u03b0\u03b1\u03b2\u03b3\u03b4\u03b5\u03b6\u03b7\u03b8\u03b9\u03ba\u03bb\u03bc\u03bd\u03be\u03bf"
             + "\u03c0\u03c1\u03c2\u03c3\u03c4\u03c5\u03c6\u03c7\u03c8\u03c9\u03ca\u03cb\u03cc\u03cd\u03ce\u0000");
+
+    /**
+     * {@code iso8859-15} (latin-9): latin-1 with the euro sign and the eight French and Finnish
+     * letters the 1987 edition lacked, at the octets that edition spent on fraction glyphs.
+     */
+    static final int[] ISO8859_15_HIGH = latin9High();
+
+    private static int[] latin9High() {
+        int[] codePoints = new int[128];
+        for (int at = 0; at < 128; at++) {
+            codePoints[at] = 0x80 + at;
+        }
+        codePoints[0xA4 - 0x80] = 0x20AC; // €
+        codePoints[0xA6 - 0x80] = 0x0160; // Š
+        codePoints[0xA8 - 0x80] = 0x0161; // š
+        codePoints[0xB4 - 0x80] = 0x017D; // Ž
+        codePoints[0xB8 - 0x80] = 0x017E; // ž
+        codePoints[0xBC - 0x80] = 0x0152; // Œ
+        codePoints[0xBD - 0x80] = 0x0153; // œ
+        codePoints[0xBE - 0x80] = 0x0178; // Ÿ
+        return codePoints;
+    }
 
     /**
      * The 128 characters above {@code 0x7f}, with {@code -1} where the table has no character: one control
@@ -289,6 +314,9 @@ final class Encoder {
         private static final Codec ISO8859_7 =
                 new Codec("charmap", "character maps to <undefined>", 0, true, null, Kind.TABLED,
                         ISO8859_7_HIGH);
+        private static final Codec ISO8859_15 =
+                new Codec("charmap", "character maps to <undefined>", 0, true, null, Kind.TABLED,
+                        ISO8859_15_HIGH);
         private static final Codec UNICODE_ESCAPE =
                 new Codec("unicode-escape", "", 0, false, null, Kind.ESCAPED, null);
         private static final Codec RAW_UNICODE_ESCAPE =
@@ -934,6 +962,7 @@ final class Encoder {
             case "cp1251" -> Codec.CP1251;
             case "cp437" -> Codec.CP437;
             case "iso8859_7" -> Codec.ISO8859_7;
+            case "iso8859_15" -> Codec.ISO8859_15;
             case "unicode_escape" -> Codec.UNICODE_ESCAPE;
             case "raw_unicode_escape" -> Codec.RAW_UNICODE_ESCAPE;
             default -> throw new AssertionError(encoding);
