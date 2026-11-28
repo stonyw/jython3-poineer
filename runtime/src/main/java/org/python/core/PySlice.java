@@ -53,6 +53,18 @@ public final class PySlice extends PyObject {
         return step;
     }
 
+    /**
+     * The indices this slice selects in a sequence of {@code length}, in the order they are visited.
+     *
+     * <p>A sequence that can index itself — a list, a tuple, an array — resolves the slice once and then
+     * touches those slots, which is the same arithmetic {@link Slices} performs for the sequence types
+     * that live in this package. The method is public because a sequence outside {@code org.python.core}
+     * has no other way to ask; the bounds, the step and its zero refusal are the reference's.
+     */
+    public int[] indices(int length) {
+        return Slices.indicesOf(Slices.of(this, length));
+    }
+
     /** The three fields in the order {@code slice_richcompare} and {@code slice_reduce} read them. */
     PyObject[] parts() {
         return new PyObject[] {start, stop, step};

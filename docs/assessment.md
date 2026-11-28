@@ -31,7 +31,7 @@
 | 语言前端 + 运行时语义 | 35% | 93 | M5 §3.1 七条全部通过；17 套回归逐测试名对拍；`test_json`/`test_importlib`/`test_types` 全绿；trace 事件源落地（`test_sys_settrace` 448 例 432 ok，余 6 全是确定性终结硬墙）；余量集中在该文件 §6 的 12 条硬墙 |
 | 标准库可用面 | 30% | 86 | 297 名中 **259 可导入**（87.2%）；`bz2`/`lzma`/`cProfile`/`_pickle` 新落地；仍有 `sqlite3`（改走 zxJDBC）、`tkinter`、`readline`、`curses`、`ctypes`、`dbm` 的原生加速面、`tracemalloc`、`zstd` 等缺口 |
 | C 扩展 / C-API 兼容 | 20% | 8 | 明确不做；已用 Java 重写的部分（`_elementtree`、`_queue`、`_hashlib`、`_bz2`、`_lzma`、`_asyncio` 等）按「Java 实现」计分，不具备 CPython ABI |
-| Java 互操作 | 10% | 78 | MVP 四条达成；缺口：Java 类子类化、`@Exposed`、数组切片、`__tojava__` 另一侧、泛型签名 |
+| Java 互操作 | 10% | 78 | MVP 四条达成；缺口：Java 类子类化、泛型签名；数组切片、`@Exposed` 声明面、`__tojava__` 另一侧已由 M6-j 补齐（余项见 hard-walls §3.17） |
 | 工具链 / 分发 / 嵌入 | 5% | 75 | `installDist`/`distZip`、`-cp`、`PythonInterpreter`、Maven 本地发布与 pip 安装本地 wheel 可用；缺：`.class` 导出与 JIT（D3 后置）、Windows 平台后端 |
 
 加权（口径 A）：`0.35×0.93 + 0.30×0.86 + 0.20×0.08 + 0.10×0.78 + 0.05×0.75 = 0.715 ≈ 72%`。
@@ -174,7 +174,7 @@
 | 项 | 现状 | 建议 |
 |---|---|---|
 | 继承 Java 类 / JavaAdapter | 明确不做（PLAN §8） | 维持不做的决定；文档已写明替代方案（组合） |
-| 数组切片、`@Exposed`、`__tojava__` 另一侧 | 残差 | 按需求逐项补，先补数组切片（成本低、收益直接） |
+| 数组切片、`@Exposed`、`__tojava__` 另一侧 | 已补（M6-j）：数组读切片返回同组件类型新数组、写切片按定长拒绝；`@ExposedType`/`@ExposedMethod`/`@ExposedGet`/`@ExposedSet` 决定可见面；Python 实例的 `__tojava__` 可满足 Java 引用参数 | 余项：`@ExposedNew`/`@ExposedDelete`/`@ExposedClassMethod` 与字段注解、`__tojava__` 的原始参数与链式；见 hard-walls §3.17 |
 | 泛型签名与注解反射 | 运行时擦除，Python 侧不可见 | 若要支持框架式用法，再评估 `java.lang.reflect` 桥 |
 | 性能 | 解释执行 | trace/profile 事件源刚落地，正好可做基准（启动、循环、调用、GC），再决定是否投入 JIT |
 | Unicode 版本漂移 | 依赖 JDK 的 Unicode 表 | 固定 ICU4J 版本并加 `str.upper/casefold` 对拍 |

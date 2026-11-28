@@ -25,7 +25,8 @@
 - `class C(JavaClass)` 继承与 `class C(JavaInterface)` 实现均报 `NotImplementedError`。
 - SAM 代理可用（`Thread(lambda: ...)`）。
 - 第三方 jar 必须进 JVM classpath；`jy3` 没有 `-cp`。
-- 注解完全没做；泛型推断完全没做。
+- 注解面已由 M6-j 落地 `@ExposedType`/`@ExposedMethod`/`@ExposedGet`/`@ExposedSet`（声明面见 §4）；
+- 泛型推断完全没做。
 
 ## 4. 类型边界（2026-11-17 核实）
 
@@ -35,7 +36,9 @@ Java→Python：`null→None`、`String/Character→str`、`Boolean→bool`、`F
 
 Python→Java：`None→null`、`PyJavaObject` 解包、`bool→truth`、`char` 长度 1、数值按目标窄化、
 `list/tuple→数组或 List`（拷贝）、`dict→LinkedHashMap`（拷贝）、接口 + callable→proxy；
-`javaOf` 按 31/63 位选 `Integer`/`Long`/`BigInteger`。
+`javaOf` 按 31/63 位选 `Integer`/`Long`/`BigInteger`。M6-j 起，`PyInstance` 类声明的
+`__tojava__(cls)` 在普通规则全部拒绝后参与非原始引用参数：钩子收到目标类的 `PyJavaType`，
+返回值再走本表，且不链式追问；数组的 `a[i:j]` 复制出同组件类型的新数组。
 
 缺口（具名）：`bytes→byte[]` 缺失；`set` 双向都没有一等映射；`tuple→ArrayList` 丢类型；
 Java `Long→Python int→Object` 回 Java 变 `Integer`；Java `Float` 提升为 `double`；
@@ -43,7 +46,11 @@ Java `Long→Python int→Object` 回 Java 变 `Integer`；Java `Float` 提升�
 
 ## 5. 与里程碑的关系
 
-- M2 的四条 MVP 已达成；残差 ①数组切片 ②`@Exposed` ③`__tojava__` 另一侧。
+- M2 的四条 MVP 已达成；残差 ①数组切片 ②`@Exposed` ③`__tojava__` 另一侧已由 M6-j 收口
+  （2026-11-28）：数组读切片复制同组件类型新数组、写切片按 Java 定长拒绝；`@ExposedType` 声明面
+  取代反射面并支持方法改名与显式 get/set；Python 实例的 `__tojava__` 在普通转换规则拒绝后满足
+  非原始引用参数。余项（`@ExposedNew` 等注解、原始参数与链式钩子）见
+  [hard-walls-and-deviations.md](hard-walls-and-deviations.md) §3.17。
 - 「嵌入层无法注入编译器」与「CLI 无离线/classpath 入口」不是 M2 的遗留，而是
   [native-frontend.md](native-frontend.md) §2 的第 3、4 条拦路问题，落在 **M5.3**。
 - 类型边界里的缺口不阻塞 M5/M6；按需单独立项，不在本轮范围。

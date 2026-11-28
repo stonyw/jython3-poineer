@@ -104,7 +104,7 @@ class JavaFromPythonTest {
 
         // `__all__` is a sorted list of the names themselves, so a star import loads exactly these.
         assertThat(published).isEqualTo("""
-                ['Panel', 'Widget']
+                ['ExposedWidget', 'Panel', 'Widget']
                 True True
                 False
                 """);
@@ -569,6 +569,174 @@ class JavaFromPythonTest {
                 3
                 2
                 """);
+    }
+
+    /**
+     * Slicing a Java array, which copies because a Java array cannot resize.
+     *
+     * <p>{@code row[1:4]} answers a new array of the same component type, so {@code list()} reads it,
+     * {@code len()} measures it and indexing works; {@code row[::-1]} is therefore a reversal rather
+     * than a complaint. Writing a slice is refused: a Python list's slice write may change its length,
+     * and a Java array's length is part of its type.
+     */
+    @Test
+    void aJavaArrayIsSlicedByAPythonSlice() throws Exception {
+        String out = run("""
+                from java.lang import Integer, String
+                from java.lang.reflect import Array
+
+                row = Array.newInstance(Integer.TYPE, 5)
+                for i in range(5):
+                    row[i] = i * 10
+                print(list(row), len(row))
+                print(list(row[1:4]), list(row[-2:]), list(row[::2]), list(row[::-1]))
+                print(list(row[3:1]), row[1:4].__class__.__name__)
+
+                part = row[1:3]
+                part[0] = 99
+                print(list(part), list(row))
+
+                names = Array.newInstance(String, 3)
+                names[0] = "a"
+                names[1] = "b"
+                names[2] = "c"
+                print(list(names[1:]), names[1:][0], names[::-1][0])
+                """);
+
+        assertThat(out).isEqualTo("""
+                [0, 10, 20, 30, 40] 5
+                [10, 20, 30] [30, 40] [0, 20, 40] [40, 30, 20, 10, 0]
+                [] int[]
+                [99, 20] [0, 10, 20, 30, 40]
+                ['b', 'c'] b c
+                """);
+
+        Result refused = run1("""
+                from java.lang import Integer
+                from java.lang.reflect import Array
+
+                row = Array.newInstance(Integer.TYPE, 3)
+                row[1:2] = [5]
+                """);
+        assertThat(refused.exit()).isEqualTo(1);
+        assertThat(lastLine(refused.err()))
+                .isEqualTo("TypeError: slice assignment is not supported on a Java array");
+    }
+
+    /**
+     * A class that declares its Python surface instead of exposing everything Java made public.
+     *
+     * <p>{@code @ExposedType} names the type and switches it to the annotation-declared path:
+     * {@code @ExposedMethod} renames {@code computeArea} to {@code area}, {@code @ExposedGet} /
+     * {@code @ExposedSet} turn a pair of methods into the {@code size} attribute, and the public
+     * methods and field that nobody annotated are not reachable. A package-private annotated method is
+     * reachable too, which is the access {@code --add-opens} would otherwise be needed for.
+     */
+    @Test
+    void anExposedClassShowsExactlyWhatItAnnotated() throws Exception {
+        String out = run("""
+                from org.python.interop.fixtures import ExposedWidget
+
+                gadget = ExposedWidget(3)
+                print(type(gadget).__name__, type(gadget).__module__)
+                print(gadget.area(), gadget.label(), gadget.size)
+                gadget.size = 4
+                print(gadget.area(), gadget.size, gadget.secret())
+                print(ExposedWidget.grown(5))
+                """);
+
+        assertThat(out).isEqualTo("""
+                Gadget org.python.interop.fixtures
+                9 gadget 3
+                16 4 40
+                gadget:5
+                """);
+
+        Result hidden = run1("""
+                from org.python.interop.fixtures import ExposedWidget
+                ExposedWidget(1).hidden()
+                """);
+        assertThat(hidden.exit()).isEqualTo(1);
+        assertThat(lastLine(hidden.err()))
+                .startsWith("AttributeError:")
+                .contains("hidden");
+
+        Result hiddenStatic = run1("""
+                from org.python.interop.fixtures import ExposedWidget
+                ExposedWidget.hiddenStatic()
+                """);
+        assertThat(hiddenStatic.exit()).isEqualTo(1);
+        assertThat(lastLine(hiddenStatic.err())).startsWith("AttributeError:");
+
+        Result hiddenField = run1("""
+                from org.python.interop.fixtures import ExposedWidget
+                ExposedWidget(1).exposedNowhere
+                """);
+        assertThat(hiddenField.exit()).isEqualTo(1);
+        assertThat(lastLine(hiddenField.err())).startsWith("AttributeError:");
+    }
+
+    /**
+     * A Python class can answer for a Java type it is not, by declaring {@code __tojava__}.
+     *
+     * <p>The hook is handed the Java class the call needs — as a class object Python can read — and its
+     * answer is converted by the ordinary table. That is what lets {@code Label} stand in for a
+     * {@code String} parameter and {@code Money} for a {@code Number}: the overload search admits both
+     * only at the loose phase, and only for reference parameters, so an unrelated {@code f(int)}
+     * overload does not become a tie. A hook that answers with something the target cannot hold fails
+     * the call the same way any unconvertible value does.
+     */
+    @Test
+    void aPythonObjectCanConvertItselfForAJavaParameter() throws Exception {
+        String out = run("""
+                from org.python.interop.fixtures import Widget
+
+                class Label:
+                    def __init__(self, text):
+                        self.text = text
+                    def __tojava__(self, java_class):
+                        print(type(java_class).__name__, java_class.__name__)
+                        return self.text
+
+                class Money:
+                    def __init__(self, amount):
+                        self.amount = amount
+                    def __tojava__(self, java_class):
+                        return self.amount
+
+                print(Widget.describe(Label("iron")))
+                print(Widget.widest(Money(7), 2.5))
+                """);
+
+        assertThat(out).isEqualTo("""
+                type String
+                widget/iron
+                7
+                """);
+
+        Result plain = run1("""
+                from org.python.interop.fixtures import Widget
+
+                class Plain:
+                    pass
+
+                Widget.describe(Plain())
+                """);
+        assertThat(plain.exit()).isEqualTo(1);
+        assertThat(lastLine(plain.err())).startsWith("TypeError: no matching overloads of describe()");
+
+        Result wrongAnswer = run1("""
+                from org.python.interop.fixtures import Widget
+
+                class Broken:
+                    def __tojava__(self, java_class):
+                        return []
+
+                Widget.describe(Broken())
+                """);
+        assertThat(wrongAnswer.exit()).isEqualTo(1);
+        assertThat(lastLine(wrongAnswer.err()))
+                .isEqualTo("TypeError: cannot pass argument 0 of this call");
     }
 
     // --- running -------------------------------------------------------------------------

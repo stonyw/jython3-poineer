@@ -48,7 +48,7 @@ final class JavaMembers {
     }
 
     /** {@code getName} is the property {@code name}; {@code getURL} is the property {@code URL}. */
-    private static String propertyName(String methodName, String prefix) {
+    static String propertyName(String methodName, String prefix) {
         if (!methodName.startsWith(prefix) || methodName.length() <= prefix.length()) {
             return null;
         }

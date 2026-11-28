@@ -11,6 +11,7 @@ import org.python.core.PyBool;
 import org.python.core.PyDict;
 import org.python.core.PyFloat;
 import org.python.core.PyInt;
+import org.python.core.PyInstance;
 import org.python.core.PyList;
 import org.python.core.PyNone;
 import org.python.core.PyObject;
@@ -173,6 +174,27 @@ public final class JavaConvert {
 
     /** Which of Java's searches admits {@code value} as {@code target}, or {@link #IMPOSSIBLE}. */
     static int phase(PyObject value, Class<?> target) {
+        int ordinary = ordinaryPhase(value, target);
+        if (ordinary != IMPOSSIBLE) {
+            return ordinary;
+        }
+        // A Python object that declares `__tojava__` can name a Java reference type it is not, so the
+        // search reaches it only after every ordinary rule has said no. A primitive parameter is left
+        // out on purpose: the hook answers with a Python value, and `f(int)` beside `f(str)` must not
+        // become a tie when `__tojava__` was written to supply the string.
+        return definesToJava(value) && !target.isPrimitive()
+                ? LOOSE
+                : IMPOSSIBLE;
+    }
+
+    /**
+     * The rules a value reaches a parameter by, before {@code __tojava__} is considered.
+     *
+     * <p>Kept apart from {@link #phase} so the escape hatch cannot widen a search that already has an
+     * answer: a Python {@code str} reaches {@code CharSequence} at the strict phase, and a user object
+     * that also declares {@code __tojava__} does not change that.
+     */
+    private static int ordinaryPhase(PyObject value, Class<?> target) {
         if (target == PyObject.class) {
             return STRICT;
         }
@@ -335,6 +357,11 @@ public final class JavaConvert {
         if (value instanceof PyNone) {
             return 1;
         }
+        if (value instanceof PyInstance && definesToJava(value) && !target.isPrimitive()) {
+            // What the hook will answer is unknown until it runs, so the reference target it was asked
+            // for is treated as exact; the specificity test then prefers the narrower of two such types.
+            return 0;
+        }
         if (value instanceof PyJavaObject java) {
             return hops(java.target().getClass(), target);
         }
@@ -393,9 +420,61 @@ public final class JavaConvert {
 
     /** The Java object to hand a parameter of type {@code target}, or {@link #NO_CONVERSION}. */
     public static Object toJava(PyObject value, Class<?> target) {
-        if (phase(value, target) == IMPOSSIBLE) {
+        return convert(value, target, true);
+    }
+
+    /**
+     * The conversion, with {@code __tojava__} available on the first step and not on its own answer.
+     *
+     * <p>A hook returns a Python value that is then converted by the same table, which is what lets
+     * {@code __tojava__} answer with {@code 7} for a {@code Number} parameter or with a string for a
+     * {@code str} one. The returned value is not asked for its own hook: a chain of hooks is not a
+     * contract any caller wrote, and following it would make a hook that returns itself a hang.
+     */
+    private static Object convert(PyObject value, Class<?> target, boolean allowHook) {
+        int reachable = phase(value, target);
+        if (reachable == IMPOSSIBLE) {
             return NO_CONVERSION;
         }
+        if (allowHook && definesToJava(value) && target != Object.class && target != PyObject.class) {
+            Object through = throughToJava(value, target);
+            if (through != NO_CONVERSION) {
+                return through;
+            }
+        }
+        return direct(value, target);
+    }
+
+    /** Ask the value's own {@code __tojava__}, then convert what it said. */
+    private static Object throughToJava(PyObject value, Class<?> target) {
+        PyObject hook = value.getAttr("__tojava__");
+        if (hook == Slots.DECLINED || !Slots.isCallable(hook)) {
+            return NO_CONVERSION;
+        }
+        PyObject converted = hook.call(new PyObject[] {PyJavaType.of(target)}, null);
+        if (converted == value) {
+            return NO_CONVERSION;
+        }
+        return convert(converted, target, false);
+    }
+
+    /**
+     * Whether the value is a Python instance whose class declares {@code __tojava__}.
+     *
+     * <p>Asked of the type, not of the value, so an instance's {@code __getattr__} is not run while a
+     * candidate is being scored. Only a value Python built can carry the hook: a built-in type's
+     * {@code __tojava__} is the conversion table itself, already applied above.
+     */
+    private static boolean definesToJava(PyObject value) {
+        if (!(value instanceof PyInstance)) {
+            return false;
+        }
+        PyObject hook = value.getType().getAttr("__tojava__");
+        return hook != Slots.DECLINED && Slots.isCallable(hook);
+    }
+
+    /** The rules of the conversion table, applied once {@code __tojava__} has had its turn. */
+    private static Object direct(PyObject value, Class<?> target) {
         if (target == PyObject.class) {
             return value;
         }
@@ -427,7 +506,7 @@ public final class JavaConvert {
             return array(value, target);
         }
         if (target == String.class || target == CharSequence.class) {
-            return ((PyStr) value).getValue();
+            return value instanceof PyStr text ? text.getValue() : NO_CONVERSION;
         }
         if ((value instanceof PyList || value instanceof PyTuple) && collectionish(target)) {
             List<Object> out = new ArrayList<>();

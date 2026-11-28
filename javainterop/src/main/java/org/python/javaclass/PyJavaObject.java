@@ -15,6 +15,7 @@ import org.python.core.PyInt;
 import org.python.core.PyIterator;
 import org.python.core.PyNone;
 import org.python.core.PyObject;
+import org.python.core.PySlice;
 import org.python.core.Slots;
 
 /**
@@ -81,6 +82,19 @@ public final class PyJavaObject extends PyObject {
             return owner.getType();
         }
         Class<?> reflected = target.getClass();
+        if (Exposed.annotated(reflected)) {
+            // The class declared its surface with annotations, so the bean and field rules below do not
+            // apply: an attribute is what `@ExposedGet` named and a method is what `@ExposedMethod` named.
+            Method getter = Exposed.getterNamed(reflected, attribute);
+            if (getter != null) {
+                return JavaConvert.toPython(invokeOn(owner, target, getter));
+            }
+            List<Method> exposed = Exposed.methodsNamed(reflected, attribute);
+            if (!exposed.isEmpty()) {
+                return JavaMethods.instance(owner, attribute, exposed, target);
+            }
+            return Slots.DECLINED;
+        }
         Field field = instanceField(reflected, attribute);
         if (field != null) {
             return readField(target, field);
@@ -99,7 +113,20 @@ public final class PyJavaObject extends PyObject {
     /** {@code widget.size = 3} writes the field; {@code widget.name = "x"} calls {@code setName}. */
     @Override
     public PyObject setAttr(String attribute, PyObject value) {
-        Field field = instanceField(reflected(), attribute);
+        Class<?> reflected = reflected();
+        if (Exposed.annotated(reflected)) {
+            Method setter = Exposed.setterNamed(reflected, attribute);
+            if (setter == null) {
+                return super.setAttr(attribute, value);
+            }
+            invokeOn(
+                    this,
+                    target,
+                    setter,
+                    JavaConvert.toJava(value, setter.getParameterTypes()[0]));
+            return PyNone.INSTANCE;
+        }
+        Field field = instanceField(reflected, attribute);
         if (field != null) {
             try {
                 field.set(target, JavaConvert.toJava(value, field.getType()));
@@ -206,10 +233,30 @@ public final class PyJavaObject extends PyObject {
             return JavaConvert.toPython(list.get(at));
         }
         if (reflected().isArray()) {
-            int at = JavaMembers.index(key, Array.getLength(target), getType().name());
+            int length = Array.getLength(target);
+            if (key instanceof PySlice slice) {
+                return JavaConvert.toPython(sliced(slice, length));
+            }
+            int at = JavaMembers.index(key, length, getType().name());
             return JavaConvert.toPython(Array.get(target, at));
         }
         return Slots.DECLINED;
+    }
+
+    /**
+     * A slice of an array, as a new array of the same component type.
+     *
+     * <p>The copy is not an implementation detail: a Java array has a fixed length, so a slice cannot be
+     * a view that shares storage the way a list's can. Jython 2.7's {@code PyArray.__getslice__} copies
+     * for the same reason, and copying is what makes {@code row[::-1]} a usable reversal.
+     */
+    private Object sliced(PySlice slice, int length) {
+        int[] indices = slice.indices(length);
+        Object out = Array.newInstance(reflected().getComponentType(), indices.length);
+        for (int i = 0; i < indices.length; i++) {
+            Array.set(out, i, Array.get(target, indices[i]));
+        }
+        return out;
     }
 
     /**
@@ -232,6 +279,12 @@ public final class PyJavaObject extends PyObject {
             return PyNone.INSTANCE;
         }
         if (reflected().isArray()) {
+            if (key instanceof PySlice) {
+                // A Python list's slice write may grow or shrink it; a Java array's length is fixed, so
+                // there is no honest assignment to perform. Jython 2.7 refuses this in the same place.
+                throw Slots.typeError(
+                        "slice assignment is not supported on a Java array");
+            }
             Array.set(
                     target, JavaMembers.index(key, Array.getLength(target), getType().name()),
                     JavaConvert.javaOf(value));

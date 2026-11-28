@@ -479,3 +479,26 @@ M6-f 的执行级普查里，`test.test_tokenize` 是失败面最集中的单套
 挡在子进程启动处，且 `SSLContext.load_dh_params` 走 Java 直读不发 `open` 事件，属既有 `_ssl`
 缺口；本轮验收以事件探针与阻塞钩子为准。三处都记入
 [hard-walls-and-deviations.md](hard-walls-and-deviations.md) §3.13。
+
+## 9. M6-j：P2 互操作残差三项（2026-11-28）
+
+来源：`docs/assessment.md` §P2 与 `PLAN-progress.md` 的 M2 偏差 ①–③。三项都是互操作层里
+**不改运行时语义**即可补的面：数组切片只补序列协议的一个缺口，`@Exposed` 只多一条「注解声明
+取代反射扫描」的路径，`__tojava__` 只在既有转换表前面加一个可选钩子。因此单列一批，每片一个
+可执行探针。
+
+| 切片 | 内容 | 验收 |
+|---|---|---|
+| 1 | Java 数组切片：`PySlice.indices(int)` 公开切片算术（复用 `Slices` 的参考实现），`PyJavaObject.getItem` 对数组按切片复制同组件类型的新数组；切片写按 Java 数组定长语义拒绝 | `row = Array.newInstance(Integer.TYPE, 5)` 后 `list(row[1:4])`、`row[-2:]`、`row[::2]`、`row[::-1]` 全对；切片是副本（改副本不动原数组）；`row[1:2] = [5]` 报 `TypeError: slice assignment is not supported on a Java array` |
+| 2 | `@Exposed` 注解面：新增 `ExposedType`/`ExposedMethod`/`ExposedGet`/`ExposedSet`；`@ExposedType` 把类从「公开成员全反射」切到「只认注解」，`name` 决定 `type(x).__name__`，`@ExposedMethod` 改名并可打开包私有方法，`@ExposedGet`/`@ExposedSet` 显式命名读写属性 | `ExposedWidget(3)` 的 `__name__` 为 `Gadget`，`area()`/`label()`/`size`/`size = 4`/`secret()`/`grown(5)` 全通；未标注的公开方法、静态方法与字段均 `AttributeError` |
+| 3 | Python 侧 `__tojava__`：`JavaConvert.phase` 在普通规则全部拒绝后，对**非原始**引用参数把声明了 `__tojava__` 的 `PyInstance` 记为 loose；`toJava` 先调钩子（参数为 `PyJavaType` 包裹的目标类），返回值再走同一转换表，且不链式追问返回值的钩子 | `Label` 以 `__tojava__(cls)` 返回字符串满足 `Widget.describe(str)`，钩子内可读 `cls.__name__ == "String"`；`Money` 返回整数满足 `widest(Number, double)`；无钩子的 `Plain` 仍 `TypeError`，钩子返回 `list` 对 `str` 参数在调用点报 `TypeError: cannot pass argument 0 of this call` |
+
+**完成情况（2026-11-28）**：三片全部落地，`JavaFromPythonTest` 新增 3 例（数组切片、注解面、
+`__tojava__`）并回归既有 21 例。
+
+**具名余项**：① `@Exposed` 只实现类型名、方法改名/开放、显式 get/set 四件；`@ExposedNew`、
+`@ExposedDelete`、`@ExposedClassMethod`、字段上的 `@ExposedGet`/`@ExposedSet` 未实现，构造仍走
+公开 Java 构造器。② `__tojava__` 只对 Python 实例（`PyInstance`）生效，且只用于引用参数——把
+Python 对象转成 `int` 这类原始参数不做猜测，避免与同名的引用重载制造歧义；返回值不再链式询问
+它自己的 `__tojava__`。两条都记入
+[hard-walls-and-deviations.md](hard-walls-and-deviations.md) §3.17。

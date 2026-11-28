@@ -22,9 +22,9 @@
 | **M2** | 实现要点 | 重载、转换与代理的骨架 | 2026-10-19 | 实现要点：重载按 JLS 15.12.2 三段有序搜索（`Overloads`）+ 单一转换表（`JavaConvert`）、varargs 末位已是数组时按数组透传（15.12.2.4）、SAM 与多方法接口 `Proxy`、bean 属性、`java.lang.Class` 形参、JPMS 强封装在调用点显式报错。 | — |
 | **M2** | 测试基线 | 用例数与版本号 | 2026-10-19 | 测试基线：`:runtime:test` 176 例、`:embedding:test` 92 例、`:front-cpython314:test` 77 例全绿，harness smoke 12/12 零意外，`jy3 --version` 改为 `0.1.0-M2`。 | — |
 | **M2** | 偏差 ⓪ | 判据里的 `tests/java` 只是示意 | — | — | 判据里的 `tests/java` 是 §6 骨架的示意位置，M0 起 JUnit 用例实际就随模块放在各 `*/src/test/java`，互操作用例集中在 `embedding` |
-| **M2** | 偏差 ① | 数组不另立类型 | — | — | 不做独立 `PyArray` 类型，数组由 `PyJavaObject` 的数组协议服务（长度/下标/赋值/`in`/迭代），`str(array)` 是 Java 的 identity 形式，切片未支持 → M3 |
-| **M2** | 偏差 ② | `@Exposed` 未实现 | — | — | `@Exposed` 未实现，改为「JVM 在调用点判定 + `invocable()` 把包私有声明类重绑到最近公开父类型」，因此 `--add-opens`/`--add-exports` 是唯一开关，若 M4 装配 jar 需要 manifest 元数据再回头 |
-| **M2** | 偏差 ③ | `__tojava__` 只做一侧 | — | — | `__tojava__` 只实现 `PyJavaType → Class<?>`，Python 自定义的一侧留 M3（它唯一的可能是用户自己的类） |
+| **M2** | 偏差 ① | 数组不另立类型 | — | — | 不做独立 `PyArray` 类型，数组由 `PyJavaObject` 的数组协议服务（长度/下标/赋值/`in`/迭代），`str(array)` 是 Java 的 identity 形式。~~切片未支持 → M3~~ **已作废**：M6-j 切片 1 让 `PyJavaObject` 对数组的 `getItem` 支持切片（`PySlice.indices(int)` 复用 `Slices` 的参考算术，返回同组件类型的新数组），写切片按 Java 定长数组报 `TypeError`；`byte[]` 仍由 `toPython` 读成 `bytes` |
+| **M2** | 偏差 ② | `@Exposed` 未实现 | — | — | ~~`@Exposed` 未实现，改为「JVM 在调用点判定 + `invocable()` 把包私有声明类重绑到最近公开父类型」，因此 `--add-opens`/`--add-exports` 是唯一开关~~ **已作废（部分）**：M6-j 切片 2 落地 `@ExposedType`/`@ExposedMethod`/`@ExposedGet`/`@ExposedSet`，`@ExposedType` 把类切到只认注解的声明面，标注的包私有成员由 `trySetAccessible` 打开；`@ExposedNew`/`@ExposedDelete`/`@ExposedClassMethod` 与字段注解未实现（hard-walls §3.17） |
+| **M2** | 偏差 ③ | `__tojava__` 只做一侧 | — | — | ~~`__tojava__` 只实现 `PyJavaType → Class<?>`，Python 自定义的一侧留 M3（它唯一的可能是用户自己的类）~~ **已作废**：M6-j 切片 3 让 `JavaConvert` 在普通规则全部拒绝后，对非原始引用参数询问 `PyInstance` 的 `__tojava__`（参数为 `PyJavaType` 包裹的目标类），返回值再走同一转换表；只对引用参数生效、不链式追问返回值（hard-walls §3.17） |
 | **M2** | 偏差 ④ | 类型上的方法先于任何值 | — | — | ~~内建方法表随值类加载才注册，从未实例化过的类型上 `float.hex` 一类属性可能 AttributeError~~ **已作废**：M3 切片 2 让 `Members.tableOf` 按 `VALUE_CLASSES` 主动初始化值类，类型上的方法与实例上的一样先于任何值可答 |
 | **M2** | 偏差 ⑤ | 继承来的方法答不出 | — | — | ~~`bool` 不继承 `int` 的方法（`True.bit_length()` AttributeError），与④同源于 M3 的 MRO/descriptor，`PyMethodDescriptor` 已改为委托接收者自身查找，两种写法必然同解~~ **已作废**：`bool.bit_length` 给出 `int` 的描述符、`True.bit_length()` 与 `int.bit_length(True)` 同解（绑定保留 bool 作 `__self__`，Java 方法体看到 `adaptedFor` 适配后的 int） |
 | **M2** | 偏差 ⑥ | 跨边界异常的旧路径 | — | — | ~~`try/except` 仍不可用（需 3.14 异常表，M3），跨边界异常因此走「设置异常对象」路径验证~~ **已作废**：M3 切片 1 实现了异常表与 catching 语义，`except` 与 `except Exception` 捕获 Java `Throwable` 都已实测（见 M3 行），该路径现在只是嵌入方的另一条路由 |
@@ -6290,5 +6290,34 @@ Java 侧 `_tokenize.TokenizerIter`（3.14 的 `tokenize`／`generate_tokens` 已
 
 **具名余项**：`test_zippath_from_non_installed_posix`（单文件自举）、`test_future` 的 REPL 例、
 `test_audit` 的 `-X utf8` 与 `_ssl` 直读三条，见 `hard-walls-and-deviations.md` §3.13。
+
+**门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
+
+
+## M6-j 切片 1–3：P2 互操作残差三项（2026-11-28）
+
+**起点**：`docs/assessment.md` §P2 与 M2 偏差 ①–③ 仍开着：数组切片未支持、`@Exposed` 未实现、
+`__tojava__` 只做 `PyJavaType → Class<?>` 一侧。三项都在互操作层，不动运行时语义。
+
+- 切片 1（数组切片）：`PySlice.indices(int)` 公开切片算术（委托 `Slices.of`/`indicesOf`，
+  与 list/tuple 共用参考实现）；`PyJavaObject.getItem` 对数组遇到 `PySlice` 时复制出同组件
+  类型的新数组，`row[1:4]`、`row[-2:]`、`row[::2]`、`row[::-1]` 全部成立且改副本不动原数组；
+  `setItem` 遇到切片抛 `TypeError: slice assignment is not supported on a Java array`。
+- 切片 2（`@Exposed`）：新增 `ExposedType(name)`、`ExposedMethod(names)`、`ExposedGet(name)`、
+  `ExposedSet(name)` 与扫描器 `Exposed`（按类缓存，向父类收集标注方法）。`@ExposedType` 把类
+  的 Python 面从「公开成员反射」切到「只认注解」；`PyJavaType` 用 `name` 作为 `type(x).__name__`
+  并在类属性上先查标注静态方法，`PyJavaObject` 的读写先查标注 getter/setter 再查标注方法；
+  包私有标注成员用 `trySetAccessible` 打开。夹具 `ExposedWidget`：`area`/`label`/`size`
+  读写/`secret`/静态 `grown` 可用，未标注的 `hidden`/`hiddenStatic`/`exposedNowhere` 均
+  `AttributeError`。
+- 切片 3（`__tojava__` 另一侧）：`JavaConvert.phase` 拆出 `ordinaryPhase`，普通规则全部拒绝后
+  仅对非原始引用参数把声明了 `__tojava__` 的 `PyInstance` 记为 `LOOSE`；`distance` 对这类值
+  记 0 以便 specificity 选更窄类型；`toJava` 先调钩子（参数为 `PyJavaType` 包裹的目标类），
+  返回值经同一转换表再转，且不链式询问返回值的钩子。`Label→str`、`Money→Number` 实测通过；
+  无钩子仍 `TypeError`，钩子返回 `list` 对 `str` 参数报 `TypeError: cannot pass argument 0 of this call`。
+
+**具名余项**：`@Exposed` 的 `@ExposedNew`/`@ExposedDelete`/`@ExposedClassMethod`、字段注解与
+构造器注解面未实现；`__tojava__` 只覆盖 `PyInstance` 与非原始引用参数，不链式。见
+`hard-walls-and-deviations.md` §3.17 与 [extension-batches.md](docs/plan/extension-batches.md) §9。
 
 **门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。

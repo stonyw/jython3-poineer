@@ -543,3 +543,24 @@ kinds 分别是 LOCAL 与 FREEVAR）；本运行时的 localsplus 按名字去�
 `_testmultiphase`、`_testcapi`、`_testinternalcapi`、`xxlimited`、`faulthandler`、`_tracemalloc`、
 `_remote_debugging` 等），以及模块自己的 skip 条件（`test_free_threading` 的 GIL、`test_asdl_parser`
 的「非安装版 Python」等）。
+
+### 3.17 M2 互操作残差：切片、`@Exposed`、`__tojava__` 的剩余（2026-11-28）
+
+M6-j 把 M2 的三条残差按「先补能直接观察到的面」收口，每片都留了明确边界：
+
+- **数组切片**已按参考实现：`PySlice.indices(int)` 复用 `Slices` 的三段算术，`PyJavaObject`
+  对数组的读切片复制同组件类型的新数组，写切片按 Java 数组定长语义报
+  `TypeError: slice assignment is not supported on a Java array`（Jython 2.7 的 `PyArray` 同样
+  拒绝切片赋值）。未做的是 `byte[]` 的切片视图：`JavaConvert.toPython(byte[])` 早已把整段
+  `byte[]` 读成 `bytes`，切片也返回 `bytes`，因此 `bytes` 的切片语义由运行时自己的类型负责，
+  不在这里另开一条。
+- **`@Exposed`** 只实现 `@ExposedType(name)`、`@ExposedMethod(names)`、`@ExposedGet(name)`、
+  `@ExposedSet(name)` 四件。`@ExposedType` 把类切到「只认注解」的声明面：未标注的公开方法、
+  静态方法、字段与嵌套类都不可见；标注成员用 `trySetAccessible` 打开包私有访问，但模块未
+  `opens` 时仍由 JVM 在调用点拒绝。未实现：`@ExposedNew`（构造仍走公开 Java 构造器）、
+  `@ExposedDelete`、`@ExposedClassMethod`，以及字段上的 `@ExposedGet`/`@ExposedSet`。
+- **`__tojava__` 另一侧**只对 Python 实例（`PyInstance`）生效，且只用于**非原始**引用参数：
+  钩子参数是 `PyJavaType` 包裹的目标类，返回值再走同一转换表，且不再链式询问返回值的
+  `__tojava__`。这样 `f(int)` 与 `f(str)` 并存时，一个返回字符串的钩子只让 `f(str)` 命中，
+  不会把两者变成同代价的 tie。未做：把 Python 对象显式转成原始参数（`int` 等）的猜测，
+  以及把钩子接到 `PyJavaObject`/内建类型上——后者的转换表就是内建答案，无需钩子。

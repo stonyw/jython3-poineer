@@ -57,7 +57,7 @@ public final class PyJavaType extends PyType {
     }
 
     private PyJavaType(Class<?> type) {
-        super(type.getSimpleName(), parentOf(type));
+        super(Exposed.typeName(type), parentOf(type));
         this.reflected = type;
         // A Java class is itself an instance of `type`, exactly as a Python class is.
         this.type = PyType.TYPE;
@@ -148,6 +148,14 @@ public final class PyJavaType extends PyType {
         PyObject inherited = super.getAttr(attribute);
         if (inherited != Slots.DECLINED) {
             return inherited;
+        }
+        if (Exposed.annotated(reflected)) {
+            // Annotated classes declare their surface, so an unannotated member is not reachable even
+            // though Java makes it public: that is the difference between "is public" and "is Python".
+            List<Method> exposed = Exposed.methodsNamed(reflected, attribute);
+            return exposed.isEmpty()
+                    ? Slots.DECLINED
+                    : JavaMethods.onClass(this, attribute, exposed);
         }
         Class<?> nested = PackageIndex.load(reflected.getName() + "$" + attribute);
         if (nested != null) {
