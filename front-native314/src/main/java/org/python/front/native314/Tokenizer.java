@@ -508,7 +508,7 @@ public final class Tokenizer {
                             if (sawF != 0 || sawT != 0) {
                                 return enterFString(c);
                             }
-                            return scanPlainString(c);
+                            return scanPlainString(c, sawR != 0, sawB != 0);
                         }
                     }
                     while (isPotentialIdentifierChar(c)) {
@@ -587,7 +587,7 @@ public final class Tokenizer {
                 }
 
                 if (c == '\'' || c == '"') {
-                    return scanPlainString(c);
+                    return scanPlainString(c, false, false);
                 }
 
                 if (c == '\\') {
@@ -880,7 +880,7 @@ public final class Tokenizer {
     }
 
     /** {@code letter_quote}: the rest of a plain (possibly triple-quoted) string. */
-    private int scanPlainString(int c) {
+    private int scanPlainString(int c, boolean raw, boolean bytes) {
         int quote = c;
         int quoteSize = 1;
         int endQuoteSize = 0;
@@ -935,6 +935,29 @@ public final class Tokenizer {
                 endQuoteSize = 0;
                 if (c == '\\') {
                     c = nextc();
+                    if (!raw && isInvalidEscape(c, bytes)) {
+                        warnInvalidEscape(c);
+                    }
+                    if (!raw && c >= '0' && c <= '7') {
+                        // A bytes literal folds the escape into one octet, so three octal digits
+                        // above 0o377 never fit; the tokenizer says so and keeps the low octet.
+                        int value = c - '0';
+                        int next = nextc();
+                        if (next >= '0' && next <= '7') {
+                            value = value * 8 + next - '0';
+                            int third = nextc();
+                            if (third >= '0' && third <= '7') {
+                                value = value * 8 + third - '0';
+                            } else {
+                                backup(third);
+                            }
+                        } else {
+                            backup(next);
+                        }
+                        if (value > 0xFF) {
+                            warnInvalidOctal("\\" + Integer.toOctalString(value));
+                        }
+                    }
                     if (c == quote) {
                         hasEscapedQuote = true;
                     }
@@ -1200,6 +1223,30 @@ public final class Tokenizer {
                 "\"\\" + (char) c + "\" is an invalid escape sequence. "
                         + "Such sequences will not work in the future. "
                         + "Did you mean \"\\\\" + (char) c + "\"? A raw string is also an option.",
+                lineno);
+    }
+
+    /** The escapes a non-raw literal still knows; everything else warns since 3.12. */
+    private static boolean isInvalidEscape(int c, boolean bytes) {
+        return switch (c) {
+            case '\\', '\'', '"', 'a', 'b', 'f', 'n', 'r', 't', 'v', 'x', '\n', '\r', EOF -> false;
+            // A bytes literal has no code point to name, so these three are invalid there.
+            case 'N', 'u', 'U' -> bytes;
+            case '0', '1', '2', '3', '4', '5', '6', '7' -> false;
+            default -> true;
+        };
+    }
+
+    /** {@code warn_invalid_octal_escape}: the three-digit form that does not fit an octet. */
+    private void warnInvalidOctal(String sequence) {
+        if (warnings == null) {
+            return;
+        }
+        warnings.accept(
+                "\"" + sequence + "\" is an invalid octal escape sequence. "
+                        + "Such sequences will not work in the future. "
+                        + "Did you mean \"\\\\" + sequence.substring(1) + "\"? "
+                        + "A raw string is also an option.",
                 lineno);
     }
 

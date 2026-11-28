@@ -608,3 +608,22 @@ Python 对象转成 `int` 这类原始参数不做猜测，避免与同名的引
 名单之外，都会得到同一条兜底文本。
 
 **门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
+
+### 13.1 簇内推进（2026-11-29 续）
+
+四个单点之后开始按簇走。先修了容器协议里一个同时卡住 `test_patma` 的问题，再动了编译期警告面：
+
+| 切片 | 内容 | 验收 |
+|---|---|---|
+| 4 `defaultdict` 的两参构造与成员面 | 构造函数把工厂之后的参数交给 `dict.__init__`（第三个位置参数因此报 `dict expected at most 1 argument`），新增 `default_factory` 的 getset 描述符（`del` 复位成 `None`），`__missing__` 在工厂返回后重查键，`repr` 用实际类型名并加 `Py_ReprEnter` 守卫 | `defaultdict(int, {0:1})`、`defaultdict(int, {0:1}, x=2)`、`del d.default_factory`、递归工厂与 `sub(...)` 子类 repr 与参考同解；`test_defaultdict` 由 2F/4E 降到 1F/1E；`test_patma` 的 errors 由 8 降到 5 |
+| 5 单语句块的 future 导入与无效转义警告 | `Symtable.scanFuture` 把 `Interactive` 根与 `Module` 同样扫描，`compile(..., 'single')` 接受首条 `from __future__ import ...`；`Tokenizer` 给非 raw 的普通字符串/bytes 补 `_PyTokenizer_warn_invalid_escape_sequence`（`\N`/`\u`/`\U` 在 bytes 里非法）与三位八进制越界的 `invalid octal escape sequence`；`PyRuntime.issueCompileWarning` 在过滤器为 `error` 时把警告转成 `SyntaxError`（去掉警告特有的第二句，字段 `msg`/`filename`/`lineno`/`offset`） | `test_string_literals` 20 例全绿（修前 5F）；`test_codeop` 由 8F/5E 降到 4F/4E；`test_bool` 只剩 `~bool` 的 `DeprecationWarning` |
+
+**簇内现状**：20 套编译期诊断/警告面的失败块由 **315（277F/38E）降到 301（267F/34E）**；
+`test_string_literals` 已全绿，`test_codeop`／`test_patma` 在变小。余下最大三块仍原样：
+`test_compile` 66F（docstring 省略、`co_linetable`、常量折叠）、`test_patma` 58F（不可达模式的
+`SyntaxWarning` 与具体 `SyntaxError` 文案）、`test_source_encoding` 34F/12E（编码声明与 BOM 的
+错误类型）。这三块要改的是解析器的诊断文本与位置，而不是再加一条警告，留给下一批。
+
+**门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿（运行环境需避开
+`~/.local/lib/python3.14/site-packages`；该路径不是 macOS 参考的用户 site 目录，存在时
+`StdlibDistributionTest` 会把 jy3 与参考的路径列表比出差异）。

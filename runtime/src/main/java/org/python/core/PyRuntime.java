@@ -877,7 +877,38 @@ public final class PyRuntime {
         if (type == null) {
             return;
         }
-        WarningsModule.issueWarningExplicit(message, type, filename, lineno);
+        try {
+            WarningsModule.issueWarningExplicit(message, type, filename, lineno);
+        } catch (PyRaise raised) {
+            throw compileWarningAsSyntaxError(filename, lineno, message);
+        }
+    }
+
+    /**
+     * The reference tokenizer turns a warning filter of {@code "error"} into a {@code SyntaxError}
+     * instead of letting the warning itself escape: {@code _PyTokenizer_warn_invalid_escape_sequence}
+     * builds the error with the warning's message at the literal's line, offset 1.
+     */
+    private static PyRaise compileWarningAsSyntaxError(String filename, int lineno, String message) {
+        // The tokenizer's warning carries a second sentence ("Such sequences will not work in the
+        // future.") that the error it raises when the filter is "error" does not.
+        String shortMessage =
+                message.replace(" Such sequences will not work in the future.", "");
+        PyObject where = PyStr.of(filename);
+        PyObject line = PyInt.of(lineno);
+        PyObject offset = PyInt.of(1);
+        PyObject[] info = {where, line, offset, PyNone.INSTANCE, PyNone.INSTANCE, PyNone.INSTANCE};
+        PyBaseException failure = new PyBaseException(
+                ExceptionTypes.SYNTAX_ERROR,
+                new PyObject[]{PyStr.of(shortMessage), PyTuple.of(info)});
+        failure.writeMemberField("msg", PyStr.of(shortMessage));
+        failure.writeMemberField("filename", where);
+        failure.writeMemberField("lineno", line);
+        failure.writeMemberField("offset", offset);
+        failure.writeMemberField("text", PyNone.INSTANCE);
+        failure.writeMemberField("end_lineno", PyNone.INSTANCE);
+        failure.writeMemberField("end_offset", PyNone.INSTANCE);
+        return PyRaise.of(failure);
     }
 
     /** Guards the on-demand import of {@code warnings} against a compile it would itself start. */

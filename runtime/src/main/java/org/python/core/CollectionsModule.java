@@ -52,26 +52,50 @@ final class CollectionsModule {
         namespace.put(
                 PyStr.interned("__repr__"),
                 PyNativeFunction.method("__repr__", CollectionsModule::defaultDictRepr));
-        return Classes.declare(
+        PyClass kind = Classes.declare(
                 "defaultdict", PyTuple.of(PyType.DICT), namespace, PyType.TYPE, new PyObject[0], null);
+        // CPython files `default_factory` as a member descriptor: deleting it sets `None` rather than
+        // removing a name, which is why `del d.default_factory` leaves a usable defaultdict behind.
+        Slots.setAttr(kind, "default_factory", new PyGetSetDescriptor(
+                kind, "default_factory", "Factory for default value called by __missing__().",
+                self -> {
+                    PyObject held = Slots.getAttr(self, "__dict__");
+                    if (held instanceof PyDict store) {
+                        PyObject found = store.get(PyStr.interned("default_factory"));
+                        if (found != null) {
+                            return found;
+                        }
+                    }
+                    return PyNone.INSTANCE;
+                },
+                (self, value) -> {
+                    PyObject held = Slots.getAttr(self, "__dict__");
+                    if (held instanceof PyDict store) {
+                        store.put(PyStr.interned("default_factory"),
+                                value == null ? PyNone.INSTANCE : value);
+                    }
+                }));
+        return kind;
     }
 
     /**
-     * {@code defaultdict(default_factory=None, /, **kwargs)}: the factory is kept on the instance and every
-     * keyword pair becomes an entry.
+     * {@code defaultdict(default_factory=None, /, [...] , **kwargs)}: the factory is kept on the instance,
+     * a second positional argument is handed to {@code dict.__init__} exactly as the reference does, and
+     * every keyword pair becomes an entry.
      */
     private static PyObject defaultDictInit(PyObject[] args, String[] kwNames) {
         int given = Arguments.positional(args, kwNames);
-        if (given > 2) {
-            throw Slots.typeError("defaultdict expected at most 1 argument, got %d", given - 1);
+        PyObject factory = given >= 2 ? args[1] : PyNone.INSTANCE;
+        if (factory != PyNone.INSTANCE && !Slots.isCallable(factory)) {
+            throw Slots.typeError("first argument must be callable or None");
         }
-        Slots.setAttr(args[0], "default_factory", given == 2 ? args[1] : PyNone.INSTANCE);
-        if (kwNames != null) {
-            PyDict entries = PyDict.bodyOf(args[0]);
-            for (int i = 0; i < kwNames.length; i++) {
-                entries.setItem(PyStr.of(kwNames[i]), args[given + i]);
-            }
-        }
+        Slots.setAttr(args[0], "default_factory", factory);
+        // CPython forwards everything after the factory to `dict.__init__`, so a third positional
+        // arrives there as a second one and says "dict expected at most 1 argument, got 2".
+        int skip = Math.min(given, 2);
+        PyObject[] tail = new PyObject[args.length - skip];
+        System.arraycopy(args, skip, tail, 0, tail.length);
+        PyDict.bodyOf(args[0]).mergeFrom(tail, kwNames, "dict");
         return PyNone.INSTANCE;
     }
 
@@ -87,16 +111,33 @@ final class CollectionsModule {
             throw PyRaise.raise(ExceptionTypes.KEY_ERROR, args[1]);
         }
         PyObject value = Slots.call(factory, new PyObject[0], null);
+        // The factory may have filed the key itself (a factory that reads the defaultdict); the entry
+        // already there wins, as `defaultdict.__missing__` re-checks before storing.
+        PyObject existing = PyDict.bodyOf(args[0]).get(args[1]);
+        if (existing != null) {
+            return existing;
+        }
         PyDict.bodyOf(args[0]).setItem(args[1], value);
         return value;
     }
 
     /** {@code repr(d)}: {@code defaultdict(<class 'int'>, {...})}, the factory before the entries. */
     private static PyObject defaultDictRepr(PyObject[] args, String[] kwNames) {
-        return PyStr.of("defaultdict("
-                + Slots.getAttr(args[0], "default_factory").repr()
-                + ", "
-                + PyDict.bodyOf(args[0]).repr()
-                + ")");
+        // `Py_ReprEnter`: a factory whose own repr reads this defaultdict back gets "...".
+        if (PyObject.enteringRepr(args[0])) {
+            // The reference's guard keeps the shape: `sub(..., {...})`, not a bare ellipsis.
+            return PyStr.of(args[0].getType().filedName()
+                    + "(..., " + PyDict.bodyOf(args[0]).repr() + ")");
+        }
+        try {
+            return PyStr.of(args[0].getType().filedName()
+                    + "("
+                    + Slots.getAttr(args[0], "default_factory").repr()
+                    + ", "
+                    + PyDict.bodyOf(args[0]).repr()
+                    + ")");
+        } finally {
+            PyObject.leavingRepr(args[0]);
+        }
     }
 }

@@ -234,7 +234,9 @@ public final class Symtable {
 
     private Future scanFuture(Ast module) {
         Future fut = new Future();
-        if (!module.kind().equals("Module")) {
+        // `compile(..., 'single')` parses an `Interactive` root, whose body is a statement list just
+        // like a module's; the reference accepts a leading future import there too.
+        if (!module.kind().equals("Module") && !module.kind().equals("Interactive")) {
             return fut;
         }
         List<Object> body = seq(module.field("body"));

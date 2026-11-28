@@ -6530,3 +6530,24 @@ test_format_combinations` OK；整套 `test_peepholer` 由 6554 块降到 221 �
 同一函数在参考下会显示真实参数名。名单按 `test_inspect` 的两张表对齐。
 
 **门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
+
+## M6-n 切片 4–5：簇内推进（2026-11-29）
+
+**切片 4（`defaultdict` 成员面）**：构造接受工厂之后的位置参数并转交 `dict.__init__`；
+`default_factory` 改成 getset 描述符，`del` 复位 `None`；`__missing__` 在工厂返回后重查键；
+`repr` 用实际类型名并加 `Py_ReprEnter`（守卫文本是 `子类名(..., {entries})`）。
+`test_defaultdict` 由 2F/4E 降到 1F/1E；`test_patma` 的 errors 8→5。
+
+**切片 5（future 导入与无效转义）**：`Symtable.scanFuture` 扫描 `Interactive` 根，
+`compile(..., 'single')` 接受首条 future 导入；`Tokenizer` 对非 raw 普通字面量补
+`invalid escape sequence`（bytes 里的 `\N`/`\u`/`\U` 非法）与越界三位八进制的
+`invalid octal escape sequence`；过滤器为 `error` 时 `PyRuntime.issueCompileWarning` 把
+警告转成 `SyntaxError`（字段 `msg`/`filename`/`lineno`/`offset`，消息去掉警告特有的第二句）。
+`test_string_literals` 20 例全绿；`test_codeop` 8F/5E→4F/4E。
+
+**簇内现状**：20 套编译期诊断/警告面由 315 块（277F/38E）降到 301 块（267F/34E）。剩余最大三块
+是 `test_compile` 66F、`test_patma` 58F、`test_source_encoding` 34F/12E，均为解析器诊断文本/位置
+与约定语义，留下一批。
+
+**门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿（避开
+`~/.local/lib/python3.14/site-packages` 这一非 macOS 用户 site 目录）。
