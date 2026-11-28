@@ -579,10 +579,17 @@ M6-j 把 M2 的三条残差按「先补能直接观察到的面」收口，每�
 - **`test_zipfile` 已全绿**（388 例、3 skip）：`time.strptime` 委托 `_strptime`、`os.access`
   关键字、`_io` repr/关闭谓词、`BytesIO.seek` 相对负偏移与 `gethostbyname_ex` 之后，最后一例
   `test_write_filtered_python_package` 由 M6-l 切片 5 的嵌套 f-string tokenizer 修复转绿。
-- **`test_ast` 余 19F/16E**：本批已收掉常量折叠（`__debug__`、docstring、模式值、`%` 格式化）、
-  `optimize`、`feature_version`、标识符驻留 **与非字符串关键字**。剩余集中在 PEP 758 之外的
-  语法面（`test_invocation` 一类）、type comment、`func_type` mode、`source_segment`、
-  `_field_types` 缺省检查与 `NodeTransformer` visitor 细节，均与本批七项无关。
+- **`test_ast` 余 19F/16E**（M6-m 切片 2 已收敛到 1F/3E）：本批已收掉常量折叠（`__debug__`、
+  docstring、模式值、`%` 格式化）、`optimize`、`feature_version`、标识符驻留、非字符串关键字、
+  构造器 `_field_types` 缺省/警告、ASDL `__doc__`/`__annotations__`、`source_segment` 的 CR
+  行尾、`func_type` mode、`# type: ignore`、`frozenset`/元组常量与 `itertools` 关键字。余 4 例
+  均为环境或 C 内部行为，不是解析逻辑缺口：
+  - `test_issue31592`：参考 C tokenizer 对非 ASCII 标识符调用 Python 级
+    `unicodedata.normalize` 并校验返回类型；本实现用 Java 侧标识符规则，不经过该钩子。
+  - `test_ast_recursion_limit`：参考靠 C 递归栈在 50 万层后缀链上报 `RecursionError`；本实现
+    后缀链为迭代解析，不触碰 Python 递归栈，因此不会在同样深度失败。
+  - `test_stdlib_validates` 两例：用例用 `os.path.dirname(ast.__file__)` 定位 `Lib/test`，安装
+    产物不含 `test` 包（只有源码树才有），属测试夹具路径。
 - **`test_pickle` 余 27F/0E**：重入守卫（`_Pickler`/`_Unpickler` 的 `_busy`）、`id()` 唯一序列
   （memo 不再碰撞）、`_functools.reduce` 与 `**` 文案已收口；余下是运行时 **gc 追踪**
   （`gc.is_tracked` 恒 False）、**弱引用/`__del__` 终结确定性**（`test_*_reference_cycle` 一族）、

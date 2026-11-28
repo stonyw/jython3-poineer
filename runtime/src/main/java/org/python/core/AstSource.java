@@ -98,16 +98,18 @@ final class AstSource {
                 write(out, entry.getValue(), astRoot);
             }
             out.append('}');
+        } else if (value instanceof PyFrozenSet set) {
+            // Before `PySet`: a frozen set is a `PySet` subclass in Java, so the mutable spelling
+            // would otherwise claim it and a frozenset constant would arrive as a set literal.
+            out.append("frozenset(");
+            braces(out, set.elements(), astRoot);
+            out.append(')');
         } else if (value instanceof PySet set) {
             if (set.size() == 0) {
                 out.append("set()");
             } else {
                 braces(out, set.elements(), astRoot);
             }
-        } else if (value instanceof PyFrozenSet set) {
-            out.append("frozenset(");
-            braces(out, set.elements(), astRoot);
-            out.append(')');
         } else if (Classes.subclassOf(value.getType(), astRoot)) {
             node(out, value, astRoot);
         } else {

@@ -3,6 +3,7 @@ package org.python.front.native314;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.List;
+import org.python.core.PyRuntime;
 
 /**
  * Expression, literal, target, pattern and type-parameter rules transcribed from
@@ -620,7 +621,7 @@ abstract class ParserExpr extends Peg {
                         start);
             }
             if (type() == Tokens.NUMBER) {
-                Ast node = Ast.node("Constant", "value", number(tok().string()), "kind", null);
+                Ast node = Ast.node("Constant", "value", numberValue(tok().string()), "kind", null);
                 advance();
                 return span(node, start, pos - 1);
             }
@@ -1163,6 +1164,36 @@ abstract class ParserExpr extends Peg {
 
     // ------------------------------------------------------------------- numbers
 
+    /**
+     * The literal's value, refusing a decimal integer longer than the interpreter's conversion
+     * limit. The reference makes the same check inside {@code _PyLong_FromString}, so a decimal
+     * literal is bounded at parse time while a power-of-two base reads whatever its length.
+     */
+    private Object numberValue(String text) {
+        Object value = number(text);
+        int max = PyRuntime.intMaxStrDigits();
+        String cleaned = text.replace("_", "");
+        boolean decimal = !cleaned.isEmpty()
+                && cleaned.chars().allMatch(ParserExpr::isDecimalDigit)
+                && cleaned.indexOf('.') < 0
+                && cleaned.indexOf('e') < 0
+                && cleaned.indexOf('E') < 0;
+        if (max > 0 && decimal && cleaned.length() > max) {
+            throw error("SyntaxError",
+                    "Exceeds the limit (" + max + " digits) for integer string conversion: "
+                            + "value has " + cleaned.length() + " digits; "
+                            + "use sys.set_int_max_str_digits() to increase the limit "
+                            + "- Consider hexadecimal for huge integer literals to avoid "
+                            + "decimal conversion limits.",
+                    tok());
+        }
+        return value;
+    }
+
+    private static boolean isDecimalDigit(int c) {
+        return c >= '0' && c <= '9';
+    }
+
     static Object number(String text) {
         String cleaned = text.replace("_", "");
         if (cleaned.isEmpty()) {
@@ -1644,7 +1675,7 @@ abstract class ParserExpr extends Peg {
             throw Fail.INSTANCE;
         }
         int start = mark();
-        Object value = number(tok().string());
+        Object value = numberValue(tok().string());
         advance();
         return span(Ast.node("Constant", "value", value, "kind", null), start, start);
     }
@@ -2230,7 +2261,9 @@ abstract class ParserExpr extends Peg {
     // -------------------------------------------------------------- small helpers
 
     protected boolean startsExpression() {
-        if (isOp(")") || isOp("]") || isOp("}") || isOp(",") || isOp(":")) {
+        // `;` ends a small statement, so `x = 1, ;` is a tuple with a trailing comma and not the
+        // start of another element. The grammar lets the optional final comma stand alone.
+        if (isOp(")") || isOp("]") || isOp("}") || isOp(",") || isOp(":") || isOp(";")) {
             return false;
         }
         if (type() == Tokens.NEWLINE || type() == Tokens.ENDMARKER

@@ -72,12 +72,10 @@ class Native314AstParserTest {
     }
 
     @Test
-    void funcTypeModeIsRefusedByName() {
-        SourceRefused refused = refusal(() ->
-                parser.parseAst("(int) -> int\n", "<memory>", "func_type", 0, 0, -1));
-
-        assertThat(refused.report()).startsWith("ValueError: ")
-                .contains("mode 'func_type'");
+    void funcTypeModeParsesTheTypeCommentSignature() {
+        assertThat(parser.parseAst("(int, str) -> bool\n", "<memory>", "func_type", 0, 0, -1))
+                .isEqualTo(Parser.parseFuncType("(int, str) -> bool\n", "<memory>")
+                        .constructorText());
     }
 
     @Test

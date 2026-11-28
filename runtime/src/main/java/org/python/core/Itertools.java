@@ -1123,17 +1123,15 @@ final class Itertools {
         }
     }
 
-    /** {@code combinations(iterable, r)}: {@code r} is required and positional, as the reference spells it. */
+    /**
+     * {@code combinations(iterable, r)}: both parameters may be passed by keyword, as the reference's
+     * clinic signature allows.
+     */
     static PyObject combining(PyObject[] args, String[] kwNames) {
-        Arguments.noKeywords("combinations()", kwNames);
-        if (args.length < 2) {
-            throw Slots.typeError("combinations() missing required argument 'r' (pos 2)");
-        }
-        if (args.length > 2) {
-            throw Slots.typeError(
-                    "combinations() takes at most 2 arguments (%d given)", args.length);
-        }
-        return new Combinations(args[0], countOf(args[1]));
+        PyObject[] values = Arguments.unpackKeywords(
+                "combinations", args, kwNames, new String[] {"iterable", "r"}, 1, 2);
+        Arguments.required("combinations", new String[] {"iterable", "r"}, values, 1);
+        return new Combinations(values[0], countOf(values[1]));
     }
 
     /**
@@ -1188,19 +1186,14 @@ final class Itertools {
         }
     }
 
-    /** {@code combinations_with_replacement(iterable, r)}: {@code r} is required and positional too. */
+    /** {@code combinations_with_replacement(iterable, r)}: both parameters are keyword-able too. */
     static PyObject combiningWithReplacement(PyObject[] args, String[] kwNames) {
-        Arguments.noKeywords("combinations_with_replacement()", kwNames);
-        if (args.length < 2) {
-            throw Slots.typeError(
-                    "combinations_with_replacement() missing required argument 'r' (pos 2)");
-        }
-        if (args.length > 2) {
-            throw Slots.typeError(
-                    "combinations_with_replacement() takes at most 2 arguments (%d given)",
-                    args.length);
-        }
-        return new CombinationsWithReplacement(args[0], countOf(args[1]));
+        PyObject[] values = Arguments.unpackKeywords(
+                "combinations_with_replacement", args, kwNames,
+                new String[] {"iterable", "r"}, 1, 2);
+        Arguments.required("combinations_with_replacement",
+                new String[] {"iterable", "r"}, values, 1);
+        return new CombinationsWithReplacement(values[0], countOf(values[1]));
     }
 
     /** The {@code r} both combination constructors read: an index, refused when negative. */

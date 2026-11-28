@@ -6395,3 +6395,43 @@ Java 侧 `_tokenize.TokenizerIter`（3.14 的 `tokenize`／`generate_tokens` 已
 参考报 `invalid syntax`；参考只在解析器真正需要该 token 时才让 E_LINECONT 胜出。
 
 **门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
+
+## M6-m 切片 2：`test_ast` 余项（2026-11-28）
+
+**起点**：切片 1 后 `test_ast` 19F/16E，失败簇为构造器/`_field_types`、type comment、`func_type`
+mode、`source_segment`/解析面、`literal_eval`/常量、`itertools`、`_ast` 模块状态与递归限制。
+
+**改动**：
+- `ast-bootstrap.py`：`AST.__init__` 按参考 `ast_type_init` 重写——必填字段逐条
+  `DeprecationWarning`、可选字段保留类级 `None`、列表字段填 `[]`、`ctx` 填 `Load()`、缺失于
+  `_field_types` 的字段单独警告；重复位置/关键字参数报 `got multiple values for argument`；
+  删除 `_fields` 时按 C 类型身份报 `type object 'ast.AST' has no attribute '_fields'`。
+- 用从参考 3.14 读回的 `_ASDL_METADATA` 全表设置每个节点的 `__doc__`、`__annotations__` 与
+  `_field_types`（`expr` 文档按本实现的子类顺序重建，满足 `__subclasses__` 校验）；对
+  `_attributes` 含 `end_lineno` 的节点补类级 `None`，使 `copy_location`/`increment_lineno`
+  的“未设置 vs `None`”与参考一致。
+- `Tokenizer`：孤立 `\r` 视为行尾（恢复下一字符、行号 +1、重置 `lineStart`），修正
+  `source_segment` 的 CR/CRLF 行号；`ParserExpr.startsExpression` 把 `;` 排除在表达式起始之外，
+  收掉 `x = 1 , ;` 的尾逗号。
+- `Parser.parseFuncType` 与 `Native314AstParser`/`Native314SourceCompiler` 放开 `func_type`
+  mode（`FunctionType` 根节点）；`PyCF_TYPE_COMMENTS` 下重新扫描 COMMENT token 收集
+  `# type: ignore[...]` 到 `Module.type_ignores`。
+- `AstSource` 先判 `PyFrozenSet` 再判 `PySet`，冻结集合常量不再写成可变集合字面量；`Compiler`
+  对全常量 `Tuple` 折成单个 `LOAD_CONST`；`PyRuntime.intMaxStrDigits()` 公开给解析器，十进制
+  整数字面量超限报参考的 `Exceeds the limit (...) ... Consider hexadecimal ...`。
+- `_ast` 在 `importModule` 分支重新登记（`compile` 走 `AstModule.install()` 不登记），
+  `itertools.combinations`/`combinations_with_replacement` 接受关键字 `iterable`/`r`；词法行连接
+  错误在解析器已有更早拒绝时让位（`choose` 按行号比较）。
+
+**结果**：`test_ast` 217 例 1F/3E（余 4 例见偏差）；`test_fstring` 95 例维持 106F/5E 不回归；
+`:front-native314:test` 全绿（`funcTypeMode` 用例改为断言解析结果）。
+
+**已知偏差**：
+- `test_issue31592`：参考 tokenizer 对非 ASCII 标识符调用 Python 级 `unicodedata.normalize` 并
+  校验返回类型；本实现用 Java 侧标识符规则，不经过该钩子。
+- `test_ast_recursion_limit`：参考靠 C 递归栈在 50 万层后缀链上报 `RecursionError`；本实现后缀
+  链为迭代解析，不触碰 Python 递归栈。
+- `test_stdlib_validates` 两例：用 `os.path.dirname(ast.__file__)` 定位 `Lib/test`，本安装产物不含
+  `test` 包（参考源码树才有），属测试夹具路径而非解析行为。
+
+**门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。

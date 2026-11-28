@@ -962,7 +962,13 @@ public final class PyRuntime {
         // and need the injected compiler, which is handed in after `startup()` runs. The first import
         // builds it, and every later one reads the mapping like any other module.
         if (dotted.equals("_ast")) {
-            return cached(AstModule.install(), dotted);
+            // An import after `del sys.modules['_ast']` asks the cached module for its classes and
+            // records it again, so a second `del` finds the entry. Compile-time uses of the classes
+            // go through `install()` directly and stay out of the mapping, which is what
+            // `test_sys_modules` observes.
+            PyModule astModule = AstModule.install();
+            registerBuiltInModule("_ast", astModule);
+            return cached(astModule, dotted);
         }
         // `_abc` is a C module in the reference; here its helpers are Python source beside the Java
         // class, so `abc.py` takes its C-shaped path (the wrapper frame that lets typing's reckless
@@ -1857,7 +1863,9 @@ public final class PyRuntime {
 
     /** Run a constructor expression against the {@code _ast} node classes it names. */
     private static PyObject evaluateAst(String text) {
-        PyModule ast = (PyModule) importModule("_ast");
+        // The classes are needed here, not an import: `compile(..., PyCF_ONLY_AST)` must work even
+        // with `_ast` deleted from `sys.modules`, and must not put it back (`test_sys_modules`).
+        PyModule ast = AstModule.install();
         PyDict globals = ast.dictionary();
         return runIn(compileExpression(text, "<ast>"), globals, globals);
     }
@@ -2038,6 +2046,17 @@ public final class PyRuntime {
     /** The Python level this runtime aims at, as {@code sys.version_info} also reports it. */
     public static String pythonVersion() {
         return VERSION_MAJOR + "." + VERSION_MINOR + "." + VERSION_MICRO;
+    }
+
+    /**
+     * {@code sys.get_int_max_str_digits()}, for the parser's own literal bound.
+     *
+     * <p>The native front end converts a decimal literal before any runtime call sees it, so the
+     * limit {@code sys.set_int_max_str_digits} sets has to be readable from there; this is the
+     * public seam, since the setting lives in a package-private class.
+     */
+    public static int intMaxStrDigits() {
+        return Numbers.maxStrDigits();
     }
 
     /**

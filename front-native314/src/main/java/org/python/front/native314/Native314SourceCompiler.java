@@ -204,7 +204,8 @@ public final class Native314SourceCompiler implements SourceCompiler {
     }
 
     private static void checkMode(String mode, String fileName) {
-        if (!"exec".equals(mode) && !"eval".equals(mode) && !"single".equals(mode)) {
+        if (!"exec".equals(mode) && !"eval".equals(mode) && !"single".equals(mode)
+                && !"func_type".equals(mode)) {
             throw new SourceRefused(
                     "ValueError: compile() mode must be 'exec', 'eval', 'single' or 'func_type'",
                     "ValueError",

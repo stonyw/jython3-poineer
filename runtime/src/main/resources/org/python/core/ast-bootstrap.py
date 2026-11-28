@@ -38,46 +38,80 @@ _IDENTIFIER_FIELDS = {
 class AST:
     _fields = ()
     _attributes = ()
-    _field_types = {}
     # The reference builds these types in C, where `tp_init` receives the keyword mapping itself and a
     # key that is not a string reaches it. A Python `__init__` cannot name such a key, so the runtime
     # hands that call to `_init_from_mapping`; the marker is what tells it this type takes a mapping.
     _accepts_keyword_mapping = True
 
     def __init__(self, *args, **kwargs):
-        fields = type(self)._fields
+        cls = type(self)
+        try:
+            fields = cls._fields
+        except AttributeError:
+            # The reference's `ast.AST` is a C type whose `tp_name` carries the module, so deleting
+            # `_fields` from it is observable in this exact message. Python's own attribute error
+            # would only say 'AST'.
+            raise AttributeError("type object 'ast.AST' has no attribute '_fields'") from None
         if len(args) > len(fields):
             raise TypeError("%s constructor takes at most %d positional argument%s" % (
-                type(self).__name__, len(fields), "" if len(fields) == 1 else "s"))
-        allowed = set(fields) | set(type(self)._attributes)
+                cls.__name__, len(fields), "" if len(fields) == 1 else "s"))
+        allowed = set(fields) | set(cls._attributes)
         for name in kwargs:
             if name not in allowed:
                 import warnings
                 warnings.warn(
                     "%s.__init__ got an unexpected keyword argument %r. "
                     "Support for arbitrary keyword arguments is deprecated "
-                    "and will be removed in Python 3.15." % (type(self).__name__, name),
+                    "and will be removed in Python 3.15." % (cls.__name__, name),
                     DeprecationWarning)
         provided = set()
         for name, value in zip(fields, args):
             setattr(self, name, value)
             provided.add(name)
         for name, value in kwargs.items():
+            if name in provided:
+                raise TypeError("%s got multiple values for argument %r" % (cls.__name__, name))
             setattr(self, name, value)
             provided.add(name)
-        # `ast_type_init` fills what the caller left out: a list field is an empty list, an
-        # expression-context field is the `Load` singleton, and an optional field is a class
-        # attribute that is already `None`. A required field stays absent, which is the reference's
-        # deprecation case rather than a default.
-        field_types = type(self)._field_types
-        for name in fields:
-            if name in provided:
-                continue
-            if name == 'ctx':
-                setattr(self, name, Load())
-            elif field_types.get(name) is _ListField:
-                setattr(self, name, [])
-        for name in _IDENTIFIER_FIELDS.get(type(self).__name__, ()):
+        # `ast_type_init` fills what the caller left out, reading the declared type: a list field is
+        # an empty list, `ctx` is the `Load` singleton, an optional field keeps its class-level
+        # `None`, and a required field is only warned about. A field absent from `_field_types` is
+        # its own deprecation; a type without `_field_types` at all predates the check and is left
+        # alone.
+        try:
+            field_types = cls._field_types
+        except AttributeError:
+            field_types = None
+        missing = set()
+        missing_from_types = []
+        if field_types is not None:
+            for name in fields:
+                if name in provided:
+                    continue
+                if name not in field_types:
+                    missing_from_types.append(name)
+                elif name == 'ctx':
+                    setattr(self, name, Load())
+                elif _is_list_type(field_types[name]):
+                    setattr(self, name, [])
+                elif _is_optional_type(field_types[name]):
+                    if name not in cls.__dict__:
+                        setattr(cls, name, None)
+                else:
+                    missing.add(name)
+        for name in missing:
+            import warnings
+            warnings.warn(
+                "%s.__init__ missing 1 required positional argument: %r. "
+                "This will become an error in Python 3.15." % (cls.__name__, name),
+                DeprecationWarning)
+        for name in missing_from_types:
+            import warnings
+            warnings.warn(
+                "Field %r is missing from %s._field_types. "
+                "This will become an error in Python 3.15." % (name, cls.__name__),
+                DeprecationWarning)
+        for name in _IDENTIFIER_FIELDS.get(cls.__name__, ()):
             try:
                 value = getattr(self, name)
             except AttributeError:
@@ -816,6 +850,203 @@ for _node_type in _node_types:
     _node_type.__match_args__ = _node_type._fields
     _node_type.__module__ = "ast"
 del _node_type
+
+
+# --- ASDL metadata -------------------------------------------------------------------------
+#
+# `__doc__`, `__annotations__` and `_field_types` all come from the table CPython generates from
+# `Parser/Python.asdl`; the values below were read back from CPython 3.14. Only the classes this
+# bootstrap defines are applied, since the reference also keeps deprecated names for compatibility.
+#
+# Each entry is `(doc, has_field_types, [(field, (kind, element))])`, where kind is `req`, `opt`,
+# `list` or `optlist`, and element names a node class, `str`, `int` or `object`.
+
+_ASDL_METADATA = {
+    'AST': (None, False, []),
+    'Add': ('Add', True, []),
+    'And': ('And', True, []),
+    'AnnAssign': ('AnnAssign(expr target, expr annotation, expr? value, int simple)', True, [('target', ('req', 'expr')), ('annotation', ('req', 'expr')), ('value', ('opt', 'expr')), ('simple', ('req', 'int'))]),
+    'Assert': ('Assert(expr test, expr? msg)', True, [('test', ('req', 'expr')), ('msg', ('opt', 'expr'))]),
+    'Assign': ('Assign(expr* targets, expr value, string? type_comment)', True, [('targets', ('list', 'expr')), ('value', ('req', 'expr')), ('type_comment', ('opt', 'str'))]),
+    'AsyncFor': ('AsyncFor(expr target, expr iter, stmt* body, stmt* orelse, string? type_comment)', True, [('target', ('req', 'expr')), ('iter', ('req', 'expr')), ('body', ('list', 'stmt')), ('orelse', ('list', 'stmt')), ('type_comment', ('opt', 'str'))]),
+    'AsyncFunctionDef': ('AsyncFunctionDef(identifier name, arguments args, stmt* body, expr* decorator_list, expr? returns, string? type_comment, type_param* type_params)', True, [('name', ('req', 'str')), ('args', ('req', 'arguments')), ('body', ('list', 'stmt')), ('decorator_list', ('list', 'expr')), ('returns', ('opt', 'expr')), ('type_comment', ('opt', 'str')), ('type_params', ('list', 'type_param'))]),
+    'AsyncWith': ('AsyncWith(withitem* items, stmt* body, string? type_comment)', True, [('items', ('list', 'withitem')), ('body', ('list', 'stmt')), ('type_comment', ('opt', 'str'))]),
+    'Attribute': ('Attribute(expr value, identifier attr, expr_context ctx)', True, [('value', ('req', 'expr')), ('attr', ('req', 'str')), ('ctx', ('req', 'expr_context'))]),
+    'AugAssign': ('AugAssign(expr target, operator op, expr value)', True, [('target', ('req', 'expr')), ('op', ('req', 'operator')), ('value', ('req', 'expr'))]),
+    'Await': ('Await(expr value)', True, [('value', ('req', 'expr'))]),
+    'BinOp': ('BinOp(expr left, operator op, expr right)', True, [('left', ('req', 'expr')), ('op', ('req', 'operator')), ('right', ('req', 'expr'))]),
+    'BitAnd': ('BitAnd', True, []),
+    'BitOr': ('BitOr', True, []),
+    'BitXor': ('BitXor', True, []),
+    'BoolOp': ('BoolOp(boolop op, expr* values)', True, [('op', ('req', 'boolop')), ('values', ('list', 'expr'))]),
+    'Break': ('Break', True, []),
+    'Call': ('Call(expr func, expr* args, keyword* keywords)', True, [('func', ('req', 'expr')), ('args', ('list', 'expr')), ('keywords', ('list', 'keyword'))]),
+    'ClassDef': ('ClassDef(identifier name, expr* bases, keyword* keywords, stmt* body, expr* decorator_list, type_param* type_params)', True, [('name', ('req', 'str')), ('bases', ('list', 'expr')), ('keywords', ('list', 'keyword')), ('body', ('list', 'stmt')), ('decorator_list', ('list', 'expr')), ('type_params', ('list', 'type_param'))]),
+    'Compare': ('Compare(expr left, cmpop* ops, expr* comparators)', True, [('left', ('req', 'expr')), ('ops', ('list', 'cmpop')), ('comparators', ('list', 'expr'))]),
+    'Constant': ('Constant(constant value, string? kind)', True, [('value', ('req', 'object')), ('kind', ('opt', 'str'))]),
+    'Continue': ('Continue', True, []),
+    'Del': ('Del', True, []),
+    'Delete': ('Delete(expr* targets)', True, [('targets', ('list', 'expr'))]),
+    'Dict': ('Dict(expr?* keys, expr* values)', True, [('keys', ('list', 'expr')), ('values', ('list', 'expr'))]),
+    'DictComp': ('DictComp(expr key, expr value, comprehension* generators)', True, [('key', ('req', 'expr')), ('value', ('req', 'expr')), ('generators', ('list', 'comprehension'))]),
+    'Div': ('Div', True, []),
+    'Eq': ('Eq', True, []),
+    'ExceptHandler': ('ExceptHandler(expr? type, identifier? name, stmt* body)', True, [('type', ('opt', 'expr')), ('name', ('opt', 'str')), ('body', ('list', 'stmt'))]),
+    'Expr': ('Expr(expr value)', True, [('value', ('req', 'expr'))]),
+    'Expression': ('Expression(expr body)', True, [('body', ('req', 'expr'))]),
+    'FloorDiv': ('FloorDiv', True, []),
+    'For': ('For(expr target, expr iter, stmt* body, stmt* orelse, string? type_comment)', True, [('target', ('req', 'expr')), ('iter', ('req', 'expr')), ('body', ('list', 'stmt')), ('orelse', ('list', 'stmt')), ('type_comment', ('opt', 'str'))]),
+    'FormattedValue': ('FormattedValue(expr value, int conversion, expr? format_spec)', True, [('value', ('req', 'expr')), ('conversion', ('req', 'int')), ('format_spec', ('opt', 'expr'))]),
+    'FunctionDef': ('FunctionDef(identifier name, arguments args, stmt* body, expr* decorator_list, expr? returns, string? type_comment, type_param* type_params)', True, [('name', ('req', 'str')), ('args', ('req', 'arguments')), ('body', ('list', 'stmt')), ('decorator_list', ('list', 'expr')), ('returns', ('opt', 'expr')), ('type_comment', ('opt', 'str')), ('type_params', ('list', 'type_param'))]),
+    'FunctionType': ('FunctionType(expr* argtypes, expr returns)', True, [('argtypes', ('list', 'expr')), ('returns', ('req', 'expr'))]),
+    'GeneratorExp': ('GeneratorExp(expr elt, comprehension* generators)', True, [('elt', ('req', 'expr')), ('generators', ('list', 'comprehension'))]),
+    'Global': ('Global(identifier* names)', True, [('names', ('list', 'str'))]),
+    'Gt': ('Gt', True, []),
+    'GtE': ('GtE', True, []),
+    'If': ('If(expr test, stmt* body, stmt* orelse)', True, [('test', ('req', 'expr')), ('body', ('list', 'stmt')), ('orelse', ('list', 'stmt'))]),
+    'IfExp': ('IfExp(expr test, expr body, expr orelse)', True, [('test', ('req', 'expr')), ('body', ('req', 'expr')), ('orelse', ('req', 'expr'))]),
+    'Import': ('Import(alias* names)', True, [('names', ('list', 'alias'))]),
+    'ImportFrom': ('ImportFrom(identifier? module, alias* names, int? level)', True, [('module', ('opt', 'str')), ('names', ('list', 'alias')), ('level', ('opt', 'int'))]),
+    'In': ('In', True, []),
+    'Interactive': ('Interactive(stmt* body)', True, [('body', ('list', 'stmt'))]),
+    'Interpolation': ('Interpolation(expr value, constant str, int conversion, expr? format_spec)', True, [('value', ('req', 'expr')), ('str', ('req', 'object')), ('conversion', ('req', 'int')), ('format_spec', ('opt', 'expr'))]),
+    'Invert': ('Invert', True, []),
+    'Is': ('Is', True, []),
+    'IsNot': ('IsNot', True, []),
+    'JoinedStr': ('JoinedStr(expr* values)', True, [('values', ('list', 'expr'))]),
+    'LShift': ('LShift', True, []),
+    'Lambda': ('Lambda(arguments args, expr body)', True, [('args', ('req', 'arguments')), ('body', ('req', 'expr'))]),
+    'List': ('List(expr* elts, expr_context ctx)', True, [('elts', ('list', 'expr')), ('ctx', ('req', 'expr_context'))]),
+    'ListComp': ('ListComp(expr elt, comprehension* generators)', True, [('elt', ('req', 'expr')), ('generators', ('list', 'comprehension'))]),
+    'Load': ('Load', True, []),
+    'Lt': ('Lt', True, []),
+    'LtE': ('LtE', True, []),
+    'MatMult': ('MatMult', True, []),
+    'Match': ('Match(expr subject, match_case* cases)', True, [('subject', ('req', 'expr')), ('cases', ('list', 'match_case'))]),
+    'MatchAs': ('MatchAs(pattern? pattern, identifier? name)', True, [('pattern', ('opt', 'pattern')), ('name', ('opt', 'str'))]),
+    'MatchClass': ('MatchClass(expr cls, pattern* patterns, identifier* kwd_attrs, pattern* kwd_patterns)', True, [('cls', ('req', 'expr')), ('patterns', ('list', 'pattern')), ('kwd_attrs', ('list', 'str')), ('kwd_patterns', ('list', 'pattern'))]),
+    'MatchMapping': ('MatchMapping(expr* keys, pattern* patterns, identifier? rest)', True, [('keys', ('list', 'expr')), ('patterns', ('list', 'pattern')), ('rest', ('opt', 'str'))]),
+    'MatchOr': ('MatchOr(pattern* patterns)', True, [('patterns', ('list', 'pattern'))]),
+    'MatchSequence': ('MatchSequence(pattern* patterns)', True, [('patterns', ('list', 'pattern'))]),
+    'MatchSingleton': ('MatchSingleton(constant value)', True, [('value', ('req', 'object'))]),
+    'MatchStar': ('MatchStar(identifier? name)', True, [('name', ('opt', 'str'))]),
+    'MatchValue': ('MatchValue(expr value)', True, [('value', ('req', 'expr'))]),
+    'Mod': ('Mod', True, []),
+    'Module': ('Module(stmt* body, type_ignore* type_ignores)', True, [('body', ('list', 'stmt')), ('type_ignores', ('list', 'type_ignore'))]),
+    'Mult': ('Mult', True, []),
+    'Name': ('Name(identifier id, expr_context ctx)', True, [('id', ('req', 'str')), ('ctx', ('req', 'expr_context'))]),
+    'NamedExpr': ('NamedExpr(expr target, expr value)', True, [('target', ('req', 'expr')), ('value', ('req', 'expr'))]),
+    'Nonlocal': ('Nonlocal(identifier* names)', True, [('names', ('list', 'str'))]),
+    'Not': ('Not', True, []),
+    'NotEq': ('NotEq', True, []),
+    'NotIn': ('NotIn', True, []),
+    'Or': ('Or', True, []),
+    'ParamSpec': ('ParamSpec(identifier name, expr? default_value)', True, [('name', ('req', 'str')), ('default_value', ('opt', 'expr'))]),
+    'Pass': ('Pass', True, []),
+    'Pow': ('Pow', True, []),
+    'RShift': ('RShift', True, []),
+    'Raise': ('Raise(expr? exc, expr? cause)', True, [('exc', ('opt', 'expr')), ('cause', ('opt', 'expr'))]),
+    'Return': ('Return(expr? value)', True, [('value', ('opt', 'expr'))]),
+    'Set': ('Set(expr* elts)', True, [('elts', ('list', 'expr'))]),
+    'SetComp': ('SetComp(expr elt, comprehension* generators)', True, [('elt', ('req', 'expr')), ('generators', ('list', 'comprehension'))]),
+    'Slice': ('Slice(expr? lower, expr? upper, expr? step)', True, [('lower', ('opt', 'expr')), ('upper', ('opt', 'expr')), ('step', ('opt', 'expr'))]),
+    'Starred': ('Starred(expr value, expr_context ctx)', True, [('value', ('req', 'expr')), ('ctx', ('req', 'expr_context'))]),
+    'Store': ('Store', True, []),
+    'Sub': ('Sub', True, []),
+    'Subscript': ('Subscript(expr value, expr slice, expr_context ctx)', True, [('value', ('req', 'expr')), ('slice', ('req', 'expr')), ('ctx', ('req', 'expr_context'))]),
+    'TemplateStr': ('TemplateStr(expr* values)', True, [('values', ('list', 'expr'))]),
+    'Try': ('Try(stmt* body, excepthandler* handlers, stmt* orelse, stmt* finalbody)', True, [('body', ('list', 'stmt')), ('handlers', ('list', 'excepthandler')), ('orelse', ('list', 'stmt')), ('finalbody', ('list', 'stmt'))]),
+    'TryStar': ('TryStar(stmt* body, excepthandler* handlers, stmt* orelse, stmt* finalbody)', True, [('body', ('list', 'stmt')), ('handlers', ('list', 'excepthandler')), ('orelse', ('list', 'stmt')), ('finalbody', ('list', 'stmt'))]),
+    'Tuple': ('Tuple(expr* elts, expr_context ctx)', True, [('elts', ('list', 'expr')), ('ctx', ('req', 'expr_context'))]),
+    'TypeAlias': ('TypeAlias(expr name, type_param* type_params, expr value)', True, [('name', ('req', 'expr')), ('type_params', ('list', 'type_param')), ('value', ('req', 'expr'))]),
+    'TypeIgnore': ('TypeIgnore(int lineno, string tag)', True, [('lineno', ('req', 'int')), ('tag', ('req', 'str'))]),
+    'TypeVar': ('TypeVar(identifier name, expr? bound, expr? default_value)', True, [('name', ('req', 'str')), ('bound', ('opt', 'expr')), ('default_value', ('opt', 'expr'))]),
+    'TypeVarTuple': ('TypeVarTuple(identifier name, expr? default_value)', True, [('name', ('req', 'str')), ('default_value', ('opt', 'expr'))]),
+    'UAdd': ('UAdd', True, []),
+    'USub': ('USub', True, []),
+    'UnaryOp': ('UnaryOp(unaryop op, expr operand)', True, [('op', ('req', 'unaryop')), ('operand', ('req', 'expr'))]),
+    'While': ('While(expr test, stmt* body, stmt* orelse)', True, [('test', ('req', 'expr')), ('body', ('list', 'stmt')), ('orelse', ('list', 'stmt'))]),
+    'With': ('With(withitem* items, stmt* body, string? type_comment)', True, [('items', ('list', 'withitem')), ('body', ('list', 'stmt')), ('type_comment', ('opt', 'str'))]),
+    'Yield': ('Yield(expr? value)', True, [('value', ('opt', 'expr'))]),
+    'YieldFrom': ('YieldFrom(expr value)', True, [('value', ('req', 'expr'))]),
+    'alias': ('alias(identifier name, identifier? asname)', True, [('name', ('req', 'str')), ('asname', ('opt', 'str'))]),
+    'arg': ('arg(identifier arg, expr? annotation, string? type_comment)', True, [('arg', ('req', 'str')), ('annotation', ('opt', 'expr')), ('type_comment', ('opt', 'str'))]),
+    'arguments': ('arguments(arg* posonlyargs, arg* args, arg? vararg, arg* kwonlyargs, expr?* kw_defaults, arg? kwarg, expr* defaults)', True, [('posonlyargs', ('list', 'arg')), ('args', ('list', 'arg')), ('vararg', ('opt', 'arg')), ('kwonlyargs', ('list', 'arg')), ('kw_defaults', ('list', 'expr')), ('kwarg', ('opt', 'arg')), ('defaults', ('list', 'expr'))]),
+    'boolop': ('boolop = And | Or', False, []),
+    'cmpop': ('cmpop = Eq | NotEq | Lt | LtE | Gt | GtE | Is | IsNot | In | NotIn', False, []),
+    'comprehension': ('comprehension(expr target, expr iter, expr* ifs, int is_async)', True, [('target', ('req', 'expr')), ('iter', ('req', 'expr')), ('ifs', ('list', 'expr')), ('is_async', ('req', 'int'))]),
+    'excepthandler': ('excepthandler = ExceptHandler(expr? type, identifier? name, stmt* body)', False, []),
+    'expr': ('expr = BoolOp(boolop op, expr* values)', False, []),
+    'expr_context': ('expr_context = Load | Store | Del', False, []),
+    'keyword': ('keyword(identifier? arg, expr value)', True, [('arg', ('opt', 'str')), ('value', ('req', 'expr'))]),
+    'match_case': ('match_case(pattern pattern, expr? guard, stmt* body)', True, [('pattern', ('req', 'pattern')), ('guard', ('opt', 'expr')), ('body', ('list', 'stmt'))]),
+    'mod': ('mod = Module(stmt* body, type_ignore* type_ignores)\n    | Interactive(stmt* body)\n    | Expression(expr body)\n    | FunctionType(expr* argtypes, expr returns)', False, []),
+    'operator': ('operator = Add | Sub | Mult | MatMult | Div | Mod | Pow | LShift | RShift | BitOr | BitXor | BitAnd | FloorDiv', False, []),
+    'pattern': ('pattern = MatchValue(expr value)\n        | MatchSingleton(constant value)\n        | MatchSequence(pattern* patterns)\n        | MatchMapping(expr* keys, pattern* patterns, identifier? rest)\n        | MatchClass(expr cls, pattern* patterns, identifier* kwd_attrs, pattern* kwd_patterns)\n        | MatchStar(identifier? name)\n        | MatchAs(pattern? pattern, identifier? name)\n        | MatchOr(pattern* patterns)', False, []),
+    'stmt': ('stmt = FunctionDef(identifier name, arguments args, stmt* body, expr* decorator_list, expr? returns, string? type_comment, type_param* type_params)\n     | AsyncFunctionDef(identifier name, arguments args, stmt* body, expr* decorator_list, expr? returns, string? type_comment, type_param* type_params)\n     | ClassDef(identifier name, expr* bases, keyword* keywords, stmt* body, expr* decorator_list, type_param* type_params)\n     | Return(expr? value)\n     | Delete(expr* targets)\n     | Assign(expr* targets, expr value, string? type_comment)\n     | TypeAlias(expr name, type_param* type_params, expr value)\n     | AugAssign(expr target, operator op, expr value)\n     | AnnAssign(expr target, expr annotation, expr? value, int simple)\n     | For(expr target, expr iter, stmt* body, stmt* orelse, string? type_comment)\n     | AsyncFor(expr target, expr iter, stmt* body, stmt* orelse, string? type_comment)\n     | While(expr test, stmt* body, stmt* orelse)\n     | If(expr test, stmt* body, stmt* orelse)\n     | With(withitem* items, stmt* body, string? type_comment)\n     | AsyncWith(withitem* items, stmt* body, string? type_comment)\n     | Match(expr subject, match_case* cases)\n     | Raise(expr? exc, expr? cause)\n     | Try(stmt* body, excepthandler* handlers, stmt* orelse, stmt* finalbody)\n     | TryStar(stmt* body, excepthandler* handlers, stmt* orelse, stmt* finalbody)\n     | Assert(expr test, expr? msg)\n     | Import(alias* names)\n     | ImportFrom(identifier? module, alias* names, int? level)\n     | Global(identifier* names)\n     | Nonlocal(identifier* names)\n     | Expr(expr value)\n     | Pass\n     | Break\n     | Continue', False, []),
+    'type_ignore': ('type_ignore = TypeIgnore(int lineno, string tag)', False, []),
+    'type_param': ('type_param = TypeVar(identifier name, expr? bound, expr? default_value)\n           | ParamSpec(identifier name, expr? default_value)\n           | TypeVarTuple(identifier name, expr? default_value)', False, []),
+    'unaryop': ('unaryop = Invert | Not | UAdd | USub', False, []),
+    'withitem': ('withitem(expr context_expr, expr? optional_vars)', True, [('context_expr', ('req', 'expr')), ('optional_vars', ('opt', 'expr'))]),
+}
+
+
+def _annotation_type(element):
+    return {'str': str, 'int': int, 'object': object}.get(element) or globals()[element]
+
+
+for _meta_name, (_meta_doc, _has_types, _meta_specs) in _ASDL_METADATA.items():
+    _meta_class = globals().get(_meta_name)
+    if not isinstance(_meta_class, type) or not issubclass(_meta_class, AST):
+        continue
+    _meta_class.__doc__ = _meta_doc
+    _annotations = {}
+    _types = {}
+    for _meta_field, (_meta_kind, _meta_element) in _meta_specs:
+        _element_type = _annotation_type(_meta_element)
+        if _meta_kind == 'list':
+            _declared = list[_element_type]
+        elif _meta_kind == 'optlist':
+            _declared = list[_element_type] | None
+        elif _meta_kind == 'opt':
+            _declared = _element_type | None
+        else:
+            _declared = _element_type
+        _annotations[_meta_field] = _declared
+        _types[_meta_field] = _declared
+    _meta_class.__annotations__ = _annotations
+    if _has_types:
+        _meta_class._field_types = _types
+
+
+# The `expr` sum's first line names its first subclass, and the test that reads it walks
+# `expr.__subclasses__()`; build the doc from the classes above so the two agree.
+_expr_subclasses = expr.__subclasses__()
+expr.__doc__ = "\n".join(
+    ["expr = " + _expr_subclasses[0].__doc__]
+    + ["     | " + _subclass.__doc__ for _subclass in _expr_subclasses[1:]])
+
+
+# --- attributes with a `None` default -----------------------------------------------------
+#
+# A node's `end_lineno` and `end_col_offset` answer `None` before they are set, so `hasattr` is true
+# for them while `lineno` and `col_offset` stay absent until assigned (`ast.copy_location` reads
+# exactly that difference).
+
+for _node_type in _node_types:
+    if 'end_lineno' in _node_type._attributes:
+        _node_type.end_lineno = None
+        _node_type.end_col_offset = None
+del _node_type
+
+
+def _is_list_type(declared):
+    return getattr(declared, '__origin__', None) is list
+
+
+def _is_optional_type(declared):
+    arguments = getattr(declared, '__args__', ())
+    return type(None) in arguments
 
 PyCF_ALLOW_TOP_LEVEL_AWAIT = 8192
 PyCF_ONLY_AST = 1024

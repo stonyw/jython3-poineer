@@ -1,5 +1,7 @@
 package org.python.front.native314;
 
+import java.util.ArrayList;
+import java.util.List;
 import org.python.core.AstParser;
 import org.python.core.SourceRefused;
 
@@ -14,12 +16,10 @@ import org.python.core.SourceRefused;
  * <p>What it does not do is recorded rather than approximated:
  *
  * <ul>
- *   <li>{@code func_type} mode is refused with {@code ValueError}: the grammar has no {@code func_type}
- *       entry, and inventing one would accept a signature the interpreter's own compile does not
- *       accept either.
- *   <li>{@code PyCF_TYPE_COMMENTS} is ignored, as it was in slice 2: the tokenizer does not retain
- *       comments, so {@code type_comment} stays {@code None}. A source without a {@code # type:}
- *       comment produces the same tree either way.
+ *   <li>{@code func_type} mode is parsed here as {@code ast.parse} needs, but a type comment on a
+ *       definition or assignment is not read into {@code type_comment}; only {@code # type: ignore}
+ *       is collected. The grammar and token stream drop comments, and a source without them
+ *       produces the same tree either way.
  * </ul>
  *
  * <p>{@code _feature_version} and {@code optimize} are honoured: older requests refuse the syntax
@@ -65,6 +65,9 @@ public final class Native314AstParser implements AstParser {
     /** {@code PyCF_OPTIMIZED_AST}'s own bit; see {@code compile.h}. */
     static final int OPTIMIZED_AST = 32768;
 
+    /** {@code PyCF_TYPE_COMMENTS}; the tokenizer keeps comments only for this request. */
+    static final int TYPE_COMMENTS = 4096;
+
     static Ast parseTree(
             String source, String fileName, String mode, int flags, int optimize,
             int featureVersion) {
@@ -73,6 +76,7 @@ public final class Native314AstParser implements AstParser {
             tree = switch (mode) {
                 case "eval" -> Parser.parseExpression(source, fileName, featureVersion);
                 case "single" -> Parser.parseInteractive(source, fileName, featureVersion);
+                case "func_type" -> Parser.parseFuncType(source, fileName, featureVersion);
                 default -> Parser.parse(source, fileName, featureVersion);
             };
         } catch (Peg.ReservedName reserved) {
@@ -84,7 +88,74 @@ public final class Native314AstParser implements AstParser {
         if ((flags & OPTIMIZED_AST) != 0) {
             AstOptimizer.fold(tree, Math.max(optimize, 0), false);
         }
+        if ((flags & TYPE_COMMENTS) != 0 && "exec".equals(mode)) {
+            for (int i = 0; i < tree.fieldCount(); i++) {
+                if ("type_ignores".equals(tree.fieldName(i))) {
+                    tree.setFieldValue(i, typeIgnores(source));
+                    break;
+                }
+            }
+        }
         return tree;
+    }
+
+    /**
+     * The {@code TypeIgnore} nodes a source carries, in line order.
+     *
+     * <p>The grammar's {@code Module} keeps a list of these even though nothing else reads the
+     * comment; the reference collects them in the tokenizer, so this re-reads the comment tokens
+     * after a successful parse. A match is {@code #}, optional whitespace, {@code type:}, optional
+     * whitespace, {@code ignore}, and then either the end of the comment or a character that is
+     * not a letter or digit; whatever follows is the tag verbatim.
+     */
+    private static List<Object> typeIgnores(String source) {
+        List<Token> tokens;
+        try {
+            tokens = Tokenizer.tokenize(source);
+        } catch (TokenizerException error) {
+            return List.of();
+        }
+        List<Object> ignores = new ArrayList<>();
+        for (Token token : tokens) {
+            if (token.type() != Tokens.COMMENT) {
+                continue;
+            }
+            String tag = typeIgnoreTag(token.string());
+            if (tag != null) {
+                ignores.add(Ast.node("TypeIgnore",
+                        "lineno", token.startRow(), "tag", tag));
+            }
+        }
+        return ignores;
+    }
+
+    private static String typeIgnoreTag(String comment) {
+        int i = 1; // past '#'
+        i = skipSpace(comment, i);
+        if (!comment.startsWith("type:", i)) {
+            return null;
+        }
+        i = skipSpace(comment, i + 5);
+        if (!comment.startsWith("ignore", i)) {
+            return null;
+        }
+        i += 6;
+        if (i < comment.length()) {
+            char next = comment.charAt(i);
+            if ((next >= '0' && next <= '9') || (next >= 'a' && next <= 'z')
+                    || (next >= 'A' && next <= 'Z')) {
+                return null;
+            }
+        }
+        return comment.substring(i);
+    }
+
+    private static int skipSpace(String text, int from) {
+        int i = from;
+        while (i < text.length() && Character.isWhitespace(text.charAt(i))) {
+            i++;
+        }
+        return i;
     }
 
     @Override
@@ -108,13 +179,9 @@ public final class Native314AstParser implements AstParser {
 
     private static void checkSupported(String mode, String fileName) {
         switch (mode) {
-            case "exec", "eval", "single" -> {
+            case "exec", "eval", "single", "func_type" -> {
                 // Parsed below.
             }
-            case "func_type" -> throw refused(
-                    "ValueError",
-                    "compile() mode 'func_type' is not supported by the native parser",
-                    fileName);
             default -> throw refused(
                     "ValueError",
                     "compile() mode must be 'exec', 'eval', 'single' or 'func_type'",

@@ -90,8 +90,69 @@ public final class Parser extends ParserExpr {
         }
     }
 
-    private List<Object> interactive() {
-        if (type() == Tokens.ENDMARKER) {
+    /**
+     * Parses a type comment signature, the way {@code ast.parse(..., mode="func_type")} does.
+     *
+     * <p>The grammar is {@code '(' [expression (',' expression)*] ')' '->' expression NEWLINE*
+     * ENDMARKER}, with one restriction the production does not spell out: a {@code *} or
+     * {@code **} marker makes every following argument starred as well, so {@code (*int, str)} is
+     * refused while {@code (int, *str)} is accepted. The markers only group the argument; the node
+     * holds the bare expressions.
+     */
+    public static Ast parseFuncType(String source, String filename) {
+        return parseFuncType(source, filename, -1);
+    }
+
+    public static Ast parseFuncType(String source, String filename, int featureVersion) {
+        Loaded loaded = load(source, filename, featureVersion, false);
+        loaded.throwLexicalFailure();
+        Parser parser = loaded.parser();
+        try {
+            List<Object> argtypes = parser.funcTypeArguments();
+            parser.expectOp("->");
+            Ast returns = parser.expression();
+            parser.expectEndOfInput();
+            return Ast.node("FunctionType", "argtypes", argtypes, "returns", returns);
+        } catch (Fail fail) {
+            throw parser.evalReport(loaded.choose(parser.syntaxError()));
+        } catch (ParseError error) {
+            throw parser.evalReport(loaded.choose(error));
+        }
+    }
+
+    private List<Object> funcTypeArguments() {
+        expectOp("(");
+        List<Object> args = new ArrayList<>();
+        if (isOp(")")) {
+            advance();
+            return args;
+        }
+        boolean starred = false;
+        while (true) {
+            int marker = 0;
+            if (isOp("**")) {
+                advance();
+                marker = 2;
+            } else if (isOp("*")) {
+                advance();
+                marker = 1;
+            }
+            if (starred && marker == 0) {
+                throw Fail.INSTANCE;
+            }
+            if (marker > 0) {
+                starred = true;
+            }
+            args.add(expression());
+            if (!eatOp(",")) {
+                break;
+            }
+        }
+        expectOp(")");
+        return args;
+    }
+
+    private List<Object> interactive() {        if (type() == Tokens.ENDMARKER) {
             throw Fail.INSTANCE;
         }
         List<Object> body = statement();
@@ -174,8 +235,10 @@ public final class Parser extends ParserExpr {
             }
             ParseError error = ParseError.fromTokenizer(failure, parser.source, parser.filename);
             // A refusal before any token cannot be outbid: the parser has no prefix to answer from,
-            // and an empty stream would read as an empty module.
-            if (!isEndOfInputRefusal(error) || parser.toks.length == 0) {
+            // and an empty stream would read as an empty module. A bad line continuation is also
+            // left to `choose`, because the parser may refuse a token it reached first.
+            if ((!isEndOfInputRefusal(error) && !isLineContinuationRefusal(error))
+                    || parser.toks.length == 0) {
                 throw error;
             }
         }
@@ -186,6 +249,12 @@ public final class Parser extends ParserExpr {
             }
             ParseError tokenizerError = ParseError.fromTokenizer(failure, parser.source,
                     parser.filename);
+            if (isLineContinuationRefusal(tokenizerError)
+                    && parserError.lineno() < tokenizerError.lineno()) {
+                // The parser refused a token on an earlier line, as with an unexpected indent
+                // followed by a bad continuation; that refusal is the one the reference reports.
+                return parserError;
+            }
             if (!isEndOfInputRefusal(tokenizerError)) {
                 // A real lexical error (bad string, bad character, bad indentation, ...) wins
                 // unconditionally, as _PyPegen_tokenize_full_source_to_check_for_errors does.
@@ -204,6 +273,10 @@ public final class Parser extends ParserExpr {
             String message = error.msg();
             return message.endsWith("was never closed")
                     || message.equals("unexpected EOF while parsing");
+        }
+
+        private static boolean isLineContinuationRefusal(ParseError error) {
+            return error.msg().equals("unexpected character after line continuation character");
         }
     }
 

@@ -489,7 +489,21 @@ public final class Tokenizer {
                 }
 
                 if (c == '\r') {
-                    c = nextc();
+                    int following = nextc();
+                    if (following != '\n') {
+                        // A lone `\r` is a line ending too, the way universal-newline reading treats
+                        // it; put the next character back, count the line, and let the newline
+                        // branch below run. `splitLines` only breaks at `\n`, so the next line's
+                        // start is still inside this buffer.
+                        if (following != EOF) {
+                            backup(following);
+                        }
+                        lineno++;
+                        lineStart = cur;
+                        c = '\n';
+                    } else {
+                        c = '\n';
+                    }
                 }
                 if (c == '\n') {
                     atbol = true;

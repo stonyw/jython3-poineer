@@ -5967,8 +5967,24 @@ public final class Compiler {
             }
             case "Tuple" -> {
                 boolean starred = false;
+                boolean constants = true;
                 for (Object element : elements) {
-                    starred |= "Starred".equals(ast(element).kind());
+                    Ast item = ast(element);
+                    boolean constant = item.kind().equals("Constant");
+                    starred |= item.kind().equals("Starred");
+                    constants &= constant;
+                }
+                if (!starred && constants) {
+                    // A tuple of literals is one constant in the reference's code object, not a
+                    // `BUILD_TUPLE` of separate constants; `dis` and `co_consts` both observe it.
+                    java.util.List<PyObject> items = new ArrayList<>(elements.size());
+                    for (Object element : elements) {
+                        items.add(constantValue(ast(element).field("value")));
+                    }
+                    builder.at(node);
+                    builder.emit(Opcodes.LOAD_CONST,
+                            builder.addConst(PyTuple.of(items.toArray(new PyObject[0]))));
+                    break;
                 }
                 if (!starred && elements.size() <= 30) {
                     for (int i = 0; i < elements.size(); i++) {
