@@ -1862,13 +1862,35 @@ abstract class ParserExpr extends Peg {
     private Ast complexNumber() {
         int start = mark();
         Ast first = signedNumber();
+        int afterFirst = mark();
         if (isOp("+") || isOp("-")) {
             String op = isOp("-") ? "Sub" : "Add";
             advance();
             Ast imag = signedNumber();
+            int afterImag = mark();
+            // A complex literal puts the real part first and an imaginary number after the sign;
+            // the two wrong orders are parser refusals, as in the reference.
+            if (isImaginaryLiteral(tokenAt(afterFirst - 1))) {
+                throw errorSpan("SyntaxError", "real number required in complex literal",
+                        tokenAt(start), tokenAt(afterImag - 1));
+            }
+            if (!isImaginaryLiteral(tokenAt(afterImag - 1))) {
+                throw errorSpan("SyntaxError", "imaginary number required in complex literal",
+                        tokenAt(start), tokenAt(afterImag - 1));
+            }
             return at(Ast.node("BinOp", "left", first, "op", Ast.node(op), "right", imag), start);
         }
         return first;
+    }
+
+    /** Whether a number literal's text ends in the imaginary suffix. */
+    private static boolean isImaginaryLiteral(Token token) {
+        String text = token.string();
+        if (text.isEmpty()) {
+            return false;
+        }
+        char last = text.charAt(text.length() - 1);
+        return last == 'j' || last == 'J';
     }
 
     /** {@code signed_number}/{@code signed_real_number}: a NUMBER, optionally prefixed by '-'. */
@@ -1895,9 +1917,11 @@ abstract class ParserExpr extends Peg {
         int start = mark();
         expectOp(String.valueOf(open));
         List<Object> elements = new ArrayList<>();
+        boolean sawComma = false;
         if (!isOp(String.valueOf(close))) {
             elements.add(maybeStarPattern());
             while (eatOp(",")) {
+                sawComma = true;
                 if (isOp(String.valueOf(close))) {
                     break;
                 }
@@ -1905,6 +1929,12 @@ abstract class ParserExpr extends Peg {
             }
         }
         expectOp(String.valueOf(close));
+        // `open_sequence_pattern` needs the comma: `case (*x)` is a parenthesised group whose body is
+        // not a pattern, so the reference refuses it, while `case (*x,)` is a one-element sequence.
+        if (open == '(' && !sawComma && elements.size() == 1
+                && ((Ast) elements.get(0)).kind().equals("MatchStar")) {
+            throw error("SyntaxError", "invalid syntax", tokenAt(start));
+        }
         return at(Ast.node("MatchSequence", "patterns", elements), start);
     }
 

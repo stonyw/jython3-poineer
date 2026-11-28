@@ -6689,3 +6689,32 @@ pattern 定位。这使 `test_jump_threading` 的每个跳转都有行号，行�
 
 **门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
 
+## M6-n 切片 11：模式匹配的编译期诊断（2026-11-29）
+
+**解析器**：`complex_number` 按参考校验两个分量的虚实——`0+0` 报 `imaginary number required in
+complex literal`（右项不是虚数），`0j+0`/`0j+0j` 报 `real number required in complex literal`（左项是虚数），
+在 `literalPattern` 与映射键两处都生效；括号里的 `case (*x)` 缺 `open_sequence_pattern` 的逗号，报
+`invalid syntax`，`case (*x,)` 仍合法。
+
+**编译器**：新增 `validateMatch`/`validatePattern`，在生成代码前按参考的顺序做六类检查。不可达：非末且
+无 guard 的 case 顶层、以及 or 模式的非末分支若为通配或裸捕获，按节点报 `wildcard makes remaining patterns
+unreachable` 或 `name capture %R makes remaining patterns unreachable`（`(_ as x)` 因内层通配报前者，与参考
+一致）；or 模式的各分支必须绑定同一名字集合，否则报 `alternative patterns bind different names`；同一模式
+内重复绑定报 `multiple assignments to name %R in pattern`；映射键只接受字面量与属性，字面量先做数值折叠
+（`False`/`0.0`/`0j`/`-0` 与 `0` 视为同键）再报 `mapping pattern checks duplicate key (%R)`；类模式的
+`kwd_attrs` 重复报 `attribute name repeated in class pattern: %U`；`MatchValue` 只接受 `Constant`/`Attribute`
+或可折叠的数值字面量，f-string 报 `patterns may only match literals and attribute lookups`。
+
+**运行时**：`MATCH_KEYS` 在读取值之前用 Python 相等性查重（`PyObject.equals`/`hashCode`），重复键抛
+`ValueError: mapping pattern checks duplicate key (%R)`，覆盖 `{Keys.KEY: y, "a": z}` 这类编译期看不到的键。
+
+**行号**：case 尾的 `JUMP_FORWARD` 不再改写成 pattern 行，保持 body 最后一条指令的行号（参考的
+`ADDOP_JUMP(NO_LOCATION)`），`test_unreachable_code` 不再多报一次 case 行，`test_jump_threading` 要求
+每个跳转有行号也仍然满足。
+
+**验收**：`test_patma` 39F→**328 例全绿（0F/0E）**；`test_ast`（1F/3E，`\u03D5` 的 `TypeError` 与
+stdlib 校验）、`test_grammar`、`test_syntax`、`test_compile`、`test_source_encoding`、`test_warnings`
+余项与切片 10 属同一批诊断文本/位置缺口，无新增失败。
+
+**门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
+

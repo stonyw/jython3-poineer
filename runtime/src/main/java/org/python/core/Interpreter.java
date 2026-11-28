@@ -1745,9 +1745,17 @@ public final class Interpreter {
             return PyTuple.EMPTY;
         }
         PyObject get = Slots.getAttr(subject, "get");
+        // Two keys that are equal would hand the same value to two captures, so the reference
+        // refuses them before anything is read; the check covers keys a pattern computes at run
+        // time, which the compiler could not compare.
+        java.util.HashSet<PyObject> seen = new java.util.HashSet<>();
         PyObject[] values = new PyObject[keys.size()];
         for (int i = 0; i < values.length; i++) {
-            PyObject value = Slots.call(get, new PyObject[] {keys.at(i), ABSENT}, null);
+            PyObject key = keys.at(i);
+            if (!seen.add(key)) {
+                throw Slots.valueError("mapping pattern checks duplicate key (%s)", key);
+            }
+            PyObject value = Slots.call(get, new PyObject[] {key, ABSENT}, null);
             if (value == ABSENT) {
                 return PyNone.INSTANCE;
             }

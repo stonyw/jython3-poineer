@@ -2280,6 +2280,7 @@ public final class Compiler {
      * statement following the match starts with the stack it started with.
      */
     private void matchStatement(Ast node) {
+        validateMatch(node);
         List<Object> cases = seq(node.field("cases"));
         CodeBuilder.Label end = builder.newLabel();
 
@@ -2310,7 +2311,8 @@ public final class Compiler {
             builder.at(pattern);
             builder.emit(Opcodes.POP_TOP);
             block(block.field("body"));
-            builder.at(pattern);
+            // The reference gives this jump no location of its own, so it keeps the body's last
+            // one; that is what keeps a line trace from reporting the case line again.
             builder.emitJump(Opcodes.JUMP_FORWARD, end);
         }
         builder.mark(onFailure);
@@ -2323,6 +2325,286 @@ public final class Compiler {
         }
         builder.emit(Opcodes.POP_TOP);
         builder.mark(end);
+    }
+
+    /**
+     * The {@code SyntaxError}s CPython reports while compiling a {@code match} statement.
+     *
+     * <p>The checks are the reference's, in its order: a case whose pattern is irrefutable may only
+     * be the last one or carry a guard, alternatives of an or-pattern must bind the same names, a
+     * name may be assigned once, a mapping key must be a literal or attribute lookup and no two
+     * literal keys may be equal, and a class pattern may not repeat an attribute.
+     */
+    private void validateMatch(Ast node) {
+        List<Object> cases = seq(node.field("cases"));
+        int last = cases.size() - 1;
+        boolean hasDefault = cases.size() > 1
+                && isWildcard(ast(ast(cases.get(last)).field("pattern")));
+        int compiled = hasDefault ? last : cases.size();
+        for (int i = 0; i < compiled; i++) {
+            Ast block = ast(cases.get(i));
+            Ast pattern = ast(block.field("pattern"));
+            boolean allowIrrefutable = block.field("guard") != null || i == last;
+            validatePattern(pattern, allowIrrefutable, new ArrayList<>());
+        }
+    }
+
+    /**
+     * Validates one pattern, collecting the names it binds into {@code stores}.
+     *
+     * <p>{@code allowIrrefutable} mirrors the reference's check: a wildcard or bare capture reached
+     * here without it would swallow every remaining alternative or case.
+     */
+    private void validatePattern(Ast pattern, boolean allowIrrefutable, List<String> stores) {
+        switch (pattern.kind()) {
+            case "MatchValue" -> {
+                if (!matchValueExpression(ast(pattern.field("value")))) {
+                    throw syntaxError(
+                            pattern, "patterns may only match literals and attribute lookups");
+                }
+            }
+            case "MatchSingleton" -> {}
+            case "MatchStar" -> addPatternCapture(pattern, pattern.field("name"), stores);
+            case "MatchAs" -> {
+                Object nameField = pattern.field("name");
+                Ast inner = ast(pattern.field("pattern"));
+                if (inner == null) {
+                    if (!allowIrrefutable) {
+                        if (nameField == null) {
+                            throw syntaxError(
+                                    pattern, "wildcard makes remaining patterns unreachable");
+                        }
+                        throw syntaxError(pattern, "name capture "
+                                + PyStr.of(str(nameField)).repr()
+                                + " makes remaining patterns unreachable");
+                    }
+                    addPatternCapture(pattern, nameField, stores);
+                } else {
+                    validatePattern(inner, allowIrrefutable, stores);
+                    addPatternCapture(pattern, nameField, stores);
+                }
+            }
+            case "MatchSequence" -> {
+                List<Object> items = seq(pattern.field("patterns"));
+                int stars = 0;
+                for (Object item : items) {
+                    if (ast(item).kind().equals("MatchStar") && ++stars > 1) {
+                        throw syntaxError(
+                                pattern, "multiple starred names in sequence pattern");
+                    }
+                }
+                for (Object item : items) {
+                    validatePattern(ast(item), true, stores);
+                }
+            }
+            case "MatchMapping" -> {
+                List<Object> seen = new ArrayList<>();
+                for (Object key : seq(pattern.field("keys"))) {
+                    validateMappingKey(pattern, ast(key), seen);
+                }
+                for (Object item : seq(pattern.field("patterns"))) {
+                    validatePattern(ast(item), true, stores);
+                }
+                addPatternCapture(pattern, pattern.field("rest"), stores);
+            }
+            case "MatchClass" -> {
+                Set<String> attributes = new HashSet<>();
+                for (Object attribute : seq(pattern.field("kwd_attrs"))) {
+                    if (!attributes.add(str(attribute))) {
+                        throw syntaxError(pattern,
+                                "attribute name repeated in class pattern: " + str(attribute));
+                    }
+                }
+                for (Object item : seq(pattern.field("patterns"))) {
+                    validatePattern(ast(item), true, stores);
+                }
+                for (Object item : seq(pattern.field("kwd_patterns"))) {
+                    validatePattern(ast(item), true, stores);
+                }
+            }
+            case "MatchOr" -> {
+                List<Object> alternatives = seq(pattern.field("patterns"));
+                List<String> control = null;
+                for (int i = 0; i < alternatives.size(); i++) {
+                    List<String> alternativeStores = new ArrayList<>();
+                    boolean allow = i == alternatives.size() - 1 && allowIrrefutable;
+                    validatePattern(ast(alternatives.get(i)), allow, alternativeStores);
+                    if (i == 0) {
+                        control = alternativeStores;
+                    } else if (!new HashSet<>(control).equals(new HashSet<>(alternativeStores))) {
+                        throw syntaxError(pattern, "alternative patterns bind different names");
+                    }
+                }
+                if (control != null) {
+                    for (String name : control) {
+                        addPatternCapture(pattern, name, stores);
+                    }
+                }
+            }
+            default -> {}
+        }
+    }
+
+    /** Records one capture, refusing a name the same pattern already bound. */
+    private void addPatternCapture(Ast node, Object nameField, List<String> stores) {
+        if (nameField == null) {
+            return;
+        }
+        String name = str(nameField);
+        if (stores.contains(name)) {
+            throw syntaxError(node,
+                    "multiple assignments to name " + PyStr.of(name).repr() + " in pattern");
+        }
+        stores.add(name);
+    }
+
+    /** Whether a {@code MatchValue}'s expression is a literal or attribute lookup, folding numbers. */
+    private static boolean matchValueExpression(Ast value) {
+        return value.kind().equals("Constant")
+                || value.kind().equals("Attribute")
+                || foldPatternConstant(value) != NO_FOLD;
+    }
+
+    /** Validates one mapping key and remembers the literal keys already seen. */
+    private void validateMappingKey(Ast pattern, Ast key, List<Object> seen) {
+        Object value = foldPatternConstant(key);
+        if (value == NO_FOLD) {
+            if (key.kind().equals("Attribute")) {
+                return;
+            }
+            throw syntaxError(
+                    pattern, "mapping pattern keys may only match literals and attribute lookups");
+        }
+        for (Object other : seen) {
+            if (samePatternKey(other, value)) {
+                throw syntaxError(pattern, "mapping pattern checks duplicate key ("
+                        + constantValue(value).repr() + ")");
+            }
+        }
+        seen.add(value);
+    }
+
+    private static final Object NO_FOLD = new Object();
+
+    /** A pattern literal's constant value, folding the arithmetic a complex literal is written with. */
+    private static Object foldPatternConstant(Ast node) {
+        switch (node.kind()) {
+            case "Constant":
+                return node.field("value");
+            case "UnaryOp": {
+                Object operand = foldPatternConstant(ast(node.field("operand")));
+                if (operand == NO_FOLD) {
+                    return NO_FOLD;
+                }
+                boolean negate = ast(node.field("op")).kind().equals("USub");
+                if (operand instanceof BigInteger integer) {
+                    return negate ? integer.negate() : integer;
+                }
+                if (operand instanceof Double floating) {
+                    return negate ? -floating : floating;
+                }
+                if (operand instanceof Ast.Complex complex) {
+                    return negate
+                            ? new Ast.Complex(-complex.real(), -complex.imag())
+                            : complex;
+                }
+                return NO_FOLD;
+            }
+            case "BinOp": {
+                Object left = foldPatternConstant(ast(node.field("left")));
+                Object right = foldPatternConstant(ast(node.field("right")));
+                if (left == NO_FOLD || right == NO_FOLD) {
+                    return NO_FOLD;
+                }
+                String op = ast(node.field("op")).kind();
+                if (!op.equals("Add") && !op.equals("Sub")) {
+                    return NO_FOLD;
+                }
+                return combinePatternNumbers(left, right, op.equals("Add"));
+            }
+            default:
+                return NO_FOLD;
+        }
+    }
+
+    /** Adds or subtracts two folded numeric literals with Python's int/float/complex promotion. */
+    private static Object combinePatternNumbers(Object left, Object right, boolean add) {
+        if (left instanceof Ast.Complex || right instanceof Ast.Complex) {
+            Ast.Complex a = asComplex(left);
+            Ast.Complex b = asComplex(right);
+            if (a == null || b == null) {
+                return NO_FOLD;
+            }
+            return new Ast.Complex(
+                    add ? a.real() + b.real() : a.real() - b.real(),
+                    add ? a.imag() + b.imag() : a.imag() - b.imag());
+        }
+        if (left instanceof Double || right instanceof Double) {
+            Double a = asDouble(left);
+            Double b = asDouble(right);
+            if (a == null || b == null) {
+                return NO_FOLD;
+            }
+            return add ? a + b : a - b;
+        }
+        if (left instanceof BigInteger a && right instanceof BigInteger b) {
+            return add ? a.add(b) : a.subtract(b);
+        }
+        return NO_FOLD;
+    }
+
+    private static Ast.Complex asComplex(Object value) {
+        if (value instanceof Ast.Complex complex) {
+            return complex;
+        }
+        if (value instanceof BigInteger integer) {
+            return new Ast.Complex(integer.doubleValue(), 0.0);
+        }
+        if (value instanceof Boolean bool) {
+            return new Ast.Complex(bool ? 1.0 : 0.0, 0.0);
+        }
+        if (value instanceof Double floating) {
+            return new Ast.Complex(floating, 0.0);
+        }
+        return null;
+    }
+
+    private static Double asDouble(Object value) {
+        if (value instanceof Double floating) {
+            return floating;
+        }
+        if (value instanceof BigInteger integer) {
+            return integer.doubleValue();
+        }
+        if (value instanceof Boolean bool) {
+            return bool ? 1.0 : 0.0;
+        }
+        return null;
+    }
+
+    /** Whether two mapping keys are equal the way the reference's set sees them. */
+    private static boolean samePatternKey(Object first, Object second) {
+        BigInteger firstInt = integralPatternValue(first);
+        BigInteger secondInt = integralPatternValue(second);
+        if (firstInt != null && secondInt != null) {
+            return firstInt.equals(secondInt);
+        }
+        Ast.Complex a = asComplex(first);
+        Ast.Complex b = asComplex(second);
+        if (a != null && b != null) {
+            return a.real() == b.real() && a.imag() == b.imag();
+        }
+        return java.util.Objects.equals(first, second);
+    }
+
+    private static BigInteger integralPatternValue(Object value) {
+        if (value instanceof BigInteger integer) {
+            return integer;
+        }
+        if (value instanceof Boolean bool) {
+            return bool ? BigInteger.ONE : BigInteger.ZERO;
+        }
+        return null;
     }
 
     /**
