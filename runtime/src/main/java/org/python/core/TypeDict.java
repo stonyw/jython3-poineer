@@ -5228,7 +5228,7 @@ final class TypeDict {
      * {@code b'ab'.__lt__(3)} reports what the slot itself declined.
      */
     private static Method comparing(CompareOp cmp) {
-        return (args, kwNames, qualified) -> args[0].richCompare(cmp, args[1]);
+        return (args, kwNames, qualified) -> args[0].baseCompare(cmp, args[1]);
     }
 
     /**
@@ -5252,11 +5252,22 @@ final class TypeDict {
 
     /** {@code sq_concat}, and {@code sq_repeat} in the same shape: the forward slot of the receiver. */
     private static PyObject joined(PyObject[] args) {
-        return args[0].binaryOp(BinaryOp.ADD, args[1]);
+        PyObject answer = args[0].baseBinaryOp(BinaryOp.ADD, args[1]);
+        if (Slots.declined(answer)) {
+            // The operator itself declines so a right operand's `__radd__` can answer; the slot reached
+            // as `x.__add__(y)` is where CPython keeps the concatenation refusal, so it is raised here.
+            String concatenated = args[0].concatenationName();
+            if (concatenated != null) {
+                throw Slots.typeError(
+                        "can only concatenate %s (not \"%s\") to %s",
+                        concatenated, args[1].getType().filedName(), concatenated);
+            }
+        }
+        return answer;
     }
 
     private static PyObject modulo(PyObject[] args) {
-        return args[0].binaryOp(BinaryOp.MOD, args[1]);
+        return args[0].baseBinaryOp(BinaryOp.MOD, args[1]);
     }
 
     /**
@@ -5286,7 +5297,7 @@ final class TypeDict {
      * handed to the value's own repeat, which keeps the refusal of the length the result would come to.
      */
     private static PyObject repeated(PyObject[] args) {
-        return args[0].binaryOp(BinaryOp.MUL, PyInt.of(Numbers.repeat(args[1])));
+        return args[0].baseBinaryOp(BinaryOp.MUL, PyInt.of(Numbers.repeat(args[1])));
     }
 
     /**

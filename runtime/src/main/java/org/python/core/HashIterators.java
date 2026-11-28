@@ -1,6 +1,8 @@
 package org.python.core;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 
 /**
  * The seven cursors the two hash tables hand out, which are one book filed seven times.
@@ -21,9 +23,14 @@ import java.util.Arrays;
  * cursor was made — {@code di_dict}, {@code di_pos}, {@code len}, {@code di_used}, and the set's four with
  * {@code si_} in front. The last of the four is why these cursors are the ones that complain: every step
  * compares it against the live size and refuses when they have parted, and the refusal marks the cursor
- * {@code -1}, which no later change to the table can talk out of being a refusal. The three the sequence
- * cursors file become the two here, and the walk that could not change becomes a walk that may, but only
- * between the counts.
+ * {@code -1}, which no later change to the table can talk out of being a refusal.
+ *
+ * <p>The dict cursor reads the dictionary's <em>slots</em> — the entry array {@code dk_nentries} measures,
+ * tombstones and all — because {@code di_pos} is a position in that array and not an index into the keys
+ * that are still there. That is what lets a reversed cursor that outlived a {@code clear()} stop instead of
+ * walking a rebuilt table, and what lets one still inside the rebuilt table say the keys changed when it
+ * reaches an entry its remaining count no longer expected. The set cursor has no such array here, so it
+ * still walks the elements a snapshot took, and only the size guard can stop it.
  */
 final class HashIterators {
 
@@ -33,6 +40,11 @@ final class HashIterators {
 
     /** {@code reduce_doc}, the same sentence as the sequence cursors' and for the same reason. */
     private static final String REDUCE_DOC = "Return state information for pickling.";
+
+    /** Which of the three things a dict cursor hands out; the set cursor has only one. */
+    private static final int KEY = 0;
+    private static final int VALUE = 1;
+    private static final int ITEM = 2;
 
     /**
      * The two rows of one {@code Xiter_methods} list.
@@ -61,52 +73,49 @@ final class HashIterators {
 
     /** {@code dict_iter} and {@code dictkeys_iter}: the keys in the order they were written. */
     static PyIterator keys(PyDict source) {
-        return new Forward(PyType.DICT_KEY_ITERATOR, source, source.keys());
+        return new DictCursor(PyType.DICT_KEY_ITERATOR, source, KEY, false);
     }
 
-    /** {@code dictvalues_iter} and {@code dict.__reversed__} reversed: the values in that order. */
+    /** {@code dictvalues_iter}: the values in that order. */
     static PyIterator values(PyDict source) {
-        return new Forward(PyType.DICT_VALUE_ITERATOR, source, source.values());
+        return new DictCursor(PyType.DICT_VALUE_ITERATOR, source, VALUE, false);
     }
 
     /** {@code dictitems_iter}: the pairs, each built as the step that hands it out reaches it. */
     static PyIterator items(PyDict source) {
-        return new Forward(PyType.DICT_ITEM_ITERATOR, source, source.pairs());
+        return new DictCursor(PyType.DICT_ITEM_ITERATOR, source, ITEM, false);
     }
 
     /** {@code dict.__reversed__}: the keys from the last entry of the table back to the first. */
     static PyIterator backwardsKeys(PyDict source) {
-        return new Backward(PyType.DICT_REVERSE_KEY_ITERATOR, source, source.keys());
+        return new DictCursor(PyType.DICT_REVERSE_KEY_ITERATOR, source, KEY, true);
     }
 
     /** The values of {@code reversed(d.values())}, read from the tail of the table. */
     static PyIterator backwardsValues(PyDict source) {
-        return new Backward(PyType.DICT_REVERSE_VALUE_ITERATOR, source, source.values());
+        return new DictCursor(PyType.DICT_REVERSE_VALUE_ITERATOR, source, VALUE, true);
     }
 
     /** The pairs of {@code reversed(d.items())}, read from the tail of the table. */
     static PyIterator backwardsItems(PyDict source) {
-        return new Backward(PyType.DICT_REVERSE_ITEM_ITERATOR, source, source.pairs());
+        return new DictCursor(PyType.DICT_REVERSE_ITEM_ITERATOR, source, ITEM, true);
     }
 
     /** {@code set_iter}: the one cursor two set types and a window's keys all hand out. */
     static PyIterator over(PySet source) {
-        return new Forward(PyType.SET_ITERATOR, source, source.elements());
+        return new SetCursor(PyType.SET_ITERATOR, source, source.elements());
     }
 
     /**
      * CPython's four words: a table, a position in it, the count still to hand out, and the size the table
      * had when the cursor was made.
-     *
-     * <p>The third is a difference of positions here, because a cursor walks an array taken from the table
-     * rather than the table itself — see {@link #count()} for what that costs.
      */
     private abstract static class Cursor extends PyIterator {
 
         /** {@code di_dict} and {@code si_set}: null once a step has run past the last entry. */
         PyObject source;
 
-        /** The entries as the table held them when the cursor was made. */
+        /** The entries a set cursor walks; null for a dict cursor, which reads the table instead. */
         final PyObject[] itinerary;
 
         /** {@code di_used} and {@code si_used}: {@code -1} once a step has refused the table. */
@@ -115,10 +124,21 @@ final class HashIterators {
         /** {@code di_pos} and {@code si_pos}: the next entry for a forward cursor, the last for a reverse. */
         int at;
 
-        Cursor(PyType type, PyObject source, PyObject[] itinerary) {
+        /** {@code di->len}: the count still expected, which is what an unexpected entry overshoots. */
+        int left;
+
+        /** Which of the seven walks this is. */
+        final int kind;
+
+        /** Whether the walk reads the table from its tail. */
+        final boolean backward;
+
+        Cursor(PyType type, PyObject source, PyObject[] itinerary, int kind, boolean backward) {
             super(type);
             this.source = source;
             this.itinerary = itinerary;
+            this.kind = kind;
+            this.backward = backward;
             this.used = count();
         }
 
@@ -133,21 +153,16 @@ final class HashIterators {
                     + Integer.toHexString(System.identityHashCode(this)) + ">";
         }
 
-        /** Whether the position still has an entry under it. */
-        abstract boolean holds();
-
-        /** The entry at the position, and the move to the next one — {@code di_pos = i+1} or {@code i-1}. */
-        abstract PyObject hand();
-
-        /** The entries still to hand out, in the order the walk would hand them. */
-        abstract PyObject[] left();
+        /** What a dict cursor hands out for the entry it reached. */
+        abstract PyObject compose(PyObject key, PyObject value);
 
         /**
          * {@code ma_used} or {@code so->used}: the count the C guard compares its captured one against.
          *
-         * <p>Only a size, which is the whole of what a cursor here notices: writing a value over a key that
-         * is already in the table moves nothing and is not complained about, and a table that is cut down
-         * and rebuilt to the same count between two steps has parted from the array this cursor took.
+         * <p>Only a size, which is the whole of what a cursor here notices at the guard: writing a value
+         * over a key that is already in the table moves nothing and is not complained about, and a table
+         * cut down and rebuilt to the same count is not a size change — it is the walk that then finds an
+         * entry its count no longer expected, which is the second message.
          */
         final int count() {
             return source instanceof PyDict dict ? dict.size() : ((PySet) source).size();
@@ -162,7 +177,10 @@ final class HashIterators {
 
         /** {@code dictiter_len} and {@code setiter_len}: the count, or nought once the two have parted. */
         PyObject hint() {
-            return PyInt.of(source != null && used == count() ? remaining() : 0);
+            if (source == null || used != count()) {
+                return PyInt.of(0);
+            }
+            return PyInt.of(itinerary != null ? Math.max(0, itinerary.length - at) : left);
         }
 
         /**
@@ -186,16 +204,43 @@ final class HashIterators {
             if (used != count()) {
                 throw Slots.runtimeError(refusal());
             }
-            return left();
+            if (itinerary != null) {
+                return Arrays.copyOfRange(itinerary, at, itinerary.length);
+            }
+            PyDict dict = (PyDict) source;
+            List<PyObject> rest = new ArrayList<>();
+            int index = at;
+            int entries = dict.entryCount();
+            int budget = left;
+            while (true) {
+                if (backward) {
+                    if (index < 0 || index >= entries) {
+                        break;
+                    }
+                    while (index >= 0 && dict.slotAt(index) == null) {
+                        index--;
+                    }
+                    if (index < 0) {
+                        break;
+                    }
+                } else {
+                    while (index < entries && dict.slotAt(index) == null) {
+                        index++;
+                    }
+                    if (index >= entries) {
+                        break;
+                    }
+                }
+                if (budget == 0) {
+                    throw Slots.runtimeError("dictionary keys changed during iteration");
+                }
+                PyObject[] slot = dict.slotAt(index);
+                rest.add(compose(slot[0], slot[1]));
+                budget--;
+                index = backward ? index - 1 : index + 1;
+            }
+            return rest.toArray(new PyObject[0]);
         }
-
-        /** {@code di->len} and {@code si->len}: the count still to hand out, in the order of the walk. */
-        final int remaining() {
-            return Math.max(0, itinerary.length - walked());
-        }
-
-        /** How many entries the cursor has already handed out. */
-        abstract int walked();
 
         /**
          * The step, in the order C writes it: a spent cursor stops without asking anything, a table that
@@ -210,80 +255,84 @@ final class HashIterators {
                 used = -1;
                 throw Slots.runtimeError(refusal());
             }
-            if (!holds()) {
-                source = null;
-                return null;
+            if (itinerary != null) {
+                if (at >= itinerary.length) {
+                    source = null;
+                    return null;
+                }
+                return itinerary[at++];
             }
-            return hand();
+            PyDict dict = (PyDict) source;
+            int index = at;
+            int entries = dict.entryCount();
+            if (backward) {
+                if (index < 0 || index >= entries) {
+                    source = null;
+                    return null;
+                }
+                while (index >= 0 && dict.slotAt(index) == null) {
+                    index--;
+                }
+                if (index < 0) {
+                    source = null;
+                    return null;
+                }
+            } else {
+                while (index < entries && dict.slotAt(index) == null) {
+                    index++;
+                }
+                if (index >= entries) {
+                    source = null;
+                    return null;
+                }
+            }
+            // An entry is here, but the count this cursor captured said there would be no more: the table
+            // was cut down and rebuilt, and the keys below this position are not the ones it started on.
+            if (left == 0) {
+                source = null;
+                throw Slots.runtimeError("dictionary keys changed during iteration");
+            }
+            PyObject[] slot = dict.slotAt(index);
+            at = backward ? index - 1 : index + 1;
+            left--;
+            return compose(slot[0], slot[1]);
         }
     }
 
-    /** The four cursors that start at the first entry and count up. */
-    private static final class Forward extends Cursor {
+    /** The six dict cursors, which share the table walk and differ only in what an entry becomes. */
+    private static final class DictCursor extends Cursor {
 
-        Forward(PyType type, PyObject source, PyObject[] itinerary) {
-            super(type, source, itinerary);
+        DictCursor(PyType type, PyDict source, int kind, boolean backward) {
+            super(type, source, null, kind, backward);
+            this.left = source.size();
+            this.at = backward ? source.entryCount() - 1 : 0;
         }
 
         @Override
-        boolean holds() {
-            return at < itinerary.length;
-        }
-
-        @Override
-        PyObject hand() {
-            return itinerary[at++];
-        }
-
-        @Override
-        PyObject[] left() {
-            return Arrays.copyOfRange(itinerary, at, itinerary.length);
-        }
-
-        @Override
-        int walked() {
-            return at;
+        PyObject compose(PyObject key, PyObject value) {
+            return switch (kind) {
+                case KEY -> key;
+                case VALUE -> value;
+                default -> PyTuple.of(key, value);
+            };
         }
     }
 
     /**
-     * The three cursors that start at the last entry and count down.
+     * The one set cursor.
      *
-     * <p>They read the same array as their forward neighbours, from the far end of it: CPython's {@code
-     * dictiter_new} gives a reverse cursor {@code dk_nentries - 1} for a starting position and nothing else
-     * differs, which is why an empty dict hands out a cursor that is already spent.
+     * <p>It walks the elements a snapshot took, because this runtime keeps no entry array for a set; the
+     * size guard is the only one CPython's set cursor makes as well.
      */
-    private static final class Backward extends Cursor {
+    private static final class SetCursor extends Cursor {
 
-        Backward(PyType type, PyObject source, PyObject[] itinerary) {
-            super(type, source, itinerary);
-            this.at = itinerary.length - 1;
+        SetCursor(PyType type, PySet source, PyObject[] elements) {
+            super(type, source, elements, KEY, false);
         }
 
         @Override
-        boolean holds() {
-            return at >= 0;
-        }
-
-        @Override
-        PyObject hand() {
-            return itinerary[at--];
-        }
-
-        @Override
-        PyObject[] left() {
-            PyObject[] rest = Arrays.copyOfRange(itinerary, 0, at + 1);
-            for (int i = 0; i < rest.length / 2; i++) {
-                PyObject swap = rest[i];
-                rest[i] = rest[rest.length - 1 - i];
-                rest[rest.length - 1 - i] = swap;
-            }
-            return rest;
-        }
-
-        @Override
-        int walked() {
-            return itinerary.length - 1 - at;
+        PyObject compose(PyObject key, PyObject value) {
+            return key;
         }
     }
 }

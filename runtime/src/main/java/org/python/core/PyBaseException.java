@@ -982,6 +982,29 @@ public class PyBaseException extends PyObject {
     }
 
     /**
+     * {@code PyException_AddNote}: a note appended to the list under {@code __notes__}.
+     *
+     * <p>{@code dict.update} attaches its own note this way rather than by calling the method, so the
+     * write does not pass through a class's {@code __setattr__}; the list is created on first use as
+     * {@code add_note} creates it.
+     */
+    void appendNote(String note) {
+        PyStr name = PyStr.interned("__notes__");
+        PyObject kept = dictionary == null ? null : dictionary.get(name);
+        PyList notes;
+        if (kept instanceof PyList list) {
+            notes = list;
+        } else {
+            notes = PyList.empty();
+            if (dictionary == null) {
+                dictionary = PyDict.empty();
+            }
+            dictionary.put(name, notes);
+        }
+        notes.add(PyStr.of(note));
+    }
+
+    /**
      * The {@code __traceback__} field, which CPython reads as a field and not as an attribute — so a
      * class that files a property under the name is not asked what an escaped exception looks like.
      *

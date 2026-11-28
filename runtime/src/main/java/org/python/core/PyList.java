@@ -210,10 +210,11 @@ public final class PyList extends PyObject {
     @Override
     public PyObject binaryOp(BinaryOp op, PyObject other) {
         if (op == BinaryOp.ADD) {
-            // CPython raises here rather than declining, so `[] + ()` names only the right operand.
+            // The slot declines for anything that is not a list, as CPython's does, so a right operand
+            // that writes `__radd__` answers first; `Slots` reports the concatenation refusal when both
+            // sides decline, which is why `[1] + UserList([2])` is the UserList's value.
             if (!(other instanceof PyList list)) {
-                throw Slots.typeError(
-                        "can only concatenate list (not \"%s\") to list", other.getType().name());
+                return PyNotImplemented.INSTANCE;
             }
             PyObject[] joined = concat(elements(), list.elements());
             return gathered(joined);
@@ -230,10 +231,24 @@ public final class PyList extends PyObject {
         return op == BinaryOp.MUL ? binaryOp(op, other) : PyNotImplemented.INSTANCE;
     }
 
+    @Override
+    String concatenationName() {
+        return "list";
+    }
+
     /** {@code a += b} extends in place, {@code a *= n} repeats in place, and both return {@code a}. */
     @Override
     public PyObject inplaceOp(BinaryOp op, PyObject other) {
         if (op == BinaryOp.ADD) {
+            // `list += x` is the number protocol first and the sequence concat last: a right operand
+            // with a reflected add answers before the list is extended (`l += UserList(...)` is the
+            // UserList's value), while a plain iterable falls through to the extend (`l += (2, 3)`).
+            if (!(other instanceof PyList)) {
+                PyObject answer = Slots.reflected(BinaryOp.ADD, this, other);
+                if (!Slots.declined(answer)) {
+                    return answer;
+                }
+            }
             extend(other);
             return this;
         }

@@ -159,11 +159,16 @@ public class PyStr extends PyObject {
 
     @Override
     public PyObject binaryOp(BinaryOp op, PyObject other) {
+        return baseBinaryOp(op, other);
+    }
+
+    @Override
+    PyObject baseBinaryOp(BinaryOp op, PyObject other) {
         if (op == BinaryOp.ADD) {
-            // CPython raises here instead of declining, so `str + bytes` names only the right operand.
+            // The slot declines for anything that is not a str, so a right operand with `__radd__`
+            // answers first; `Slots` quotes the concatenation refusal when both sides decline.
             if (!(other instanceof PyStr text)) {
-                throw Slots.typeError(
-                        "can only concatenate str (not \"%s\") to str", other.getType().filedName());
+                return PyNotImplemented.INSTANCE;
             }
             return PyStr.of(value + text.value);
         }
@@ -182,6 +187,11 @@ public class PyStr extends PyObject {
         return op == BinaryOp.MUL ? repeated(other) : PyNotImplemented.INSTANCE;
     }
 
+    @Override
+    String concatenationName() {
+        return "str";
+    }
+
     /**
      * Code-point order against another string, and the decline of anything else.
      *
@@ -191,6 +201,11 @@ public class PyStr extends PyObject {
      */
     @Override
     public PyObject richCompare(CompareOp cmp, PyObject other) {
+        return baseCompare(cmp, other);
+    }
+
+    @Override
+    PyObject baseCompare(CompareOp cmp, PyObject other) {
         return other instanceof PyStr text ? ordered(cmp, compareTo(text)) : PyNotImplemented.INSTANCE;
     }
 

@@ -80,11 +80,16 @@ public class PyTuple extends PyObject {
     /** {@code a + b}, which is defined for a tuple and a tuple only. */
     @Override
     public PyObject binaryOp(BinaryOp op, PyObject other) {
+        return baseBinaryOp(op, other);
+    }
+
+    @Override
+    PyObject baseBinaryOp(BinaryOp op, PyObject other) {
         if (op == BinaryOp.ADD) {
-            // `tuple_concat` raises rather than declining, so `() + []` names only the right operand.
+            // The slot declines for anything that is not a tuple, so a right operand with `__radd__`
+            // answers first; `Slots` quotes the concatenation refusal when both sides decline.
             if (!(other instanceof PyTuple t)) {
-                throw Slots.typeError(
-                        "can only concatenate tuple (not \"%s\") to tuple", other.getType().name());
+                return PyNotImplemented.INSTANCE;
             }
             PyObject[] joined = new PyObject[items.length + t.items.length];
             System.arraycopy(items, 0, joined, 0, items.length);
@@ -107,6 +112,11 @@ public class PyTuple extends PyObject {
     @Override
     public PyObject reflectedOp(BinaryOp op, PyObject other) {
         return op == BinaryOp.MUL ? binaryOp(op, other) : PyNotImplemented.INSTANCE;
+    }
+
+    @Override
+    String concatenationName() {
+        return "tuple";
     }
 
     @Override
@@ -136,6 +146,11 @@ public class PyTuple extends PyObject {
      */
     @Override
     public PyObject richCompare(CompareOp cmp, PyObject other) {
+        return baseCompare(cmp, other);
+    }
+
+    @Override
+    PyObject baseCompare(CompareOp cmp, PyObject other) {
         return other instanceof PyTuple t
                 ? Sequences.compare(cmp, items, t.items)
                 : PyNotImplemented.INSTANCE;
@@ -202,8 +217,15 @@ public class PyTuple extends PyObject {
     @Override
     public long hash() {
         long[] lanes = new long[items.length];
-        for (int i = 0; i < items.length; i++) {
-            lanes[i] = items[i].hash();
+        try {
+            for (int i = 0; i < items.length; i++) {
+                lanes[i] = items[i].hash();
+            }
+        } catch (StackOverflowError overflow) {
+            // CPython hashes a tuple's items by C recursion and reports the overflow with the tuple in
+            // the text; the JVM's overflow is the same event, so it names the same thing.
+            throw PyRaise.raise(
+                    ExceptionTypes.RECURSION_ERROR, "Stack overflow while hashing a tuple");
         }
         return PyHash.tupleHash(lanes);
     }

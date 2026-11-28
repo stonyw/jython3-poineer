@@ -415,7 +415,7 @@ final class WarningsModule {
                 || version.getType() != PyType.INT
                 || ((PyInt) version).getValue().longValue() != filtersVersion;
         if (updateVersion) {
-            registry.getItems().clear();
+            registry.clearAll();
             registry.put(PyStr.interned("version"), PyInt.of(filtersVersion));
         } else if (registry.get(key) != null) {
             if (Slots.truth(registry.get(key))) {

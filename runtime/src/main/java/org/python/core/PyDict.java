@@ -2,6 +2,7 @@ package org.python.core;
 
 import java.util.ArrayList;
 import java.util.ConcurrentModificationException;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -46,6 +47,24 @@ public final class PyDict extends PyObject {
      * {@code KeyError} where {@code d[k]} answers from {@code __missing__}.
      */
     private PyObject missingOwner;
+
+    /**
+     * CPython's {@code dk_nentries}: one slot for every key inserted since the last {@code clear}, in
+     * insertion order, with a deleted key's slot set to null rather than removed.
+     *
+     * <p>Iteration walks these slots by index — the position a cursor carries is a position here — so a
+     * table that is cleared and rebuilt is seen at the same numeric place CPython would see it. A
+     * {@link LinkedHashMap} alone cannot answer that: it forgets where a removed key sat, which is what
+     * makes {@code del d[k]; d[k] = v} move the key to the end.
+     */
+    private final List<PyObject[]> slots = new ArrayList<>();
+
+    /**
+     * Where each live key sits in {@link #slots}, keyed by identity so neither a write nor a delete asks
+     * the key to hash a second time; CPython computes the hash once per operation, and a key whose
+     * {@code __hash__} counts calls notices the difference.
+     */
+    private final IdentityHashMap<PyObject, Integer> positions = new IdentityHashMap<>();
 
     private PyDict(Map<PyObject, PyObject> items) {
         super(PyType.DICT);
@@ -101,8 +120,19 @@ public final class PyDict extends PyObject {
     public void put(PyObject key, PyObject value) {
         try {
             PyObject previous = items.put(key, value);
-            if (previous == null && inlineOwner != null && key instanceof PyStr name) {
-                inlineOwner.noteNewAttribute(name.getValue());
+            if (previous == null) {
+                positions.put(key, slots.size());
+                slots.add(new PyObject[] {key, value});
+                if (inlineOwner != null && key instanceof PyStr name) {
+                    inlineOwner.noteNewAttribute(name.getValue());
+                }
+            } else {
+                // A write over a key already in the table moves no entry; it only changes the value the
+                // slot reports, which is what an items or values cursor reads at the step that reaches it.
+                int at = positionOf(key);
+                if (at >= 0) {
+                    slots.get(at)[1] = value;
+                }
             }
         } catch (PyRaise refusal) {
             throw unhashable(key, refusal);
@@ -116,10 +146,53 @@ public final class PyDict extends PyObject {
      */
     public PyObject remove(PyObject key) {
         try {
-            return items.remove(key);
+            PyObject removed = items.remove(key);
+            if (removed != null) {
+                int at = positionOf(key);
+                if (at >= 0) {
+                    positions.remove(slots.get(at)[0]);
+                    slots.set(at, null);
+                }
+            }
+            return removed;
         } catch (PyRaise refusal) {
             throw unhashable(key, refusal);
         }
+    }
+
+    /**
+     * The slot a key occupies, found by identity first and then by the equality the table itself uses,
+     * so a deletion through an equal-but-distinct key still clears the slot the stored key sits in.
+     */
+    private int positionOf(PyObject key) {
+        Integer at = positions.get(key);
+        if (at != null) {
+            return at;
+        }
+        for (int i = slots.size() - 1; i >= 0; i--) {
+            PyObject[] slot = slots.get(i);
+            if (slot != null && slot[0].equals(key)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** {@code dk_nentries}: how many slots the entry array has, tombstones included. */
+    int entryCount() {
+        return slots.size();
+    }
+
+    /** The {@code (key, value)} in a slot, or null when the slot is a tombstone. */
+    PyObject[] slotAt(int index) {
+        return slots.get(index);
+    }
+
+    /** {@code dict.clear()}: the entries, and with them every slot position, are dropped. */
+    void clearAll() {
+        items.clear();
+        slots.clear();
+        positions.clear();
     }
 
     public Map<PyObject, PyObject> getItems() {
@@ -295,9 +368,13 @@ public final class PyDict extends PyObject {
     // --- iteration -----------------------------------------------------------------------
 
     /**
-     * The steps of an iteration, as an array taken when the iterator is made. CPython reads the live table
-     * by index and notices only a size change, and that is what {@link HashIterators.Cursor} does too:
-     * replacing a value is not something an iterator is allowed to complain about.
+     * The steps of an iteration, walked over the entry slots rather than over the live keys.
+     *
+     * <p>CPython's cursor carries a position into {@code dk_nentries}, so a table cleared and rebuilt
+     * between two steps is read at the same numeric place — which is what tells a reversed cursor that has
+     * outlived its table to stop, and one still inside the rebuilt table that the keys have changed.
+     * {@link HashIterators.Cursor} keeps that position; a value written over a live key is not complained
+     * about, because the slot stays where it was and only its value moves.
      */
     PyIterator keyIterator() {
         return HashIterators.keys(this);
@@ -377,7 +454,13 @@ public final class PyDict extends PyObject {
      */
     void merge(PyObject source) {
         PyDict direct = bodyOf(source);
-        if (direct != null) {
+        // `PyDict_Merge` takes the table only when the source iterates as a dict does; a subclass that
+        // writes `__iter__`/`keys` — `OrderedDict`, a reversed view — is asked for its keys instead, so
+        // `dict(od)` reads the order `od` iterates rather than the order its entries happen to sit in.
+        if (direct != null
+                && (source.getType() == PyType.DICT
+                        || Specials.member(source.getType(), "__iter__")
+                                == Specials.member(PyType.DICT, "__iter__"))) {
             putAll(direct);
             return;
         }
@@ -400,7 +483,19 @@ public final class PyDict extends PyObject {
         PyIterator iterator = Slots.iterator(source);
         PyObject element;
         for (int position = 0; (element = iterator.nextOrNull()) != null; position++) {
-            PyObject[] pair = pair(element, position);
+            PyObject[] pair;
+            try {
+                pair = pair(element, position);
+            } catch (PyRaise refusal) {
+                // `PyDict_MergeFromSeq2` hangs its own note on the element's refusal — the one note a
+                // failed conversion gets, whether the element was not iterable or its iterator threw.
+                if (refusal.value() instanceof PyBaseException raised) {
+                    raised.appendNote(
+                            "Cannot convert dictionary update sequence element #" + position
+                                    + " to a sequence");
+                }
+                throw refusal;
+            }
             put(pair[0], pair[1]);
         }
     }
@@ -475,6 +570,35 @@ public final class PyDict extends PyObject {
             if (source.items.size() != original) {
                 throw Slots.runtimeError("dict mutated during update");
             }
+        }
+    }
+
+    /**
+     * {@code dict.setdefault(key, default)}: one hash for the whole lookup-or-insert.
+     *
+     * <p>{@code dict_setdefault} finds with the hash it already computed and inserts with the same one,
+     * so a key whose {@code __hash__} counts calls sees exactly one per {@code setdefault}. A
+     * {@link LinkedHashMap} cannot be handed a hash, so the insert goes through {@code computeIfAbsent},
+     * whose single hash is the only one the map takes.
+     */
+    PyObject setDefault(PyObject key, PyObject defaultValue) {
+        hashKey(key);
+        boolean[] inserted = {false};
+        try {
+            PyObject found = items.computeIfAbsent(key, missing -> {
+                inserted[0] = true;
+                return defaultValue;
+            });
+            if (inserted[0]) {
+                positions.put(key, slots.size());
+                slots.add(new PyObject[] {key, found});
+                if (inlineOwner != null && key instanceof PyStr name) {
+                    inlineOwner.noteNewAttribute(name.getValue());
+                }
+            }
+            return found;
+        } catch (PyRaise refusal) {
+            throw unhashable(key, refusal);
         }
     }
 
@@ -583,13 +707,8 @@ public final class PyDict extends PyObject {
                         noKeywords("dict.setdefault()", kwNames);
                         Arguments.between("setdefault", args, kwNames, 1, 2);
                         PyDict dict = (PyDict) self;
-                        PyObject found = dict.get(args[0]);
-                        if (found != null) {
-                            return found;
-                        }
-                        PyObject inserted = args.length > 1 ? args[1] : PyNone.INSTANCE;
-                        dict.put(args[0], inserted);
-                        return inserted;
+                        return dict.setDefault(
+                                args[0], args.length > 1 ? args[1] : PyNone.INSTANCE);
                     })
             .add(
                     "update",
@@ -631,7 +750,7 @@ public final class PyDict extends PyObject {
             .addNoArgument(
                     "clear",
                     self -> {
-                        ((PyDict) self).items.clear();
+                        ((PyDict) self).clearAll();
                         return PyNone.INSTANCE;
                     })
             .addNoArgument("copy", self -> ((PyDict) self).copy())

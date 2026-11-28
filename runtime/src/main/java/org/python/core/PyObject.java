@@ -81,6 +81,34 @@ public abstract class PyObject {
         return PyNotImplemented.INSTANCE;
     }
 
+    /**
+     * The builtin half of {@code x.__add__(y)}: what the slot answers before any subclass is asked.
+     *
+     * <p>A wrapper copied into a type's dictionary is reached by name — {@code str.__add__} or a
+     * {@code super()} call — and must run the value's own operation rather than dispatch back through
+     * the class, which the virtual {@link #binaryOp} does and would otherwise call itself forever.
+     */
+    PyObject baseBinaryOp(BinaryOp op, PyObject other) {
+        return binaryOp(op, other);
+    }
+
+    /** The builtin half of {@code x.__eq__(y)}: the value's comparison, with no subclass dispatch. */
+    PyObject baseCompare(CompareOp op, PyObject other) {
+        return richCompare(op, other);
+    }
+
+    /**
+     * The name a failed concatenation quotes — {@code list} for {@code [1] + ()} — or null for the
+     * types whose refusal is the generic operand message.
+     *
+     * <p>CPython's sequence slots decline for a right operand of another type, so a class that writes
+     * {@code __radd__} still answers ({@code [1] + UserList([2])} is the UserList's); only once both
+     * operands have declined does the concatenation name the left type in its {@code TypeError}.
+     */
+    String concatenationName() {
+        return null;
+    }
+
     /** {@code -self}, {@code ~self}, {@code not self}: see {@link UnaryOp}. */
     public PyObject unaryOp(UnaryOp op) {
         return PyNotImplemented.INSTANCE;

@@ -1567,17 +1567,30 @@ final class Classes {
         if (declared == null) {
             return self;
         }
-        PyObject[] withReceiver = withSelf(args, self);
+        PyObject[] arguments = args;
+        PyTuple passedKeywords = kwNames;
+        if (kwNames != null
+                && kwNames.size() > 0
+                && declared == Specials.member(PyType.LIST, "__init__")
+                && Specials.member(made, "__new__") != Specials.member(PyType.LIST, "__new__")) {
+            // `list_init`'s clinic wrapper keeps keywords only when the receiver is exactly a list or
+            // its type writes no `__new__` of its own; the slot binds to the list storage, which cannot
+            // report the subclass, so the rule is applied here where the class is still in hand. A
+            // class that writes `__new__` owns its keywords, and the initialiser reads positionals.
+            arguments = Arrays.copyOf(args, args.length - kwNames.size());
+            passedKeywords = PyTuple.EMPTY;
+        }
+        PyObject[] withReceiver = withSelf(arguments, self);
         PyObject answer;
         if (declared instanceof PyFunction init) {
-            answer = init.call(withReceiver, kwNames);
+            answer = init.call(withReceiver, passedKeywords);
         } else if (Descriptors.binds(declared)) {
             // `slot_tp_init` reads the name with `lookup_method`, which binds a descriptor through
             // `tp_descr_get` before the call: a property filed as `__init__` refuses here exactly as
             // reading it would, and a descriptor that binds to a function is called without the receiver.
-            answer = Slots.call(Descriptors.get(declared, self, made), args, kwNames);
+            answer = Slots.call(Descriptors.get(declared, self, made), arguments, passedKeywords);
         } else {
-            answer = Slots.call(declared, withReceiver, kwNames);
+            answer = Slots.call(declared, withReceiver, passedKeywords);
         }
         if (answer != PyNone.INSTANCE) {
             throw Slots.typeError("__init__() should return None, not '%s'", answer.getType().name());
@@ -1748,7 +1761,20 @@ final class Classes {
             return new PyStrSubclass(made.getValue(), kind);
         }
         if (kind.parent() == PyType.TUPLE) {
-            PyTuple made = (PyTuple) Constructors.instantiate(PyType.TUPLE, args, kwNames);
+            // `tuple_new`'s clinic wrapper drops keywords when the initialiser is no longer `object`'s:
+            // a class that writes `__init__` gets the keyword and `tuple` reads positionals only, which
+            // is why `T([1, 2], newarg=3)` builds `(1, 2)` and hands `newarg` to `T.__init__`.
+            PyObject[] given = args;
+            PyTuple keywords = kwNames;
+            if (kwNames != null
+                    && kwNames.size() > 0
+                    && kind instanceof PyClass subclass
+                    && !inheritsOnlyObjectInit(subclass)) {
+                String[] passed = PyBoundMethod.keywordNames(kwNames);
+                given = Arrays.copyOf(args, Arguments.positional(args, passed));
+                keywords = PyTuple.EMPTY;
+            }
+            PyTuple made = (PyTuple) Constructors.instantiate(PyType.TUPLE, given, keywords);
             return new PyTupleSubclass(made.getArray(), kind);
         }
         // `complex.__new__` settles the pair before anything else runs, and the subtype keeps it: the

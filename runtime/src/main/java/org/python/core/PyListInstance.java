@@ -106,6 +106,12 @@ final class PyListInstance extends PyInstance {
         return items.reflectedOp(op, body == null ? other : body);
     }
 
+    /** The refusal quotes the slot's own type, which is {@code list} even for a subclass. */
+    @Override
+    String concatenationName() {
+        return "list";
+    }
+
     /**
      * {@code l += other}: the class's own method, or the inherited extend — which leaves this value the
      * receiver, where the list the extend was made into is only its storage.

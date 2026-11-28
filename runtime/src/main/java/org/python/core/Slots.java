@@ -84,9 +84,7 @@ public final class Slots {
     private static PyObject binary(BinaryOp op, PyObject left, PyObject right, String symbol) {
         PyType leftType = left.getType();
         PyType rightType = right.getType();
-        if (rightType != leftType
-                && rightType.matches(leftType)
-                && overloadsReflected(leftType, rightType, op)) {
+        if (preemptiveReflected(op, leftType, rightType)) {
             PyObject answer = right.reflectedOp(op, left);
             if (!declined(answer)) {
                 return answer;
@@ -100,9 +98,43 @@ public final class Slots {
         if (!declined(result)) {
             return result;
         }
+        // A sequence's concat slot names itself in its refusal, and CPython reports that text after
+        // both operands have declined — which is why it is not thrown from the slot itself.
+        String concatenated = op == BinaryOp.ADD ? left.concatenationName() : null;
+        if (concatenated != null) {
+            throw typeError(
+                    "can only concatenate %s (not \"%s\") to %s",
+                    concatenated, rightType.filedName(), concatenated);
+        }
         throw typeError(
                 "unsupported operand type(s) for %s: '%s' and '%s'",
-                symbol, left.getType().filedName(), right.getType().filedName());
+                symbol, leftType.filedName(), rightType.filedName());
+    }
+
+    /**
+     * The right operand's answer to the reflected half of {@code left op right}, or the decline.
+     *
+     * <p>This is {@link #binary}'s reflected steps without its final refusal, for a slot that has a
+     * fallback of its own after the number protocol — {@code list += x} extends only once every
+     * reflected add has declined.
+     */
+    static PyObject reflected(BinaryOp op, PyObject left, PyObject right) {
+        PyType leftType = left.getType();
+        PyType rightType = right.getType();
+        if (preemptiveReflected(op, leftType, rightType)) {
+            PyObject answer = right.reflectedOp(op, left);
+            if (!declined(answer)) {
+                return answer;
+            }
+        }
+        return right.reflectedOp(op, left);
+    }
+
+    /** Whether the pair asks the right operand first, before the left operand's own slot. */
+    private static boolean preemptiveReflected(BinaryOp op, PyType leftType, PyType rightType) {
+        return rightType != leftType
+                && rightType.matches(leftType)
+                && overloadsReflected(leftType, rightType, op);
     }
 
     /**

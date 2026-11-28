@@ -26,12 +26,11 @@ import org.junit.jupiter.api.Test;
  * <p>Then the guard, which is the reason a cursor over a hash table can be made to complain at all. C
  * compares the count the table held when the cursor was made against the count it holds now — {@code
  * di_used} against {@code ma_used} — and nothing else: a value written over a key already in the table moves
- * no entry and is not noticed, and a table cut and rebuilt to the same count between two steps is not
- * noticed either. The refusal marks the cursor {@code -1}, and since no table has {@code -1} entries, that
- * outlives every change that follows it. The one sentence this model cannot reach is CPython's second one,
- * {@code dictionary keys changed during iteration} ({@code :5281}), which is what its scan says when it
- * finds an entry past the count it meant to hand out — a thing an array of the entries as they were written
- * does not do.
+ * no entry and is not noticed. A table cut and rebuilt to the same count is not a size change, so the step
+ * goes on reading the slots by position; when it reaches an entry its remaining count no longer expected it
+ * says CPython's second sentence, {@code dictionary keys changed during iteration} ({@code :5281}), and when
+ * its position has been left past the rebuilt table it simply stops. The refusal marks the cursor {@code -1},
+ * and since no table has {@code -1} entries, that outlives every change that follows it.
  */
 class HashIteratorTableTest {
 
@@ -470,13 +469,12 @@ class HashIteratorTableTest {
      * The guard is a count and nothing else, which is what a program can walk into by mistake.
      *
      * <p>Writing a value over a key already in the table moves no entry, so a walk that finds the same count
-     * where it left one keeps going — and a table cut and rebuilt to the count it started with is not
-     * complained about either. That last case is where this runtime and the reference part company in the
-     * other direction: CPython's step reads the live table by index, so a cut and a new key leave it either
-     * one item short of the walk it promised, or facing an entry past its own count and saying {@code
-     * dictionary keys changed during iteration} ({@code Objects/dictobject.c:5281}). A cursor here holds the
-     * entries as the table had them when it was made, so it hands out what it took and never finds the
-     * second sentence; that sentence is unreachable here and is named in the milestone's census.
+     * where it left one keeps going. A table cut and rebuilt to the count it started with is not a size
+     * change either: the step reads the dictionary's slots by position, as CPython's does {@code
+     * Objects/dictobject.c:5281}, so it reaches the live entries below that position and hands them out in
+     * the order the table now holds them — {@code ['c', 'd']} where a snapshot taken when the cursor was
+     * made would have answered {@code ['b', 'c']}. Reaching an entry past the count the cursor promised is
+     * the other half of that sentence, and {@code dictionary keys changed during iteration} is what it says.
      */
     @Test
     void onlyTheCountIsGuardedAndAChangePutBackIsNoChange() {
@@ -494,9 +492,9 @@ class HashIteratorTableTest {
         cut(changed, PyStr.of("b"));
         assertThat(changed.size()).isEqualTo(3);
         assertThat(hint(keys)).isEqualTo(TWO_BI);
-        // CPython reads the live table by index and answers ['c', 'd'] to this walk; the snapshot answers
-        // ['b', 'c'], which is what the cursor was handed when it was made.
-        assertThat(walked(keys)).isEqualTo(List.of("'b'", "'c'"));
+        // The walk reads the slots by position, so it reaches 'c' and the newly appended 'd', not the
+        // snapshot's 'b' and 'c'.
+        assertThat(walked(keys)).isEqualTo(List.of("'c'", "'d'"));
 
         // A refusal, once made, is not undone by putting the count back.
         PyDict refused = table();

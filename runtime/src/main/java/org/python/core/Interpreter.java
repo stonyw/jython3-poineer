@@ -460,7 +460,7 @@ public final class Interpreter {
                             if (dict.get(key) == null) {
                                 throw Slots.nameError(frame.name(arg));
                             }
-                            dict.getItems().remove(key);
+                            dict.remove(key);
                         } else {
                             try {
                                 Slots.delItem(holder, key);

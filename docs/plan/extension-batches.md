@@ -627,3 +627,14 @@ Python 对象转成 `int` 这类原始参数不做猜测，避免与同名的引
 **门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿（运行环境需避开
 `~/.local/lib/python3.14/site-packages`；该路径不是 macOS 参考的用户 site 目录，存在时
 `StdlibDistributionTest` 会把 jy3 与参考的路径列表比出差异）。
+
+### 13.2 容器协议：拼接的反射面与子类构造（2026-11-29 续）
+
+容器/迭代/序列协议的 16 套里，`test_userlist`／`test_tuple`／`test_list` 的失败块集中在两件事：
+`list`/`tuple`/`str` 的 `+` 直接抛 `TypeError`，导致右侧的 `__radd__` 没有机会；以及子类构造时
+clinic 的关键字规则没有照做。
+
+| 切片 | 内容 | 验收 |
+|---|---|---|
+| 6 拼接的反射面、子类构造与 tuple 哈希文案 | `PyList`/`PyTuple`/`PyStr` 的 `+` 对异类型改为返回 `NotImplemented`（新增 `PyObject.concatenationName()`，只给这三种类型一个名字），最终由 `Slots.binary` 在两侧都拒绝后抛 `can only concatenate X (not "Y") to X`；新增 `Slots.reflected` 暴露“先子类反射、再普通反射”两步，`PyList.inplaceOp` 的 `+=` 先用它问反射，再退回 `extend`。`Classes.construct` 按 `list_init` 的 clinic 条件（接收者是 exact list 或类型自带 `__new__`）决定是否把关键字交给 `__init__`；`Classes.allocate` 对 `tuple` 子类按 `tuple_new` 的 clinic 条件（`__init__` 已不是 `object` 的）丢弃关键字。`PyTuple.hash` 捕获 JVM 的 `StackOverflowError`，改抛 `RecursionError: Stack overflow while hashing a tuple` | `[1] + UserList([2])`、`'a' + UserList(...)`、`(1,) + UserList(...)` 都返回 `UserList`，`l += UserList(...)` 也是 `UserList` 而 `l += (2, 3)` 仍就地把 `l` 扩展；`[1] + 2`／`[1] + ()`／`'a' + 2`／`(1,) + 2` 的文案与参考逐字相同；`class T(tuple): def __init__(self, arg, newarg=None)` 的 `T([1,2], newarg=3)` 与 `class L(list)` 写 `__new__` 的同型调用都成功；`hash` 50 万层嵌套 tuple 抛含 “while hashing a tuple” 的 `RecursionError`。`test_userlist` 由 2F/5E 降到 1F，`test_tuple` 由 6F/1E 降到 5F（余下全是 `gc.is_tracked`／`check_free_after_iterating` 的引用计数硬墙），`test_list` 由 2E/1F 降到 1E/1F（余下是 `sys.getsizeof` 与同一条硬墙） |
+| 7 字典的合并顺序、单次哈希与位置化迭代器 | `PyDict.merge` 只对 exact `dict` 或未覆写 `__iter__` 的来源走快表，`OrderedDict`/自定义视图改按 `keys()` 读取；`setdefault` 走 `computeIfAbsent`（`boolean[]` 标记插入）只哈希一次；update 序列元素失败时给异常追加 `Cannot convert dictionary update sequence element #N to a sequence` 的 note。`PyDict` 新增 `slots`（`dk_nentries`：新键追加、删除留 null 墓碑、`clear` 重置）与身份索引的 `positions`；`HashIterators` 的六个 dict cursor 改读槽位（`at`=`di_pos`、`left`=`di->len`），大小守卫后按方向扫描墓碑，活槽而 `left==0` 抛 `dictionary keys changed during iteration`，越界则静默结束；集合 cursor 仍走快照 | `dict(OrderedDict(...))` 与覆写 `__iter__` 的子类按迭代顺序合并；`test_setdefault_atomic`/`test_setitem_atomic_at_resize` 的 `hash_count` 仍为 1；`for k in d: del d[k]; d[k]=0` 抛 `RuntimeError`；`reversed(d)` 在 `clear` 后停止为 `[]`，重建同尺寸表后抛含 “keys changed” 的 `RuntimeError`。`test_dict` 由 9F/6E 降到 2F/4E（余 `sys.getsizeof` 三例、C API 一例、引用计数/`__del__` 两例） |

@@ -6551,3 +6551,62 @@ test_format_combinations` OK；整套 `test_peepholer` 由 6554 块降到 221 �
 
 **门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿（避开
 `~/.local/lib/python3.14/site-packages` 这一非 macOS 用户 site 目录）。
+
+## M6-n 切片 6：拼接的反射面与子类构造（2026-11-29）
+
+**起点**：容器/迭代/序列协议的 16 套。`test_userlist` 的 5 个 error 都来自 `t("spam") +
+UserList("eggs")`（`t` ∈ list/str/tuple/iter）：参考的 `list`/`tuple`/`str` 拼接槽对异类型先
+拒绝，再让右侧的 `__radd__` 作答，而本运行时直接抛 `TypeError`。
+
+**反射面**：`PyList`/`PyTuple`/`PyStr` 的 `binaryOp(ADD)` 对异类型改回 `NotImplemented`；新增
+`PyObject.concatenationName()`（只有这三种类型答 `list`/`tuple`/`str`，`PyListInstance` 也答
+`list`），由 `Slots.binary` 在两侧都拒绝后抛 `can only concatenate X (not "Y") to X`。新增
+`Slots.reflected`，把“右侧是左侧真子类且自己写了反射方法时先问它”的一步单独暴露出来；
+`PyList.inplaceOp` 的 `+=` 先用它问反射，再退回 `extend`——所以 `l += UserList(...)` 是
+`UserList`，而 `l += (2, 3)` 仍就地扩展 `l`。
+
+**子类构造**：`Classes.construct` 按 `list_init` 的 clinic 条件决定是否把关键字交给
+`__init__`（接收者是 exact list 或类型自带 `__new__` 才拒绝），因为槽绑定到的是 list 的存储，
+看不到子类；`Classes.allocate` 对 `tuple` 子类按 `tuple_new` 的 clinic 条件（`__init__` 已不是
+`object` 的）丢弃关键字。`class L(list)` 写 `__new__`、`class T(tuple)` 写 `__init__` 的
+`L([1,2], newarg=3)`／`T([1,2], newarg=3)` 都成功。
+
+**tuple 哈希**：`PyTuple.hash` 捕获 JVM 的 `StackOverflowError`，改抛
+`RecursionError: Stack overflow while hashing a tuple`，`test_hash_deeply_nested` 通过。
+
+**验收**：`test_userlist` 由 2F/5E 降到 1F（余下 `test_free_after_iterating`）；`test_tuple` 由
+6F/1E 降到 5F（余下 `gc.is_tracked` 四例与同一条迭代器释放断言）；`test_list` 由 2F/1E 降到
+1F/1E（余下 `sys.getsizeof` 与同一条断言）。三者余项都属引用计数/gc 硬墙或 `sys` 元数据簇。
+
+**门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
+
+## M6-n 切片 7：字典的合并顺序、单次哈希与位置化的迭代器（2026-11-29）
+
+**起点**：`test_dict` 由 9F/6E 起。块集中在三件事：`dict.update`/`dict(...)` 对覆写了
+`__iter__` 的子类仍走快表、`setdefault` 把同一键哈希两次、以及迭代器只看大小不看位置。
+
+**合并顺序**：`PyDict.merge` 只在来源是 exact `dict` 或它的 `__iter__` 与 `dict` 相同（未覆写）
+时才走 `putAll` 快表；`OrderedDict` 与自定义 `keys`/`__iter__` 的类改为按 `keys()` 读取，于是
+`dict(od)` 得到 `od` 迭代出的顺序。`PyDict_MergeFromSeq2` 的失败路径把
+`Cannot convert dictionary update sequence element #N to a sequence` 作为 note 挂在原异常上
+（`PyBaseException.appendNote` 写入私有 `__notes__`）。
+
+**单次哈希**：`setdefault` 改走 `items.computeIfAbsent`，由一个 `boolean[]` 标记是否插入，键只
+哈希一次；`test_setdefault_atomic` 与 `test_setitem_atomic_at_resize` 的 `hash_count` 仍为 1。
+`baseCompare` 让 `dict` 子类经 `TypeDict` 调 `__eq__` 时不再回到 `Specials.invoke`。
+
+**位置化迭代器**：`PyDict` 新增 `slots`（CPython 的 `dk_nentries`：每次新键插入追加一个槽，删除
+置 null 留墓碑，`clear` 重置）与按身份索引的 `positions`（写/删不再二次哈希）。`HashIterators`
+的六个 dict cursor 改为读槽位：`at` 即 `di_pos`，`left` 即 `di->len`；大小守卫之后，按方向扫描
+墓碑，找到活槽但 `left==0` 时抛 `dictionary keys changed during iteration`，位置越界则静默结束。
+于是 `del d[k]; d[k]=v` 的同键重插、`reversed(...)` 在 `clear` 后的停止与重建后的“keys changed”
+三组断言与参考一致；集合 cursor 仍走快照，只有大小守卫。相应把 `Interpreter` 的 `DELETE_NAME`
+与 `WarningsModule` 的注册表清理改走 `remove`/`clearAll`，避免绕过槽位簿记。`HashIteratorTableTest`
+的旧断言（快照答 `['b','c']`）改为参考的 `['c','d']`。
+
+**验收**：`test_dict` 由 9F/6E 降到 2F/4E。余项为 `sys.getsizeof` 缺口的 3 个 error（两例只要它
+存在，`popitem` 一例还要求尺寸增长）、`_testinternalcapi.dict_getitem_knownhash` 的 1 个 error，
+以及 `test_free_after_iterating`、`test_oob_indexing_dictiter_iternextitem` 两条引用计数/`__del__`
+硬墙。
+
+**门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。

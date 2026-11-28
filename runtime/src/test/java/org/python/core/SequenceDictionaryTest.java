@@ -337,13 +337,14 @@ class SequenceDictionaryTest {
     }
 
     /**
-     * A sequence concatenation refuses; a sequence comparison declines, and only the driver knows both did.
+     * A sequence concatenation declines in the slot and refuses in the operator; a comparison declines.
      *
-     * <p>{@code tuple_concat} does not check its second operand and decline, as the number slots do — it reads
-     * a tuple and says which of the two it could not join, and {@code list_concat} is written the same way. So
-     * neither side ever reaches the {@code __radd__} that neither type files, and {@code (1,) + [1]} and {@code
-     * [1] + (1,)} are each the left operand's own sentence. {@code tuple_tp_richcompare} is the opposite
-     * shape: it declines anything that is not a tuple, which leaves {@code (1, 2) == [1, 2]} to {@link
+     * <p>The slot declines for an operand of another type, as CPython's {@code nb_add} does, so a right
+     * operand that writes {@code __radd__} answers before either side refuses. The refusal is the
+     * concatenation's own sentence: {@code sq_concat} says it when reached as {@code x.__add__(y)}, and
+     * {@link Slots#binary} says it once both operands have declined — which is why {@code (1,) + [1]} and
+     * {@code [1] + (1,)} each name their left type. {@code tuple_tp_richcompare} is the same shape: it
+     * declines anything that is not a tuple, which leaves {@code (1, 2) == [1, 2]} to {@link
      * Slots#compare}'s identity fallback rather than to a list-by-list walk.
      */
     @Test
@@ -351,9 +352,10 @@ class SequenceDictionaryTest {
         PyObject tuple = pair();
         PyObject list = items(PyInt.of(1), PyInt.of(2));
 
+        assertThat(tuple.binaryOp(BinaryOp.ADD, list)).isSameAs(PyNotImplemented.INSTANCE);
         refuses(
                 "TypeError: can only concatenate tuple (not \"list\") to tuple",
-                () -> tuple.binaryOp(BinaryOp.ADD, list));
+                () -> Slots.binary(BinaryOp.ADD, tuple, list));
         refuses(
                 "TypeError: can only concatenate list (not \"tuple\") to list",
                 () -> Slots.binary(BinaryOp.ADD, list, tuple));
