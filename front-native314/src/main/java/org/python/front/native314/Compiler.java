@@ -23,6 +23,7 @@ import org.python.core.PyFrozenSet;
 import org.python.core.PyInt;
 import org.python.core.PyNone;
 import org.python.core.PyObject;
+import org.python.core.PyRuntime;
 import org.python.core.PyStr;
 import org.python.core.PyTuple;
 
@@ -580,6 +581,23 @@ public final class Compiler {
     /** Non-zero while compiling the element and filters of an inlined comprehension. */
     private int inlinedComp;
 
+    /** The reference's {@code CO_MAXBLOCKS} and the static block nesting reached so far. */
+    private static final int CO_MAXBLOCKS = 21;
+
+    private int blockDepth;
+
+    /** Starts one statically nested block, refusing the one past the reference's limit. */
+    private void pushBlock(Ast node) {
+        if (blockDepth >= CO_MAXBLOCKS) {
+            throw syntaxError(node, "too many statically nested blocks");
+        }
+        blockDepth++;
+    }
+
+    private void popBlock() {
+        blockDepth--;
+    }
+
     /**
      * Whether the statement being compiled sits inside an {@code except*} body.
      *
@@ -651,9 +669,9 @@ public final class Compiler {
         Compiler compiler = new Compiler(fileName);
         compiler.warnings = warnings;
         compiler.compileFlags = flags;
-        if (warnings != null) {
-            compiler.warnControlFlowInFinally(root);
-        }
+        // The reference always runs the pass that warns about control flow in a `finally`; the
+        // warning filters, not this flag, decide whether anything is shown.
+        compiler.warnControlFlowInFinally(root);
         return switch (root.kind()) {
             case "Module" -> compiler.compileModule(root);
             case "Expression" -> compiler.compileExpression(root);
@@ -744,6 +762,9 @@ public final class Compiler {
         if (warnings != null) {
             warnings.add(new CompileWarning("SyntaxWarning", message, node.lineno()));
         }
+        // The reference raises these from its pre-processing pass, so `compile()` hands them to the
+        // warnings machinery at the caller's position rather than storing them on the code object.
+        PyRuntime.issueCompileWarning(fileName, node.lineno(), "SyntaxWarning", message);
     }
 
     /** A CPython {@code SyntaxError} raised while generating code, in Symtable's report shape. */
@@ -1320,7 +1341,9 @@ public final class Compiler {
         builder.emitJump(Opcodes.POP_JUMP_IF_FALSE, otherwise);
         Loop state = new Loop(end, loop, false, cleanups.size());
         loops.push(state);
+        pushBlock(node);
         block(node.field("body"));
+        popBlock();
         loops.pop();
         builder.at(node);
         builder.emitJump(Opcodes.JUMP_BACKWARD, loop);
@@ -1450,7 +1473,9 @@ public final class Compiler {
         storeTarget(ast(node.field("target")));
         Loop state = new Loop(end, loop, true, cleanups.size());
         loops.push(state);
+        pushBlock(node);
         block(node.field("body"));
+        popBlock();
         loops.pop();
         stackBase = savedBase;
         builder.at(node);
@@ -1523,7 +1548,9 @@ public final class Compiler {
         stackBase = savedBase + 1;
         storeTarget(ast(node.field("target")));
         loops.push(new Loop(end, loop, true, cleanups.size()));
+        pushBlock(node);
         block(node.field("body"));
+        popBlock();
         loops.pop();
         stackBase = savedBase;
         builder.at(node);
@@ -1696,6 +1723,7 @@ public final class Compiler {
         if (!handlers.isEmpty()) {
             bodyRange = builder.startHandler(dispatch, base, false);
         }
+        pushBlock(node);
         // The body falls through to the `else`, the `finally`, or the statement after the try; only
         // the last of those is the implicit return, so only then does the body itself end in tail
         // position and let its own last statement place the return.
@@ -1719,11 +1747,19 @@ public final class Compiler {
         }
 
         if (!handlers.isEmpty()) {
+            if (!hasFinally) {
+                popBlock();
+            }
+            // The handler section is one more statically nested block; each named clause adds its
+            // own cleanup block inside it.
+            pushBlock(node);
             builder.mark(dispatch);
             compileExceptHandlers(node, handlers, base, hasFinally ? normalFinally : end, tail && !hasFinally);
+            popBlock();
         }
 
         if (hasFinally) {
+            popBlock();
             cleanups.remove(cleanups.size() - 1);
             builder.endHandler(finallyRange);
             builder.mark(normalFinally);
@@ -1766,6 +1802,9 @@ public final class Compiler {
             builder.emit(Opcodes.POP_EXCEPT);
             builder.emit(Opcodes.RERAISE, 1);
             builder.atLine(tailLine);
+        }
+        if (handlers.isEmpty() && !hasFinally) {
+            popBlock();
         }
         builder.mark(end);
         return tail;
@@ -2091,7 +2130,9 @@ public final class Compiler {
                 cleanup = builder.newLabel();
                 clauseRange = builder.startHandler(cleanup, base + 1, true);
             }
+            pushBlock(handler);
             block(handler.field("body"));
+            popBlock();
             if (clauseRange != null) {
                 builder.endHandler(clauseRange);
             }
@@ -3082,6 +3123,7 @@ public final class Compiler {
         // __exit__ with the exception.
         CodeBuilder.Handler bodyRange = builder.startHandler(handler, stackBase, true);
         cleanups.add(new WithCleanup(node));
+        pushBlock(item);
         Ast target = ast(item.field("optional_vars"));
         if (target != null) {
             storeTarget(target);
@@ -3094,6 +3136,7 @@ public final class Compiler {
         } else {
             block(node.field("body"));
         }
+        popBlock();
         cleanups.remove(cleanups.size() - 1);
         builder.endHandler(bodyRange);
 
@@ -3174,6 +3217,7 @@ public final class Compiler {
         CodeBuilder.Label end = builder.newLabel();
         CodeBuilder.Handler bodyRange = builder.startHandler(handler, stackBase, true);
         cleanups.add(new AsyncWithCleanup());
+        pushBlock(item);
         Ast target = ast(item.field("optional_vars"));
         if (target != null) {
             storeTarget(target);
@@ -3186,6 +3230,7 @@ public final class Compiler {
         } else {
             block(node.field("body"));
         }
+        popBlock();
         cleanups.remove(cleanups.size() - 1);
         builder.endHandler(bodyRange);
 
@@ -4613,6 +4658,7 @@ public final class Compiler {
         int outerBase = stackBase;
         int outerExprDepth = exprDepth;
         boolean outerExceptStar = inExceptStar;
+        int outerBlockDepth = blockDepth;
         Map<Ast, Integer> outerAnnotationIndex = annotationIndex;
         Set<Ast> outerConditionalAnnotations = conditionalAnnotations;
         Scope inner = new Scope(parent, entry, qualName, body);
@@ -4623,6 +4669,9 @@ public final class Compiler {
         stackBase = 0;
         exprDepth = 0;
         inExceptStar = false;
+        // A function body starts a fresh static block stack; a generator or coroutine also carries
+        // the reference's StopIteration wrapper block for its whole body.
+        blockDepth = 0;
         // Local variable annotations never reach __annotations__, so function bodies carry no
         // annotation indices of their own.
         annotationIndex = new IdentityHashMap<>();
@@ -4652,6 +4701,9 @@ public final class Compiler {
             flags |= CO_GENERATOR;
         }
         boolean parkedBody = generator || coroutine;
+        if (parkedBody) {
+            blockDepth = 1;
+        }
         if (docstring != null) {
             flags |= CO_HAS_DOCSTRING;
         }
@@ -4721,6 +4773,7 @@ public final class Compiler {
         stackBase = outerBase;
         exprDepth = outerExprDepth;
         inExceptStar = outerExceptStar;
+        blockDepth = outerBlockDepth;
         annotationIndex = outerAnnotationIndex;
         conditionalAnnotations = outerConditionalAnnotations;
         codeByEntry.put(entry, code);
@@ -5316,6 +5369,7 @@ public final class Compiler {
         int savedExprDepth = exprDepth;
         exprDepth = 0;
         inlinedComp++;
+        pushBlock(node);
         stackBase = entryDepth;
         // The accumulator sits above the saved names and just below this level's iterators, so the
         // depth the append opcodes name is the number of iterators still on the stack plus the
@@ -5324,6 +5378,7 @@ public final class Compiler {
         // the extra name has already been swapped below the accumulator.
         comprehensionLoop(node, generators, 0, generators.size() + 1, entryDepth);
         inlinedComp--;
+        popBlock();
         fastHidden = saved;
 
         stackBase = savedBase;
@@ -5359,6 +5414,7 @@ public final class Compiler {
         int outerBase = stackBase;
         int outerExprDepth = exprDepth;
         boolean outerExceptStar = inExceptStar;
+        int outerBlockDepth = blockDepth;
         Scope inner = new Scope(parent, entry, qualifiedName(name), null);
         scope = inner;
         builder = inner.builder;
@@ -5367,6 +5423,7 @@ public final class Compiler {
         stackBase = 0;
         exprDepth = 0;
         inExceptStar = false;
+        blockDepth = 0;
 
         int flags = CO_OPTIMIZED | CO_NEWLOCALS;
         if (!parent.module && !parent.classBody) {
@@ -5411,6 +5468,7 @@ public final class Compiler {
         stackBase = outerBase;
         exprDepth = outerExprDepth;
         inExceptStar = outerExceptStar;
+        blockDepth = outerBlockDepth;
         return code;
     }
 
@@ -6131,6 +6189,7 @@ public final class Compiler {
         Ast func = ast(node.field("func"));
         List<Object> args = seq(node.field("args"));
         List<Object> keywords = seq(node.field("keywords"));
+        checkKeywordNames(keywords);
         boolean expands = false;
         for (Object arg : args) {
             if ("Starred".equals(ast(arg).kind())) {
@@ -6242,6 +6301,22 @@ public final class Compiler {
         }
         exprDepth = base;
         builder.emit(Opcodes.CALL_FUNCTION_EX, keywords.isEmpty() ? 0 : 1);
+    }
+
+    /**
+     * Refuses a repeated keyword argument, which the reference reports at the second one.
+     *
+     * <p>An explicit keyword may repeat a name an earlier {@code **} unpacking supplies, so only the
+     * {@code arg} names themselves are compared.
+     */
+    private void checkKeywordNames(List<Object> keywords) {
+        Set<String> seen = new HashSet<>();
+        for (Object keyword : keywords) {
+            Object arg = ast(keyword).field("arg");
+            if (arg != null && !seen.add(str(arg))) {
+                throw syntaxError(ast(keyword), "keyword argument repeated: " + str(arg));
+            }
+        }
     }
 
     private static PyTuple keywordNames(List<Object> keywords) {

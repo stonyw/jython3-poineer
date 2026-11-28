@@ -6747,3 +6747,31 @@ stdlib 校验）、`test_grammar`、`test_syntax`、`test_compile`、`test_sourc
 
 **门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
 
+## M6-n 切片 13：静态嵌套块上限、`finally` 警告与重复关键字（2026-11-29）
+
+**静态嵌套块**：编译器新增 `blockDepth` 与 `pushBlock/popBlock`，按参考的 `CO_MAXBLOCKS = 21`
+计数，超过即报 `too many statically nested blocks`（位置取触发的语句）。计数点与参考的 fblock
+压栈一一对应：`with`/`async with` 的每个管理的对象一块（括号内的列表按嵌套块展开）、
+`while`/`for`/`async for` 的 body 一块、`try` 的 body 一块且 `try ... finally` 的这一块覆盖 handler
+区、handler 区一块、每个 handler 的 body 再一块（对应 `HANDLER_CLEANUP`）、内联推导式一块；
+生成器与协程函数在入口预置一块（参考的 StopIteration 包装）。函数与推导式的独立代码单元把
+深度重置为 0，返回时恢复外层深度。
+
+**`finally` 警告**：`warnControlFlowInFinally` 与 `warning()` 此前只在调用方传入收集列表时运行，
+而所有入口都传 `null`，于是 `SyntaxWarning` 从未发出。改为始终运行预处理，并直接调用
+`PyRuntime.issueCompileWarning(fileName, lineno, "SyntaxWarning", message)`，与解析器已在用的出口
+一致；`'return' in a 'finally' block`、`'break'`/`'continue' in a 'finally' block` 的触发条件按
+`ast_preprocess.c` 的上下文栈（嵌套函数、循环分别隐藏外层上下文）。
+
+**重复关键字**：`call()` 编译前对显式 `arg` 名查重，第二个报
+`keyword argument repeated: %s`，位置取第二个关键字节点（与参考一样指向它的行）。
+
+**验收**：`test_syntax` 23 失败→**7（3F/4E）**：`test_with_statement_many_context_managers`（n=20–24 与
+`MAX_MANAGERS`）、`test_nested_named_except_blocks`、`test_nested_inlined_comprehensions_block_limit`、
+`test_syntax_error_on_deeply_nested_blocks`、`test_break_and_continue_in_finally`、
+`test_return_in_finally`、`test_multiline_compiler_error_points_to_the_end` 转 OK。余 7 项为
+`<>`/`barry_as_FLUFL`（2）、未闭合括号的 tokenizer 报错（1）、解析递归上限（3）、模块 doctest（1）。
+
+**门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿（`<string>:5` 的 `SyntaxWarning`
+按参考打印到 stderr，不影响退出码）。
+
