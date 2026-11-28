@@ -105,7 +105,16 @@ public final class Symtable {
         int compIterExpr;
         String scopeInfo;
         Set<String> mangledNames;
+        /** The annotation scope this scope's own {@code AnnAssign} statements write into. */
         Entry annotationBlock;
+        /**
+         * For a function entry, the annotation block its signature produced in the enclosing scope.
+         *
+         * <p>Kept apart from {@link #annotationBlock}: under {@code from __future__ import
+         * annotations} the block is never appended to the enclosing scope's children, so the
+         * compiler cannot find it by position.
+         */
+        Entry functionAnnotations;
         final LinkedHashMap<String, Integer> symbols = new LinkedHashMap<>();
         final List<String> varnames = new ArrayList<>();
         /**
@@ -134,16 +143,24 @@ public final class Symtable {
     private final boolean futureAnnotations;
     private final Loc futureLoc;
 
-    private Symtable(Ast module, String filename) {
+    private Symtable(Ast module, String filename, int flags) {
         this.filename = filename;
         Future future = scanFuture(module);
-        this.futureAnnotations = future.annotations;
+        this.futureAnnotations = (flags & CO_FUTURE_ANNOTATIONS) != 0 || future.annotations;
         this.futureLoc = future.loc;
     }
 
+    /** {@code CO_FUTURE_ANNOTATIONS}, the flag {@code compile()} can pass instead of an import. */
+    static final int CO_FUTURE_ANNOTATIONS = 0x1000000;
+
     /** Builds the symbol table for a {@code Module}, {@code Expression} or {@code Interactive} root. */
     public static Symtable build(Ast module, String filename) {
-        Symtable st = new Symtable(module, filename);
+        return build(module, filename, 0);
+    }
+
+    /** Builds the symbol table, seeding future features from the caller's compile flags. */
+    public static Symtable build(Ast module, String filename, int flags) {
+        Symtable st = new Symtable(module, filename, flags);
         st.top = st.enterBlock("top", MODULE_BLOCK, new Loc(0, 0, 0, 0));
         if (module.kind().equals("Expression")) {
             st.visitExpr(ast(module.field("body")));
@@ -167,6 +184,11 @@ public final class Symtable {
         st.exitBlock();
         st.analyze();
         return st;
+    }
+
+    /** Whether {@code from __future__ import annotations} governs this compilation unit. */
+    public boolean futureAnnotations() {
+        return futureAnnotations;
     }
 
     /** The module scope entry (type {@code ModuleBlock}, name {@code top}). */
@@ -920,7 +942,7 @@ public final class Symtable {
         if (s.kind().equals("AsyncFunctionDef")) {
             ste.coroutine = true;
         }
-        visitAnnotations(s, args, s.field("returns"));
+        visitAnnotations(s, args, s.field("returns"), ste);
         enterExisting(ste, true);
         visitArguments(args);
         visitSeqStmt(s.field("body"));
@@ -1172,13 +1194,17 @@ public final class Symtable {
         }
     }
 
-    private void visitAnnotations(Ast s, Ast args, Object returns) {
+    private void visitAnnotations(Ast s, Ast args, Object returns, Entry function) {
         // CPython allocates an annotation block for every function, but only a signature with
         // annotations makes the compiler build an annotate function; the flag says which.
         boolean signature = hasSignatureAnnotation(args, returns);
         boolean isInClass = cur.canSeeClassScope;
         int currentType = cur.type;
         enterBlock("__annotate__", ANNOTATION_BLOCK, Loc.of(s));
+        // The signature's annotation block belongs to the enclosing scope: its expressions are
+        // evaluated there, and the function entry's own `annotationBlock` stays free for the
+        // annotation scopes that `AnnAssign` statements in the body create.
+        function.functionAnnotations = cur;
         cur.signatureAnnotations = signature;
         if (isInClass || currentType == CLASS_BLOCK) {
             cur.canSeeClassScope = true;

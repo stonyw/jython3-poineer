@@ -99,6 +99,8 @@ final class Open {
             throw Slots.valueError(
                     "Must have exactly one of create/read/write/append mode and at most one plus");
         }
+        PyRuntime.raiseAuditEvent(
+                "open", file, PyStr.of(rawMode(parsed)), PyInt.of(openFlags(parsed)));
         if (descriptorNumber) {
             return descriptorStream(file, parsed, buffering, closefd, mode, encoding, errors, newline);
         }
@@ -175,6 +177,7 @@ final class Open {
         if (numeric && !descriptorNumber) {
             throw pathTypeError(file);
         }
+        PyRuntime.raiseAuditEvent("open", file, PyStr.of(mode), PyInt.of(openFlags(parsed)));
         if (descriptorNumber) {
             if (file instanceof PyBool) {
                 PyRuntime.warn("bool is used as a file descriptor", "RuntimeWarning");
@@ -344,7 +347,7 @@ final class Open {
         if (file instanceof PyStr || file instanceof PyBytes) {
             return file;
         }
-        PyObject method = Specials.lookUp(file.getType(), "__fspath__");
+        PyObject method = Specials.member(file.getType(), "__fspath__");
         if (method == null) {
             return file;
         }
@@ -597,6 +600,61 @@ final class Open {
         boolean writable() {
             return writing || creating || appending || updating;
         }
+    }
+
+    /**
+     * The mode {@code _io.open} hands {@code FileIO} after decoding the caller's spelling.
+     *
+     * <p>{@code _iomodule.c} rebuilds the mode from the flags it decoded, in the fixed order
+     * {@code x r w a +} and without {@code b}/{@code t}, which is why the audit event reports
+     * {@code 'r'} for {@code open(name, 'rb')} while a direct {@code FileIO(name, 'rb')} reports the
+     * caller's text unchanged.
+     */
+    private static String rawMode(Mode parsed) {
+        StringBuilder mode = new StringBuilder();
+        if (parsed.creating) {
+            mode.append('x');
+        }
+        if (parsed.reading) {
+            mode.append('r');
+        }
+        if (parsed.writing) {
+            mode.append('w');
+        }
+        if (parsed.appending) {
+            mode.append('a');
+        }
+        if (parsed.updating) {
+            mode.append('+');
+        }
+        return mode.toString();
+    }
+
+    /**
+     * The POSIX flags {@code _io.FileIO} derives from a parsed mode, {@code O_CLOEXEC} included.
+     *
+     * <p>These are this platform's numbers, the ones the posix module publishes, because the audit
+     * event hands them to a hook that may pass them on to {@code os.open}.
+     */
+    private static int openFlags(Mode parsed) {
+        int flags = 0;
+        if (parsed.creating) {
+            flags |= 0x200 | 0x800;
+        }
+        if (parsed.writing) {
+            flags |= 0x200 | 0x400;
+        }
+        if (parsed.appending) {
+            flags |= 0x8 | 0x200;
+        }
+        if (parsed.readable() && parsed.writable()) {
+            flags |= 0x2;
+        } else if (parsed.readable()) {
+            flags |= 0x0;
+        } else {
+            flags |= 0x1;
+        }
+        return flags | 0x1000000;
     }
 
     private static final String DOC =

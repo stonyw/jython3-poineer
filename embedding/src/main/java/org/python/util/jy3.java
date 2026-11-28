@@ -845,8 +845,20 @@ public final class jy3 {
         return directories;
     }
 
-    /** Where {@code sys.prefix} and the standard library come from. */
-    private record Layout(String prefix, String execPrefix, String stdlib) {}
+    /**
+     * Where {@code sys.prefix}, its base, and the standard library come from.
+     *
+     * <p>In a virtual environment the four prefixes split: {@code prefix} and {@code execPrefix} name
+     * the environment, while {@code basePrefix}, {@code baseExecPrefix} and the standard library
+     * belong to the installation the environment was made from. Outside one, both sides are equal.
+     */
+    private record Layout(
+            String prefix,
+            String execPrefix,
+            String basePrefix,
+            String baseExecPrefix,
+            String baseExecutable,
+            String stdlib) {}
 
     /**
      * Resolve the prefix and publish it as the system properties {@code sys} reads.
@@ -861,6 +873,9 @@ public final class jy3 {
         Layout layout = layout(ignoreEnvironment);
         System.setProperty("jy3.prefix", layout.prefix());
         System.setProperty("jy3.exec_prefix", layout.execPrefix());
+        System.setProperty("jy3.base_prefix", layout.basePrefix());
+        System.setProperty("jy3.base_exec_prefix", layout.baseExecPrefix());
+        System.setProperty("jy3.base_executable", layout.baseExecutable());
         return layout;
     }
 
@@ -885,7 +900,94 @@ public final class jy3 {
             }
             execPrefix = System.getProperty("jy3.exec_prefix", prefix);
         }
-        return new Layout(prefix, execPrefix, stdlibDirectory(prefix));
+        String basePrefix = System.getProperty("jy3.base_prefix", "");
+        if (basePrefix.isEmpty()) {
+            basePrefix = basePrefixFromVenv(prefix);
+        }
+        if (basePrefix.isEmpty()) {
+            basePrefix = prefix;
+        }
+        String baseExecPrefix = System.getProperty("jy3.base_exec_prefix", "");
+        if (baseExecPrefix.isEmpty()) {
+            baseExecPrefix = basePrefix;
+        }
+        String baseExecutable = System.getProperty("jy3.base_executable", "");
+        if (baseExecutable.isEmpty()) {
+            baseExecutable = baseExecutableFromVenv(prefix);
+        }
+        if (baseExecutable.isEmpty()) {
+            baseExecutable = System.getProperty("jy3.executable", "");
+        }
+        if (baseExecutable.isEmpty()) {
+            baseExecutable = "jy3";
+        }
+        return new Layout(
+                prefix, execPrefix, basePrefix, baseExecPrefix, baseExecutable,
+                stdlibDirectory(basePrefix));
+    }
+
+    /**
+     * The installation named by a {@code pyvenv.cfg} beside the prefix, or empty when there is none.
+     *
+     * <p>This is the reference's {@code getpath} reading of PEP 405: the file names the interpreter
+     * the environment was created from on its {@code executable} line (3.11+), and its {@code home}
+     * line when only the directory was recorded. A path that is not a virtual environment has no
+     * config to read, which is the ordinary installed case.
+     */
+    private static String basePrefixFromVenv(String prefix) {
+        String executable = baseExecutableFromVenv(prefix);
+        if (executable.isEmpty()) {
+            return "";
+        }
+        try {
+            Path bin = Path.of(executable).getParent();
+            Path root = bin == null ? null : bin.getParent();
+            return root == null ? "" : root.toString();
+        } catch (InvalidPathException unusable) {
+            return "";
+        }
+    }
+
+    /** The interpreter a {@code pyvenv.cfg} names, from {@code executable} or {@code home}. */
+    private static String baseExecutableFromVenv(String prefix) {
+        if (prefix.isEmpty()) {
+            return "";
+        }
+        Path config;
+        try {
+            config = Path.of(prefix).resolve("pyvenv.cfg");
+        } catch (InvalidPathException unusable) {
+            return "";
+        }
+        if (!Files.isRegularFile(config)) {
+            return "";
+        }
+        String home = null;
+        try {
+            for (String line : Files.readAllLines(config)) {
+                int equals = line.indexOf('=');
+                if (equals < 0) {
+                    continue;
+                }
+                String key = line.substring(0, equals).trim();
+                String value = line.substring(equals + 1).trim();
+                if (key.equals("executable") && !value.isEmpty()) {
+                    return value;
+                }
+                if (key.equals("home") && !value.isEmpty()) {
+                    home = value;
+                }
+            }
+        } catch (IOException unreadable) {
+            return "";
+        }
+        if (home == null) {
+            return "";
+        }
+        String name = Path.of(System.getProperty("jy3.executable", "jy3")).getFileName() == null
+                ? "jy3"
+                : Path.of(System.getProperty("jy3.executable", "jy3")).getFileName().toString();
+        return Path.of(home).resolve(name).toString();
     }
 
     /** {@code <prefix>/bin/jy3}: the installation root is the directory above {@code bin}. */

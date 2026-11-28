@@ -61,12 +61,49 @@ tasks.named<org.gradle.jvm.application.tasks.CreateStartScripts>("startScripts")
         require(text.contains(anchor)) {
             "the unix start script no longer carries the classpath argument: $script"
         }
+        val appHome =
+                "APP_HOME=\$( cd -P \"\${APP_HOME:-./}..\" > /dev/null && printf '%s\\n' \"\$PWD\" ) || exit"
+        require(text.contains(appHome)) {
+            "the unix start script no longer computes APP_HOME: $script"
+        }
+        // A virtual environment places a copy (or a link) of this script in `<env>/bin` beside a
+        // `pyvenv.cfg`. The environment's prefixes differ from the installation's, but the jars and
+        // the standard library still come from the installation named in that file, so APP_HOME is
+        // redirected there while the four prefixes are handed to the runtime separately.
+        val venv = """
+            |# A pyvenv.cfg beside the invoked script makes this a virtual environment: prefixes point
+            |# at the environment, while the installation it was made from supplies the class path.
+            |JY3_INVOKED_HOME=${'$'}( cd "${'$'}( dirname "${'$'}0" )" > /dev/null 2>&1 && printf '%s\n' "${'$'}PWD" )
+            |JY3_PREFIX="${'$'}APP_HOME"
+            |JY3_BASE_PREFIX="${'$'}APP_HOME"
+            |JY3_EXECUTABLE="${'$'}APP_HOME/bin/jy3"
+            |JY3_BASE_EXECUTABLE="${'$'}JY3_EXECUTABLE"
+            |if [ -f "${'$'}JY3_INVOKED_HOME/../pyvenv.cfg" ]; then
+            |    JY3_PREFIX=${'$'}( cd "${'$'}JY3_INVOKED_HOME/.." > /dev/null 2>&1 && printf '%s\n' "${'$'}PWD" )
+            |    JY3_EXECUTABLE="${'$'}JY3_INVOKED_HOME/${'$'}( basename "${'$'}0" )"
+            |    JY3_BASE_EXECUTABLE=${'$'}( sed -n 's/^executable = //p' "${'$'}JY3_PREFIX/pyvenv.cfg" 2>/dev/null | tail -n 1 )
+            |    if [ -z "${'$'}JY3_BASE_EXECUTABLE" ]; then
+            |        JY3_BASE_HOME=${'$'}( sed -n 's/^home = //p' "${'$'}JY3_PREFIX/pyvenv.cfg" 2>/dev/null | tail -n 1 )
+            |        if [ -n "${'$'}JY3_BASE_HOME" ]; then
+            |            JY3_BASE_EXECUTABLE="${'$'}JY3_BASE_HOME/${'$'}( basename "${'$'}0" )"
+            |        fi
+            |    fi
+            |    if [ -n "${'$'}JY3_BASE_EXECUTABLE" ]; then
+            |        JY3_BASE_PREFIX=${'$'}( dirname "${'$'}( dirname "${'$'}JY3_BASE_EXECUTABLE" )" )
+            |        APP_HOME="${'$'}JY3_BASE_PREFIX"
+            |    fi
+            |fi
+            |""".trimMargin()
         script.writeText(
-                text.replace(
-                        anchor,
-                        "        \"-Djy3.prefix=\$APP_HOME\" \\\n"
-                                + "        \"-Djy3.executable=\$APP_HOME/bin/jy3\" \\\n" + anchor
-                )
+                text.replace(appHome, appHome + "\n" + venv)
+                        .replace(
+                                anchor,
+                                "        \"-Djy3.prefix=\$JY3_PREFIX\" \\\n"
+                                        + "        \"-Djy3.base_prefix=\$JY3_BASE_PREFIX\" \\\n"
+                                        + "        \"-Djy3.executable=\$JY3_EXECUTABLE\" \\\n"
+                                        + "        \"-Djy3.base_executable=\$JY3_BASE_EXECUTABLE\" \\\n"
+                                        + anchor
+                        )
         )
     }
 }

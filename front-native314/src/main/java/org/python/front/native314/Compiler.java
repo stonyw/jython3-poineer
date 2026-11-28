@@ -409,6 +409,12 @@ public final class Compiler {
                 return annotationByNode.get(node);
             }
             annotationResolved.add(node);
+            Symtable.Entry own = functionEntry.functionAnnotations;
+            if (own != null && own.signatureAnnotations && !usedFunctions.contains(own)) {
+                usedFunctions.add(own);
+                annotationByNode.put(node, own);
+                return own;
+            }
             int at = entry.children.indexOf(functionEntry);
             if (at <= 0) {
                 return null;
@@ -593,6 +599,12 @@ public final class Compiler {
     /** Where {@code SyntaxWarning}s go, or {@code null} when the caller does not collect them. */
     private List<CompileWarning> warnings;
 
+    /** Whether {@code from __future__ import annotations} turns every annotation into text. */
+    private boolean futureAnnotations;
+
+    /** The caller's {@code compile()} flags, of which only the future flags are read here. */
+    private int compileFlags;
+
     /** The innermost control-flow context, mirroring CPython's AST pre-processing stack. */
     private final Deque<ControlContext> controlContexts = new ArrayDeque<>();
 
@@ -624,8 +636,21 @@ public final class Compiler {
      */
     public static NativeCode compile(
             Ast root, String fileName, List<CompileWarning> warnings) {
+        return compile(root, fileName, warnings, 0);
+    }
+
+    /**
+     * Compiles one parsed root with the caller's {@code compile()} flags.
+     *
+     * <p>Only the future flags matter here: {@code CO_FUTURE_ANNOTATIONS} makes annotations text
+     * even when the source carries no {@code from __future__ import annotations} line, which is how
+     * {@code compile(src, flags=__future__.annotations.compiler_flag)} behaves in the reference.
+     */
+    public static NativeCode compile(
+            Ast root, String fileName, List<CompileWarning> warnings, int flags) {
         Compiler compiler = new Compiler(fileName);
         compiler.warnings = warnings;
+        compiler.compileFlags = flags;
         if (warnings != null) {
             compiler.warnControlFlowInFinally(root);
         }
@@ -751,11 +776,12 @@ public final class Compiler {
 
     private NativeCode compileModule(Ast module) {
         List<Object> body = seq(module.field("body"));
-        Symtable table = Symtable.build(module, fileName);
+        Symtable table = Symtable.build(module, fileName, compileFlags);
+        futureAnnotations = table.futureAnnotations();
         scope = new Scope(null, table.top(), "<module>", body);
         builder = scope.builder;
 
-        List<Ast> annotations = scanAnnotations(body);
+        List<Ast> annotations = futureAnnotations ? List.of() : scanAnnotations(body);
         Annotation annotate =
                 annotations.isEmpty()
                         ? null
@@ -776,6 +802,10 @@ public final class Compiler {
             builder.at(module);
             builder.emit(Opcodes.BUILD_SET, 0);
             builder.emit(Opcodes.STORE_NAME, builder.addName("__conditional_annotations__"));
+        }
+        if (futureAnnotations && scope.entry.annotationsUsed) {
+            builder.at(module);
+            builder.emit(Opcodes.SETUP_ANNOTATIONS);
         }
         int start = 0;
         if (docstring != null) {
@@ -816,11 +846,12 @@ public final class Compiler {
      */
     private NativeCode compileInteractive(Ast interactive) {
         List<Object> body = seq(interactive.field("body"));
-        Symtable table = Symtable.build(interactive, fileName);
+        Symtable table = Symtable.build(interactive, fileName, compileFlags);
+        futureAnnotations = table.futureAnnotations();
         scope = new Scope(null, table.top(), "<module>", body);
         builder = scope.builder;
 
-        List<Ast> annotations = scanAnnotations(body);
+        List<Ast> annotations = futureAnnotations ? List.of() : scanAnnotations(body);
         Annotation annotate =
                 annotations.isEmpty()
                         ? null
@@ -841,6 +872,10 @@ public final class Compiler {
             builder.at(interactive);
             builder.emit(Opcodes.BUILD_SET, 0);
             builder.emit(Opcodes.STORE_NAME, builder.addName("__conditional_annotations__"));
+        }
+        if (futureAnnotations && scope.entry.annotationsUsed) {
+            builder.at(interactive);
+            builder.emit(Opcodes.SETUP_ANNOTATIONS);
         }
         for (Object statement : body) {
             statement(ast(statement));
@@ -891,6 +926,11 @@ public final class Compiler {
         return build(owner, qualName, firstLine, flags);
     }
 
+    /** Adds the future flag every code object carries when annotations are strings. */
+    private int codeFlags(int flags) {
+        return futureAnnotations ? flags | Symtable.CO_FUTURE_ANNOTATIONS : flags;
+    }
+
     private NativeCode build(Scope owner, String qualName, int firstLine, int flags) {
         return builder.build(
                 fileName,
@@ -900,7 +940,7 @@ public final class Compiler {
                 0,
                 0,
                 0,
-                flags,
+                codeFlags(flags),
                 owner.varNames,
                 owner.cellVars,
                 owner.freeVars);
@@ -1141,6 +1181,21 @@ public final class Compiler {
             if (value != null) {
                 expression(ast(value));
                 storeName(target, str(target.field("id")));
+            }
+            if (futureAnnotations) {
+                // `from __future__ import annotations` replaces the annotate function with a direct
+                // store of the annotation's text into the namespace's `__annotations__` dict, which
+                // SETUP_ANNOTATIONS created at the top of the body.
+                if (scope.module || scope.classBody) {
+                    builder.at(node);
+                    builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyStr.of(
+                            AnnotationText.text(ast(node.field("annotation"))))));
+                    builder.emit(Opcodes.LOAD_NAME, builder.addName("__annotations__"));
+                    builder.emit(Opcodes.LOAD_CONST,
+                            builder.addConst(PyStr.of(mangle(str(target.field("id"))))));
+                    builder.emit(Opcodes.STORE_SUBSCR);
+                }
+                return;
             }
             Integer index = annotationIndex.get(node);
             if (index != null && marksAnnotation(node)) {
@@ -3231,7 +3286,7 @@ public final class Compiler {
                         1,
                         1,
                         0,
-                        flags,
+                        codeFlags(flags),
                         scope.varNames,
                         scope.cellVars,
                         scope.freeVars);
@@ -3434,7 +3489,7 @@ public final class Compiler {
                 argCount,
                 0,
                 0,
-                flags,
+                codeFlags(flags),
                 scope.varNames,
                 scope.cellVars,
                 scope.freeVars);
@@ -3807,7 +3862,7 @@ public final class Compiler {
         inExceptStar = false;
         annotationIndex = new IdentityHashMap<>();
         conditionalAnnotations = Collections.newSetFromMap(new IdentityHashMap<>());
-        List<Ast> annotations = scanAnnotations(body);
+        List<Ast> annotations = futureAnnotations ? List.of() : scanAnnotations(body);
 
         String docstring = docString(body);
         builder.atLine(firstLine);
@@ -3838,6 +3893,9 @@ public final class Compiler {
         if (inner.cellVars.contains("__conditional_annotations__")) {
             builder.emit(Opcodes.BUILD_SET, 0);
             builder.emit(Opcodes.STORE_DEREF, inner.slot("__conditional_annotations__"));
+        }
+        if (futureAnnotations && entry.annotationsUsed) {
+            builder.emit(Opcodes.SETUP_ANNOTATIONS);
         }
         int start = 0;
         if (docstring != null) {
@@ -3906,7 +3964,7 @@ public final class Compiler {
                         0,
                         0,
                         0,
-                        0,
+                        codeFlags(0),
                         inner.varNames,
                         inner.cellVars,
                         inner.freeVars);
@@ -4059,7 +4117,12 @@ public final class Compiler {
             collectSignatureAnnotations(arguments, returns, keys, values);
             for (int i = 0; i < keys.size(); i++) {
                 builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyStr.of(keys.get(i))));
-                annotationExpression(values.get(i));
+                if (futureAnnotations) {
+                    builder.emit(Opcodes.LOAD_CONST, builder.addConst(
+                            PyStr.of(AnnotationText.text(values.get(i)))));
+                } else {
+                    annotationExpression(values.get(i));
+                }
             }
             builder.emit(Opcodes.BUILD_MAP, keys.size());
         } else {
@@ -4116,7 +4179,7 @@ public final class Compiler {
                         1,
                         1,
                         0,
-                        flags,
+                        codeFlags(flags),
                         inner.varNames,
                         inner.cellVars,
                         inner.freeVars);
@@ -4338,7 +4401,7 @@ public final class Compiler {
                         argCount,
                         posOnlyCount,
                         kwOnlyCount,
-                        flags,
+                        codeFlags(flags),
                         inner.varNames,
                         inner.cellVars,
                         inner.freeVars);
@@ -5028,7 +5091,7 @@ public final class Compiler {
                         1,
                         0,
                         0,
-                        flags,
+                        codeFlags(flags),
                         inner.varNames,
                         inner.cellVars,
                         inner.freeVars);
@@ -5260,7 +5323,7 @@ public final class Compiler {
                         1,
                         0,
                         0,
-                        flags,
+                        codeFlags(flags),
                         inner.varNames,
                         inner.cellVars,
                         inner.freeVars);

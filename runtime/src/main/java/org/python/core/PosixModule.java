@@ -259,14 +259,19 @@ final class PosixModule {
                         throw Slots.typeError(
                                 "open() missing required argument 'flags' (pos 2)");
                     }
-                    FsPath path = fsPath(values[0], "open");
+                    PyObject pathObject = Open.fspath(values[0]);
+                    FsPath path = fsPath(pathObject, "open");
+                    int flags = Numbers.asIndex(values[1]).intValue();
+                    // The reference raises the event before it looks at `dir_fd`, and a hook that
+                    // raises refuses the open; `os.open` reports no mode string, just the flags.
+                    PyRuntime.raiseAuditEvent(
+                            "open", pathObject, PyNone.INSTANCE, PyInt.of(flags));
                     if (values[3] != null && values[3] != PyNone.INSTANCE) {
                         throw Slots.notImplemented("open() with dir_fd");
                     }
                     if ("/dev/null".equals(path.text())) {
                         return PyInt.of(Fds.devnull());
                     }
-                    int flags = Numbers.asIndex(values[1]).intValue();
                     int access = flags & 3;
                     boolean write = access == 1 || access == 2;
                     boolean read = access == 0 || access == 2;

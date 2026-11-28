@@ -269,6 +269,7 @@ final class Scandir {
 
     /** The scandir argument must be a path; the wording names every kind the reference takes. */
     private static PyObject scandirPath(PyObject value) {
+        value = Open.fspath(value);
         if (value instanceof PyStr || value instanceof PyBytes) {
             return value;
         }

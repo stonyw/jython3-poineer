@@ -949,6 +949,15 @@ public final class PyRuntime {
         if (module != null) {
             return cached(module, dotted);
         }
+        // The reference raises `import` from `import_find_and_load` before any finder is consulted, and
+        // a hook that raises refuses the import. `filename` is only filled for extension modules.
+        raiseAuditEvent(
+                "import",
+                PyStr.of(dotted),
+                PyNone.INSTANCE,
+                sysAttribute("path"),
+                sysAttribute("meta_path"),
+                sysAttribute("path_hooks"));
         // `_ast` is a built-in that cannot be built at startup: its node classes are written in Python
         // and need the injected compiler, which is handed in after `startup()` runs. The first import
         // builds it, and every later one reads the mapping like any other module.
@@ -2338,17 +2347,20 @@ public final class PyRuntime {
         // `site` reads before it can finish and what `copyright` prints.
         sys.set("copyright", PyStr.of(COPYRIGHT));
         sys.set("executable", PyStr.of(executable()));
-        // A venv keeps the interpreter it was made from here; this runtime is never itself a venv, so
-        // the two names answer the same path, which is what `venv` copies into a new environment.
-        sys.set("_base_executable", PyStr.of(executable()));
-        sys.set("prefix", PyStr.of(System.getProperty("jy3.prefix", "")));
-        sys.set("base_prefix", PyStr.of(System.getProperty("jy3.prefix", "")));
+        // A venv keeps the interpreter it was made from here, which is what `venv` copies into a new
+        // environment; the launcher separates the two, and outside a venv both answer the same path.
+        sys.set("_base_executable",
+                PyStr.of(System.getProperty("jy3.base_executable", executable())));
+        String prefix = System.getProperty("jy3.prefix", "");
+        sys.set("prefix", PyStr.of(prefix));
+        sys.set("base_prefix",
+                PyStr.of(System.getProperty("jy3.base_prefix", prefix)));
         // A normal installation keeps both pairs equal, and `sysconfig` reads all four at module scope.
         // `PYTHONHOME` may name the executable prefix separately, which the launcher keeps apart.
-        String execPrefix =
-                System.getProperty("jy3.exec_prefix", System.getProperty("jy3.prefix", ""));
+        String execPrefix = System.getProperty("jy3.exec_prefix", prefix);
         sys.set("exec_prefix", PyStr.of(execPrefix));
-        sys.set("base_exec_prefix", PyStr.of(execPrefix));
+        sys.set("base_exec_prefix",
+                PyStr.of(System.getProperty("jy3.base_exec_prefix", execPrefix)));
         sys.set("platlibdir", PyStr.of("lib"));
         sys.set("version_info", PyVersionInfo.current());
         sys.set("hash_info", hashInfo());
@@ -3131,7 +3143,17 @@ public final class PyRuntime {
         return PyNone.INSTANCE;
     }
 
-    private static void audit(PyObject event, PyObject[] eventArgs) {
+    /**
+     * Raises an event this runtime itself emits, the way {@code PySys_Audit} does from C.
+     *
+     * <p>{@code open} and {@code import} are the two the reference raises inside the interpreter, and
+     * a hook that raises refuses the operation, so callers raise this before the work begins.
+     */
+    static void raiseAuditEvent(String event, PyObject... eventArgs) {
+        audit(PyStr.of(event), eventArgs);
+    }
+
+    static void audit(PyObject event, PyObject[] eventArgs) {
         if (auditHooks.isEmpty()) {
             return;
         }

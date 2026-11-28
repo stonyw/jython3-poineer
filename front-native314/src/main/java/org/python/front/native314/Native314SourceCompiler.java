@@ -66,7 +66,7 @@ public final class Native314SourceCompiler implements SourceCompiler {
         } catch (ParseError error) {
             throw Native314AstParser.refuse(error);
         }
-        return codeOf(root, fileName);
+        return codeOf(root, fileName, flags);
     }
 
     @Override
@@ -114,7 +114,7 @@ public final class Native314SourceCompiler implements SourceCompiler {
             int featureVersion) {
         checkMode(mode, fileName);
         checkFeatureVersion(featureVersion, fileName);
-        return codeOf(TreeSource.compile(tree, fileName, mode), fileName);
+        return codeOf(TreeSource.compile(tree, fileName, mode), fileName, flags);
     }
 
     @Override
@@ -154,9 +154,9 @@ public final class Native314SourceCompiler implements SourceCompiler {
      * {@code SyntaxError}s are also {@code ParseError}, while its remaining {@link CompileError}s are
      * the constructs it still refuses.
      */
-    private static PyCode codeOf(Ast root, String fileName) {
+    private static PyCode codeOf(Ast root, String fileName, int flags) {
         try {
-            return Compiler.compile(root, fileName);
+            return Compiler.compile(root, fileName, null, flags);
         } catch (ParseError error) {
             throw Native314AstParser.refuse(error);
         } catch (CompileError error) {

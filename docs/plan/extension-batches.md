@@ -445,3 +445,37 @@ M6-f 的执行级普查里，`test.test_tokenize` 是失败面最集中的单套
   builtin 类型未接 `__len__` 槽；⑤ `nb_workers` 的 bounds 回 `(0,0)`（无多线程后端），
   多线程用例转为 skip。这些连同实现事实记入
   [hard-walls-and-deviations.md](hard-walls-and-deviations.md) §3.12。
+
+## 8. M6-i：P1 残余三项（2026-11-28）
+
+来源：M6-e 的 P1 清单（`venv`、`from __future__ import annotations`、审计事件源）在 P0 收尾后仍是
+具名缺口，三项都能在纯 JVM 口径下收口，因此另起一批而不是继续挂在 M6-e 的余项里。
+
+| 切片 | 内容 | 验收 |
+|---|---|---|
+| 1 | `venv` 三件：启动脚本在 `$0` 目录识别 `pyvenv.cfg`（复制件与符号链接件同一逻辑），把 `-Djy3.prefix` 换成四组属性（`prefix`／`base_prefix`／`executable`／`base_executable`）；运行时的 `basePrefix` 负责标准库，`sysconfig` 的 `venv` scheme 生效 | `test_venv` 42 例由 **4F/16E/10S** 收敛到 **1E/10S**；`venv/bin/jy3` 与 `--symlinks` 两条路都实测 `sys.prefix`＝venv、`base_prefix`＝安装根、`purelib` 指向 venv |
+| 2 | `from __future__ import annotations`：symtable 的 future 标志进编译器，注解改为 `_PyAST_ExprAsUnicode` 文本（新增 `AnnotationText` 移植 `ast_unparse.c` 的表达式面）；模块/类体发 `SETUP_ANNOTATIONS` 并直接写入 `__annotations__`，函数仍留 `__annotate__` 但返回字符串；`compile(flags=CO_FUTURE_ANNOTATIONS)` 同解 | 参考 `test_future_stmt/test_future` **23 例 22 ok**（余 1 例是 REPL 的 `barry_as_FLUFL` 继承，另记）；新增编译语料 `10_future_annotations.py`（类/函数注解、模块无 `__annotate__`、source/flag 两条 `co_flags`）；46 种注解写法与参考逐字节一致 |
+| 3 | 审计事件源：`open`（`builtins.open`／`_io.FileIO`／`os.open`）与 `import` 按参考参数抛事件，钩子抛异常即拒绝操作 | 探针实测 `open` 报 `(path, mode, flags)`（`'rb'` 归一到 `'r'`）、`import` 报 `(name, None, sys.path, sys.meta_path, sys.path_hooks)`；阻塞钩子使 `open` 抛 `RuntimeError` |
+
+**完成情况（2026-11-28）**：三片全部落地。关键实现事实：
+
+- 启动脚本的 venv 段在 `APP_HOME` 计算之后、`CLASSPATH` 之前插入：`JY3_INVOKED_HOME` 取 `$0` 所在目录
+  （不解析最终符号链接），`pyvenv.cfg` 的 `executable =` 行给出安装路径，`home =` 行兜底；`APP_HOME`
+  改指安装根供 jar 使用，四个前缀另行传给运行时。`jy3.layout()` 在没有属性时也直接读
+  `pyvenv.cfg`，`java -cp ... jy3` 的嵌入路径因此与脚本路径同解。
+- 注解文本的括号/优先级、`repr` 取值、f-string/t-string 重建按 `ast_unparse.c` 的 `PR_TEST` 模式移植；
+  future 下模块/类体的 `annAssign` 在值之后 `LOAD_CONST <text>; LOAD_NAME __annotations__; 名字; STORE_SUBSCR`，
+  `SETUP_ANNOTATIONS` 在条件注解集合之后（与参考的 `codegen_body` 次序一致）。
+- 审计事件从 `PyRuntime.raiseAuditEvent` 统一抛出；`open` 的 flags 按 `_io/fileio.c` 的组合
+  （macOS 数值，含 `O_CLOEXEC`），`import` 在 `importModule` 的缓存未命中处抛，内置模块与 `find`
+  路径都覆盖。
+- 顺带修 `Open.fspath` 走 `Specials.member`（内建 `os.DirEntry` 的 `__fspath__` 原先查不到，
+  `shutil.copytree` 的 3.14 快速路径因此失败）与 `Scandir.scandirPath` 先做 `fspath` 转换。
+
+**具名余项**：① `test_venv.test_zippath_from_non_installed_posix` 仍在 —— 它把 `sys.executable`
+复制成一个「非安装布局」的解释器，而本运行时的可执行体是启动脚本 + jar，单文件复制无法自举；
+按「发行形态不支持单文件自举」具名。② `test_future` 的 REPL 例要求交互式 future 标志跨行继承
+（`barry_as_FLUFL`），属 REPL 的 future 状态，不是注解面。③ `test_audit` 整体仍被 `-X utf8`
+挡在子进程启动处，且 `SSLContext.load_dh_params` 走 Java 直读不发 `open` 事件，属既有 `_ssl`
+缺口；本轮验收以事件探针与阻塞钩子为准。三处都记入
+[hard-walls-and-deviations.md](hard-walls-and-deviations.md) §3.13。

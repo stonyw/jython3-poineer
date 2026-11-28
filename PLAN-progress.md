@@ -6261,3 +6261,34 @@ Java 侧 `_tokenize.TokenizerIter`（3.14 的 `tokenize`／`generate_tokens` 已
   见 `hard-walls-and-deviations.md` §3.12。
 
 **门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
+
+
+## M6-i 切片 1–3：P1 残余三项（2026-11-28）
+
+**起点**：M6-e 的 P1 清单余下 `venv` 三件、`from __future__ import annotations`、审计事件源；
+`test_venv` 42 例 4F/16E/10S，future 导入下注解仍按 PEP 649 求值，`open`／`import` 实测 0 事件。
+
+- 切片 1（venv）：`startScripts` 在 `APP_HOME` 之后插入 venv 段——`JY3_INVOKED_HOME` 取 `$0` 目录，
+  `../pyvenv.cfg` 存在时 `JY3_PREFIX` 取 venv、`executable =`/`home =` 行给出安装根，`APP_HOME`
+  改指安装根供 `CLASSPATH`；`-Djy3.prefix` 扩成 `prefix`／`base_prefix`／`executable`／
+  `base_executable` 四组。`jy3.layout()` 无属性时自读 `pyvenv.cfg`，标准库目录改按 `basePrefix`；
+  `PyRuntime` 写 `base_prefix`／`base_exec_prefix`／`_base_executable`。**终点：42 ran / 1E / 10S**
+  （余项为非安装布局的单文件自举）。顺带：`Open.fspath` 改走 `Specials.member`（内建 `DirEntry`
+  原先查不到 `__fspath__`），`Scandir.scandirPath` 先做 fspath。
+- 切片 2（future annotations）：`Symtable.futureAnnotations()` 进编译器；新增 `AnnotationText`
+  移植 `ast_unparse.c` 的表达式面（`PR_TEST` 优先级、常量 repr、f-string/t-string 重建）；
+  future 下模块/类体发 `SETUP_ANNOTATIONS` 并在简单 `AnnAssign` 上直接 `STORE_SUBSCR` 字符串，
+  函数仍建 `__annotate__` 但值为常量字符串；`compile(flags=CO_FUTURE_ANNOTATIONS)` 经
+  `Native314SourceCompiler` 传入，`co_flags` 与参考同带该位；函数注解块改由 entry 直连
+  （future 下符号表不把注解块挂进 children，旧的兄弟扫描失效）。**终点：`test_future` 23 例 22 ok**
+  （余例为 REPL 的 `barry_as_FLUFL` 跨行继承）；新增编译语料 `10_future_annotations.py`，
+  46 种注解写法与参考逐字节一致。
+- 切片 3（审计事件）：`PyRuntime.raiseAuditEvent`；`builtins.open` 报 `(path, rawmode, flags)`
+  （`rawmode` 按 `_io.open` 的 `x r w a +` 重建，`'rb'`→`'r'`），`_io.FileIO` 报调用方原文，
+  `os.open` 报 `(path, None, flags)`；`import` 在 `importModule` 缓存未命中处报
+  `(name, None, sys.path, sys.meta_path, sys.path_hooks)`。阻塞钩子使 `open` 抛 `RuntimeError`。
+
+**具名余项**：`test_zippath_from_non_installed_posix`（单文件自举）、`test_future` 的 REPL 例、
+`test_audit` 的 `-X utf8` 与 `_ssl` 直读三条，见 `hard-walls-and-deviations.md` §3.13。
+
+**门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。

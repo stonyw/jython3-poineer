@@ -16,7 +16,7 @@
 4. **`gettrace`／`settrace`**——参考：解释器逐行／逐调用／逐返回触发 Python 层钩子，`f_trace` 与 `f_trace_lines` 控制粒度，`sys.gettrace()` 交出当前钩子。我方：执行体是 Java 指令循环，没有等价钩子面，`sys.gettrace()` 恒 `None`；用 JVM 的 `Monitoring` 造假不可接受（那是另一套事件模型）。影响：`test_builtin` 早期 14 条 doctest 噪声（全部落在 `doctest.py:1552` 的 `sys.gettrace()`）与 `test_generators` 早期 9 条；七判据里这些条目已被其他断点先挡下，故终值表不再单列，但任何用 `settrace` 观察帧生命周期的用例都不可能通过。
 5. **`fork`／`exec`／`posix_spawn` 与 `subprocess` 的 spawn 路径**——参考：`fork(2)` 复制地址空间、`exec(2)` 换映像、`posix_spawn(3)` 一步起子进程，`os.fork` 在子侧返回 0。我方：一个 JVM 进程只有一个地址空间，无法复制出第二个；`subprocess` 因此走 `ProcessBuilder` 另起 JVM（`close_fds`／`pass_fds`／信号处置无对应可做之事，`fcntl` 缺失使 `_USE_POSIX_SPAWN` 恒 False，pid 是 Java 进程的 pid）。影响：`test_os` 里 `fork`／`exec`／`posix_spawn`／`spawn*` 与 `subprocess` 的子进程用例、`_posixsubprocess` 的 4／7；这类用例在 M5 里列为明确不做，理由即本条。
 6. **`chmod` 的 SUID／SGID／sticky**——参考：`chmod(2)` 能设 `0o4000`／`0o2000`／`0o1000`，`stat` 读回也在。我方：`Files.setPosixFilePermissions` 只有 rwx 九位，三组特殊位无处安放，已在 `permissions(int)` 处丢弃并注释具名。影响：`test_os`／`test_stat` 里 chmod 特殊位与 `S_ISUID` 一类断言。
-7. **`st_blksize`／`st_blocks`／`st_gen`**——参考：由 `stat(2)` 填。我方：`BasicFileAttributes` 无对应字段，`os.stat_result` 的 `n_unnamed_fields` 因此 3 vs 0（语料只打印 `n_sequence_fields`）。影响：`test_stat` 与 `test_os` 中读这些字段的用例；`os.symlink` 仍缺（`readlink` 已有），`test_broken_symlink` 一类仍 err。
+7. **`st_blksize`／`st_blocks`／`st_gen`**——参考：由 `stat(2)` 填。我方：`BasicFileAttributes` 无对应字段，`os.stat_result` 的 `n_unnamed_fields` 因此 3 vs 0（语料只打印 `n_sequence_fields`）。影响：`test_stat` 与 `test_os` 中读这些字段的用例。（`os.symlink`／`readlink` 已落地，原记「symlink 仍缺」已作废，见 §3.13。）
 8. **`zlib` 的 windowBits**——参考：`compressobj(wbits=9..15)` 与 `zlib.decompress(wbits=…)` 由系统 zlib 支持 8–15／−15…／25–31 全套窗口。我方：JVM 的 `java.util.zip.Deflater`／`Inflater` 不暴露 windowBits，只按 15 位窗口压缩，故 `wbits` 9–14／25–30 只保证可解压、压缩字节与参考不同；`Z_RLE`／`Z_FIXED` 抛 `NotImplementedError`。影响：`test_zlib` 的窗口位与策略用例、`test_zipfile`／`test_gzip` 里依赖精确压缩字节的少数断言。
 9. **`_md5.md5` 一类的独立 PyType——已实现（M6-c 切片 2，2026-11-22）**——参考：`_md5`／`_sha1`／`_sha2`／`_sha3`／`_blake2` 各自导出本族构造器类型（`_md5.md5`、`_sha2.SHA256Type`、`_sha3.shake_128`…），`repr` 与参数错误前缀各自带类型名。我方：这些类型已逐一带名建立（`filedUnder` 到参考的模块与名字），实例的 `type()`、`__module__`、`repr`、arity 前缀、`_md5.MD5Type`／`_sha1.SHA1Type`／`_sha2.SHA*Type` 别名均与参考一致；`_sha3` 六个类型同时是构造器，并带 `_rate_bits`／`_capacity_bits`／`_suffix`；`_blake2.blake2b/blake2s` 的 `SALT_SIZE`／`PERSON_SIZE`／`MAX_DIGEST_SIZE`／`MAX_KEY_SIZE` 与 `string=` 别名、`leaf_size`／`node_offset` 越界报错也已对齐；`_hashlib._constructors` 为 mappingproxy。16 个算法的差分探针（构造器身份、实例类型、摘要、repr、arity、clinic 报错顺序）在 jy3 与 3.14.10 下仅余 3 处差异，均已具名：① 类型对象的 `__doc__` 不是 str（参考有文档）；② `_sha2.sha512_224/256` 与 `SHA512_224Type`／`SHA512_256Type` 是我方超集（参考 3.14.10 不存在）；③ sha512_224 摘要行随之多出。影响：`test_hashlib` 的类型身份与 clinic 断言已转 ok；`test_hmac` 的 `<hmac.HMAC object at …>` repr 属 HMAC 自身缺口，非本条。
 10. **asyncgen hooks 在 `gc.collect()` 安全点兑现**——参考：`firstiter` 在 hooks 首次初始化时调用（`asend`／`athrow`／`aclose` 入口），`finalizer` 在对象被回收时调用，并把活的生成器对象交回。我方：`firstiter` 的调用点、finalizer 的捕获时机（先记 finalizer 再调 `firstiter`）与参考一致；`finalizer` 在 `gc.collect()` 请求的收集之后兑现——`System.gc()` 后扫死亡弱引用，与 weakref 回调同一安全点。JVM 不能把已回收对象交回，故钩子收到的是同一 frame engine 上的**新包装对象**（同一身体、同一帧、不同 identity）；没有 finalizer 的未完成身体在死亡时由运行时直接 close，`finally` 照常执行。影响：`test_asyncio` 的 asyncgen 终结两例（`test_asyncgen_finalization_by_gc` 与线程池变体）由 fail 转 ok；`_asyncgens` 里旧对象的弱引用已死，`discard` 的 identity 不匹配无观察效果；若钩子把收到的对象与外部保存的对象做 `is` 比较会不同。GC 时机仍只在显式 `gc.collect()` 兑现，没有参考那样的自动触发。
@@ -428,28 +428,29 @@ JDK 21 首次加载的原生访问提示，以及与 CPython `sqlite3` 的差异
 `lastrowid=2`、`columns ['id','name','price']`。驱动**不默认捆绑**：它自带平台原生库，与 D10 的
 纯 Java 底线不同，默认捆绑属另一个依赖决策。
 
-### 3.13 `pip`／`ensurepip` 已落地，`venv` 与 `from __future__ import annotations` 仍缺（2026-11-26）
+### 3.13 `venv`、`from __future__ import annotations` 与审计事件源（2026-11-26 具名，2026-11-28 收口）
 
 `jy3 -m ensurepip`／`jy3 -m pip` 已能引导与安装本地 wheel（`test_ensurepip` 32/32），逐条修复与实测见
-`PLAN-progress.md`「P1 第 1 项」。下面三件事仍是具名缺口，不是本轮能顺带补的：
+`PLAN-progress.md`「P1 第 1 项」。本节三条缺口已由 M6-i 切片 1–3 补齐，余项如下（都不是可顺带补的实现缺口）：
 
-- **`venv`（`python -m venv`）**：参考在 POSIX 上 `os.symlink` 建解释器链接，venv 里的
-  `bin/python` 就是链接、`pyvenv.cfg` 与可执行文件同目录，`getpath` 据此把 `sys.prefix` 换成 venv。
-  本运行时：① `os.symlink` 缺席（§1 第 7 条），`venv` 退回复制；② `bin/jy3` 是 Gradle 的 POSIX
-  启动脚本，复制件按 `$0` 求 `APP_HOME`，于是 `java -classpath <venv>/lib/...` 找不到 jar；③ 启动器
-  固定 `-Djy3.prefix=$APP_HOME`，没有 `pyvenv.cfg` 识别，符号链接回去也仍是 base prefix。
-  `test_venv` 现 42 ran／12 ok／4F／16E／10S，余项全部落在这三条上（`EnsurePipTest` 4 例同源）。
-  下一片的验收面：`os.symlink` + 启动器在 `$0` 目录查 `pyvenv.cfg` 并分别传 `jy3.prefix`／
-  `jy3.base_prefix`，`sys.executable` 取 venv 内的名字。
-- **`from __future__ import annotations`**：本运行时编译器不读 future 标志，一律产 PEP 649 的
-  `__annotate_func__`；参考在 future 导入下把注解按字符串存进 `__annotations__`（PEP 563 兼容面）。
-  影响：类体注解里写 `TYPE_CHECKING` 才导入的名字时，参考的 `__annotations__` 是字符串，本运行时按
-  PEP 649 求值、可能 `NameError`。`typing.NamedTuple` 的创建期已由 `FORMAT_FORWARDREF` 补齐（见
-  `PLAN-progress.md` 第 7 条），不再是 blocker；要补的是编译器侧（检测 future 标志 + 注解字符串化，
-  需要 AST→源码文本），属独立切片。
-- **审计事件源**：`sys.addaudithook` 已登记、`sys.audit` 已按序回调；运行时自身（`open`、`import`、
-  `subprocess` 等）不抛事件。`pip` 的 `_prevent_import_hook` 因此不会触发，功能上等价于「钩子永不
-  命中」，但任何依赖 `import`／`open` 事件的用例都看不到。`chmod` 的 `follow_symlinks=False` 也按
+- **`venv`**：启动脚本在 `$0` 目录查 `../pyvenv.cfg`，`executable =`（`home =` 兜底）给出安装根，
+  于是 `APP_HOME` 供 `CLASSPATH`、四个前缀分别传 `jy3.prefix`／`jy3.base_prefix`／
+  `jy3.executable`／`jy3.base_executable`；标准库按 `base_prefix` 定位，`sysconfig` 走 `venv` scheme。
+  `os.symlink` 早已落地（§1 第 7 条曾记缺席，已作废），`--symlinks` 与复制两条路都实测。
+  `test_venv` 42 例由 4F/16E/10S 收敛到 **1E/10S**。余项 `test_zippath_from_non_installed_posix`：
+  它把 `sys.executable` 复制成一个只有自身与标准库的「非安装布局」解释器；本运行时的可执行体是
+  启动脚本 + jar，单文件复制无法自举，按发行形态具名，不在脚本里硬编码构建路径来伪造。
+- **`from __future__ import annotations`**：编译器读取 symtable 的 future 标志，注解经 `AnnotationText`
+  （`ast_unparse.c` 的表达式面，`PR_TEST` 模式）转成源码文本；模块/类体发 `SETUP_ANNOTATIONS` 并直接
+  写入 `__annotations__`，函数仍建 `__annotate__` 但返回字符串；`compile(src, flags=__future__.annotations.compiler_flag)`
+  同解，`co_flags` 带 `CO_FUTURE_ANNOTATIONS`。参考 `test_future` 23 例 **22 ok**——余 1 例要求
+  REPL 的 future 标志跨行继承（`barry_as_FLUFL`），属 REPL 的 future 状态而非注解面。
+- **审计事件源**：`PyRuntime.raiseAuditEvent` 从 `builtins.open`（`rawmode` 按 `_io.open` 归一，
+  `'rb'`→`'r'`）、`_io.FileIO`（调用方原文）、`os.open`（`(path, None, flags)`）与 `importModule`
+  （`(name, None, sys.path, sys.meta_path, sys.path_hooks)`）抛出；钩子抛异常即拒绝操作。
+  仍有两条具名：`test_audit` 的子进程一律带 `-X utf8`（本运行时未实现该开关），以及
+  `SSLContext.load_dh_params` 由 `SslModule` 直接读文件、不经 Python 文件层，因此不抛 `open`——
+  两者分别是 `-X` 与既有 `_ssl` 的缺口，不是事件机制本身。`chmod` 的 `follow_symlinks=False` 仍按
   `NotImplementedError` 明确拒绝（`Files.setPosixFilePermissions` 只能跟随链接）。
 
 ### 3.14 Windows 平台：只有一个 POSIX 后端，且未在任何 Windows 主机上实测（2026-11-26）

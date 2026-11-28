@@ -1,0 +1,7 @@
+{"probe":"class_annotations","repr":"{'x': 'list[int]', 'y': \"'dict[str, int]'\"}"}
+{"probe":"function_annotations","repr":"{'a': 'int', 'b': 'str', 'return': 'C'}"}
+{"probe":"module_annotate_absent","repr":"True"}
+{"probe":"flag_annotations","repr":"{'w': 'int'}"}
+{"probe":"flag_annotate_absent","repr":"True"}
+{"probe":"source_flags","repr":"16777216"}
+{"probe":"flag_flags","repr":"16777216"}
