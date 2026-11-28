@@ -131,15 +131,38 @@ public final class Tokenizer {
     private int pStart = NULL_POS;
     private int pEnd = NULL_POS;
 
-    private Tokenizer(String source, boolean execInput) {
+    private Tokenizer(
+            String source,
+            boolean execInput,
+            java.util.function.BiConsumer<String, Integer> warnings) {
         this.lines = splitLines(source);
         this.execInput = execInput;
+        this.warnings = warnings;
+        // verify_identifier is skipped when tok_extra_tokens is set, i.e. for tokenize.
+        this.verifyIdentifiers = warnings != null;
         modes[0] = new Mode();
+    }
+
+    /** Warning sink for tokenizer-level diagnostics; {@code null} when not compiling. */
+    private final java.util.function.BiConsumer<String, Integer> warnings;
+
+    /** {@code !tok->tok_extra_tokens}: compile mode validates non-ASCII identifiers. */
+    private final boolean verifyIdentifiers;
+
+    /**
+     * {@code _PyTokenizer_translate_newlines}: source is read in universal-newline mode, so a lone
+     * {@code \r} is a line break and {@code \r\n} collapses to {@code \n}.
+     */
+    public static String translateNewlines(String source) {
+        if (source.indexOf('\r') < 0) {
+            return source;
+        }
+        return source.replace("\r\n", "\n").replace('\r', '\n');
     }
 
     /** Tokenizes decoded text, i.e. what {@code tokenize.generate_tokens} yields. */
     public static List<Token> tokenize(String source) {
-        return tokenize(source, true);
+        return tokenize(source, true, null);
     }
 
     /**
@@ -151,7 +174,15 @@ public final class Tokenizer {
      * into end-of-input in {@code exec}.
      */
     public static List<Token> tokenize(String source, boolean execInput) {
-        Tokenizer tokenizer = new Tokenizer(source, execInput);
+        return tokenize(source, execInput, null);
+    }
+
+    /** Tokenizes while forwarding syntax warnings to {@code warnings} ({@code null} to drop). */
+    public static List<Token> tokenize(
+            String source,
+            boolean execInput,
+            java.util.function.BiConsumer<String, Integer> warnings) {
+        Tokenizer tokenizer = new Tokenizer(source, execInput, warnings);
         tokenizer.run();
         return tokenizer.out;
     }
@@ -163,7 +194,8 @@ public final class Tokenizer {
     public static List<Token> tokenize(byte[] source) {
         SourceEncoding.Detection detection = SourceEncoding.detect(source);
         Tokenizer tokenizer =
-                new Tokenizer(SourceEncoding.decode(detection.data(), detection.encoding()), true);
+                new Tokenizer(
+                        SourceEncoding.decode(detection.data(), detection.encoding()), true, null);
         tokenizer.out.add(new Token(Tokens.ENCODING, detection.encoding(), 0, 0, 0, 0, ""));
         tokenizer.run();
         return tokenizer.out;
@@ -483,6 +515,7 @@ public final class Tokenizer {
                         c = nextc();
                     }
                     backup(c);
+                    verifyIdentifier();
                     pStart = start;
                     pEnd = cur;
                     return makeToken(Tokens.NAME);
@@ -831,15 +864,15 @@ public final class Tokenizer {
         } else if (sawU != 0 && sawR != 0) {
             reason = "'u' and 'r' prefixes are incompatible";
         } else if (sawB != 0 && sawF != 0) {
-            reason = "cannot combine a 'b' prefix with an 'f' prefix";
+            reason = "'b' and 'f' prefixes are incompatible";
         } else if (sawF != 0 && sawU != 0) {
-            reason = "cannot combine a 'u' prefix with an 'f' prefix";
+            reason = "'u' and 'f' prefixes are incompatible";
         } else if (sawF != 0 && sawT != 0) {
             reason = "'f' and 't' prefixes are incompatible";
         } else if (sawT != 0 && sawB != 0) {
-            reason = "cannot combine a 'b' prefix with a 't' prefix";
+            reason = "'b' and 't' prefixes are incompatible";
         } else if (sawT != 0 && sawU != 0) {
-            reason = "cannot combine a 'u' prefix with a 't' prefix";
+            reason = "'u' and 't' prefixes are incompatible";
         }
         if (reason != null) {
             throw knownRangeSyntaxError(start + 1 - lineStart, cur - lineStart, reason);
@@ -1125,7 +1158,11 @@ public final class Tokenizer {
                     peek = nextc();
                 }
                 if (peek == '{' || peek == '}') {
-                    // An invalid escape inside an f-string only warns; warnings are not modelled.
+                    // The backslash stays in the middle text and is decoded as a literal
+                    // backslash; since 3.12 the spelling raises a SyntaxWarning.
+                    if (!current.raw) {
+                        warnInvalidEscape(peek);
+                    }
                     backup(peek);
                     continue;
                 }
@@ -1152,6 +1189,18 @@ public final class Tokenizer {
 
     private static int middleType(Mode mode) {
         return mode.stringKind == TSTRING ? Tokens.TSTRING_MIDDLE : Tokens.FSTRING_MIDDLE;
+    }
+
+    /** {@code _PyTokenizer_warn_invalid_escape_sequence}: one warning, at the current line. */
+    private void warnInvalidEscape(int c) {
+        if (warnings == null) {
+            return;
+        }
+        warnings.accept(
+                "\"\\" + (char) c + "\" is an invalid escape sequence. "
+                        + "Such sequences will not work in the future. "
+                        + "Did you mean \"\\\\" + (char) c + "\"? A raw string is also an option.",
+                lineno);
     }
 
     private static char stringPrefix(Mode mode) {
@@ -1408,6 +1457,42 @@ public final class Tokenizer {
 
     private static int lower(int c) {
         return (c >= 'A' && c <= 'Z') ? c + ('a' - 'A') : c;
+    }
+
+    /**
+     * {@code verify_identifier}: a non-ASCII identifier must be XID_Start followed by
+     * XID_Continue. Java's Unicode identifier predicates are the closest built-in spelling of the
+     * same UAX #31 rules; a character only one side considers an identifier is the possible
+     * divergence.
+     */
+    private void verifyIdentifier() {
+        if (!verifyIdentifiers) {
+            return;
+        }
+        boolean nonAscii = false;
+        for (int i = start; i < cur; i++) {
+            if (buf[i] >= 128) {
+                nonAscii = true;
+                break;
+            }
+        }
+        if (!nonAscii) {
+            return;
+        }
+        boolean first = true;
+        for (int i = start; i < cur; i++) {
+            int ch = buf[i];
+            boolean valid = first
+                    ? Character.isUnicodeIdentifierStart(ch)
+                    : Character.isUnicodeIdentifierPart(ch);
+            if (!valid) {
+                if (isPrintable(ch)) {
+                    throw syntaxError(String.format("invalid character '%c' (U+%04X)", ch, ch));
+                }
+                throw syntaxError(String.format("invalid non-printable character U+%04X", ch));
+            }
+            first = false;
+        }
     }
 
     /**

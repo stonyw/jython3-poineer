@@ -103,7 +103,20 @@ final class Literal {
         if (body.equals("{{") || body.equals("}}")) {
             return body.substring(0, 1);
         }
+        if (!raw && endsWithLoneBackslash(body)) {
+            // A `\{` escape leaves the backslash at the end of the middle part; the reference
+            // keeps it literally (after warning) instead of treating it as a truncated escape.
+            return unescapeString(body.substring(0, body.length() - 1), false) + "\\";
+        }
         return unescapeString(body, raw);
+    }
+
+    private static boolean endsWithLoneBackslash(String body) {
+        int count = 0;
+        for (int i = body.length() - 1; i >= 0 && body.charAt(i) == '\\'; i--) {
+            count++;
+        }
+        return count % 2 == 1;
     }
 
     // ------------------------------------------------------------------ str

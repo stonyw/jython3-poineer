@@ -643,21 +643,18 @@ public final class jy3 {
             } else {
                 pending.append('\n').append(line);
             }
-            if (line.isBlank()) {
-                runPrompt(pending.toString(), optimize);
-                pending.setLength(0);
-                continue;
-            }
             String source = pending.toString();
             try {
                 PyCode code = PyRuntime.compileLauncherUnit(source, "<stdin>", "single", optimize);
-                if (waitsForBlankLine(source)) {
+                if (waitsForBlankLine(source) && !line.isBlank()) {
                     continue;
                 }
                 PyRuntime.execMain(code, "<stdin>");
                 pending.setLength(0);
             } catch (PyRaise raised) {
                 if (unfinished(raised)) {
+                    // A blank line inside brackets or a string is content, not the end of the
+                    // statement, so it is kept the same way a non-blank continuation is.
                     continue;
                 }
                 reportPromptError(raised);
@@ -707,7 +704,13 @@ public final class jy3 {
             "was never closed",
             "unexpected EOF while parsing",
             "unexpected EOF in multi-line statement",
-            "unterminated triple-quoted");
+            "unterminated triple-quoted",
+            // An f-string cut off by end-of-input reports the field it was in the middle of; the
+            // reference's PyCF_ALLOW_INCOMPLETE_INPUT keeps reading for the same cases.
+            "f-string: expecting",
+            "t-string: expecting",
+            "f-string: valid expression required before",
+            "t-string: valid expression required before");
 
     /**
      * Whether a complete block is nonetheless waiting for the blank line that closes it.

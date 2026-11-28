@@ -6435,3 +6435,41 @@ mode、`source_segment`/解析面、`literal_eval`/常量、`itertools`、`_ast`
   `test` 包（参考源码树才有），属测试夹具路径而非解析行为。
 
 **门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
+
+## M6-m 切片 3：`test_fstring` 语义面（2026-11-28）
+
+**起点**：切片 2 后 `test_fstring` 95 例 106F/5E，集中在空表达式、嵌套格式说明、`=` 调试文本、
+括号不匹配与转义告警。
+
+**改动**：
+- `ParserExpr.replacementField` 按 `invalid_fstring_replacement_field` 的九条备选重写：先行拒绝
+  `=`/`!`/`:`/`}`（`valid expression required before 'X'`），`annotated_rhs` 失败报
+  `expecting a valid expression after '{'`，随后依次校验 `=`、转换符（缺省/非法/紧邻）与 `:`；
+  相邻表达式先走 `invalid_expression` 的逗号提示；字段诊断为 `PyErr_Occurred()` 语义时改为 Fail，
+  让已到达的词法/括号错误胜出。
+- `formatSpec` 在 FSTRING_END/流结束时报 `expecting '}', or format specs`；`lambdef` 在
+  `lambda ... :` 后看到 FSTRING_MIDDLE 时报 `lambda expressions are not allowed without parentheses`。
+- `=` 调试文本按 `set_ftstring_expr` 剥离注释（保留换行），尾部空白保留；`f'{*a}'` 报
+  `can't use starred expression here`；字节串与 f-string 拼接报 `cannot mix bytes and nonbytes literals`。
+- `Peg` 增括号栈检查：compile 模式的 token 流不匹配时按参考报
+  `closing parenthesis ... does not match opening parenthesis ...`（跨行带 `on line N`），该错误在
+  `choose` 中优先于其后的 f-string EOF。
+- `Tokenizer`：`verify_identifier` 仅 compile 模式（tokenize 的 extra tokens 仍放行非 XID 名称）；
+  `\{`/`\}` 走 `_PyTokenizer_warn_invalid_escape_sequence` 文案；前缀冲突统一为
+  `'u' and 'b' prefixes are incompatible` 一族；`translateNewlines` 移到 `Parser.load`（compile
+  路径），tokenize 保留原始 `\r` 行文本。
+- `ParserExpr.warnInvalidEscapes`：f-string middle 与格式说明里的未知转义发 `SyntaxWarning`
+  （`\{`/`\}` 由 tokenizer 发，避免重复）；`Literal.decodeMiddle` 保留 `\{` 留在 middle 尾部的孤立
+  反斜杠，取值为 `'\\...'`。
+- `del f''` 在 eval 模式不再套用 del-target 文案（`start >= failed` 时返回 null），保持通用
+  `invalid syntax`；嵌入层 REPL 的未完成判据加入 f-string 诊断，且空行在未完成语句内视为内容。
+- `choose`：流末尾的通用拒绝让 EOF 形状胜出（`'{' was never closed`）；同一 f-string 内的词法
+  错误让解析器诊断胜出；`too many nested f-strings` 让位给解析器的逗号提示/通用
+  `invalid syntax`。
+
+**结果**：`test_fstring` 95 例全绿（0F/0E）；`test_ast` 维持 1F/3E；`test_tokenize` 132 例全绿。
+
+**已知偏差**：标识符 XID 校验用 Java 的 `Character.isUnicodeIdentifier*`，与 UAX #31 的边角字符
+可能不同（`test_issue31592` 继续按环境偏差保留）。
+
+**门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。

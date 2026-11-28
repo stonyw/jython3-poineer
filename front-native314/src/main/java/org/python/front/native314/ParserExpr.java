@@ -858,6 +858,89 @@ abstract class ParserExpr extends Peg {
                 pos - 1);
     }
 
+    private static boolean isEscapeChar(char c) {
+        return switch (c) {
+            case '\\', '\'', '"', 'a', 'b', 'f', 'n', 'r', 't', 'v', 'x', 'u', 'U', 'N',
+                 '0', '1', '2', '3', '4', '5', '6', '7' -> true;
+            default -> false;
+        };
+    }
+
+    /**
+     * {@code string_parser.c}'s invalid-escape pass: unknown escapes are a SyntaxWarning (a
+     * SyntaxError only when warnings are errors) and the backslash survives. Format specifier
+     * middles go through the same decoder, so {@code f"{x:¯\_(ツ)_/¯}"} warns here too.
+     */
+    private void warnInvalidEscapes(String body, Token token, boolean raw) {
+        if (raw || body.indexOf('\\') < 0) {
+            return;
+        }
+        int row = token.startRow();
+        int col = token.startCol();
+        int i = 0;
+        while (i < body.length()) {
+            char c = body.charAt(i);
+            if (c == '\n') {
+                row++;
+                col = 0;
+                i++;
+                continue;
+            }
+            if (c != '\\') {
+                col++;
+                i++;
+                continue;
+            }
+            if (i + 1 >= body.length()) {
+                // The `\{`/`\}` escape leaves a lone trailing backslash; the tokenizer warned.
+                return;
+            }
+            char escape = body.charAt(i + 1);
+            if (escape == '\n' || escape == '\r') {
+                i += 2;
+                if (escape == '\r' && i < body.length() && body.charAt(i) == '\n') {
+                    i++;
+                }
+                row++;
+                col = 0;
+                continue;
+            }
+            if (!isEscapeChar(escape) && escape != '{' && escape != '}') {
+                PyRuntime.issueCompileWarning(filename, row, "SyntaxWarning",
+                        "\"\\" + escape + "\" is an invalid escape sequence. "
+                                + "Such sequences will not work in the future. "
+                                + "Did you mean \"\\\\" + escape + "\"? A raw string is also an"
+                                + " option.");
+            }
+            i += 2;
+            col += 2;
+            if (escape == 'x') {
+                i += 2;
+                col += 2;
+            } else if (escape == 'u') {
+                i += 4;
+                col += 4;
+            } else if (escape == 'U') {
+                i += 8;
+                col += 8;
+            } else if (escape == 'N') {
+                while (i < body.length() && body.charAt(i) != '}') {
+                    if (body.charAt(i) == '\n') {
+                        row++;
+                        col = 0;
+                    } else {
+                        col++;
+                    }
+                    i++;
+                }
+                if (i < body.length()) {
+                    i++;
+                    col++;
+                }
+            }
+        }
+    }
+
     private Ast joinedStr(boolean template) {
         if (template) {
             requireFeature(14, "t-strings are");
@@ -877,6 +960,7 @@ abstract class ParserExpr extends Peg {
                 Token middle = tok();
                 String text;
                 try {
+                    warnInvalidEscapes(middle.string(), middle, raw);
                     text = Literal.decodeMiddle(middle.string(), raw);
                 } catch (Literal.Decode e) {
                     recordDecode(e, middle, pos);
@@ -911,29 +995,89 @@ abstract class ParserExpr extends Peg {
         return at(node, start);
     }
 
+    /**
+     * A refusal from {@code invalid_fstring_replacement_field}. The grammar guards these with
+     * {@code PyErr_Occurred()}: when the lazy tokenizer has already failed further on, it keeps
+     * the tokenizer's error instead, which here means failing the rule.
+     */
+    private ParseError fieldError(String message) {
+        if (lexicalFailureReached()
+                || nestedFStringRefusal()
+                || (pos >= toks.length && lexicalFailure != null)) {
+            throw Fail.INSTANCE;
+        }
+        return error("SyntaxError", message, tok());
+    }
+
+    /**
+     * The delimiter refusal, unless the next token starts a second expression. Then the reference
+     * reaches {@code invalid_expression}'s "forgot a comma" alternative first.
+     */
+    private ParseError expectedDelimiter(String message) {
+        ParseError hint = fieldDelimiterHint();
+        if (hint != null) {
+            return hint;
+        }
+        return fieldError(message);
+    }
+
     /** Replaces a {@code {…}} field; only a t-string's top-level field becomes an Interpolation. */
     private List<Object> replacementField(boolean template, boolean raw, boolean interpolation) {
+        String prefix = template ? "t" : "f";
         int brace = mark();
         expectOp("{");
-        Ast value = annotatedRhs();
+        // invalid_fstring_replacement_field: the first four alternatives name the punctuator
+        // the writer left where an expression belongs.
+        if (isOp("=") || isOp("!") || isOp(":") || isOp("}")) {
+            throw fieldError(
+                    prefix + "-string: valid expression required before '" + text() + "'");
+        }
+        Ast value;
+        int valueStart = mark();
+        try {
+            value = annotatedRhs();
+        } catch (Fail fail) {
+            throw fieldError(prefix + "-string: expecting a valid expression after '{'");
+        }
+        if (value.kind().equals("Starred")) {
+            // A starred expression only parses at this position, but it has no container to
+            // unpack into.
+            throw error("SyntaxError", "can't use starred expression here", tokenAt(valueStart));
+        }
         boolean debug = eatOp("=");
         int delimiter = -1;
         int conversion = -1;
+        if (debug) {
+            if (!(isOp("!") || isOp(":") || isOp("}"))) {
+                throw expectedDelimiter(prefix + "-string: expecting '!', or ':', or '}'");
+            }
+        } else if (!(isOp("!") || isOp(":") || isOp("}"))) {
+            // invalid_expression's `disjunction expression_without_invalid` alternative fires
+            // first for two adjacent expressions, producing the comma hint.
+            throw expectedDelimiter(prefix + "-string: expecting '=', or '!', or ':', or '}'");
+        }
         if (isOp("!")) {
             delimiter = mark();
             advance();
-            if (!isIdentifier()) {
+            if (isOp(":") || isOp("}")) {
                 // invalid_fstring_conversion_character: a missing conversion is reported on the
                 // following token, which is the one the lookahead filled.
-                String prefix = template ? "t" : "f";
-                if (isOp(":") || isOp("}")) {
-                    throw error("SyntaxError",
-                            prefix + "-string: missing conversion character", tok());
-                }
-                throw error("SyntaxError",
-                        prefix + "-string: invalid conversion character", tok());
+                throw fieldError(prefix + "-string: missing conversion character");
+            }
+            if (!isIdentifier()) {
+                throw fieldError(prefix + "-string: invalid conversion character");
             }
             int conversionToken = mark();
+            Token bang = tokenAt(delimiter);
+            Token nameToken = tokenAt(conversionToken);
+            if (bang.endRow() != nameToken.startRow() || bang.endCol() != nameToken.startCol()) {
+                if (lexicalFailureReached()) {
+                    throw Fail.INSTANCE;
+                }
+                throw errorSpan("SyntaxError",
+                        prefix + "-string: conversion type must come right after the"
+                                + " exclamation mark", bang, nameToken);
+            }
             String name = expectName();
             conversion = switch (name) {
                 case "s" -> 115;
@@ -942,10 +1086,16 @@ abstract class ParserExpr extends Peg {
                 default -> -1;
             };
             if (conversion < 0) {
+                if (lexicalFailureReached()) {
+                    throw Fail.INSTANCE;
+                }
                 throw error("SyntaxError",
-                        (template ? "t" : "f") + "-string: invalid conversion character '"
-                                + name + "': expected 's', 'r', or 'a'",
+                        prefix + "-string: invalid conversion character '" + name
+                                + "': expected 's', 'r', or 'a'",
                         tokenAt(conversionToken));
+            }
+            if (!(isOp(":") || isOp("}"))) {
+                throw fieldError(prefix + "-string: expecting ':' or '}'");
             }
         }
         Ast format = null;
@@ -966,8 +1116,9 @@ abstract class ParserExpr extends Peg {
 
         List<Object> result = new ArrayList<>();
         if (debug) {
-            String debugText = slice(tokenAt(brace).startRow(), tokenAt(brace).startCol() + 1,
-                    tokenAt(delimiter).startRow(), tokenAt(delimiter).startCol());
+            String debugText = stripComments(
+                    slice(tokenAt(brace).startRow(), tokenAt(brace).startCol() + 1,
+                            tokenAt(delimiter).startRow(), tokenAt(delimiter).startCol()));
             Ast constant = Ast.node("Constant", "value", debugText, "kind", null)
                     .at(startRow(brace), startCol(brace) + 1,
                             startRow(delimiter), startCol(delimiter));
@@ -975,8 +1126,9 @@ abstract class ParserExpr extends Peg {
         }
 
         if (interpolation) {
-            String text = slice(tokenAt(brace).startRow(), tokenAt(brace).startCol() + 1,
-                    tokenAt(delimiter).startRow(), tokenAt(delimiter).startCol());
+            String text = stripComments(
+                    slice(tokenAt(brace).startRow(), tokenAt(brace).startCol() + 1,
+                            tokenAt(delimiter).startRow(), tokenAt(delimiter).startCol()));
             if (debug) {
                 text = stripDebug(text);
             }
@@ -994,6 +1146,54 @@ abstract class ParserExpr extends Peg {
             result.add(at(formatted, brace));
         }
         return result;
+    }
+
+    /**
+     * Mirrors the {@code #} pass of {@code set_ftstring_expr}: characters after a comment marker
+     * are dropped while the line break the comment hid is kept. Quotes and backslash escapes are
+     * honoured so a {@code #} inside a string literal survives.
+     */
+    private static String stripComments(String text) {
+        if (text.indexOf('#') < 0) {
+            return text;
+        }
+        StringBuilder out = new StringBuilder(text.length());
+        int i = 0;
+        int n = text.length();
+        boolean inString = false;
+        char quote = 0;
+        while (i < n) {
+            char c = text.charAt(i);
+            if (c == '\\') {
+                out.append(c);
+                i++;
+                if (i < n) {
+                    out.append(text.charAt(i));
+                    i++;
+                }
+            } else if (c == '"' || c == '\'') {
+                if (!inString) {
+                    inString = true;
+                    quote = c;
+                } else if (c == quote) {
+                    inString = false;
+                }
+                out.append(c);
+                i++;
+            } else if (c == '#' && !inString) {
+                while (i < n && text.charAt(i) != '\n') {
+                    i++;
+                }
+                if (i < n) {
+                    out.append('\n');
+                    i++;
+                }
+            } else {
+                out.append(c);
+                i++;
+            }
+        }
+        return out.toString();
     }
 
     /**
@@ -1031,12 +1231,14 @@ abstract class ParserExpr extends Peg {
         List<Object> values = new ArrayList<>();
         while (!isOp("}")) {
             if (atEnd()) {
-                throw Fail.INSTANCE;
+                throw fieldError(
+                        (template ? "t" : "f") + "-string: expecting '}', or format specs");
             }
             if (type() == (template ? Tokens.TSTRING_MIDDLE : Tokens.FSTRING_MIDDLE)) {
                 Token middle = tok();
                 String text;
                 try {
+                    warnInvalidEscapes(middle.string(), middle, raw);
                     text = Literal.decodeMiddle(middle.string(), raw);
                 } catch (Literal.Decode e) {
                     recordDecode(e, middle, pos);
@@ -1057,7 +1259,9 @@ abstract class ParserExpr extends Peg {
                 values.addAll(replacementField(template, raw, false));
                 continue;
             }
-            throw Fail.INSTANCE;
+            // FSTRING_END before the closing brace: the f-string ran out of characters.
+            throw fieldError(
+                    (template ? "t" : "f") + "-string: expecting '}', or format specs");
         }
         int last = lastNonWhite(pos - 1);
         Ast spec = Ast.node("JoinedStr", "values", values);
@@ -1090,6 +1294,12 @@ abstract class ParserExpr extends Peg {
             return parts.get(0);
         }
         if (anyJoined || anyTemplate) {
+            for (Ast part : parts) {
+                if (part.kind().equals("Constant") && part.field("value") instanceof byte[]) {
+                    throw errorSpan("SyntaxError", "cannot mix bytes and nonbytes literals",
+                            tokenAt(start), tokenAt(lastNonWhite(pos - 1)));
+                }
+            }
             List<Object> values = new ArrayList<>();
             for (Ast part : parts) {
                 if (part.kind().equals("JoinedStr") || part.kind().equals("TemplateStr")) {
@@ -1116,7 +1326,8 @@ abstract class ParserExpr extends Peg {
             }
         }
         if (bytes && text) {
-            throw Fail.INSTANCE;
+            throw errorSpan("SyntaxError", "cannot mix bytes and nonbytes literals",
+                    tokenAt(start), tokenAt(lastNonWhite(pos - 1)));
         }
         Object value;
         if (bytes) {
@@ -1929,6 +2140,15 @@ abstract class ParserExpr extends Peg {
             args = emptyArguments();
         }
         expectOp(":");
+        // invalid_expression: 'lambda' [lambda_params] ':' &FSTRING_MIDDLE. The tokenizer turns
+        // the colon into a format-spec switch, so the body cannot be read here; the reference
+        // reports the unparenthesized lambda instead of a format-spec mismatch.
+        if (type() == Tokens.FSTRING_MIDDLE || type() == Tokens.TSTRING_MIDDLE) {
+            throw errorSpan("SyntaxError",
+                    (type() == Tokens.TSTRING_MIDDLE ? "t" : "f")
+                            + "-string: lambda expressions are not allowed without parentheses",
+                    tokenAt(start), tokenAt(pos - 1));
+        }
         Ast body = expression();
         return at(Ast.node("Lambda", "args", args, "body", body), start);
     }

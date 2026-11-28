@@ -259,6 +259,134 @@ public abstract class Peg {
     /** Highest token index examined so far; CPython reports generic errors at this token. */
     protected int furthest;
 
+    /** The tokenizer failure behind a truncated stream, or {@code null} when it completed. */
+    TokenizerException lexicalFailure;
+
+    private static boolean isOpener(String text) {
+        return text.equals("(") || text.equals("[") || text.equals("{");
+    }
+
+    private static boolean isCloser(String text) {
+        return text.equals(")") || text.equals("]") || text.equals("}");
+    }
+
+    /** Cached {@link #bracketMismatchIndex()}; {@code -2} means "not computed yet". */
+    private int bracketMismatchIndex = -2;
+
+    private int bracketMismatchIndex() {
+        if (bracketMismatchIndex != -2) {
+            return bracketMismatchIndex;
+        }
+        bracketMismatchIndex = -1;
+        char[] openers = new char[toks.length + 1];
+        int depth = 0;
+        for (int i = 0; i < toks.length; i++) {
+            Token token = toks[i];
+            if (token.type() != Tokens.OP) {
+                continue;
+            }
+            String text = token.string();
+            if (isOpener(text)) {
+                openers[depth++] = text.charAt(0);
+            } else if (isCloser(text)) {
+                if (depth == 0) {
+                    bracketMismatchIndex = i;
+                    return i;
+                }
+                char opening = openers[--depth];
+                if (!matches(opening, text)) {
+                    bracketMismatchIndex = i;
+                    return i;
+                }
+            }
+        }
+        return -1;
+    }
+
+    private static boolean matches(char opening, String closer) {
+        return (opening == '(' && closer.equals(")"))
+                || (opening == '[' && closer.equals("]"))
+                || (opening == '{' && closer.equals("}"));
+    }
+
+    /** First token at which the reference's lazy tokenizer would raise, or one past the stream. */
+    private int lexicalFailureLimit() {
+        int mismatch = bracketMismatchIndex();
+        if (mismatch >= 0) {
+            return mismatch;
+        }
+        return lexicalFailure != null ? toks.length : Integer.MAX_VALUE;
+    }
+
+    /**
+     * Whether the parser has read far enough that the reference tokenizer would have raised.
+     *
+     * <p>Several f-string diagnostics in {@code invalid_fstring_replacement_field} are guarded by
+     * {@code PyErr_Occurred()}: they only answer when tokenizing the next token did not fail. The
+     * prefix here is tokenized eagerly, so the furthest token read stands in for that reach.
+     */
+    protected boolean lexicalFailureReached() {
+        return furthest >= lexicalFailureLimit();
+    }
+
+    /** Whether the prefix ended because the reference refused further f-string nesting. */
+    protected boolean nestedFStringRefusal() {
+        String message = lexicalFailure == null ? null : lexicalFailure.getMessage();
+        return message != null && message.startsWith("too many nested f-strings");
+    }
+
+    /** Optional "forgot a comma" refusal for two adjacent expressions; see {@code Parser}. */
+    protected ParseError fieldDelimiterHint() {
+        return null;
+    }
+
+    /**
+     * The reference tokenizer's bracket refusal at {@code index}, when that is where the parse
+     * stopped. Compile mode reports a mismatch the extra-token stream itself keeps silent, which
+     * is why it cannot be raised while tokenizing.
+     */
+    private ParseError bracketMismatchHint(int index) {
+        int mismatch = bracketMismatchIndex();
+        if (mismatch < 0 || mismatch > index) {
+            return null;
+        }
+        char[] openers = new char[mismatch + 1];
+        int[] lines = new int[mismatch + 1];
+        int depth = 0;
+        for (int i = 0; i <= mismatch; i++) {
+            Token token = toks[i];
+            if (token.type() != Tokens.OP) {
+                continue;
+            }
+            String text = token.string();
+            if (isOpener(text)) {
+                openers[depth] = text.charAt(0);
+                lines[depth] = token.startRow();
+                depth++;
+            } else if (isCloser(text)) {
+                if (depth == 0) {
+                    return error("SyntaxError", "unmatched '" + text + "'", token);
+                }
+                char opening = openers[--depth];
+                if (!matches(opening, text)) {
+                    int line = lines[depth];
+                    String message = line == token.startRow()
+                            ? "closing parenthesis '" + text + "' does not match opening parenthesis '"
+                                    + opening + "'"
+                            : "closing parenthesis '" + text + "' does not match opening parenthesis '"
+                                    + opening + "' on line " + line;
+                    return error("SyntaxError", message, token);
+                }
+            }
+        }
+        return null;
+    }
+
+    /** The bracket refusal for the token the parser stopped at, or {@code null}. */
+    protected ParseError bracketMismatchHint() {
+        return bracketMismatchHint(furthest);
+    }
+
     /**
      * The refusal a literal's escaping earns, when the token the parser stopped at would not decode.
      *

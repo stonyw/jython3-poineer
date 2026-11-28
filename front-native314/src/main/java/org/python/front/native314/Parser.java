@@ -237,7 +237,8 @@ public final class Parser extends ParserExpr {
             // A refusal before any token cannot be outbid: the parser has no prefix to answer from,
             // and an empty stream would read as an empty module. A bad line continuation is also
             // left to `choose`, because the parser may refuse a token it reached first.
-            if ((!isEndOfInputRefusal(error) && !isLineContinuationRefusal(error))
+            if ((!isEndOfInputRefusal(error) && !isLineContinuationRefusal(error)
+                    && !isFStringRefusal(error))
                     || parser.toks.length == 0) {
                 throw error;
             }
@@ -255,18 +256,49 @@ public final class Parser extends ParserExpr {
                 // followed by a bad continuation; that refusal is the one the reference reports.
                 return parserError;
             }
+            if (isBracketMismatch(parserError) && !isBracketMismatch(tokenizerError)) {
+                // The mismatch is reached while the parser reads the closing token; the f-string
+                // end-of-input refusal the tokenizer reports afterwards cannot replace it.
+                return parserError;
+            }
+            if (isFStringExpectingBrace(tokenizerError) && isFStringDiagnostic(parserError)) {
+                // The reference discards a tokenizer error found after the parse ended inside an
+                // f-string, so the field diagnostic written by the parser survives.
+                return parserError;
+            }
+            if (isTooManyNestedFStrings(tokenizerError)) {
+                // This one is raised while still inside the innermost f-string, which is exactly
+                // where the reference keeps the parser's own error.
+                return parserError;
+            }
+            if (isBracketMismatch(tokenizerError) && isFStringDiagnostic(parserError)
+                    && before(parserError, tokenizerError)) {
+                // The parser refused the field on an earlier token; the mismatch the lazy
+                // tokenizer would have reached afterwards is not reported.
+                return parserError;
+            }
             if (!isEndOfInputRefusal(tokenizerError)) {
                 // A real lexical error (bad string, bad character, bad indentation, ...) wins
                 // unconditionally, as _PyPegen_tokenize_full_source_to_check_for_errors does.
                 return tokenizerError;
             }
-            int currentLine = parserError.lineno();
-            if (parser.toks.length > 0 && parser.furthest >= parser.toks.length - 1) {
-                // The reference parser had already read ENDMARKER, whose line is one past the
-                // last physical line.
-                currentLine = Math.max(currentLine, tokenizerError.lineno() + 1);
+            boolean atStreamEnd = parser.toks.length > 0
+                    && parser.furthest >= parser.toks.length - 1;
+            if (atStreamEnd && parserError.msg().equals("invalid syntax")) {
+                // The generic refusal landed on the token the tokenizer failed to produce, so the
+                // EOF shape ("'(' was never closed", ...) is the reference's answer.
+                return tokenizerError;
             }
-            return currentLine > tokenizerError.lineno() ? tokenizerError : parserError;
+            return parserError;
+        }
+
+        private static boolean before(ParseError first, ParseError second) {
+            return first.lineno() < second.lineno()
+                    || (first.lineno() == second.lineno() && first.offset() < second.offset());
+        }
+
+        private static boolean isTooManyNestedFStrings(ParseError error) {
+            return error.msg().startsWith("too many nested f-strings");
         }
 
         private static boolean isEndOfInputRefusal(ParseError error) {
@@ -275,24 +307,56 @@ public final class Parser extends ParserExpr {
                     || message.equals("unexpected EOF while parsing");
         }
 
+        private static boolean isFStringRefusal(ParseError error) {
+            String message = error.msg();
+            return message.startsWith("f-string: ") || message.startsWith("t-string: ")
+                    || message.startsWith("unterminated f-string")
+                    || message.startsWith("unterminated t-string")
+                    || message.startsWith("too many nested f-strings");
+        }
+
         private static boolean isLineContinuationRefusal(ParseError error) {
             return error.msg().equals("unexpected character after line continuation character");
+        }
+
+        private static boolean isBracketMismatch(ParseError error) {
+            String message = error.msg();
+            return message.startsWith("closing parenthesis '")
+                    || message.endsWith("-string: unmatched ')'")
+                    || message.endsWith("-string: unmatched ']'")
+                    || message.endsWith("-string: unmatched '}'");
+        }
+
+        private static boolean isFStringDiagnostic(ParseError error) {
+            String message = error.msg();
+            return message.startsWith("f-string: ") || message.startsWith("t-string: ");
+        }
+
+        private static boolean isFStringExpectingBrace(ParseError error) {
+            String message = error.msg();
+            return message.startsWith("f-string: expecting '}'")
+                    || message.startsWith("t-string: expecting '}'");
         }
     }
 
     private static Loaded load(
             String source, String filename, int featureVersion, boolean execInput) {
+        source = Tokenizer.translateNewlines(source);
+        java.util.function.BiConsumer<String, Integer> warnings =
+                (message, line) -> org.python.core.PyRuntime.issueCompileWarning(
+                        filename, line, "SyntaxWarning", message);
         try {
             return new Loaded(
                     new Parser(
                             source,
-                            Tokenizer.tokenize(source, execInput),
+                            Tokenizer.tokenize(source, execInput, warnings),
                             filename,
                             featureVersion),
                     null);
         } catch (TokenizerException e) {
-            return new Loaded(
-                    new Parser(source, e.tokens(), filename, featureVersion), e);
+            Parser parser = new Parser(source, e.tokens(), filename, featureVersion);
+            parser.lexicalFailure = e;
+            return new Loaded(parser, e);
         }
     }
 
@@ -1462,6 +1526,11 @@ public final class Parser extends ParserExpr {
         return false;
     }
 
+    @Override
+    protected ParseError fieldDelimiterHint() {
+        return commaHint();
+    }
+
     /** The {@code b} of {@code invalid_expression}: a disjunction followed by an expression. */
     private ParseError commaHint() {
         int index = Math.min(furthest, toks.length - 1);
@@ -1575,6 +1644,10 @@ public final class Parser extends ParserExpr {
         if (decoded != null) {
             return decoded;
         }
+        ParseError mismatch = bracketMismatchHint();
+        if (mismatch != null) {
+            return mismatch;
+        }
         ParseError hint = commaHint();
         if (hint != null) {
             return hint;
@@ -1669,7 +1742,9 @@ public final class Parser extends ParserExpr {
                 break;
             }
         }
-        if (start < 0) {
+        if (start < 0 || start >= failed) {
+            // In eval mode the refusal lands on `del` itself because the expression grammar never
+            // consumes the keyword; the reference then keeps the generic message.
             return null;
         }
         int savedPos = pos;

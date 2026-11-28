@@ -565,14 +565,16 @@ Python 对象转成 `int` 这类原始参数不做猜测，避免与同名的引
 |---|---|---|
 | 1 `unicodedata` 与 eval tokenizer | 新增 `runtime/tools/gen_unicode_main.py` 与 `unicode-main.txt.gz`，从参考 16.0.0 导出 `(category, east_asian_width)` 极大区间；`UnicodeDataModule` 增 `MainDatabase` 与模块级 `category`/`east_asian_width`（Clinic 的参数拒绝文案、`$self` 签名）；`Tokenizer.tokenize(source, execInput)` 只对 `exec` 补末尾换行（参考 `_PyTokenizer_translate_newlines` 仅给 `Py_file_input`），`tokContinuationLine` 在 EOF 处恢复位置；`Loaded.throwLexicalFailure` 对空 token 前缀的 EOF 拒绝直接抛出 | `test_fstring` 不再中断（95 例跑完，106F/5E）；`compile("\\", ..., "exec")` 报 `unexpected EOF while parsing`，`eval("\\")` 报 `unexpected character after line continuation character`；`:front-native314:test` 575 例全绿 |
 | 2 `test_ast` 余项 | 按参考 `ast_type_init` 重写 `AST.__init__`（必填/可选/列表缺省、`_field_types` 缺失警告、重复参数、`_fields` 删除文案）；从参考读回 ASDL 元数据全表设置 `__doc__`/`__annotations__`/`_field_types`；`end_lineno`/`end_col_offset` 类级 `None`；孤立 `\r` 行尾与 `x = 1 , ;` 尾逗号；`func_type` mode；`PyCF_TYPE_COMMENTS` 收集 `# type: ignore`；`frozenset` 常量、元组常量折叠、`_ast` 重新导入登记、`itertools.combinations(..., r=)`；十进制整数字面量上界 | `test_ast` 由 19F/16E 收敛到 1F/3E；`test_fstring` 不回归；`:front-native314:test` 全绿 |
+| 3 `test_fstring` 语义面 | `replacementField` 按 `invalid_fstring_replacement_field` 九条备选重写（空表达式、`=`/转换符/`:`、`PyErr_Occurred()` 让位）；`formatSpec` EOF 与 lambda 诊断；`=` 调试文本剥离注释；`f'{*a}'`、bytes 拼接文案；`Peg` 括号栈不匹配；`Tokenizer` 的 compile-only `verify_identifier`、`\{`/`\}` 与未知转义 `SyntaxWarning`、`prefixes are incompatible`、compile-only 换行归一；REPL 未完成判据与空行内容化 | `test_fstring` 95 例全绿；`test_ast` 维持 1F/3E；`test_tokenize` 132 例全绿；门禁全绿 |
 
 **关键实现**：`UnicodeDataModule.MainDatabase`、`runtime/tools/gen_unicode_main.py`、
-`Tokenizer.execInput`、`Parser.Loaded.throwLexicalFailure` 的前缀判据。
+`Tokenizer.execInput`、`Parser.Loaded.throwLexicalFailure` 的前缀判据、
+`ParserExpr.replacementField` 的字段备选链、`Peg.lexicalFailureReached`/`bracketMismatchHint`。
 
 **已知偏差**：`eval("x = \\")` 报 E_LINECONT 而参考报 `invalid syntax`：参考只在解析器真正读到
 反斜杠时让该错误胜出，同一行的更早解析器错误仍优先；本实现按“非 EOF 词法错误直接胜出”近似。
+标识符 XID 校验改用 Java 的 `Character.isUnicodeIdentifier*`，UAX #31 边角字符可能与参考不同。
 
-**具名余项**：`test_fstring` 余 106F/5E 是 f-string 语义面（转义、空表达式、星号表达式、字节串
-拼接等），与 traceback 渲染无关；`test_ast` 余 4 例为环境/C 内部偏差（`test_issue31592` 的
-`unicodedata.normalize` 钩子、`test_ast_recursion_limit` 的 C 递归栈、`test_stdlib_validates`
-两例的安装产物缺 `Lib/test`），见硬墙文档 §3.18。
+**具名余项**：`test_fstring` 已由切片 3 全绿（0F/0E）；`test_ast` 余 4 例为环境/C 内部偏差
+（`test_issue31592` 的 `unicodedata.normalize` 钩子、`test_ast_recursion_limit` 的 C 递归栈、
+`test_stdlib_validates` 两例的安装产物缺 `Lib/test`），见硬墙文档 §3.18。
