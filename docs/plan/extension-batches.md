@@ -255,6 +255,7 @@ Windows 专属、`faulthandler`／`_tracemalloc`／`_remote_debugging` 等）。
 | 6 | `struct` + `select` | `struct.pack_into` 负偏移抛 `struct.error`；`select.epoll`／`kqueue` 一类 `entries` 迭代中修改不再抛 CME；两套不再终止进程 |
 | 7 | `itertools` 空槽 | 定位产生 null 元素的构造路径并修根因（不靠 `PyTuple.eq` 吞 null）；`test_itertools` 跑到汇总 |
 | 8 | 复核与残余 crash | 重跑执行级普查，crash 数下降并逐套归因；仍未修的按既有口径具名 |
+| 9 | 失败簇排名（只归因，不修复） | 222 FAILED + 12 timeout + 9 crash 逐套按主导签名归簇，[failure-clusters.md](failure-clusters.md) 落盘；规模合计 243，FAILED 侧 25 个共同根因簇覆盖 182 套，40 套单列残余并逐套给原因 |
 
 **切片 8 实测（2026-11-27）**：切片 2–7 已把普查里点名的 `datetime`／`time`／`struct`／
 `select`／`itertools`／`random`／`zlib` 全部从 crash／挂起改为给出汇总。切片 8 重新逐套跑完
@@ -332,6 +333,16 @@ dup 出的 fd，JVM 的 GC 不即时，服务线程的 keep-alive 读永远等�
 `test_iter` 与 `test_set` 现在都给汇总（57 ran/8F/8E 与 630 ran/4F/6E），余项是普通断言与
 `copyreg` 面（Python 类实例的 `__reduce_ex__`、`int.__hash__(self)` 一类未绑定内建方法的
 分派），按既有口径登记，不在本批修。
+
+**切片 9 实测（2026-11-28）**：按同一口径重跑后的台账为 **OK 120 / FAILED 222 / timeout 12 /
+crash 9**（M6-m 切片 2–3 让 `test_fstring`、`test_tokenize` 转绿，`test_zipfile` 等也整批转绿）。
+在不修代码的前提下，对 222 套 FAILED 逐套采集失败块并取主导签名归簇，结果落在
+[failure-clusters.md](failure-clusters.md)：**25 个共同根因簇覆盖 182 套**，其余 40 套是
+单套件级偏差，逐套给原因；12 套 timeout 与 9 套 crash 另按等待对象/Java 错误归 6 簇与 5 簇。
+规模最大的簇是编译期诊断/警告面（20）、容器/迭代/序列协议（16）、codec 注册表（13）、
+CPython 私有 API（11）；失败块最多的三个单点是 `test_peepholer`（`'%.d' % 1234` 的整数精度，
+6336 块）、`test_datetime`（`array.array` 缺序列槽，1452 块）、`test_inspect`（内置类型无签名
+文本，196 块）。
 
 ## 6. M6-g：`test_tokenize` 的 tokenizer 修复（2026-11-27 新增）
 

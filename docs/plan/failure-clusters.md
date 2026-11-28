@@ -1,0 +1,180 @@
+# 失败簇排名（363 套执行级普查，2026-11-28）
+
+> 数据来源：[exec-census.md](exec-census.md) 的 363 套执行结果。对其中 **222 套 FAILED** 逐套
+> 重跑并解析 unittest 汇总里的每个 `FAIL:`/`ERROR:` 块，取主导异常；**12 套 timeout** 与
+> **9 套 crash** 按重跑时最后启动的用例与 Java 层错误单独归簇。
+>
+> **归簇规则**：一套件只归一个簇，按该套件失败块中占比最高的签名归类；同一套件若还有
+> 次要原因（例如 `test_peepholer` 另有 120 个 `_testinternalcapi` 失败），不重复计数。
+> 无法归入任何共同机制的 **40 套**单列为「残余」，逐套给出原因，不强行并簇。
+>
+> 规模合计：**222 + 12 + 9 = 243**，与台账的 `FAILED + timeout + crash` 对齐。
+
+## 1. 总览
+
+- 222 套 FAILED 中，**182 套（82%）** 归入 **25 个共同根因簇**；其余 **40 套（18%）**
+  是单套件级实现偏差。
+- 前 6 大簇（编译期诊断/警告面、容器/迭代/序列协议、codec 注册表与编码表、CPython 私有/内部 API 不可见、数值/比较/哈希语义、POSIX/os 运行时 API 缺口）合计 **79 套**，占 FAILED 的 36%。
+- 按性质分：**纯 Python/数据面可修** 6 簇（codecs 13、`sys` 内省 9、时间/locale 5、
+  XML 5、unicodedata 3、格式化 2）合计 37 套；**结构性/硬墙** 4 簇（引用计数 9、
+  C 内部 API 11、typing 对象模型 7、Java 宿主对象 6）合计 33 套；其余 15 簇 112 套
+  是需要逐项对齐的实现面。可修项的具体落点见 §8。
+
+## 2. FAILED 失败簇排名（222 套）
+
+排名按**套件数**；括号内是该套件的失败块数，两者口径不同（一个套件可贡献上千块）。
+
+| 排名 | 簇 | 规模 | 占 FAILED | 代表套件（失败块数） | 根因 |
+|---|---|---|---|---|---|
+| 1 | 编译期诊断/警告面 | 20 | 9% | `test_compile`（69）、`test_patma`（66）、`test_source_encoding`（46） | `SyntaxWarning`/`DeprecationWarning` 不触发、`SyntaxError` 缺失或文案不符（t-string 混用、位置参数、pattern matching、`type_comments`、源码编码） |
+| 2 | 容器/迭代/序列协议 | 16 | 7% | `test_datetime`（2311）、`test_itertools`（24）、`test_dict`（15） | `array.array` 缺 C 序列槽（`bisect` 报 “not a sequence”）、迭代器缺 `__iter__`、容器变更检测与 `__contains__`/`sort` 语义；`test_datetime` 的其余块是 `ZoneInfoTest` 历史时区偏移与 `strftime` 差异（与 time-locale 簇同源） |
+| 3 | codec 注册表与编码表 | 13 | 6% | `test_codecs`（311）、`test_codeccallbacks`（92）、`test_sax`（89） | `CodecInfo.streamreader/streamwriter` 为 `None`，`codecs.open/getreader/getwriter` 全挂；CJK 多字节表与自定义 error handler 也有缺口 |
+| 4 | CPython 私有/内部 API 不可见 | 11 | 5% | `test_traceback`（144）、`test_monitoring`（87）、`test_opcache`（71） | `_testcapi`/`_testinternalcapi`/`_testbuffer` 未提供，`_opcode.stack_effect`、`sys.monitoring` 事件表、子解释器 `_interpreters` 无对应实现 |
+| 5 | 数值/比较/哈希语义 | 10 | 5% | `test_complex`（24）、`test_hash`（14）、`test_int`（12） | int/float/complex/fractions/math 的边界与类型转换（`int(memoryview)`）、`hash` 已知值表、rich comparison 递归 |
+| 6 | POSIX/os 运行时 API 缺口 | 9 | 4% | `test_posix`（25）、`test_os`（22）、`test_file_eintr`（18） | `os.spawnv`/`device_encoding`/`reload_environ`/`truncate`、`select.poll`、`os.dup2`、`signal.raise_signal`、`os.times_result`、`_path_splitroot_ex` 等未实现 |
+| 7 | 引用计数/弱引用/确定性终结 | 9 | 4% | `test_gc`（41）、`test_weakref`（40）、`test_memoryview`（20） | JVM 无引用计数：`sys.getrefcount` 未实现、弱引用/代理提前失效、`__del__`/生成器 `close()` 无确定时点、CPython 的 tuple/对象复用不可观察 |
+| 8 | 子进程与解释器 flag | 9 | 4% | `test_c_locale_coercion`（54）、`test_cmd_line`（49）、`test_support`（41） | `Process return code` 与参考不符、`preexec_fn` 不支持、`-X utf8`/`-X dev` 未实现、`sys.executable` 身份、venv/ensurepip 子进程链路 |
+| 9 | `sys`/`platform` 与构建元数据 | 9 | 4% | `test_array`（56）、`test_sys`（34）、`test_platform`（33） | `sys.getsizeof`、`int_info`、`_git`、`orig_argv`、`_stdlib_dir` 与 `platform` 依赖的构建 JSON 未提供 |
+| 10 | socket/TLS/网络 | 7 | 3% | `test_socket`（31）、`test_ftplib`（9）、`test_imaplib`（6） | 测试证书 hostname 校验、连接复位、`SOCK_RDM`/`getnameinfo`/`getservbyname` 等 socket 面、服务器 accept 行为 |
+| 11 | typing/PEP 695 类型对象 | 7 | 3% | `test_typing`（431）、`test_type_aliases`（153）、`test_annotationlib`（72） | `object.__new__(typing.TypeVar/ParamSpec/TypeAliasType)` 被拒、Java 内置类型不可下标/不可弱引用，注解求值（PEP 649）与 `ForwardRef` 行为不一致 |
+| 12 | Java 宿主对象协议面 | 6 | 3% | `test_context`（13）、`test_module`（7）、`test_getpass`（5） | 不可子类化/不可调用、缺 `__qualname__`、不支持上下文管理器协议、`__dict__`/`__init_subclass__` 语义 |
+| 13 | pickle 协议与宿主对象序列化 | 6 | 3% | `test_ordered_dict`（81）、`test_memoryio`（62）、`test_pickle`（28） | Java 对象与 generator 不可 pickle、`__reduce__`/`__sizeof__`/C 布局缺失、`_io.StringIO` 等 `object.__new__` 限制 |
+| 14 | 编译器作用域/闭包 | 6 | 3% | `test_listcomps`（8）、`test_scope`（6）、`test_super`（6） | 推导式在类体中的名字改写（`_C__x`）、`__class__` cell、`exec`/`eval` 自由变量、推导式里的 `global/nonlocal` |
+| 15 | 行号/trace 事件/位置元数据 | 6 | 3% | `test_bdb`（20）、`test_frame`（18）、`test_sys_settrace`（6） | 断点行号、`settrace`/`setprofile` 事件序列、`co_firstlineno`/异常 `lineno/colno`、frame 属性面 |
+| 16 | 导入与字节码缓存 | 5 | 2% | `test_modulefinder`（17）、`test_runpy`（12）、`test_py_compile`（10） | frozen 模块（`__phello__`）、`importlib._classify_pyc`、legacy `.pyc`、zipimport/source loader 行为 |
+| 17 | I/O 与 buffer 协议 | 5 | 2% | `test_io`（123）、`test_fileio`（17）、`test_struct`（16） | `_io` 原始类型/文件描述符语义（NUL 路径、reader 类）、`memoryview`/`struct`/`mmap` 的 bytes-like 转换 |
+| 18 | 文件系统语义 | 5 | 2% | `test_tempfile`（59）、`test_pathlib`（27）、`test_genericpath`（5） | `os.unlink(dir_fd=...)` 等 dir_fd 参数、非 ASCII 路径 rename/copy（`Errno 22`）、目录删除非空、fd/路径校验 |
+| 19 | 时间/locale/时区 | 5 | 2% | `test_strptime`（108）、`test_zoneinfo`（5）、`test__locale`（3） | `strptime` 格式匹配、`%U`/`%G` 计算、`time.clock_settime`、`zoneinfo` 数据与 `repr`、locale 查询 |
+| 20 | XML 解析（pyexpat/minidom） | 5 | 2% | `test_minidom`（98）、`test_pyexpat`（20）、`test_pulldom`（4） | `pyexpat.ParserCreate(intern=...)` 与 `xmlparser.intern` 未实现，实体/回调/错误类型与参考不一致 |
+| 21 | pty/终端/REPL | 4 | 2% | `test_repl`（16）、`test_pyrepl`（6）、`test_pty`（4） | `openpty` 不可用、`fcntl`/termios 缺失，`pyrepl`/`rlcompleter` 行为偏差 |
+| 22 | async/await 语义 | 3 | 1% | `test_builtin`（168）、`test_asyncgen`（28）、`test_contextlib_async`（1） | `PyCF_ALLOW_TOP_LEVEL_AWAIT` 未实现（顶层 `await` 报 `'await' outside function`）、async generator `asend/athrow` 状态机、`aclosing` |
+| 23 | `unicodedata` API 缺口 | 3 | 1% | `test_unicodedata`（22）、`test_ucn`（9）、`test_urlparse`（1） | `bidirectional`/`combining`/`decimal`/`digit`/`name`/`lookup`/`decomposition` 未实现（UCD 表未装配） |
+| 24 | 字符串格式化 | 2 | 1% | `test_peepholer`（6554）、`test_format`（6） | `%`-format 拒绝整数精度（`'%.d' % 1234` 抛 `ValueError`），complex `__format__` 的精度/宽度未支持 |
+| 25 | `inspect` 签名面 | 1 | 0% | `test_inspect`（488） | `inspect.signature` 依赖的 `__text_signature__` 未装配：Java 内置类型的 method/类型无签名文本 |
+| — | 残余（非共同根因） | 40 | 18% | `argparse`、`re`、`dataclasses`、`doctest` | 各库 repr/参数面/错误文案/协议细节不同，彼此无共同机制；逐套原因见 §3 |
+
+## 3. 残余：单套件级偏差（40 套）
+
+| 套件 | 失败块 | 原因 |
+|---|---|---|
+| `test_argparse` | 145 | `argparse.FileType` 返回 Jython `RFile`，与 `_io.TextIOWrapper` 身份/repr 不一致 |
+| `test_dataclasses` | 36 | `slots=True` 与 generic alias/`__weakref__` 交互（`origin` 属性缺失） |
+| `test_functools` | 36 | `cmp_to_key` 的关键字参数/arity |
+| `test_re` | 33 | `re.sub` 非 callable repl、关键字参数、`Match.__getitem__` |
+| `test_binascii` | 24 | `a2b_qp`/`b2a_uu` 的参数个数与错误文案 |
+| `test_funcattrs` | 16 | 函数对象 `__dict__`/`__qualname__` 等属性面 |
+| `test_isinstance` | 14 | `isinstance/issubclass` 对 union/特殊形式的参数校验 |
+| `test_hmac` | 11 | `compare_digest` 参数面与 `_hashlib._GIL_MINSIZE` |
+| `test_enum` | 10 | `StrEnum` 混入与 `in`/迭代协议 |
+| `test_call` | 9 | 调用/`**kwargs` 顺序与错误文案不一致 |
+| `test_doctest` | 9 | doctest 输出与回溯措辞差异 |
+| `test_property` | 7 | `property` 属性错误与 `__set_name__` |
+| `test_generators` | 6 | 生成器 doctest 与 `close()` 文案 |
+| `test_pprint` | 6 | 递归对象/`defaultdict` 打印 |
+| `test_quopri` | 6 | `binascii`/`quopri` 的字节结果差异 |
+| `test_random` | 6 | 大区间/子类参数导致 `MemoryError` |
+| `test_unparse` | 6 | `ast.unparse` 输出与名字解析 |
+| `test_reprlib` | 5 | 长模块名/内建方法 repr 截断 |
+| `test_zlib` | 5 | `zlib` 往返与错误文案 |
+| `test_apple` | 4 | `sys._apple_support` 平台钩子未实现，回调期望值不符 |
+| `test_code_module` | 4 | `code.InteractiveConsole` 的标志/命名空间处理 |
+| `test_mailbox` | 4 | `KeyError` 未按预期抛出 |
+| `test_smtplib` | 4 | email 头折叠触发 `HeaderWriteError` |
+| `test_plistlib` | 3 | 解析错误类型与正则文案 |
+| `test_userstring` | 3 | `UserString` 拼接/格式化 |
+| `test_bigmem` | 2 | 大内存压力用例的 `support.requires` 断言（无具体 API 缺口） |
+| `test_gzip` | 2 | `ResourceWarning` 未触发与属性差异 |
+| `test_linecache` | 2 | 行缓存内容/顺序 |
+| `test_lzma` | 2 | `LZMAError` 未按预期抛出（xz-java 整块解码） |
+| `test_threading_local` | 2 | `threading.local` 属性名/清理 |
+| `test_extcall` | 1 | `extcall` doctest 的参数错误文案 |
+| `test_genexps` | 1 | 生成器表达式 doctest 输出 |
+| `test_htmlparser` | 1 | 深度嵌套输入触发 `RecursionError` |
+| `test_ipaddress` | 1 | `__slots__`/`repr` 的列表差异 |
+| `test_metaclass` | 1 | metaclass doctest 输出 |
+| `test_pep646_syntax` | 1 | `*` 解包 doctest 输出 |
+| `test_secrets` | 1 | `compare_digest` 类型校验 |
+| `test_unpack_ex` | 1 | `*` 解包 doctest 输出 |
+| `test_yield_from` | 1 | `yield from` 的异常传播（`ZeroDivisionError`） |
+| `test_http_cookies` | 未解析 | 大 cookie 解析触发正则递归 |
+
+## 4. timeout 失败簇（12 套）
+
+| 簇 | 规模 | 套件（最后启动的用例） | 现象 |
+|---|---|---|---|
+| 网络/服务器阻塞 | 4 | `test_asyncio`、`test_httpservers`、`test_ssl`、`test_xmlrpc` | 最后停在 server/socket 用例（`create_server_reuse_port`、`large_content_length`、`nonblocking_send`、`bad_gzip_request`），等待不会到来的连接/可写事件 |
+| 大输入/超线性算法 | 3 | `test_email`、`test_xpickle`、`test_zipfile64` | 最后停在 `get_param_linear_complexity`、`framing_large_objects`、`MoreThan64kFiles`，输入规模下耗时超 240s（非死锁） |
+| 线程与退出挂钩 | 2 | `test_logging`、`test_threading` | 最后停在 `HandlerTest.test_race`、`ThreadJoinOnShutdown.test_thread_from_thread`，线程 join/退出钩子未返回 |
+| 子进程与非 ASCII 路径 | 1 | `test_cmd_line_script` | 最后停在 `test_non_ascii`，子进程写/读非 ASCII 路径时阻塞 |
+| 递归与异常处理 | 1 | `test_exceptions` | 最后停在 `test_recursion_in_except_handler`，深递归下栈展开未返回 |
+| 交互式调试 | 1 | `test_pdb` | 最后停在 `test_blocks_at_first_code_line`，pdb 等待 stdin |
+
+> 口径同台账：240s 内未打印 unittest 汇总；本节分组依据是重跑 20s 后最后启动的用例名，
+> 未做 JVM 栈采样，因此「阻塞」与「超线性耗时」按用例语义区分。
+
+## 5. crash 失败簇（9 套）
+
+| 簇 | 规模 | 套件 | Java 层错误 |
+|---|---|---|---|
+| OOM（1g 堆） | 3 | `test_shutil`、`test_tarfile`、`test_zipimport` | `java.lang.OutOfMemoryError: Java heap space` |
+| Java NPE 未转 Python 异常 | 2 | `test_coroutines`、`test_unittest` | `NullPointerException`：`value.getType()` / `container.contains()` 收到 null |
+| 内部断言与算术溢出 | 2 | `test_code`、`test_resource` | `IllegalArgumentException: native code: co_linetable …`；`ArithmeticException: BigInteger out of long range` |
+| 非 ASCII 路径 | 1 | `test_pydoc` | `InvalidPathException: Malformed input or input contains unmappable characters` |
+| 编译诊断泄漏 | 1 | `test_symtable` | `ParseError: name 'x' is parameter and global` 未被转换为 `SyntaxError` |
+
+## 6. 每簇完整套件清单
+
+按上表顺序；括号内为该套件的失败块数（unittest 汇总的 `FAIL:` + `ERROR:` 条数，与台账的 F/E 列口径不同：同一方法的多条 `subTest` 会分别计数）。
+
+1. **编译期诊断/警告面（20）**：`test_compile`(69)、`test_patma`(66)、`test_source_encoding`(46)、`test_syntax`(26)、`test_grammar`(19)、`test_type_comments`(14)、`test_codeop`(13)、`test_named_expressions`(8)、`test_warnings`(6)、`test_string_literals`(5)、`test_flufl`(4)、`test_positional_only_arg`(4)、`test_eof`(3)、`test_bool`(1)、`test_future_stmt`(1)、`test_index`(1)、`test_keywordonlyarg`(1)、`test_univnewlines`(1)、`test_utf8source`(1)、`test_tstring`(未解析)
+2. **容器/迭代/序列协议（16）**：`test_datetime`(2311)、`test_itertools`(24)、`test_dict`(15)、`test_shelve`(12)、`test_defaultdict`(10)、`test_set`(10)、`test_tuple`(7)、`test_iterlen`(5)、`test_list`(3)、`test_dictviews`(2)、`test_contains`(1)、`test_deque`(1)、`test_range`(1)、`test_sort`(1)、`test_userdict`(1)、`test_userlist`(1)
+3. **codec 注册表与编码表（13）**：`test_codecs`(311)、`test_codeccallbacks`(92)、`test_sax`(89)、`test_codecencodings_iso2022`(56)、`test_codecencodings_jp`(43)、`test_codecencodings_cn`(21)、`test_multibytecodec`(19)、`test_codecencodings_kr`(17)、`test_codecencodings_hk`(6)、`test_codecmaps_jp`(6)、`test_codecencodings_tw`(5)、`test_codecmaps_cn`(2)、`test_codecmaps_tw`(1)
+4. **CPython 私有/内部 API 不可见（11）**：`test_traceback`(144)、`test_monitoring`(87)、`test_opcache`(71)、`test_concurrent_futures`(9)、`test_compiler_codegen`(5)、`test_optimizer`(5)、`test_compiler_assemble`(3)、`test__opcode`(2)、`test_ast`(2)、`test_capi`(2)、`test_fileutils`(未解析)
+5. **数值/比较/哈希语义（10）**：`test_complex`(24)、`test_hash`(14)、`test_int`(12)、`test_operator`(12)、`test_float`(9)、`test_fractions`(6)、`test_compare`(4)、`test_math`(1)、`test_numeric_tower`(1)、`test_richcmp`(1)
+6. **POSIX/os 运行时 API 缺口（9）**：`test_posix`(25)、`test_os`(22)、`test_file_eintr`(18)、`test_structseq`(13)、`test_signal`(12)、`test__osx_support`(3)、`test_posixpath`(3)、`test_select`(3)、`test_selectors`(2)
+7. **引用计数/弱引用/确定性终结（9）**：`test_gc`(41)、`test_weakref`(40)、`test_memoryview`(20)、`test_finalization`(13)、`test_weakset`(10)、`test_trace`(9)、`test_enumerate`(8)、`test_thread`(3)、`test_optparse`(1)
+8. **子进程与解释器 flag（9）**：`test_c_locale_coercion`(54)、`test_cmd_line`(49)、`test_support`(41)、`test_audit`(22)、`test_utf8_mode`(5)、`test_atexit`(2)、`test_cprofile`(2)、`test_osx_env`(1)、`test_venv`(1)
+9. **`sys`/`platform` 与构建元数据（9）**：`test_array`(56)、`test_sys`(34)、`test_platform`(33)、`test_build_details`(11)、`test_str`(9)、`test_descr`(8)、`test_site`(7)、`test_sysconfig`(6)、`test_xml_etree_c`(3)
+10. **socket/TLS/网络（7）**：`test_socket`(31)、`test_ftplib`(9)、`test_imaplib`(6)、`test_httplib`(5)、`test_poplib`(2)、`test_socketserver`(2)、`test_urllib2_localnet`(2)
+11. **typing/PEP 695 类型对象（7）**：`test_typing`(431)、`test_type_aliases`(153)、`test_annotationlib`(72)、`test_type_annotations`(21)、`test_type_params`(18)、`test_genericclass`(1)、`test_genericalias`(未解析)
+12. **Java 宿主对象协议面（6）**：`test_context`(13)、`test_module`(7)、`test_getpass`(5)、`test_raise`(3)、`test_string`(2)、`test_subclassinit`(2)
+13. **pickle 协议与宿主对象序列化（6）**：`test_ordered_dict`(81)、`test_memoryio`(62)、`test_pickle`(28)、`test_iter`(14)、`test_collections`(9)、`test_picklebuffer`(1)
+14. **编译器作用域/闭包（6）**：`test_listcomps`(8)、`test_scope`(6)、`test_super`(6)、`test_dynamic`(3)、`test_class`(1)、`test_dictcomps`(1)
+15. **行号/trace 事件/位置元数据（6）**：`test_bdb`(20)、`test_frame`(18)、`test_sys_settrace`(6)、`test_sys_setprofile`(2)、`test_setcomps`(未解析)、`test_with`(未解析)
+16. **导入与字节码缓存（5）**：`test_modulefinder`(17)、`test_runpy`(12)、`test_py_compile`(10)、`test_frozen`(3)、`test_zipimport_support`(3)
+17. **I/O 与 buffer 协议（5）**：`test_io`(123)、`test_fileio`(17)、`test_struct`(16)、`test_buffer`(9)、`test_mmap`(2)
+18. **文件系统语义（5）**：`test_tempfile`(59)、`test_pathlib`(27)、`test_genericpath`(5)、`test_file`(2)、`test_ntpath`(2)
+19. **时间/locale/时区（5）**：`test_strptime`(108)、`test_zoneinfo`(5)、`test__locale`(3)、`test_time`(3)、`test_strftime`(1)
+20. **XML 解析（pyexpat/minidom）（5）**：`test_minidom`(98)、`test_pyexpat`(20)、`test_pulldom`(4)、`test_xml_dom_minicompat`(2)、`test_xml_dom_xmlbuilder`(2)
+21. **pty/终端/REPL（4）**：`test_repl`(16)、`test_pyrepl`(6)、`test_pty`(4)、`test_rlcompleter`(1)
+22. **async/await 语义（3）**：`test_builtin`(168)、`test_asyncgen`(28)、`test_contextlib_async`(1)
+23. **`unicodedata` API 缺口（3）**：`test_unicodedata`(22)、`test_ucn`(9)、`test_urlparse`(1)
+24. **字符串格式化（2）**：`test_peepholer`(6554)、`test_format`(6)
+25. **`inspect` 签名面（1）**：`test_inspect`(488)
+
+26. **残余（40）**：`test_argparse`(145)、`test_dataclasses`(36)、`test_functools`(36)、`test_re`(33)、`test_binascii`(24)、`test_funcattrs`(16)、`test_isinstance`(14)、`test_hmac`(11)、`test_enum`(10)、`test_call`(9)、`test_doctest`(9)、`test_property`(7)、`test_generators`(6)、`test_pprint`(6)、`test_quopri`(6)、`test_random`(6)、`test_unparse`(6)、`test_reprlib`(5)、`test_zlib`(5)、`test_apple`(4)、`test_code_module`(4)、`test_mailbox`(4)、`test_smtplib`(4)、`test_plistlib`(3)、`test_userstring`(3)、`test_bigmem`(2)、`test_gzip`(2)、`test_linecache`(2)、`test_lzma`(2)、`test_threading_local`(2)、`test_extcall`(1)、`test_genexps`(1)、`test_htmlparser`(1)、`test_ipaddress`(1)、`test_metaclass`(1)、`test_pep646_syntax`(1)、`test_secrets`(1)、`test_unpack_ex`(1)、`test_yield_from`(1)、`test_http_cookies`(未解析)
+
+## 7. 采集与复核说明
+
+- FAILED 的第二遍采集：`jy3 -m unittest test.<name>`，`PYTHONPATH=/tmp/jy3ref`、
+  `JY3_OPTS=-Xmx1g`、cwd 为独立临时目录、单套件 300s；逐行解析 `FAIL:`/`ERROR:` 块，
+  取块内最后一条未缩进的异常行作为签名。
+- 6 套没有可解析签名（`test_fileutils`、`test_genericalias`、`test_http_cookies`、
+  `test_setcomps`、`test_tstring`、`test_with`），按单套重跑的直接回溯归类。
+- 台账里的两处覆盖沿用：[exec-census.md](exec-census.md) 已把 `test_compile` 按 FAILED 记
+  （测试线程内 OOM 但汇总已打印）、`test_unparse` 串行复核后改记 FAILED；本表与台账一致。
+- timeout/crash 的套件清单与台账逐一对应；crash 的 Java 错误取自重跑时的 stderr 首行。
+
+## 8. 建议的优先修复顺序（按簇规模 × 可修性）
+
+1. **codecs（13）**：给 `CodecInfo` 装配 `streamreader/streamwriter`，一次修复 `codecs.open`、
+   `getreader/getwriter` 与 `test_sax` 的大半失败。
+2. **`sys` 内省面（9）**：`sys.getsizeof`、`int_info`、`orig_argv`、`_git` 是纯数据面，
+   补齐后 `array`/`dict`/`itertools`/`io`/`platform`/`sysconfig` 的阻塞点一起消失。
+3. **`%`-format 整数精度（2 套、6336 条）**：`'%.d' % 1234` 的精度为空/零时按参考输出，
+   单点修复即可让 `test_peepholer` 的绝大多数失败消失。
+4. **`array.array` 序列槽（container-iter 内 1452 条）**：补 `sq_length`/`mp_subscript` 后
+   `bisect` 与 `test_datetime` 的 `IranTest_*` 一并收敛。
+5. **`strptime`/`%U`/`%G`（5）** 与 **`pyexpat intern`（5）**：都是参数/表驱动的小面。
+6. 结构性项（refcount 9、hostobj 6、internals 11、typing 7）按既有硬墙/政策处理，
+   不在本簇表内承诺修复。

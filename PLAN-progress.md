@@ -6473,3 +6473,27 @@ mode、`source_segment`/解析面、`literal_eval`/常量、`itertools`、`_ast`
 可能不同（`test_issue31592` 继续按环境偏差保留）。
 
 **门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
+
+## M6-f 切片 9：失败簇排名（2026-11-28）
+
+**起点**：363 套执行级普查刷新为 OK 120 / FAILED 222 / timeout 12 / crash 9，只有逐套状态，
+没有按共同根因的汇总，无法据此排修复优先级。
+
+**改动**：
+- 对 222 套 FAILED 逐套重跑（`jy3 -m unittest test.<name>`，`PYTHONPATH=/tmp/jy3ref`、
+  `JY3_OPTS=-Xmx1g`、独立临时 cwd、单套 300s），解析每个 `FAIL:`/`ERROR:` 块的最后一条
+  未缩进异常行作为签名，按块数取主导签名归簇；一套只归一次。
+- 12 套 timeout 以 20s 重跑记录最后启动的用例，9 套 crash 重跑记录 Java 层错误首行。
+- 6 套无解析签名（`test_fileutils`、`test_genericalias`、`test_http_cookies`、`test_setcomps`、
+  `test_tstring`、`test_with`）按单套回溯归类。
+
+**结果**：`docs/plan/failure-clusters.md` 落盘。FAILED 侧 25 个共同根因簇覆盖 **182 套**，
+残余 40 套逐套给原因；timeout 12 套归 6 簇（网络/服务器 4、大输入 3、线程退出 2、
+子进程 1、递归 1、pdb 1），crash 9 套归 5 簇（OOM 3、NPE 2、内部断言/溢出 2、
+非 ASCII 路径 1、ParseError 泄漏 1）。规模合计 243，与台账对齐。
+
+**读数**：失败块最多的单点是 `test_peepholer` 的 `'%.d' % 1234`（整数精度，
+`ValueError: Precision not allowed in integer format specifier`，6336 块）与
+`test_datetime` 的 `array.array` 序列槽（1452 块）；套件数最多的簇是编译期诊断/警告面（20）。
+
+**门禁**：本次只改文档，未改代码；无需重跑 JUnit。

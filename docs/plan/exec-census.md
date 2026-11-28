@@ -18,7 +18,9 @@
 > （66F/3E/33S），本表按 FAILED 记。
 >
 > 本表只登记执行结果，不判断余项性质；逐类归因与切片划分见
-> [extension-batches.md](extension-batches.md) §5。
+> [extension-batches.md](extension-batches.md) §5。非 OK 的 243 套已按共同根因归簇，
+> 见 [failure-clusters.md](failure-clusters.md)（222 FAILED → 25 簇 + 40 套残余；
+> 12 timeout、9 crash 各成一表）。
 
 | # | 套件 | 状态 | ran | F | E | S |
 |---|---|---|---|---|---|---|
