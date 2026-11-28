@@ -6666,3 +6666,26 @@ UserList("eggs")`（`t` ∈ list/str/tuple/iter）：参考的 `list`/`tuple`/`s
 跳线程行号）；`test_bool` 1F→OK；`test_index` 1F→OK。
 
 **门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
+
+## M6-n 切片 10：模式匹配的继承判定、空映射与行号（2026-11-29）
+
+**继承判定**：CPython 建类时把首个带标志基类的 `SEQUENCE`/`MAPPING` 对复制到新类，`class M(dict,
+Sequence)` 因此只是 mapping；`PyType.patternBits()` 按 MRO 找第一个带位类型并返回它的对，`MATCH_MAPPING`
+/`MATCH_SEQUENCE` 改读它，`__flags__` 也按同一答案补位。
+
+**迟注册**：`_abc_register` 从 `abc-bootstrap.py` 移到 Java（`AbcModule.register`），保留
+`Can only register classes`／`Refusing to create an inheritance cycle` 与计数推进；只给 heap 类型写位
+（`_collections_abc` 在导入时把 `str`/`list` 注册给 `Sequence`，参考不会让它们变成序列模式主体），
+并给已存在的真实子类写同一位。`patternBits()` 读 MRO，因此注册前、注册后的子类都看得到。
+
+**编译器**：`case {}` 不再发 `GET_LEN` 与 `MATCH_KEYS`（注册的 mapping 可以是不支持 `len()`/`keys()`
+的普通对象），带 `**rest` 时空键元组仍走 `MATCH_KEYS`；星号模式的最小长度（星号两侧命名项数）为 0 时
+不再发 `GET_LEN`，`case [*_]` 不再问注册序列要 `len()`。`match_case` 没有自己的行号，case 级 `COPY`、
+guard 跳转、成功后的 `POP_TOP`、失败落点与 case 尾跳转都改按 pattern 的行号定位；捕获绑定也改按各自
+pattern 定位。这使 `test_jump_threading` 的每个跳转都有行号，行跟踪不再在守卫前重复报一次 case 行。
+
+**验收**：`test_patma` 46F→39F，余 39 全是 `assert_syntax_error` 的编译期诊断；`test_multiple_inheritance_*`
+/`test_late_registration_*`/`test_default_*`/`test_no_default`/`test_jump_threading` 转 OK。
+
+**门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
+

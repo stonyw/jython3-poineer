@@ -2282,6 +2282,26 @@ public class PyType extends PyObject {
     }
 
     /**
+     * The pattern kind this type answers, taken from the first class in its MRO that declares one.
+     *
+     * <p>CPython materializes {@code Py_TPFLAGS_SEQUENCE} and {@code Py_TPFLAGS_MAPPING} when the class
+     * is made, copying whichever pair its first flag-carrying base has, so a class writing two bases —
+     * {@code class M(dict, Sequence)} — is a mapping and not both. Walking to the first class that
+     * declares either bit answers the same question without a second field, and it also lets a class
+     * registered through {@code abc.register} pass the bit down to its existing and future subclasses:
+     * the registered class is in their MRO.
+     */
+    int patternBits() {
+        for (PyType type : mro()) {
+            int bits = type.features & (SEQUENCE | MAPPING);
+            if (bits != 0) {
+                return bits;
+            }
+        }
+        return 0;
+    }
+
+    /**
      * {@code PyType_HasFeature}: this type, or one it descends from, declares the bit.
      *
      * <p>The walk is the inheritance rather than a lookup of this type's own field, and it matters for

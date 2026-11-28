@@ -2,9 +2,10 @@
 
 The reference implements these in `Modules/_abc.c`; `_py_abc.py` mirrors the same
 semantics for platforms without it. This file keeps the parts that are plain attribute
-and weakset work — initialization, registration, the dumps and the counter. The two
-checking helpers (`_abc_instancecheck`, `_abc_subclasscheck`) are installed from Java
-in `AbcModule`, because the reference's are C and must not leave a Python frame.
+and weakset work — initialization, the dumps and the counter. The three checking and
+registering helpers (`_abc_instancecheck`, `_abc_subclasscheck`, `_abc_register`) are
+installed from Java in `AbcModule`, because the reference's are C, must not leave a
+Python frame, and registration also writes the type's pattern flags.
 """
 
 from _weakrefset import WeakSet
@@ -47,15 +48,3 @@ def _abc_init(cls):
     cls._abc_negative_cache = WeakSet()
     cls._abc_negative_cache_version = _counter
 
-
-def _abc_register(cls, subclass):
-    global _counter
-    if not isinstance(subclass, type):
-        raise TypeError('Can only register classes')
-    if issubclass(subclass, cls):
-        return subclass
-    if issubclass(cls, subclass):
-        raise RuntimeError('Refusing to create an inheritance cycle')
-    cls._abc_registry.add(subclass)
-    _counter += 1
-    return subclass

@@ -655,12 +655,14 @@ public final class Interpreter {
                     case Opcodes.MATCH_MAPPING:
                         frame.push(
                                 PyBool.of(
-                                        frame.peek(0).getType().hasFeature(PyType.MAPPING)));
+                                        (frame.peek(0).getType().patternBits() & PyType.MAPPING)
+                                                != 0));
                         break;
                     case Opcodes.MATCH_SEQUENCE:
                         frame.push(
                                 PyBool.of(
-                                        frame.peek(0).getType().hasFeature(PyType.SEQUENCE)));
+                                        (frame.peek(0).getType().patternBits() & PyType.SEQUENCE)
+                                                != 0));
                         break;
                     case Opcodes.MATCH_KEYS: {
                         // Both the subject and the keys stay: the failure path of the pattern pops them

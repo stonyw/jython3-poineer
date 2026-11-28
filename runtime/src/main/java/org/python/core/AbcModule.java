@@ -51,6 +51,9 @@ final class AbcModule {
         built.set("_abc_subclasscheck", new PyNativeFunction(
                 "_abc_subclasscheck", AbcModule::subclassCheck)
                 .documented("Internal ABC helper for subclass checks."));
+        built.set("_abc_register", new PyNativeFunction(
+                "_abc_register", AbcModule::register)
+                .documented("Register a virtual subclass of an ABC."));
         PyRuntime.registerBuiltInModule("_abc", built);
         module = built;
         return built;
@@ -149,6 +152,59 @@ final class AbcModule {
         }
         addTo(Slots.getAttr(cls, "_abc_negative_cache"), subclass);
         return PyBool.FALSE;
+    }
+
+    /**
+     * {@code _abc_register(cls, subclass)}: the registry write, the counter bump, and the pattern bits.
+     *
+     * <p>The reference also sets {@code Py_TPFLAGS_SEQUENCE} or {@code Py_TPFLAGS_MAPPING} on the
+     * registered class and on every class already below it, which is what lets a pattern match treat a
+     * virtual subclass as a sequence or a mapping. This runtime keeps those bits reachable through
+     * {@link PyType#patternBits()}, which reads the MRO, so writing the bit on the registered class
+     * covers the classes made before the registration and the ones made after it.
+     */
+    private static PyObject register(PyObject[] args, String[] kwNames) {
+        Arguments.noKeywords("_abc_register()", kwNames);
+        Arguments.exactly("_abc_register", args, null, 2);
+        PyObject cls = args[0];
+        PyObject answer = args[1];
+        if (!(answer instanceof PyType registered)) {
+            throw Slots.typeError("Can only register classes");
+        }
+        if (Classes.subclassOf(registered, cls)) {
+            return registered;
+        }
+        if (Classes.subclassOf(cls, registered)) {
+            throw PyRaise.raise(
+                    ExceptionTypes.RUNTIME_ERROR, "Refusing to create an inheritance cycle");
+        }
+        addTo(Slots.getAttr(cls, "_abc_registry"), registered);
+        module.set("_counter", PyInt.of(counter() + 1));
+        if (cls instanceof PyType owner) {
+            int bits = owner.patternBits();
+            // The reference skips a static type: `_collections_abc` registers `str` and `list` with
+            // `Sequence` at import time, and neither becomes a sequence pattern subject.
+            if (bits != 0 && TypeLayout.heap(registered)) {
+                flagPattern(registered, bits);
+            }
+        }
+        return registered;
+    }
+
+    /**
+     * {@code set_collection_flag_recursive}: one pattern bit on a class and on every class below it.
+     *
+     * <p>The walk is over the classes this runtime made and compares MROs, which is the same set the
+     * reference reaches through {@code tp_subclasses}; a virtual registration is not an inheritance, so
+     * it does not cause a second class to be flagged.
+     */
+    private static void flagPattern(PyType type, int bits) {
+        type.addingFeatures(bits);
+        for (PyType child : PyType.children()) {
+            if (child != type && inMro(child, type)) {
+                child.addingFeatures(bits);
+            }
+        }
     }
 
     /** {@code cls.__subclasscheck__(other)}, the call the reference makes in both helpers. */

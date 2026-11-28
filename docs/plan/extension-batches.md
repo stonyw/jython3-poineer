@@ -617,10 +617,12 @@ Python 对象转成 `int` 这类原始参数不做猜测，避免与同名的引
 |---|---|---|
 | 4 `defaultdict` 的两参构造与成员面 | 构造函数把工厂之后的参数交给 `dict.__init__`（第三个位置参数因此报 `dict expected at most 1 argument`），新增 `default_factory` 的 getset 描述符（`del` 复位成 `None`），`__missing__` 在工厂返回后重查键，`repr` 用实际类型名并加 `Py_ReprEnter` 守卫 | `defaultdict(int, {0:1})`、`defaultdict(int, {0:1}, x=2)`、`del d.default_factory`、递归工厂与 `sub(...)` 子类 repr 与参考同解；`test_defaultdict` 由 2F/4E 降到 1F/1E；`test_patma` 的 errors 由 8 降到 5 |
 | 5 单语句块的 future 导入与无效转义警告 | `Symtable.scanFuture` 把 `Interactive` 根与 `Module` 同样扫描，`compile(..., 'single')` 接受首条 `from __future__ import ...`；`Tokenizer` 给非 raw 的普通字符串/bytes 补 `_PyTokenizer_warn_invalid_escape_sequence`（`\N`/`\u`/`\U` 在 bytes 里非法）与三位八进制越界的 `invalid octal escape sequence`；`PyRuntime.issueCompileWarning` 在过滤器为 `error` 时把警告转成 `SyntaxError`（去掉警告特有的第二句，字段 `msg`/`filename`/`lineno`/`offset`） | `test_string_literals` 20 例全绿（修前 5F）；`test_codeop` 由 8F/5E 降到 4F/4E；`test_bool` 只剩 `~bool` 的 `DeprecationWarning` |
+| 10 模式匹配的继承判定、空映射与行号 | `PyType.patternBits()` 取 MRO 中第一个带 `SEQUENCE`/`MAPPING` 的类，`MATCH_MAPPING`/`MATCH_SEQUENCE` 与 `TypeLayout.heapFlags` 都改读它（`class M(dict, Sequence)` 只算 mapping，`class C(Plain, Sequence)` 仍算 sequence）；`_abc_register` 从 `abc-bootstrap.py` 移到 `AbcModule.register`，只给 heap 类型写位（`_collections_abc` 导入时把 `str`/`list` 注册给 `Sequence`，参考不让它们变成序列模式主体），已存在的真实子类同写；编译器对 `case {}` 不再发 `GET_LEN`/`MATCH_KEYS`（带 `**rest` 时保留 `MATCH_KEYS`），星号最小长度为 0 时不再发 `GET_LEN`；`match_case` 级指令、捕获绑定与失败落点改按 pattern/最后一个 case 的行号定位 | `test_patma` 46F→39F，余 39 全是 `assert_syntax_error`；`test_multiple_inheritance_mapping/sequence`、`test_late_registration_mapping/sequence`、`test_default_capture/wildcard`、`test_no_default`、`test_jump_threading` 转 OK；`test_patma` 328 例 0E |
 
 **簇内现状**：20 套编译期诊断/警告面的失败块由 **315（277F/38E）降到 301（267F/34E）**；
-`test_string_literals` 已全绿，`test_codeop`／`test_patma` 在变小。余下最大三块仍原样：
-`test_compile` 66F（docstring 省略、`co_linetable`、常量折叠）、`test_patma` 58F（不可达模式的
+`test_string_literals` 已全绿，`test_codeop`／`test_patma` 在变小。切片 10 之后 `test_patma` 由
+46F/0E 降到 39F/0E（余项全是 `assert_syntax_error` 的诊断文本/位置）。余下最大三块仍原样：
+`test_compile` 66F（docstring 省略、`co_linetable`、常量折叠）、`test_patma` 39F（不可达模式的
 `SyntaxWarning` 与具体 `SyntaxError` 文案）、`test_source_encoding` 34F/12E（编码声明与 BOM 的
 错误类型）。这三块要改的是解析器的诊断文本与位置，而不是再加一条警告，留给下一批。
 

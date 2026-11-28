@@ -268,6 +268,15 @@ final class TypeLayout {
         if (held.isAbstract()) {
             flags |= IS_ABSTRACT;
         }
+        // `type_new` copies the pattern pair its first flag-carrying base declares, which is not
+        // always the solid base: `class C(Plain, Sequence)` is a sequence while its parent is not.
+        int pattern = held.patternBits();
+        if ((pattern & PyType.SEQUENCE) != 0) {
+            flags |= SEQUENCE;
+        }
+        if ((pattern & PyType.MAPPING) != 0) {
+            flags |= MAPPING;
+        }
         return flags;
     }
 

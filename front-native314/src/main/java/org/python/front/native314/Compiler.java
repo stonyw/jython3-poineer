@@ -2290,28 +2290,37 @@ public final class Compiler {
             Ast block = ast(entry);
             builder.mark(onFailure);
             onFailure = builder.newLabel();
-            builder.at(block);
-            builder.emit(Opcodes.COPY, 1);
+            // A `match_case` node has no line of its own; the pattern carries the case's line, which
+            // is what every case-level instruction — the subject copy and the jumps above all — is
+            // filed under in the reference.
             Ast pattern = ast(block.field("pattern"));
+            builder.at(pattern);
+            builder.emit(Opcodes.COPY, 1);
             compilePattern(pattern, onFailure);
             // Captures are deferred to hidden locals, so copy them to their real names once the
             // structure has matched and before the guard looks at them; a false guard leaves them
             // bound, which is what CPython does.
-            bindCaptures(pattern, block);
+            bindCaptures(pattern);
             Ast guard = ast(block.field("guard"));
             if (guard != null) {
                 expression(guard);
-                builder.at(block);
+                builder.at(pattern);
                 builder.emitJump(Opcodes.POP_JUMP_IF_FALSE, onFailure);
             }
-            builder.at(block);
+            builder.at(pattern);
             builder.emit(Opcodes.POP_TOP);
             block(block.field("body"));
-            builder.at(block);
+            builder.at(pattern);
             builder.emitJump(Opcodes.JUMP_FORWARD, end);
         }
         builder.mark(onFailure);
-        builder.at(node);
+        // The fall-through drop belongs to the last case's line in the reference, which is what
+        // keeps a failed match from reporting the `match` line again under a line trace.
+        if (cases.isEmpty()) {
+            builder.at(node);
+        } else {
+            builder.at(ast(ast(cases.get(cases.size() - 1)).field("pattern")));
+        }
         builder.emit(Opcodes.POP_TOP);
         builder.mark(end);
     }
@@ -2413,17 +2422,22 @@ public final class Compiler {
         builder.at(pattern);
         builder.emit(Opcodes.MATCH_SEQUENCE);
         builder.emitJump(Opcodes.POP_JUMP_IF_FALSE, wrongShape);
-        builder.emit(Opcodes.GET_LEN);
         if (starIndex < 0) {
+            builder.emit(Opcodes.GET_LEN);
             builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyInt.of(patterns.size())));
             builder.emit(Opcodes.COMPARE_OP, (CompareOp.EQ.ordinal() << 5) | COMPARE_BOOL);
             builder.emitJump(Opcodes.POP_JUMP_IF_FALSE, wrongShape);
         } else {
             int before = starIndex;
             int after = patterns.size() - starIndex - 1;
-            builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyInt.of(before + after)));
-            builder.emit(Opcodes.COMPARE_OP, (CompareOp.GE.ordinal() << 5) | COMPARE_BOOL);
-            builder.emitJump(Opcodes.POP_JUMP_IF_FALSE, wrongShape);
+            // A star whose neighbours are all wildcards accepts any length, and the reference emits
+            // no length check at all: `case [*_]` must not ask a registered sequence for `len()`.
+            if (before + after > 0) {
+                builder.emit(Opcodes.GET_LEN);
+                builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyInt.of(before + after)));
+                builder.emit(Opcodes.COMPARE_OP, (CompareOp.GE.ordinal() << 5) | COMPARE_BOOL);
+                builder.emitJump(Opcodes.POP_JUMP_IF_FALSE, wrongShape);
+            }
         }
         if (onlyWildcard) {
             // `case [_, _]` / `case [_, *_]`: the shape check above is the whole pattern, and the
@@ -2523,30 +2537,42 @@ public final class Compiler {
         builder.at(pattern);
         builder.emit(Opcodes.MATCH_MAPPING);
         builder.emitJump(Opcodes.POP_JUMP_IF_FALSE, badShape);
-        builder.emit(Opcodes.GET_LEN);
-        builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyInt.of(count)));
-        builder.emit(Opcodes.COMPARE_OP, (CompareOp.GE.ordinal() << 5) | COMPARE_BOOL);
-        builder.emitJump(Opcodes.POP_JUMP_IF_FALSE, badShape);
-        for (Object key : keys) {
-            expression(ast(key));
+        // `case {}` asks for no key, so the reference emits neither a length check nor `MATCH_KEYS`
+        // and the subject need not answer `len()` or `keys()` — a registered mapping can be a plain
+        // object. With `**rest` the empty key tuple is still matched, as the reference does.
+        if (count > 0) {
+            builder.emit(Opcodes.GET_LEN);
+            builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyInt.of(count)));
+            builder.emit(Opcodes.COMPARE_OP, (CompareOp.GE.ordinal() << 5) | COMPARE_BOOL);
+            builder.emitJump(Opcodes.POP_JUMP_IF_FALSE, badShape);
         }
-        builder.at(pattern);
-        builder.emit(Opcodes.BUILD_TUPLE, count);
-        builder.emit(Opcodes.MATCH_KEYS);
-        builder.emit(Opcodes.COPY, 1);
-        builder.emitJump(Opcodes.POP_JUMP_IF_NONE, badKeys);
+        if (count > 0 || rest != null) {
+            for (Object key : keys) {
+                expression(ast(key));
+            }
+            builder.at(pattern);
+            builder.emit(Opcodes.BUILD_TUPLE, count);
+            builder.emit(Opcodes.MATCH_KEYS);
+            builder.emit(Opcodes.COPY, 1);
+            builder.emitJump(Opcodes.POP_JUMP_IF_NONE, badKeys);
+        }
 
         if (rest == null) {
-            builder.emit(Opcodes.UNPACK_SEQUENCE, count);
-            matchUnpacked(patterns, count, keysLeft -> {
+            if (count == 0) {
+                builder.at(pattern);
+                builder.emit(Opcodes.POP_TOP);
+            } else {
+                builder.emit(Opcodes.UNPACK_SEQUENCE, count);
+                matchUnpacked(patterns, count, keysLeft -> {
+                    builder.at(pattern);
+                    builder.emit(Opcodes.POP_TOP);
+                    builder.emit(Opcodes.POP_TOP);
+                    builder.emitJump(Opcodes.JUMP_FORWARD, fail);
+                });
                 builder.at(pattern);
                 builder.emit(Opcodes.POP_TOP);
                 builder.emit(Opcodes.POP_TOP);
-                builder.emitJump(Opcodes.JUMP_FORWARD, fail);
-            });
-            builder.at(pattern);
-            builder.emit(Opcodes.POP_TOP);
-            builder.emit(Opcodes.POP_TOP);
+            }
         } else {
             int valsSlot = scope.slot(MATCH_VALS_TEMP);
             int keysSlot = scope.slot(MATCH_KEYS_TEMP);
@@ -2701,44 +2727,44 @@ public final class Compiler {
     }
 
     /** Copies every deferred capture of a matched pattern from its hidden local to its real name. */
-    private void bindCaptures(Ast pattern, Ast node) {
+    private void bindCaptures(Ast pattern) {
         switch (pattern.kind()) {
             case "MatchAs" -> {
                 Ast inner = ast(pattern.field("pattern"));
                 if (inner != null) {
-                    bindCaptures(inner, node);
+                    bindCaptures(inner);
                 }
                 Object name = pattern.field("name");
                 if (name != null) {
-                    bindCapture(node, str(name));
+                    bindCapture(pattern, str(name));
                 }
             }
             case "MatchStar" -> {
                 Object name = pattern.field("name");
                 if (name != null) {
-                    bindCapture(node, str(name));
+                    bindCapture(pattern, str(name));
                 }
             }
             case "MatchMapping" -> {
                 for (Object inner : seq(pattern.field("patterns"))) {
-                    bindCaptures(ast(inner), node);
+                    bindCaptures(ast(inner));
                 }
                 Object rest = pattern.field("rest");
                 if (rest != null) {
-                    bindCapture(node, str(rest));
+                    bindCapture(pattern, str(rest));
                 }
             }
             case "MatchSequence", "MatchOr" -> {
                 for (Object inner : seq(pattern.field("patterns"))) {
-                    bindCaptures(ast(inner), node);
+                    bindCaptures(ast(inner));
                 }
             }
             case "MatchClass" -> {
                 for (Object inner : seq(pattern.field("patterns"))) {
-                    bindCaptures(ast(inner), node);
+                    bindCaptures(ast(inner));
                 }
                 for (Object inner : seq(pattern.field("kwd_patterns"))) {
-                    bindCaptures(ast(inner), node);
+                    bindCaptures(ast(inner));
                 }
             }
             default -> {}
