@@ -111,6 +111,8 @@ public final class Tokenizer {
     private boolean contLine;
     private boolean implicitNewline;
     private boolean commentNewline;
+    /** Whether the source gets the reference's {@code exec} newline when it ends without one. */
+    private final boolean execInput;
 
     /* ---- f-string mode stack ---- */
     private final Mode[] modes = new Mode[MAXFSTRINGLEVEL];
@@ -129,14 +131,27 @@ public final class Tokenizer {
     private int pStart = NULL_POS;
     private int pEnd = NULL_POS;
 
-    private Tokenizer(String source) {
+    private Tokenizer(String source, boolean execInput) {
         this.lines = splitLines(source);
+        this.execInput = execInput;
         modes[0] = new Mode();
     }
 
     /** Tokenizes decoded text, i.e. what {@code tokenize.generate_tokens} yields. */
     public static List<Token> tokenize(String source) {
-        Tokenizer tokenizer = new Tokenizer(source);
+        return tokenize(source, true);
+    }
+
+    /**
+     * Tokenizes decoded text as the reference does for a compile mode.
+     *
+     * <p>{@code exec} input gets a newline at the end if the source has none
+     * ({@code _PyTokenizer_translate_newlines}); {@code eval} input does not, which is observable:
+     * a source that ends in a lone backslash is a bad line continuation in {@code eval} but runs
+     * into end-of-input in {@code exec}.
+     */
+    public static List<Token> tokenize(String source, boolean execInput) {
+        Tokenizer tokenizer = new Tokenizer(source, execInput);
         tokenizer.run();
         return tokenizer.out;
     }
@@ -147,7 +162,8 @@ public final class Tokenizer {
      */
     public static List<Token> tokenize(byte[] source) {
         SourceEncoding.Detection detection = SourceEncoding.detect(source);
-        Tokenizer tokenizer = new Tokenizer(SourceEncoding.decode(detection.data(), detection.encoding()));
+        Tokenizer tokenizer =
+                new Tokenizer(SourceEncoding.decode(detection.data(), detection.encoding()), true);
         tokenizer.out.add(new Token(Tokens.ENCODING, detection.encoding(), 0, 0, 0, 0, ""));
         tokenizer.run();
         return tokenizer.out;
@@ -236,7 +252,7 @@ public final class Tokenizer {
         len += line.length;
         inp = len;
         implicitNewline = false;
-        if (buf[inp - 1] != '\n') {
+        if (buf[inp - 1] != '\n' && execInput) {
             buf[len++] = '\n';
             inp = len;
             implicitNewline = true;
@@ -257,17 +273,28 @@ public final class Tokenizer {
 
     /** {@code tok_continuation_line}. */
     private int tokContinuationLine() {
+        // An end-of-input read restarts the buffer around position zero, but the refusal still names
+        // the character the backslash reached, so the position is restored before it is reported.
+        int from = cur;
+        int fromLine = lineStart;
         int c = nextc();
         if (c == '\r') {
             c = nextc();
         }
         if (c != '\n') {
+            if (c == EOF) {
+                cur = from;
+                lineStart = fromLine;
+            }
             done = E_LINECONT;
             throw tokenizerError();
         }
+        int end = inp;
+        int endLine = lineStart;
         c = nextc();
         if (c == EOF) {
-            cur = inp;
+            cur = end;
+            lineStart = endLine;
             done = E_EOF;
             throw tokenizerError();
         }

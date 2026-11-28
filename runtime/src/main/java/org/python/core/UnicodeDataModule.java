@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.IntFunction;
 import java.util.zip.GZIPInputStream;
 
 /**
@@ -19,9 +20,11 @@ import java.util.zip.GZIPInputStream;
  * <p>The reference's module is generated from the UCD tables and exposes a dozen readers over them
  * ({@code Modules/unicodedata.c}). What is written here is the part the standard library actually
  * imports it for: the four normal forms, which the platform's own Unicode tables can answer for any
- * character, and {@code is_normalized}, which is the same question asked without building the string.
- * A reader that is not here — {@code category}, {@code name}, {@code east_asian_width} and the rest —
- * is absent rather than approximated, so {@code hasattr} keeps telling the truth.
+ * character, {@code is_normalized}, which is the same question asked without building the string,
+ * and the general category and east asian width, which come from a generated 16.0.0 table because
+ * the platform knows the first but not the second. The width is what {@code traceback} reads to
+ * size a traceback line. A reader that is not here — {@code name}, {@code decomposition} and the
+ * rest — is absent rather than approximated, so {@code hasattr} keeps telling the truth.
  *
  * <p>{@code test.support.os_helper} calls {@code normalize('NFD', ...)} on a file name when
  * {@code sys.platform} is {@code 'darwin'}, and every test target imports that module at module
@@ -57,7 +60,7 @@ final class UnicodeDataModule {
                     + ".";
 
     private static final String NORMALIZE_DOC =
-            "normalize($module, form, unistr, /)\n"
+            "normalize($self, form, unistr, /)\n"
                     + "--\n"
                     + "\n"
                     + "Return the normal form 'form' for the Unicode string unistr.\n"
@@ -65,12 +68,24 @@ final class UnicodeDataModule {
                     + "Valid values for form are 'NFC', 'NFKC', 'NFD', and 'NFKD'.";
 
     private static final String IS_NORMALIZED_DOC =
-            "is_normalized($module, form, unistr, /)\n"
+            "is_normalized($self, form, unistr, /)\n"
                     + "--\n"
                     + "\n"
                     + "Return whether the Unicode string unistr is in the normal form 'form'.\n"
                     + "\n"
                     + "Valid values for form are 'NFC', 'NFKC', 'NFD', and 'NFKD'.";
+
+    private static final String CATEGORY_DOC =
+            "category($self, chr, /)\n"
+                    + "--\n"
+                    + "\n"
+                    + "Returns the general category assigned to the character chr as string.";
+
+    private static final String EAST_ASIAN_WIDTH_DOC =
+            "east_asian_width($self, chr, /)\n"
+                    + "--\n"
+                    + "\n"
+                    + "Returns the east asian width assigned to the character chr as string.";
 
     static {
         Members legacy = Members.of(PyType.UCD);
@@ -248,6 +263,11 @@ final class UnicodeDataModule {
                                             Normalizer.normalize(input, form).equals(input));
                                 })
                         .documented(IS_NORMALIZED_DOC));
+        module.set("category", characterReader("category", CATEGORY_DOC, MainDatabase::category));
+        module.set(
+                "east_asian_width",
+                characterReader(
+                        "east_asian_width", EAST_ASIAN_WIDTH_DOC, MainDatabase::eastAsianWidth));
         return module;
     }
 
@@ -281,6 +301,32 @@ final class UnicodeDataModule {
                     method, length);
         }
         return value.codePointAt(0);
+    }
+
+    /**
+     * A one-character reader, the shape of the reference's {@code chr: int(accept={str})} rows.
+     *
+     * <p>Clinic spells the refusals for a module-level function: the arity and keyword messages name
+     * the module, while the bad-type message names only the function. The argument is the single
+     * code point it spells, and the body turns that into the answer.
+     */
+    private static PyNativeFunction characterReader(
+            String name, String doc, IntFunction<String> body) {
+        return new PyNativeFunction(
+                        name,
+                        (args, kwNames) -> {
+                            if (kwNames != null) {
+                                throw Slots.typeError(
+                                        "unicodedata.%s() takes no keyword arguments", name);
+                            }
+                            if (args.length != 1) {
+                                throw Slots.typeError(
+                                        "unicodedata.%s() takes exactly one argument (%d given)",
+                                        name, args.length);
+                            }
+                            return PyStr.of(body.apply(character(name, args[0])));
+                        })
+                .documented(doc);
     }
 
     /** The one or two arguments of {@code decimal}/{@code digit}/{@code numeric}/{@code name}. */
@@ -390,6 +436,104 @@ final class UnicodeDataModule {
             case "NFKD" -> Normalizer.Form.NFKD;
             default -> throw Slots.valueError("invalid normalization form");
         };
+    }
+
+    /** Parses a {@code LO-HI} span from either table. */
+    private static int[] span(String text) {
+        int dash = text.indexOf('-');
+        return new int[] {
+            Integer.parseInt(text.substring(0, dash), 16),
+            Integer.parseInt(text.substring(dash + 1), 16)
+        };
+    }
+
+    // --- the current database -------------------------------------------------------------------
+
+    /**
+     * The 16.0.0 readers the module answers from, as exported by
+     * {@code runtime/tools/gen_unicode_main.py}.
+     *
+     * <p>Only the two properties the platform cannot answer are here: the general category, which
+     * Java's {@code Character} knows, and the east asian width, which it does not. A width table is
+     * not something to approximate — {@code traceback} uses it to decide whether a character takes
+     * one column or two — so both come from the reference's own 16.0.0 database. Properties are
+     * stored as maximal runs, so a code point's answer is a binary search.
+     */
+    private static final class MainDatabase {
+
+        private static final String RESOURCE = "/org/python/core/unicode-main.txt.gz";
+
+        private static final int[] STARTS;
+        private static final int[] ENDS;
+        private static final String[] CATEGORY;
+        private static final String[] EAST_ASIAN_WIDTH;
+
+        static {
+            List<int[]> spans = new ArrayList<>();
+            List<String> categories = new ArrayList<>();
+            List<String> widths = new ArrayList<>();
+            try (BufferedReader reader = open()) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    if (line.isEmpty() || line.charAt(0) == '#') {
+                        continue;
+                    }
+                    int space = line.indexOf(' ');
+                    String kind = line.substring(0, space);
+                    if (!kind.equals("range")) {
+                        throw new IllegalStateException("unicode-main: " + kind);
+                    }
+                    String[] fields = line.substring(space + 1).split(";", -1);
+                    spans.add(span(fields[0]));
+                    categories.add(fields[1]);
+                    widths.add(fields[2]);
+                }
+            } catch (IOException failure) {
+                throw new UncheckedIOException("unicode-main.txt.gz", failure);
+            }
+            STARTS = new int[spans.size()];
+            ENDS = new int[spans.size()];
+            CATEGORY = categories.toArray(new String[0]);
+            EAST_ASIAN_WIDTH = widths.toArray(new String[0]);
+            for (int i = 0; i < spans.size(); i++) {
+                STARTS[i] = spans.get(i)[0];
+                ENDS[i] = spans.get(i)[1];
+            }
+        }
+
+        private static BufferedReader open() throws IOException {
+            InputStream raw = MainDatabase.class.getResourceAsStream(RESOURCE);
+            if (raw == null) {
+                throw new IOException("missing " + RESOURCE);
+            }
+            return new BufferedReader(
+                    new InputStreamReader(new GZIPInputStream(raw), StandardCharsets.US_ASCII));
+        }
+
+        private static int indexOf(int codePoint) {
+            int low = 0;
+            int high = STARTS.length - 1;
+            while (low <= high) {
+                int middle = (low + high) >>> 1;
+                if (codePoint < STARTS[middle]) {
+                    high = middle - 1;
+                } else if (codePoint > ENDS[middle]) {
+                    low = middle + 1;
+                } else {
+                    return middle;
+                }
+            }
+            throw new IllegalStateException(
+                    "unicode-main: no range for U+%04X".formatted(codePoint));
+        }
+
+        static String category(int codePoint) {
+            return CATEGORY[indexOf(codePoint)];
+        }
+
+        static String eastAsianWidth(int codePoint) {
+            return EAST_ASIAN_WIDTH[indexOf(codePoint)];
+        }
     }
 
     // --- Unicode 3.2.0 --------------------------------------------------------------------------
@@ -535,14 +679,6 @@ final class UnicodeDataModule {
             }
             return new BufferedReader(
                     new InputStreamReader(new GZIPInputStream(raw), StandardCharsets.US_ASCII));
-        }
-
-        private static int[] span(String text) {
-            int dash = text.indexOf('-');
-            return new int[] {
-                Integer.parseInt(text.substring(0, dash), 16),
-                Integer.parseInt(text.substring(dash + 1), 16)
-            };
         }
 
         private static int[] split(String text) {

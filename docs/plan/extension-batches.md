@@ -554,3 +554,22 @@ Python 对象转成 `int` 这类原始参数不做猜测，避免与同名的引
 线程竞态，属 §3.18 已具名硬墙。③ `test_fstring` 整模块在失败用例的 traceback 渲染处中断：
 `unicodedata` 模块缺 `east_asian_width`/`category`（仅 `ucd_3_2_0` 有），不是 f-string 解析问题；
 嵌套说明符已由 `test_zipfile` 与探针覆盖。
+
+
+## 12. M6-m：M6-l 具名余项（2026-11-28）
+
+来源：M6-l 结尾的三项具名余项。先收 `unicodedata`/`test_fstring` 的渲染中断与 eval tokenizer，
+再按失败簇清 `test_ast` 的语法面、type comment、`func_type`、`source_segment` 与构造器细节。
+
+| 切片 | 内容 | 验收 |
+|---|---|---|
+| 1 `unicodedata` 与 eval tokenizer | 新增 `runtime/tools/gen_unicode_main.py` 与 `unicode-main.txt.gz`，从参考 16.0.0 导出 `(category, east_asian_width)` 极大区间；`UnicodeDataModule` 增 `MainDatabase` 与模块级 `category`/`east_asian_width`（Clinic 的参数拒绝文案、`$self` 签名）；`Tokenizer.tokenize(source, execInput)` 只对 `exec` 补末尾换行（参考 `_PyTokenizer_translate_newlines` 仅给 `Py_file_input`），`tokContinuationLine` 在 EOF 处恢复位置；`Loaded.throwLexicalFailure` 对空 token 前缀的 EOF 拒绝直接抛出 | `test_fstring` 不再中断（95 例跑完，106F/5E）；`compile("\\", ..., "exec")` 报 `unexpected EOF while parsing`，`eval("\\")` 报 `unexpected character after line continuation character`；`:front-native314:test` 575 例全绿 |
+
+**关键实现**：`UnicodeDataModule.MainDatabase`、`runtime/tools/gen_unicode_main.py`、
+`Tokenizer.execInput`、`Parser.Loaded.throwLexicalFailure` 的前缀判据。
+
+**已知偏差**：`eval("x = \\")` 报 E_LINECONT 而参考报 `invalid syntax`：参考只在解析器真正读到
+反斜杠时让该错误胜出，同一行的更早解析器错误仍优先；本实现按“非 EOF 词法错误直接胜出”近似。
+
+**具名余项**：`test_fstring` 余 106F/5E 是 f-string 语义面（转义、空表达式、星号表达式、字节串
+拼接等），与 traceback 渲染无关；`test_ast` 的余项由切片 2 起处理。

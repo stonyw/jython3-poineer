@@ -33,7 +33,7 @@ public final class Parser extends ParserExpr {
 
     /** Parses a module against the requested minor version ({@code -1} means this interpreter). */
     public static Ast parse(String source, String filename, int featureVersion) {
-        Loaded loaded = load(source, filename, featureVersion);
+        Loaded loaded = load(source, filename, featureVersion, true);
         loaded.throwLexicalFailure();
         Parser parser = loaded.parser();
         try {
@@ -51,7 +51,7 @@ public final class Parser extends ParserExpr {
     }
 
     public static Ast parseExpression(String source, String filename, int featureVersion) {
-        Loaded loaded = load(source, filename, featureVersion);
+        Loaded loaded = load(source, filename, featureVersion, false);
         loaded.throwLexicalFailure();
         Parser parser = loaded.parser();
         try {
@@ -77,7 +77,7 @@ public final class Parser extends ParserExpr {
     }
 
     public static Ast parseInteractive(String source, String filename, int featureVersion) {
-        Loaded loaded = load(source, filename, featureVersion);
+        Loaded loaded = load(source, filename, featureVersion, true);
         loaded.throwLexicalFailure();
         Parser parser = loaded.parser();
         try {
@@ -173,7 +173,9 @@ public final class Parser extends ParserExpr {
                 return;
             }
             ParseError error = ParseError.fromTokenizer(failure, parser.source, parser.filename);
-            if (!isEndOfInputRefusal(error)) {
+            // A refusal before any token cannot be outbid: the parser has no prefix to answer from,
+            // and an empty stream would read as an empty module.
+            if (!isEndOfInputRefusal(error) || parser.toks.length == 0) {
                 throw error;
             }
         }
@@ -205,10 +207,16 @@ public final class Parser extends ParserExpr {
         }
     }
 
-    private static Loaded load(String source, String filename, int featureVersion) {
+    private static Loaded load(
+            String source, String filename, int featureVersion, boolean execInput) {
         try {
             return new Loaded(
-                    new Parser(source, Tokenizer.tokenize(source), filename, featureVersion), null);
+                    new Parser(
+                            source,
+                            Tokenizer.tokenize(source, execInput),
+                            filename,
+                            featureVersion),
+                    null);
         } catch (TokenizerException e) {
             return new Loaded(
                     new Parser(source, e.tokens(), filename, featureVersion), e);

@@ -589,6 +589,8 @@ M6-j 把 M2 的三条残差按「先补能直接观察到的面」收口，每�
   **`object.__sizeof__` 对 Python 类返回 0**、`_MemoProxy`/`Unpickler` 的 C 堆类型身份
   （`test_immutable`、`test_c_pickler_attributes`）与 `test_unpickle_module_race` 的线程竞态。
   这些需要 C 堆类型或确定性终结器，不是 pickle 逻辑缺口，故保留为硬墙。
-- **`test_fstring` 的整模块中断**不是 f-string 解析问题：失败用例的 traceback 渲染要读
-  `unicodedata.east_asian_width`，而本运行时该模块只把这一族放在 `ucd_3_2_0`，主模块尚无
-  `east_asian_width`/`category`。嵌套格式说明符已由 `test_zipfile` 与四个探针覆盖。
+- **`test_fstring` 的整模块中断**（M6-m 切片 1 已解除）：失败用例的 traceback 渲染要读
+  `unicodedata.east_asian_width`，主模块以前只把这一族放在 `ucd_3_2_0`。现在 `category` 与
+  `east_asian_width` 由 `runtime/tools/gen_unicode_main.py` 从参考 16.0.0 导出的区间表回答，
+  `test_fstring` 95 例可以跑完（106F/5E）；余项是 f-string 语义面，不再是渲染问题。
+  嵌套格式说明符已由 `test_zipfile` 与四个探针覆盖。

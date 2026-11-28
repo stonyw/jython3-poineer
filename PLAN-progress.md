@@ -6368,3 +6368,30 @@ Java 侧 `_tokenize.TokenizerIter`（3.14 的 `tokenize`／`generate_tokens` 已
 [extension-batches.md](docs/plan/extension-batches.md) §11。
 
 **门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
+
+
+## M6-m 切片 1：`unicodedata` 主模块与 eval tokenizer（2026-11-28）
+
+**起点**：M6-l 结尾具名项。`test_fstring` 整模块在失败用例的 traceback 渲染处中断；`unicodedata`
+主模块只有 `normalize`/`is_normalized`。参考实测 `python3.14` 为 Unicode 16.0.0：JDK 的
+`Character` 有 general category，但没有 `East_Asian_Width`。
+
+**改动**：
+- 新增 `runtime/tools/gen_unicode_main.py` 与 `unicode-main.txt.gz`：从参考 16.0.0 导出
+  `(category, east_asian_width)` 的极大区间（4,456 段，25 KB gzip）。
+- `UnicodeDataModule` 增 `MainDatabase` 与模块级 `category`/`east_asian_width`；参数拒绝按 Clinic
+  文案（`unicodedata.category() takes exactly one argument (2 given)`、`takes no keyword
+  arguments`、`argument must be a unicode character`），签名首行为 `$self`。
+- `Tokenizer.tokenize(source, execInput)`：只有 `exec` 输入补末尾换行，参考的
+  `_PyTokenizer_translate_newlines` 也只给 `Py_file_input` 补；`tokContinuationLine` 在 EOF 处
+  恢复位置，`E_LINECONT`/`E_EOF` 的 offset 与参考一致。
+- `Parser.Loaded.throwLexicalFailure`：失败前没有任何 token 的 EOF 拒绝直接抛出，空 token 流
+  不再被当成空模块。
+
+**结果**：`test_fstring` 95 例跑完（106F/5E，不再中断）；`test_ast` 维持 19F/16E；
+`:front-native314:test` 575 例全绿（含 tokenizer/parser 差分语料）。
+
+**已知偏差**：`eval("x = \\")` 报 `unexpected character after line continuation character`，
+参考报 `invalid syntax`；参考只在解析器真正需要该 token 时才让 E_LINECONT 胜出。
+
+**门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
