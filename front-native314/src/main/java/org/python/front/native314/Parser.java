@@ -701,6 +701,19 @@ public final class Parser extends ParserExpr {
                 requireFeature(11, "Exception groups are");
             }
             while (isName("except")) {
+                int handlerStart = mark();
+                int lookahead = mark();
+                advance();
+                boolean handlerStar = isOp("*");
+                int starToken = pos;
+                reset(lookahead);
+                if (handlerStar != star) {
+                    // A try block may not mix plain handlers with `except*` ones.
+                    throw errorSpan("SyntaxError",
+                            "cannot have both 'except' and 'except*' on the same 'try'",
+                            tokenAt(handlerStart),
+                            handlerStar ? tokenAt(starToken) : tokenAt(handlerStart));
+                }
                 handlers.add(exceptBlock(star));
             }
         }
@@ -778,6 +791,20 @@ public final class Parser extends ParserExpr {
             }
             if (isName("as")) {
                 advance();
+                if (isIdentifier() && isOpAt(1, ".")) {
+                    // `except E as obj.attr` names an attribute, which cannot receive the exception.
+                    int nameToken = mark();
+                    advance();
+                    while (isOp(".")) {
+                        advance();
+                        if (isIdentifier()) {
+                            advance();
+                        }
+                    }
+                    throw errorSpan("SyntaxError",
+                            "cannot use except statement with attribute",
+                            tokenAt(nameToken), toks[pos - 1]);
+                }
                 name = expectName();
                 if (bareTuple) {
                     throw errorSpan(

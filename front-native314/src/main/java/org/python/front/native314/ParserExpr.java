@@ -52,16 +52,36 @@ abstract class ParserExpr extends Peg {
             if (isName("lambda")) {
                 return lambdef();
             }
+            // `pass if ... else ...` is a statement where an expression was expected; the reference
+            // names the statement rather than reporting a bare syntax error.
+            if ((isName("pass") || isName("break") || isName("continue"))
+                    && text(1).equals("if")) {
+                throw error("SyntaxError",
+                        "expected expression before 'if', but statement is given", tok());
+            }
             Ast body = disjunction();
             if (isName("if")) {
                 advance();
                 Ast test = disjunction();
                 expectWord("else");
+                if (startsStatement()) {
+                    throw error("SyntaxError",
+                            "expected expression after 'else', but statement is given", tok());
+                }
                 Ast orelse = expression();
                 return at(Ast.node("IfExp", "test", test, "body", body, "orelse", orelse), start);
             }
             return body;
         });
+    }
+
+    /** Whether the current token begins a statement, which cannot stand where an expression goes. */
+    private boolean startsStatement() {
+        String word = text();
+        return word.equals("pass") || word.equals("break") || word.equals("continue")
+                || word.equals("return") || word.equals("raise") || word.equals("del")
+                || word.equals("yield") || word.equals("assert") || word.equals("import")
+                || word.equals("from") || word.equals("global") || word.equals("nonlocal");
     }
 
     protected Ast yieldExpr() {
@@ -500,6 +520,7 @@ abstract class ParserExpr extends Peg {
 
     protected void callArguments(List<Object> args, List<Object> keywords) {
         boolean sawKeyword = false;
+        boolean sawKeywordUnpack = false;
         while (true) {
             if (isOp("**")) {
                 int kstart = mark();
@@ -507,7 +528,13 @@ abstract class ParserExpr extends Peg {
                 // `kwargs` takes a full `expression`, so `f(**{} or {'a': 2})` parses.
                 Ast value = expression();
                 keywords.add(at(Ast.node("keyword", "arg", null, "value", value), kstart));
+                sawKeywordUnpack = true;
             } else if (isOp("*")) {
+                if (sawKeywordUnpack) {
+                    throw error("SyntaxError",
+                            "iterable argument unpacking follows keyword argument unpacking",
+                            tok());
+                }
                 int astart = mark();
                 advance();
                 Ast value = expression();
@@ -521,10 +548,26 @@ abstract class ParserExpr extends Peg {
                 keywords.add(at(Ast.node("keyword", "arg", name, "value", value), kstart));
                 sawKeyword = true;
             } else {
-                if (sawKeyword) {
-                    throw Fail.INSTANCE;
+                if (sawKeywordUnpack) {
+                    throw error("SyntaxError",
+                            "positional argument follows keyword argument unpacking", tok());
                 }
+                if (sawKeyword) {
+                    throw error("SyntaxError",
+                            "positional argument follows keyword argument", tok());
+                }
+                int valueStart = mark();
                 Ast value = assignmentExpression();
+                if (isOp("=")) {
+                    throw error("SyntaxError",
+                            "expression cannot contain assignment, perhaps you meant \"==\"?",
+                            tokenAt(valueStart));
+                }
+                if (isName("for")) {
+                    List<Object> generators = forIfClauses();
+                    throw errorSpan("SyntaxError", "Generator expression must be parenthesized",
+                            tokenAt(valueStart), toks[pos - 1]);
+                }
                 args.add(value);
             }
             if (!eatOp(",")) {
@@ -646,13 +689,21 @@ abstract class ParserExpr extends Peg {
         if (isOp("*")) {
             List<Object> elts = new ArrayList<>();
             elts.add(starNamedExpression());
+            boolean comma = false;
             while (eatOp(",")) {
+                comma = true;
                 if (isOp(")")) {
                     break;
                 }
                 elts.add(starNamedExpression());
             }
             expectOp(")");
+            if (!comma && elts.size() == 1 && ((Ast) elts.get(0)).kind().equals("Starred")) {
+                // `(*x)` is neither a tuple nor a group: the reference refuses a lone star without
+                // the comma that would make it a one-element display.
+                throw error("SyntaxError", "cannot use starred expression here",
+                        tokenAt(start + 1));
+            }
             return at(Ast.node("Tuple", "elts", elts, "ctx", Ast.node("Load")), start);
         }
         Ast first = isName("yield") ? yieldExpr() : namedExpression();
@@ -1663,6 +1714,11 @@ abstract class ParserExpr extends Peg {
                 elts.add(delTarget());
             }
             expectOp(")");
+            if (!comma && elts.size() == 1 && ((Ast) elts.get(0)).kind().equals("Starred")) {
+                // `del (*x)` is a lone starred expression, not the `del (*x,)` tuple target.
+                throw error("SyntaxError", "cannot use starred expression here",
+                        tokenAt(start + 1));
+            }
             if (!comma) {
                 return (Ast) elts.get(0);
             }
@@ -1776,8 +1832,20 @@ abstract class ParserExpr extends Peg {
         if (!isIdentifier() || text().equals("_")) {
             throw Fail.INSTANCE;
         }
+        int nameToken = mark();
         String name = expectName();
-        if (isOp(".") || isOp("(") || isOp("=")) {
+        if (isOp(".")) {
+            // `case x as obj.attr` names a dotted expression where a plain capture is required.
+            while (isOp(".")) {
+                advance();
+                if (isIdentifier()) {
+                    advance();
+                }
+            }
+            throw errorSpan("SyntaxError", "cannot use attribute as pattern target",
+                    tokenAt(nameToken), toks[pos - 1]);
+        }
+        if (isOp("(") || isOp("=")) {
             throw Fail.INSTANCE;
         }
         return name;

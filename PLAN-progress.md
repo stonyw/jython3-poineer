@@ -6718,3 +6718,32 @@ stdlib 校验）、`test_grammar`、`test_syntax`、`test_compile`、`test_sourc
 
 **门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
 
+## M6-n 切片 12：表达式与子句级诊断文案（2026-11-29）
+
+按参考的 `GRAMMAR`/`action_helpers` 补齐解析器里此前退化成 `invalid syntax` 的专用文案，全部只
+在真正非法的形态上触发：
+
+- `(*x)`：括号内单个星号而缺逗号，既不是元组也不是分组，报 `cannot use starred expression here`
+  （表达式与 `del (*x)` 两个入口）；`(*x,)`/`del (*x,)` 仍分别合法与 `cannot delete starred`。
+- 调用参数：`positional argument follows keyword argument`、`positional argument follows keyword
+  argument unpacking`、`iterable argument unpacking follows keyword argument unpacking` 三种次序；
+  未加括号的 `f(x, y for ...)` 报 `Generator expression must be parenthesized`，跨度从生成器表达式
+  起点覆盖到最后一个 `for_if` 子句；非名字实参后的 `=` 报 `expression cannot contain assignment,
+  perhaps you meant "=="?`。`f(x for x in y)` 仍走原有的 genexp 调用路径。
+- `try` 内混用 `except` 与 `except*`：报 `cannot have both 'except' and 'except*' on the same 'try'`，
+  跨度只覆盖 `except` 或 `except*` 关键字。
+- `except E as obj.attr` 报 `cannot use except statement with attribute`，`case x as obj.attr` 报
+  `cannot use attribute as pattern target`，跨度覆盖整条点号链。
+- 条件表达式：`pass if ... else ...` 报 `expected expression before 'if', but statement is given`；
+  `... else <语句>` 报 `expected expression after 'else', but statement is given`。
+
+**验收**：`test_syntax` 36 失败（32F/4E）→**23（19F/4E）**：`test_assign_del`、
+`test_kwargs_last{1,2,3}`、`test_generator_in_function_call`、
+`test_expression_with_assignment`、`test_except_{star_then_except,then_except_star,stmt_invalid_as_expr}`、
+`test_match_stmt_invalid_as_expr`、`test_ifexp_{body_stmt_else_expression,body_stmt_else_stmt,else_stmt}`
+转 OK；`test_patma` 328 例仍全绿，`test_grammar`（17F/2E）、`test_ast`（1F/3E）不变。余项为
+`CO_MAXBLOCKS` 静态嵌套块上限、`finally` 的 `SyntaxWarning`、`<>`/`barry_as_FLUFL` future 开关、
+未闭合括号的 tokenizer 报错与递归上限。
+
+**门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
+
