@@ -237,7 +237,7 @@ final class Percent {
             case 's' -> truncate(Slots.str(value), field.precision);
             case 'r' -> truncate(Slots.repr(value), field.precision);
             case 'a' -> truncate(ascii(Slots.repr(value)), field.precision);
-            case 'c' -> truncate(character(value), field.precision);
+            case 'c' -> character(value);
             case 'd', 'i', 'u', 'o', 'x', 'X', 'e', 'E', 'f', 'F', 'g', 'G' -> number(field, value);
             default -> throw Slots.valueError(
                     "unsupported format character '%s' (0x%x) at index %d",
@@ -276,9 +276,12 @@ final class Percent {
             }
             converted = PyFloat.of(real);
         }
+        // CPython's `mainformatlong` never reads the precision, so `'%.3d' % 1234` is `'1234'`;
+        // only the six float siblings pass it on to the writer.
+        boolean integral = "diuoxX".indexOf(type) >= 0;
         String spec = (field.plus ? "+" : "")
                 + (field.alt ? "#" : "")
-                + (field.precision >= 0 ? "." + field.precision : "")
+                + (field.precision >= 0 && !integral ? "." + field.precision : "")
                 + (type == 'i' || type == 'u' ? "d" : String.valueOf(type));
         String body = Formats.apply(converted, spec);
         if (field.alt && "fFeEgG".indexOf(type) >= 0) {

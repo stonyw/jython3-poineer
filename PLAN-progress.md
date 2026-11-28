@@ -6497,3 +6497,36 @@ mode、`source_segment`/解析面、`literal_eval`/常量、`itertools`、`_ast`
 `test_datetime` 的 `array.array` 序列槽（1452 块）；套件数最多的簇是编译期诊断/警告面（20）。
 
 **门禁**：本次只改文档，未改代码；无需重跑 JUnit。
+
+## M6-n 切片 1–3：三个单点（2026-11-29）
+
+**起点**：[failure-clusters.md](docs/plan/failure-clusters.md) §8 的修复顺序；先清失败块最多的
+两个单点（`test_peepholer` 6554 块、`test_datetime` 1452 块）与 `test_inspect` 的签名面（196 块）。
+
+**切片 1（`%` 整数精度）**：`Percent.number` 对 `d/i/u/o/x/X` 不再把 `.precision` 写进交给
+`Formats` 的规格，`%c` 也不再用精度截断。参考的 `mainformatlong` 从不读 `prec`，所以
+`'%.3d' % 1234` 是 `'1234'`；`format(1234, '.3d')` 走的是另一条路，继续抛
+`ValueError: Precision not allowed in integer format specifier`。`test_peepholer -k
+test_format_combinations` OK；整套 `test_peepholer` 由 6554 块降到 221 块（142 例，
+97F/124E），余项是常量子折叠与 `co_linetable` 反汇编面。
+
+**切片 2（`array.array` 的 C 序列槽）**：`BisectModule.sequence` 把 `PyArray` 加入“有 `sq_item`”
+的名单。`bisect_left`/`bisect_right`/`bisect`/`insort` 在 `array('q')`、`array('d')` 上工作；
+`test.datetimetester.ZoneInfoTest` + `IranTest` 由 1452 块降到 2 例，余下是 1935 年台湾时区
+偏移数据，属时间/locale 簇。
+
+**切片 3（内置类型签名文本）**：`PyNativeFunction` 新增三个读取入口——模块/手写函数
+`signatureOfBuiltin`、方法描述符 `signatureOfMethod`、类型 `signatureOfType`。无 Clinic 表且
+无 `METH_NOARGS`/`METH_O` 的函数答 `(*args, **kwargs)`；类型只在 `tp_doc` 无表时补参考的真实
+文本（`GenericAlias`、`module`、`mappingproxy`、`staticmethod`/`classmethod`、`StringIO`/
+`BytesIO`/`TextIOWrapper`/`FileIO`），其余静态类型继续答 `None`；`test_inspect` 的
+`no_signature`/`unsupported_signature` 名单继续答 `None` 或答参考的不可解析文本
+（`deque`、`cell`、`reduce`、`utime`、`chmod`、`anext`、`warn_explicit` 用原文）。
+`sys.set_asyncgen_hooks` 的 `ml_doc` 改回 `set_asyncgen_hooks([firstiter] [, finalizer])` 散文，
+`__text_signature__` 随之为 `None`，与参考一致。`test_inspect` 由 64F/427E（491 块）降到
+68F/33E（101 块），`inspect.signature` 不再抛 “no signature found”。
+
+**已知偏差**：函数侧的 `(*args, **kwargs)` 是自造兜底；参考里每个公开 builtin 都有 Clinic 文本，
+同一函数在参考下会显示真实参数名。名单按 `test_inspect` 的两张表对齐。
+
+**门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。

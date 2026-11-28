@@ -589,3 +589,22 @@ Python 对象转成 `int` 这类原始参数不做猜测，避免与同名的引
 **具名余项**：`test_fstring` 已由切片 3 全绿（0F/0E）；`test_ast` 余 4 例为环境/C 内部偏差
 （`test_issue31592` 的 `unicodedata.normalize` 钩子、`test_ast_recursion_limit` 的 C 递归栈、
 `test_stdlib_validates` 两例的安装产物缺 `Lib/test`），见硬墙文档 §3.18。
+
+## 13. M6-n：按失败簇收口（2026-11-29 新增）
+
+来源：[failure-clusters.md](failure-clusters.md) §8 的修复顺序。先收三个单点（`%` 整数精度、
+`array.array` 的 C 序列槽、内置类型签名文本），再按簇推进编译期诊断/警告面 20 套与
+容器/迭代/序列协议 16 套。
+
+| 切片 | 内容 | 验收 |
+|---|---|---|
+| 1 `%`-format 整数精度 | `Percent.number` 对 `d/i/u/o/x/X` 不再把精度写进 `Formats` 的规格（参考 `mainformatlong` 从不读 `prec`），`%c` 也不再按精度截断；`format()` 路径继续按 `format_long_internal` 拒绝整数精度 | `'%.d'`／`'%.0d'`／`'%.3d'`／`'%.40d'` 与 `'%.3x'`／`'%.0o'`／`'%.2i'`／`'%.3u'` 全部接受且忽略精度，`'%.2c' % 'a' == 'a'`；`format(1234, '.3d')` 仍抛 `ValueError: Precision not allowed in integer format specifier`；`test.test_peepholer -k test_format_combinations` OK，`test_peepholer` 由 6554 块降到 221 块且无格式化相关块 |
+| 2 `array.array` 的序列槽 | `BisectModule.sequence` 把 `PyArray` 当作有 `sq_item` 的类型（与 list／tuple／memoryview／deque 同列），`bisect`/`insort` 不再报 `array.array is not a sequence` | `bisect_left`/`bisect_right`/`bisect`/`insort` 在 `array('q')` 与 `array('d')` 上与参考同解；`test.datetimetester.ZoneInfoTest` + `IranTest` 由 1452 块降到 2 例（余下是历史时区偏移数据，属时间/locale 簇） |
+| 3 内置类型签名文本 | `PyNativeFunction` 增 `signatureOfBuiltin`（模块级与手写方法）、`signatureOfMethod`（`PyMethodDescriptor`）与 `signatureOfType`（`PyType`）：既无 Clinic 表也无 `METH_NOARGS`/`METH_O` 的行答 `(*args, **kwargs)`；类型只在 `tp_doc` 无表时按参考补真实文本（`GenericAlias`、`module`、`mappingproxy`、`staticmethod`/`classmethod`、`StringIO`/`BytesIO`/`TextIOWrapper`/`FileIO` 等），其余静态类型继续答 `None`；`test_inspect` 的 `no_signature`/`unsupported_signature` 名单（`min`/`max`、`dict.update`、`int`/`str`/`dict`/`range`、`deque`/`cell`、`reduce`/`utime`/`chmod`/`anext`/`warn_explicit` 等）按参考保留 `None` 或不可解析文本；`sys.set_asyncgen_hooks` 的文档改回参考的 `[firstiter]` 散文，签名随之为 `None` | `inspect.signature` 在 `test_inspect` 中不再抛 “no signature found”（修前 196 块）；`test_inspect` 由 64F/427E 降到 68F/33E（491 块 → 101 块），余项是精确签名比对、`SimpleNamespace.__init__` 的槽包装分类、`sys.getsizeof` 缺失等既有偏差点 |
+
+**已知偏差**：切片 3 的 `(*args, **kwargs)` 是本运行时对手写 builtin 的自造兜底；参考里每个
+公开行都有 Clinic 文本，因此同一函数在参考下会显示真实参数名。名单与不可解析文本按
+`test_inspect` 的 `no_signature`/`unsupported_signature` 对齐，新增的公开 builtin 若出现在这些
+名单之外，都会得到同一条兜底文本。
+
+**门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。

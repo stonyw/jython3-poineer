@@ -182,7 +182,8 @@ final class BisectModule {
                 || a instanceof PyByteArray
                 || a instanceof PyRange
                 || a instanceof PyMemoryView
-                || a instanceof PyDeque) {
+                || a instanceof PyDeque
+                || a instanceof PyArray) {
             return;
         }
         // A class that files `__getitem__` has CPython's `sq_item` slot as well, so it is a

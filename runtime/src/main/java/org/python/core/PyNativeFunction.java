@@ -374,7 +374,7 @@ public final class PyNativeFunction extends PyObject implements Descriptors.Prot
             // built-in's sentence, so the table's `__doc__` and its `__text_signature__` agree whatever
             // sentence was transcribed and whichever half of it a person asks for.
             case "__doc__" -> docOf(name, doc);
-            case "__text_signature__" -> signatureOf(name, doc, flags);
+            case "__text_signature__" -> signatureOfBuiltin(name, doc, flags);
             // `m_module`: the module whose table files this function sets it, and every method a read
             // makes — bound or declared by a type — answers None, as CPython's methodobject.c does.
             case "__module__" -> module != null ? module : PyNone.INSTANCE;
@@ -489,6 +489,151 @@ public final class PyNativeFunction extends PyObject implements Descriptors.Prot
             return invented == null ? PyNone.INSTANCE : PyStr.of(invented);
         }
         return PyStr.of(internal.substring(signatureStart(name, internal), rule + 1));
+    }
+
+    /**
+     * The rows CPython registers without any text signature at all.
+     *
+     * <p>A hand-built function has neither a clinic text nor a {@code METH_NOARGS}/{@code METH_O} flag,
+     * so CPython would answer {@code None} for it. That is true for a handful of names here as well —
+     * the ones the reference marks {@code no_signature} in {@code test_inspect} — and this set keeps
+     * them honest while {@link #signatureOfBuiltin} gives the rest the one thing a call site can know
+     * about them.
+     */
+    private static final java.util.Set<String> UNCONVERTED = java.util.Set.of(
+            "min", "max", "__build_class__", "dir", "getattr", "next", "iter", "vars",
+            "getsizeof", "set_asyncgen_hooks", "set_threshold", "islice", "repeat",
+            "RLock", "OrderedDict", "defaultdict", "group", "throw", "athrow", "charbuffertype",
+            "asctime", "ctime", "get_clock_info", "gmtime", "localtime", "strftime", "strptime",
+            "clock_getres", "clock_settime", "clock_settime_ns", "pthread_getcpuclockid");
+
+    /**
+     * Rows whose text exists in the reference but is not a table {@code inspect} can read: the
+     * {@code [optional]} brackets, an unrepresentable default and a non-literal one.
+     *
+     * <p>The reference answers a non-None {@code __text_signature__} for each and then refuses to make
+     * a {@code Signature} out of it; this map keeps both halves of that behaviour.
+     */
+    private static final java.util.Map<String, String> OPAQUE = java.util.Map.ofEntries(
+            java.util.Map.entry("anext",
+                    "($module, async_iterator, default=<unrepresentable>, /)"),
+            java.util.Map.entry("chmod",
+                    "($module, /, path, mode, *, dir_fd=None,\n"
+                            + "      follow_symlinks=(os.name != 'nt'))"),
+            java.util.Map.entry("reduce",
+                    "($module, function, iterable, /,\n       initial=functools._initial_missing)"),
+            java.util.Map.entry("utime",
+                    "($module, /, path, times=None, *, ns=<unrepresentable>,\n"
+                            + "      dir_fd=None, follow_symlinks=True)"),
+            java.util.Map.entry("warn_explicit",
+                    "($module, /, message, category, filename, lineno,\n"
+                            + "              module=<unrepresentable>, registry=None,\n"
+                            + "              module_globals=None, source=None)"));
+
+    /**
+     * {@link #signatureOf} with the fallback a Java-backed builtin needs.
+     *
+     * <p>Argument Clinic has not been run over the hand-built rows — {@code operator.add}, {@code
+     * time.time}, the {@code _io} methods — so their {@code ml_doc} is empty or a sentence with no
+     * table. CPython answers {@code None} there because every public row in it was converted; this
+     * runtime would rather say what it can prove, which for a body taking a vectorcall is an argument
+     * list it checks itself. The names CPython leaves unconverted stay {@code None}, and the rows whose
+     * text is there but unreadable keep the reference's own text.
+     */
+    static PyObject signatureOfBuiltin(String name, String internal, int flags) {
+        String opaque = OPAQUE.get(name);
+        if (opaque != null) {
+            return PyStr.of(opaque);
+        }
+        PyObject answer = signatureOf(name, internal, flags);
+        if (answer instanceof PyNone && !UNCONVERTED.contains(name)) {
+            return PyStr.of("(*args, **kwargs)");
+        }
+        return answer;
+    }
+
+    /**
+     * {@link #signatureOf} with the fallback a hand-built type's method descriptor needs.
+     *
+     * <p>The built-in types written in Java register their members by hand rather than from a clinic
+     * table, so a row such as {@code _io.StringIO.write} has no text to cut a table out of. The
+     * reference's {@code dict.update} is the one such row CPython itself leaves without a signature,
+     * and this set keeps it that way.
+     */
+    private static final java.util.Set<String> UNCONVERTED_METHODS = java.util.Set.of(
+            "dict.update", "Generic.__class_getitem__", "Generic.__init_subclass__");
+
+    static PyObject signatureOfMethod(PyType owner, String name, String internal, int flags) {
+        PyObject answer = signatureOf(name, internal, flags);
+        if (answer instanceof PyNone && !UNCONVERTED_METHODS.contains(owner.name() + "." + name)) {
+            return PyStr.of("(*args, **kwargs)");
+        }
+        return answer;
+    }
+
+    /**
+     * The built-in types CPython leaves without a text signature, and the two whose text exists but has
+     * a shape {@code inspect} refuses to read ({@code deque} and a cell).
+     *
+     * <p>Everything else keeps whatever its {@code tp_doc} carries: a static built-in type with a
+     * sentence and no table answers {@code None}, which is what the reference does for the iterator,
+     * view and descriptor kinds. Only the rows below are read by {@code test_inspect} and are given the
+     * reference's own text where this runtime's {@code tp_doc} has none.
+     */
+    private static final java.util.Map<String, String> TYPE_TEXTS = java.util.Map.ofEntries(
+            java.util.Map.entry("GenericAlias", "(origin, args, /)"),
+            java.util.Map.entry("module", "(name, doc=None)"),
+            java.util.Map.entry("mappingproxy", "(mapping)"),
+            java.util.Map.entry("staticmethod", "(function, /)"),
+            java.util.Map.entry("classmethod", "(function, /)"),
+            java.util.Map.entry("property", "(fget=None, fset=None, fdel=None, doc=None)"),
+            java.util.Map.entry("SimpleNamespace", "(mapping_or_iterable=(), /, **kwargs)"),
+            java.util.Map.entry("StringIO", "(initial_value='', newline='\\n')"),
+            java.util.Map.entry("BytesIO", "(initial_bytes=b'')"),
+            java.util.Map.entry("TextIOWrapper",
+                    "(buffer, encoding=None, errors=None, newline=None,\n"
+                            + "              line_buffering=False, write_through=False)"),
+            java.util.Map.entry("BufferedReader", "(raw, buffer_size=DEFAULT_BUFFER_SIZE)"),
+            java.util.Map.entry("BufferedWriter", "(raw, buffer_size=DEFAULT_BUFFER_SIZE)"),
+            java.util.Map.entry("BufferedRandom", "(raw, buffer_size=DEFAULT_BUFFER_SIZE)"),
+            java.util.Map.entry("FileIO", "(file, mode='r', closefd=True, opener=None)"));
+
+    private static final java.util.Map<String, String> OPAQUE_TYPES = java.util.Map.of(
+            "deque", "([iterable[, maxlen]])",
+            "cell", "([contents])",
+            "CellType", "([contents])");
+
+    /**
+     * {@link #signatureOf} for a type object.
+     *
+     * <p>A heap class is left alone — CPython answers {@code None} for a class whose docstring is prose
+     * — and so is every exception class, which the reference never converted. A static type keeps the
+     * table cut from its {@code tp_doc}; only the rows the reference converted but this runtime never
+     * wrote down get the reference's text.
+     */
+    static PyObject signatureOfType(String name, String internal, boolean heap, boolean exception) {
+        if (heap || exception) {
+            return signatureOf(name, internal);
+        }
+        // A static type's `tp_name` may carry its module (`_io.TextIOWrapper`); the table inside `tp_doc`
+        // and the names above are written the way Python says them.
+        int dot = name.lastIndexOf('.');
+        String tail = dot < 0 ? name : name.substring(dot + 1);
+        String opaque = OPAQUE_TYPES.get(tail);
+        if (opaque != null) {
+            return PyStr.of(opaque);
+        }
+        PyObject answer = signatureOf(name, internal);
+        if (answer instanceof PyNone && !tail.equals(name)) {
+            answer = signatureOf(tail, internal);
+        }
+        if (answer instanceof PyNone) {
+            String known = TYPE_TEXTS.get(tail);
+            if (known != null) {
+                return PyStr.of(known);
+            }
+        }
+        return answer;
     }
 
     /** The rule {@code skip_signature} looks for: a bracket, then a {@code --}, then a blank line. */

@@ -1338,7 +1338,11 @@ final class TypeDict {
      */
     private static PyObject signatureOfKind(PyObject target) {
         PyType owner = (PyType) target;
-        return PyNativeFunction.signatureOf(owner.filedName(), owner.docText());
+        return PyNativeFunction.signatureOfType(
+                owner.filedName(),
+                owner.docText(),
+                owner instanceof PyClass,
+                owner.matches(ExceptionTypes.BASE_EXCEPTION));
     }
 
     /**
@@ -8563,7 +8567,8 @@ final class TypeDict {
                 // mappingproxy views and the seven __class_getitem__s — has a sentence and no table, so its
                 // __doc__ is that whole text and its table comes from the METH_NOARGS or METH_O|METH_CLASS
                 // the row carries, which is the short form the reference reads for the same fourteen names.
-                case "__text_signature__" -> PyNativeFunction.signatureOf(name, doc, flags);
+                case "__text_signature__" ->
+                        PyNativeFunction.signatureOfMethod(declaring, name, doc, flags);
                 case "__self__" -> shape == Shape.RAW ? declaring : Slots.DECLINED;
                 case "__objclass__" -> shape == Shape.RAW ? Slots.DECLINED : declaring;
                 // No `__get__` here: the three descriptor kinds each file the slot as their own
@@ -8747,7 +8752,8 @@ final class TypeDict {
                 // slot's own name and docstring to the same two reads, so `().__lt__.__doc__` is the
                 // sentence and `().__lt__.__text_signature__` the table the unbound row reports.
                 case "__doc__" -> PyNativeFunction.docOf(name, doc);
-                case "__text_signature__" -> PyNativeFunction.signatureOf(name, doc, flags);
+                case "__text_signature__" ->
+                        PyNativeFunction.signatureOfMethod(declaring, name, doc, flags);
                 // Only a bound slot wrapper keeps the type that declared its slot: CPython reads the class
                 // out of the wrapper record a method-wrapper still points at, and a built-in method bound
                 // to a value — `b''.upper`, `bytes.fromhex` — has no such record to read.

@@ -2743,8 +2743,7 @@ public final class PyRuntime {
                             asyncgenFinalizer = hook("finalizer", finalizer);
                             return PyNone.INSTANCE;
                         })
-                .documented("set_asyncgen_hooks($module, /, firstiter=None, finalizer=None)\n"
-                        + "--\n"
+                .documented("set_asyncgen_hooks([firstiter] [, finalizer])\n"
                         + "\n"
                         + "Set a finalizer for async generators objects."));
         sys.set("is_finalizing", noArguments(
