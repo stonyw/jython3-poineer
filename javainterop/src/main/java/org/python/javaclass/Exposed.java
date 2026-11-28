@@ -78,6 +78,18 @@ final class Exposed {
         return surface == null ? null : surface.deleters.get(name);
     }
 
+    /** The static methods annotated {@link ExposedNew}, or an empty list. */
+    static List<Method> newMethods(Class<?> type) {
+        Surface surface = surfaceOf(type);
+        return surface == null ? List.of() : surface.news;
+    }
+
+    /** The static methods annotated {@link ExposedClassMethod} under {@code name}, or empty. */
+    static List<Method> classMethodsNamed(Class<?> type, String name) {
+        Surface surface = surfaceOf(type);
+        return surface == null ? List.of() : surface.classMethods.getOrDefault(name, List.of());
+    }
+
     private static Surface surfaceOf(Class<?> type) {
         if (!annotated(type)) {
             return null;
@@ -93,6 +105,8 @@ final class Exposed {
                     continue;
                 }
                 exposedMethod(surface, method);
+                exposedNew(surface, method);
+                exposedClassMethod(surface, method);
                 exposedGet(surface, method);
                 exposedSet(surface, method);
                 exposedDelete(surface, method);
@@ -122,8 +136,30 @@ final class Exposed {
         }
     }
 
-    private static void exposedGet(Surface surface, Method method) {
-        ExposedGet exposed = method.getAnnotation(ExposedGet.class);
+    private static void exposedNew(Surface surface, Method method) {
+        if (method.getAnnotation(ExposedNew.class) == null) {
+            return;
+        }
+        open(method);
+        surface.news.add(method);
+    }
+
+    private static void exposedClassMethod(Surface surface, Method method) {
+        ExposedClassMethod exposed = method.getAnnotation(ExposedClassMethod.class);
+        if (exposed == null) {
+            return;
+        }
+        open(method);
+        String[] names = exposed.names();
+        if (names.length == 0) {
+            names = new String[] {method.getName()};
+        }
+        for (String name : names) {
+            surface.classMethods.computeIfAbsent(name, one -> new ArrayList<>()).add(method);
+        }
+    }
+
+    private static void exposedGet(Surface surface, Method method) {        ExposedGet exposed = method.getAnnotation(ExposedGet.class);
         if (exposed == null || method.getParameterCount() != 0) {
             return;
         }
@@ -217,6 +253,8 @@ final class Exposed {
     /** One class's declared surface. */
     private static final class Surface {
         private final Map<String, List<Method>> methods = new LinkedHashMap<>();
+        private final Map<String, List<Method>> classMethods = new LinkedHashMap<>();
+        private final List<Method> news = new ArrayList<>();
         private final Map<String, Method> getters = new LinkedHashMap<>();
         private final Map<String, Method> setters = new LinkedHashMap<>();
         private final Map<String, Method> deleters = new LinkedHashMap<>();

@@ -603,10 +603,12 @@ public final class Interpreter {
                         update(asSet(frame.peek(arg)), frame.pop());
                         break;
                     case Opcodes.DICT_UPDATE:
-                        mergeInto(asDict(frame.peek(arg)), frame.pop(), false);
+                        mergeInto(asDict(frame.peek(arg)), frame.pop(), null);
                         break;
                     case Opcodes.DICT_MERGE:
-                        mergeInto(asDict(frame.peek(arg)), frame.pop(), true);
+                        // The call's target is still under the dict and the callable slot; the
+                        // merge refusal names it, the way `_PyEval_FormatKwargsError` does.
+                        mergeInto(asDict(frame.peek(arg)), frame.pop(), frame.peek(arg + 2));
                         break;
 
                     case Opcodes.GET_ITER:
@@ -1605,19 +1607,18 @@ public final class Interpreter {
     }
 
     /**
-     * {@code DICT_UPDATE} and {@code DICT_MERGE}, which differ only in how they complain: a merge into a
-     * call's keyword dictionary wants the keys to be strings, an update accepts any mapping.
+     * {@code DICT_UPDATE} and {@code DICT_MERGE}, which differ only in who checks the keys: a call's
+     * keyword dictionary is checked by the binder that turns it into keyword names, not here.
      *
-     * <p>The merge's refusal names nothing but the requirement. CPython's {@code _PyDict_MergeEx} has no
-     * qualname to write into it the way a function's own keyword loop has, so the program is told what went
-     * wrong and not where.
+     * <p>{@code _PyDict_MergeEx} itself accepts any key; what refuses a non-string one is
+     * {@code _PyStack_UnpackDict}, on the way into a Python function, and the C-level {@code tp_init}
+     * of a builtin type never sees that step. Keeping the keys as they are is what lets an {@code _ast}
+     * node constructor receive them, and {@link #callWithUnpacking} keeps the refusal for everything
+     * else.
      */
-    private static void mergeInto(PyDict target, PyObject source, boolean keywords) {
+    private static void mergeInto(PyDict target, PyObject source, PyObject callable) {
         if (source instanceof PyDict map) {
             for (java.util.Map.Entry<PyObject, PyObject> entry : map.getItems().entrySet()) {
-                if (keywords && !(entry.getKey() instanceof PyStr)) {
-                    throw Slots.typeError("keywords must be strings");
-                }
                 target.put(entry.getKey(), entry.getValue());
             }
             return;
@@ -1626,7 +1627,15 @@ public final class Interpreter {
         // `os.environ` — a `MutableMapping` wrapper, not a dict — can be unpacked with `{**os.environ}`.
         PyObject keysMethod = Slots.findAttr(source, "keys");
         if (keysMethod == null) {
-            throw Slots.typeError("'%s' object is not a mapping", source.getType().name());
+            if (callable == null) {
+                throw Slots.typeError(
+                        "'%s' object is not a mapping", source.getType().name());
+            }
+            // `_PyEval_FormatKwargsError`: a call's merge names the callable it was collecting for,
+            // `{**x}` has no callable to name.
+            throw Slots.typeError(
+                    "%s argument after ** must be a mapping, not %s",
+                    functionStr(callable), source.getType().name());
         }
         PyObject keys = Slots.call(keysMethod, new PyObject[0], null);
         PyIterator iterator = Slots.iterator(keys);
@@ -1872,6 +1881,34 @@ public final class Interpreter {
         return all;
     }
 
+    /**
+     * {@code _PyObject_FunctionStr}: how a call-machinery refusal names the callable it refused.
+     *
+     * <p>A type is answered as {@code module.name()}; everything else asks the object itself for
+     * {@code __qualname__}/{@code __module__} and falls back to {@code str(callable)}.
+     */
+    private static String functionStr(PyObject callable) {
+        if (callable instanceof PyType type) {
+            String module = type.moduleName();
+            return (module == null || module.equals("builtins")
+                    ? type.name()
+                    : module + "." + type.name()) + "()";
+        }
+        PyObject qualname = Slots.findAttr(callable, "__qualname__");
+        if (qualname == null) {
+            return Slots.str(callable);
+        }
+        String plain = Slots.str(qualname);
+        PyObject module = Slots.findAttr(callable, "__module__");
+        if (module != null && module != PyNone.INSTANCE) {
+            String name = Slots.str(module);
+            if (!name.equals("builtins")) {
+                return name + "." + plain + "()";
+            }
+        }
+        return plain + "()";
+    }
+
     /** {@code CALL_FUNCTION_EX}: {@code f(*args, **kwargs)} with both halves already built. */
     private static PyObject callWithUnpacking(PyObject callable, PyObject positional, PyObject keywords) {
         java.util.List<PyObject> args = new java.util.ArrayList<>();
@@ -1883,7 +1920,8 @@ public final class Interpreter {
         PyIterator iterator = Slots.iteratorOrNull(positional);
         if (iterator == null) {
             throw Slots.typeError(
-                    "argument after * must be an iterable, not %s", positional.getType().name());
+                    "%s argument after * must be an iterable, not %s",
+                    functionStr(callable), positional.getType().filedName());
         }
         PyObject item;
         while ((item = iterator.nextOrNull()) != null) {
@@ -1894,23 +1932,77 @@ public final class Interpreter {
         }
         if (!(keywords instanceof PyDict map)) {
             throw Slots.typeError(
-                    "argument after ** must be a mapping, not %s", keywords.getType().name());
+                    "%s argument after ** must be a mapping, not %s",
+                    functionStr(callable), keywords.getType().filedName());
+        }
+        if (hasNonStringKey(map)) {
+            if (acceptsKeywordMapping(callable)) {
+                return callWithMapping(callable, args, map);
+            }
+            // `_PyStack_UnpackDict` checks the keys on the way into a Python function; a C-level
+            // constructor is not that step and sees the mapping itself.
+            throw Slots.typeError("keywords must be strings");
         }
         PyObject[] names = new PyObject[map.size()];
         int at = 0;
         for (java.util.Map.Entry<PyObject, PyObject> entry : map.getItems().entrySet()) {
-            if (!(entry.getKey() instanceof PyStr key)) {
-                // `_PyStack_UnpackDict` checks the keys and then hands them over; the requirement is the
-                // whole of what it says.
-                throw Slots.typeError("keywords must be strings");
-            }
-            names[at++] = key;
+            names[at++] = entry.getKey();
             args.add(entry.getValue());
         }
         // An empty mapping hands over no keyword names, and an empty name list is read as none at all by
         // every argument table — which is what lets `f(**{})` reach a method that has no keyword table and
         // be refused by count rather than for giving a keyword.
         return Slots.call(callable, args.toArray(new PyObject[0]), PyTuple.of(names));
+    }
+
+    private static boolean hasNonStringKey(PyDict map) {
+        for (PyObject key : map.getItems().keySet()) {
+            if (!(key instanceof PyStr)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether the callee takes the keyword mapping itself instead of keyword names.
+     *
+     * <p>{@code _ast} builds its node types in Python, but the reference builds them in C, where
+     * {@code tp_init} receives the mapping and a key that is not a string reaches it. The node type
+     * carries the marker, so the call can be routed to the Python code that applies the same rules.
+     */
+    private static boolean acceptsKeywordMapping(PyObject callable) {
+        if (callable instanceof PyType type) {
+            return Slots.findAttr(type, "_accepts_keyword_mapping") != null;
+        }
+        PyObject self = Slots.findAttr(callable, "__self__");
+        if (self == null) {
+            return false;
+        }
+        PyObject name = Slots.findAttr(callable, "__name__");
+        return name != null
+                && "__replace__".equals(Slots.str(name))
+                && Slots.findAttr(self.getType(), "_accepts_keyword_mapping") != null;
+    }
+
+    /** Hand the mapping to the node type's own rule, since no keyword-name table can spell its keys. */
+    private static PyObject callWithMapping(
+            PyObject callable, java.util.List<PyObject> positional, PyDict mapping) {
+        if (callable instanceof PyType type) {
+            PyObject init = Slots.findAttr(type, "_init_from_mapping");
+            if (init != null) {
+                PyObject[] given = positional.toArray(new PyObject[0]);
+                PyObject instance = Slots.call(type, given, null);
+                return Slots.call(init, new PyObject[] {instance, PyTuple.of(given), mapping}, null);
+            }
+        }
+        PyObject self = Slots.findAttr(callable, "__self__");
+        PyObject replace =
+                self == null ? null : Slots.findAttr(self.getType(), "_replace_from_mapping");
+        if (replace != null) {
+            return Slots.call(replace, new PyObject[] {self, mapping}, null);
+        }
+        throw Slots.typeError("keywords must be strings");
     }
 
     private static PyObject makeFunction(Frame frame, PyObject value) {

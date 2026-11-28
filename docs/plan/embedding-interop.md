@@ -38,8 +38,10 @@ Java→Python：`null→None`、`String/Character→str`、`Boolean→bool`、`F
 Python→Java：`None→null`、`PyJavaObject` 解包、`bool→truth`、`char` 长度 1、数值按目标窄化、
 `list/tuple→数组或 List`（拷贝）、`dict→LinkedHashMap`（拷贝）、接口 + callable→proxy；
 `javaOf` 按 31/63 位选 `Integer`/`Long`/`BigInteger`。M6-j 起，`PyInstance` 类声明的
-`__tojava__(cls)` 在普通规则全部拒绝后参与非原始引用参数：钩子收到目标类的 `PyJavaType`，
-返回值再走本表，且不链式追问；数组的 `a[i:j]` 复制出同组件类型的新数组。
+`__tojava__(cls)` 在普通规则全部拒绝后参与转换：钩子收到目标类的 `PyJavaType`，返回值再走
+本表；M6-l 起引用参数与**原始参数**都可到达，返回值自己也声明钩子时会继续被追问（`HOOK_STEPS=4`
+上限，返回自身立即停止）。原始目标在代价里记 `HOOK_PRIMITIVE`，最近候选转换失败时按代价重试其余
+候选，因此一个返回 `int` 的钩子先遇到 `f(str)` 也不会误报。数组的 `a[i:j]` 复制出同组件类型的新数组。
 
 缺口（具名）：`bytes→byte[]` 缺失；`set` 双向都没有一等映射；`tuple→ArrayList` 丢类型；
 Java `Long→Python int→Object` 回 Java 变 `Integer`；Java `Float` 提升为 `double`；
@@ -47,11 +49,11 @@ Java `Long→Python int→Object` 回 Java 变 `Integer`；Java `Float` 提升�
 
 ## 5. 与里程碑的关系
 
-- M2 的四条 MVP 已达成；残差 ①数组切片 ②`@Exposed` ③`__tojava__` 另一侧已由 M6-j 收口
-  （2026-11-28）：数组读切片复制同组件类型新数组、写切片按 Java 定长拒绝；`@ExposedType` 声明面
-  取代反射面并支持方法改名与显式 get/set；Python 实例的 `__tojava__` 在普通转换规则拒绝后满足
-  非原始引用参数。字段注解与 `@ExposedDelete` 由 M6-k 补齐。余项（`@ExposedNew`/`@ExposedClassMethod`、
-  原始参数与链式钩子）见
+- M2 的四条 MVP 已达成；残差 ①数组切片 ②`@Exposed` ③`__tojava__` 另一侧已由 M6-j～M6-l
+  收口（2026-11-28）：数组读切片复制同组件类型新数组、写切片按 Java 定长拒绝；`@ExposedType`
+  声明面取代反射面，支持方法改名、显式 get/set/delete、`@ExposedNew` 构造与
+  `@ExposedClassMethod`（`PyType` 首参）；Python 实例的 `__tojava__` 在普通转换规则拒绝后满足
+  引用与原始参数，并可有界链式。见
   [hard-walls-and-deviations.md](hard-walls-and-deviations.md) §3.17。
 - 「嵌入层无法注入编译器」与「CLI 无离线/classpath 入口」不是 M2 的遗留，而是
   [native-frontend.md](native-frontend.md) §2 的第 3、4 条拦路问题，落在 **M5.3**。

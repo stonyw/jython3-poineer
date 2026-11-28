@@ -63,6 +63,20 @@ public final class JavaConvert {
         byte.class, short.class, int.class, long.class, float.class, double.class
     };
 
+    /** How many {@code __tojava__} answers are followed before the conversion table has the last word. */
+    private static final int HOOK_STEPS = 4;
+
+    /**
+     * The distance charged to a hook answering a primitive parameter.
+     *
+     * <p>The hook's answer is not known while candidates are scored, so a primitive target cannot be
+     * told apart from the reference target the hook was probably written for. Charging it a few hops
+     * lets every reference candidate win the cost comparison, which keeps {@code f(int)} beside
+     * {@code f(str)} from becoming a tie; a lone primitive candidate still takes the call, and one of
+     * several still narrows by Java's own specificity rule.
+     */
+    private static final int HOOK_PRIMITIVE = 4;
+
     private static final Map<Class<?>, Class<?>> UNBOXED = Map.of(
             Integer.class, int.class,
             Long.class, long.class,
@@ -178,13 +192,11 @@ public final class JavaConvert {
         if (ordinary != IMPOSSIBLE) {
             return ordinary;
         }
-        // A Python object that declares `__tojava__` can name a Java reference type it is not, so the
-        // search reaches it only after every ordinary rule has said no. A primitive parameter is left
-        // out on purpose: the hook answers with a Python value, and `f(int)` beside `f(str)` must not
-        // become a tie when `__tojava__` was written to supply the string.
-        return definesToJava(value) && !target.isPrimitive()
-                ? LOOSE
-                : IMPOSSIBLE;
+        // A Python object that declares `__tojava__` can name a Java type it is not, so the search
+        // reaches it only after every ordinary rule has said no. The hook answers with a Python value
+        // that the table converts again, so a primitive parameter is reachable too; `distance` charges
+        // it a few hops so a reference target the hook could also serve stays nearer.
+        return definesToJava(value) ? LOOSE : IMPOSSIBLE;
     }
 
     /**
@@ -211,6 +223,11 @@ public final class JavaConvert {
             return boxedForm(unbox(target)).isAssignableFrom(boxedForm(target0.getClass()))
                     ? LOOSE
                     : IMPOSSIBLE;
+        }
+        if (target.isInstance(value)) {
+            // The value already is the Java object the parameter declares, which is how a Python type
+            // reaches a Java method that takes a PyObject or a PyType of its own.
+            return STRICT;
         }
         Class<?> from = canonical(value);
         if (from == null) {
@@ -357,10 +374,16 @@ public final class JavaConvert {
         if (value instanceof PyNone) {
             return 1;
         }
-        if (value instanceof PyInstance && definesToJava(value) && !target.isPrimitive()) {
+        if (target != Object.class && target.isInstance(value)) {
+            // The value is already what the parameter declares: a Python type passed as a PyType, or a
+            // Python string passed as a PyStr.
+            return 0;
+        }
+        if (value instanceof PyInstance && definesToJava(value)) {
             // What the hook will answer is unknown until it runs, so the reference target it was asked
             // for is treated as exact; the specificity test then prefers the narrower of two such types.
-            return 0;
+            // A primitive target exists only in the answer, so it is charged behind any reference type.
+            return target.isPrimitive() ? HOOK_PRIMITIVE : 0;
         }
         if (value instanceof PyJavaObject java) {
             return hops(java.target().getClass(), target);
@@ -420,24 +443,25 @@ public final class JavaConvert {
 
     /** The Java object to hand a parameter of type {@code target}, or {@link #NO_CONVERSION}. */
     public static Object toJava(PyObject value, Class<?> target) {
-        return convert(value, target, true);
+        return convert(value, target, HOOK_STEPS);
     }
 
     /**
-     * The conversion, with {@code __tojava__} available on the first step and not on its own answer.
+     * The conversion, following {@code __tojava__} answers for a few steps.
      *
      * <p>A hook returns a Python value that is then converted by the same table, which is what lets
-     * {@code __tojava__} answer with {@code 7} for a {@code Number} parameter or with a string for a
-     * {@code str} one. The returned value is not asked for its own hook: a chain of hooks is not a
-     * contract any caller wrote, and following it would make a hook that returns itself a hang.
+     * {@code __tojava__} answer with {@code 7} for a {@code Number} parameter, with a string for a
+     * {@code str} one, or with another object that answers the same question for a different target.
+     * The steps are counted rather than the values remembered: an answer that is the question again is
+     * refused at once, and a cycle between two objects runs out of steps instead of running forever.
      */
-    private static Object convert(PyObject value, Class<?> target, boolean allowHook) {
+    private static Object convert(PyObject value, Class<?> target, int steps) {
         int reachable = phase(value, target);
         if (reachable == IMPOSSIBLE) {
             return NO_CONVERSION;
         }
-        if (allowHook && definesToJava(value) && target != Object.class && target != PyObject.class) {
-            Object through = throughToJava(value, target);
+        if (steps > 0 && definesToJava(value) && target != Object.class && target != PyObject.class) {
+            Object through = throughToJava(value, target, steps);
             if (through != NO_CONVERSION) {
                 return through;
             }
@@ -446,7 +470,7 @@ public final class JavaConvert {
     }
 
     /** Ask the value's own {@code __tojava__}, then convert what it said. */
-    private static Object throughToJava(PyObject value, Class<?> target) {
+    private static Object throughToJava(PyObject value, Class<?> target, int steps) {
         PyObject hook = value.getAttr("__tojava__");
         if (hook == Slots.DECLINED || !Slots.isCallable(hook)) {
             return NO_CONVERSION;
@@ -455,7 +479,7 @@ public final class JavaConvert {
         if (converted == value) {
             return NO_CONVERSION;
         }
-        return convert(converted, target, false);
+        return convert(converted, target, steps - 1);
     }
 
     /**
@@ -483,6 +507,9 @@ public final class JavaConvert {
         }
         if (value instanceof PyJavaObject java) {
             return java.target();
+        }
+        if (target != Object.class && target.isInstance(value)) {
+            return value;
         }
         if (value instanceof PyJavaType kind && Class.class.isAssignableFrom(target)) {
             return kind.javaClass();

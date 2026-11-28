@@ -17,15 +17,14 @@ import org.python.core.SourceRefused;
  *   <li>{@code func_type} mode is refused with {@code ValueError}: the grammar has no {@code func_type}
  *       entry, and inventing one would accept a signature the interpreter's own compile does not
  *       accept either.
- *   <li>{@code _feature_version} is refused: the grammar is 3.14's, so accepting a request for an
- *       older version would silently admit syntax that version rejects.
  *   <li>{@code PyCF_TYPE_COMMENTS} is ignored, as it was in slice 2: the tokenizer does not retain
  *       comments, so {@code type_comment} stays {@code None}. A source without a {@code # type:}
  *       comment produces the same tree either way.
- *   <li>{@code optimize > 0} is ignored: {@code __debug__} is not folded. The compiled code therefore
- *       still reads the builtin, and {@code assert} still runs, where CPython's {@code compile(...,
- *       optimize=1)} would drop both.
  * </ul>
+ *
+ * <p>{@code _feature_version} and {@code optimize} are honoured: older requests refuse the syntax
+ * they predate, and an optimized request folds {@code __debug__}, docstrings and match patterns the
+ * way {@code ast.parse} observes.
  */
 public final class Native314AstParser implements AstParser {
 
@@ -42,9 +41,10 @@ public final class Native314AstParser implements AstParser {
             int flags,
             int optimize,
             int featureVersion) {
-        checkSupported(mode, fileName, featureVersion);
+        checkSupported(mode, fileName);
         try {
-            return parseTree(source, fileName, mode).constructorText();
+            return parseTree(source, fileName, mode, flags, optimize, featureVersion)
+                    .constructorText();
         } catch (ParseError error) {
             throw refuse(error);
         }
@@ -55,13 +55,36 @@ public final class Native314AstParser implements AstParser {
      *
      * <p>{@code single} goes through the interactive grammar, so "multiple statements found while
      * compiling a single statement" and the expression echo are the interactive parser's own.
+     * {@code PyCF_OPTIMIZED_AST} (which {@code ast.parse} adds when {@code optimize > 0}) runs the
+     * preprocessor; without it the tree is left exactly as parsed.
      */
     static Ast parseTree(String source, String fileName, String mode) {
-        return switch (mode) {
-            case "eval" -> Parser.parseExpression(source, fileName);
-            case "single" -> Parser.parseInteractive(source, fileName);
-            default -> Parser.parse(source, fileName);
-        };
+        return parseTree(source, fileName, mode, 0, 0, -1);
+    }
+
+    /** {@code PyCF_OPTIMIZED_AST}'s own bit; see {@code compile.h}. */
+    static final int OPTIMIZED_AST = 32768;
+
+    static Ast parseTree(
+            String source, String fileName, String mode, int flags, int optimize,
+            int featureVersion) {
+        Ast tree;
+        try {
+            tree = switch (mode) {
+                case "eval" -> Parser.parseExpression(source, fileName, featureVersion);
+                case "single" -> Parser.parseInteractive(source, fileName, featureVersion);
+                default -> Parser.parse(source, fileName, featureVersion);
+            };
+        } catch (Peg.ReservedName reserved) {
+            throw refused(
+                    "ValueError",
+                    "identifier field can't represent '" + reserved.name() + "' constant",
+                    fileName);
+        }
+        if ((flags & OPTIMIZED_AST) != 0) {
+            AstOptimizer.fold(tree, Math.max(optimize, 0), false);
+        }
+        return tree;
     }
 
     @Override
@@ -72,7 +95,7 @@ public final class Native314AstParser implements AstParser {
             int flags,
             int optimize,
             int featureVersion) {
-        checkSupported(mode, fileName, featureVersion);
+        checkSupported(mode, fileName);
         String text;
         try {
             SourceEncoding.Detection detection = SourceEncoding.detect(source);
@@ -83,7 +106,7 @@ public final class Native314AstParser implements AstParser {
         return parseAst(text, fileName, mode, flags, optimize, featureVersion);
     }
 
-    private static void checkSupported(String mode, String fileName, int featureVersion) {
+    private static void checkSupported(String mode, String fileName) {
         switch (mode) {
             case "exec", "eval", "single" -> {
                 // Parsed below.
@@ -95,12 +118,6 @@ public final class Native314AstParser implements AstParser {
             default -> throw refused(
                     "ValueError",
                     "compile() mode must be 'exec', 'eval', 'single' or 'func_type'",
-                    fileName);
-        }
-        if (featureVersion != -1) {
-            throw refused(
-                    "ValueError",
-                    "_feature_version is not supported by the native parser yet",
                     fileName);
         }
     }

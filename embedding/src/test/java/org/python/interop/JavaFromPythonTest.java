@@ -104,7 +104,7 @@ class JavaFromPythonTest {
 
         // `__all__` is a sorted list of the names themselves, so a star import loads exactly these.
         assertThat(published).isEqualTo("""
-                ['ExposedWidget', 'Panel', 'Widget']
+                ['ExposedFactory', 'ExposedWidget', 'Panel', 'Widget']
                 True True
                 False
                 """);
@@ -648,6 +648,7 @@ class JavaFromPythonTest {
                 print(gadget.serial, gadget.token)
                 del gadget.token
                 print(gadget.token)
+                print(gadget.made(2), ExposedWidget.made(3))
                 """);
 
         assertThat(out).isEqualTo("""
@@ -658,6 +659,7 @@ class JavaFromPythonTest {
                 7
                 9 open
                 closed
+                Gadget:2 Gadget:3
                 """);
 
         Result hidden = run1("""
@@ -682,6 +684,26 @@ class JavaFromPythonTest {
                 """);
         assertThat(hiddenField.exit()).isEqualTo(1);
         assertThat(lastLine(hiddenField.err())).startsWith("AttributeError:");
+    }
+
+    /**
+     * {@code @ExposedNew} replaces construction: the private constructor is unreachable and the
+     * annotated static method is the only way to make a value.
+     */
+    @Test
+    void anExposedNewDecidesConstruction() throws Exception {
+        String out = run("""
+                from org.python.interop.fixtures import ExposedFactory
+
+                hinge = ExposedFactory("hinge")
+                print(hinge.label)
+                print(ExposedFactory.__new__("pin").label)
+                """);
+
+        assertThat(out).isEqualTo("""
+                made:hinge
+                made:pin
+                """);
     }
 
     /**
@@ -744,6 +766,66 @@ class JavaFromPythonTest {
                 """);
         assertThat(wrongAnswer.exit()).isEqualTo(1);
         assertThat(lastLine(wrongAnswer.err()))
+                .isEqualTo("TypeError: cannot pass argument 0 of this call");
+    }
+
+    /**
+     * The hook reaches a primitive parameter, and an answer may itself answer the same question.
+     *
+     * <p>A primitive has no reference type the hook could name, so the hook's returned value is the
+     * only way to reach it; {@code Math.abs} is all primitives, which leaves the value's own answer to
+     * decide. Chaining is what lets a wrapper hand its request to the object it holds: {@code Outer}
+     * answers with {@code Inner}, and {@code Inner} answers the {@code String} the call wanted. The
+     * steps are bounded, so a hook cycle fails the call instead of running forever.
+     */
+    @Test
+    void aPythonHookReachesPrimitivesAndTheAnswerMayAnswerAgain() throws Exception {
+        String out = run("""
+                from org.python.interop.fixtures import Widget
+                from java.lang import Math
+
+                class Count:
+                    def __init__(self, n):
+                        self.n = n
+                    def __tojava__(self, java_class):
+                        print(type(java_class).__name__, java_class.__name__)
+                        return self.n
+
+                class Inner:
+                    def __tojava__(self, java_class):
+                        print(type(java_class).__name__, java_class.__name__)
+                        return "iron"
+
+                class Outer:
+                    def __init__(self):
+                        self.inner = Inner()
+                    def __tojava__(self, java_class):
+                        print(type(java_class).__name__, java_class.__name__)
+                        return self.inner
+
+                print(Math.abs(Count(-4)))
+                print(Widget.describe(Outer()))
+                """);
+
+        assertThat(out).isEqualTo("""
+                type int
+                4
+                type String
+                type String
+                widget/iron
+                """);
+
+        Result loop = run1("""
+                from org.python.interop.fixtures import Widget
+
+                class Twin:
+                    def __tojava__(self, java_class):
+                        return self
+
+                Widget.describe(Twin())
+                """);
+        assertThat(loop.exit()).isEqualTo(1);
+        assertThat(lastLine(loop.err()))
                 .isEqualTo("TypeError: cannot pass argument 0 of this call");
     }
 

@@ -411,6 +411,32 @@ public abstract class PyObject {
         return System.identityHashCode(this);
     }
 
+    /** Serial handed out by {@link #identity()} on first use; zero means "not asked yet". */
+    private long identitySerial;
+
+    private static final java.util.concurrent.atomic.AtomicLong IDENTITY_SERIALS =
+            new java.util.concurrent.atomic.AtomicLong(0x1000);
+
+    /**
+     * {@code id(obj)}: a number unique among the objects alive at the same time.
+     *
+     * <p>The reference uses the address, so two different objects never share it while both live.
+     * {@link #identityHash()} is a 32-bit hash and collisions are possible; anything that memoizes by
+     * identity — {@code pickle}'s memo is the important one — needs the unique number, not the hash.
+     */
+    public long identity() {
+        long serial = identitySerial;
+        if (serial != 0) {
+            return serial;
+        }
+        synchronized (this) {
+            if (identitySerial == 0) {
+                identitySerial = IDENTITY_SERIALS.getAndIncrement();
+            }
+            return identitySerial;
+        }
+    }
+
     /** Python {@code ==}, for the cases where the answer is definite. */
     public boolean eq(PyObject other) {
         return this == other;

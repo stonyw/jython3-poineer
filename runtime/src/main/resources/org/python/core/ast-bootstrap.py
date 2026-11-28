@@ -7,11 +7,42 @@ constructor it prints, `_attributes` for `include_attributes=True`, and `_field_
 list-valued field from the rest, because an empty list is omitted unless `show_empty=True`.
 """
 
+import sys as _sys
+
+
+# ASDL fields typed `identifier`: their values are interned when a node is built, which is what the
+# reference's `_PyPegen_new_identifier` guarantees and what `node.id is 'x'` observes.
+_IDENTIFIER_FIELDS = {
+    'Name': ('id',),
+    'Attribute': ('attr',),
+    'arg': ('arg',),
+    'keyword': ('arg',),
+    'alias': ('name', 'asname'),
+    'FunctionDef': ('name',),
+    'AsyncFunctionDef': ('name',),
+    'ClassDef': ('name',),
+    'Global': ('names',),
+    'Nonlocal': ('names',),
+    'ExceptHandler': ('name',),
+    'ImportFrom': ('module',),
+    'MatchAs': ('name',),
+    'MatchStar': ('name',),
+    'MatchMapping': ('rest',),
+    'MatchClass': ('kwd_attrs',),
+    'TypeVar': ('name',),
+    'ParamSpec': ('name',),
+    'TypeVarTuple': ('name',),
+}
+
 
 class AST:
     _fields = ()
     _attributes = ()
     _field_types = {}
+    # The reference builds these types in C, where `tp_init` receives the keyword mapping itself and a
+    # key that is not a string reaches it. A Python `__init__` cannot name such a key, so the runtime
+    # hands that call to `_init_from_mapping`; the marker is what tells it this type takes a mapping.
+    _accepts_keyword_mapping = True
 
     def __init__(self, *args, **kwargs):
         fields = type(self)._fields
@@ -21,8 +52,12 @@ class AST:
         allowed = set(fields) | set(type(self)._attributes)
         for name in kwargs:
             if name not in allowed:
-                raise TypeError("%s.__init__ got an unexpected keyword argument %r" % (
-                    type(self).__name__, name))
+                import warnings
+                warnings.warn(
+                    "%s.__init__ got an unexpected keyword argument %r. "
+                    "Support for arbitrary keyword arguments is deprecated "
+                    "and will be removed in Python 3.15." % (type(self).__name__, name),
+                    DeprecationWarning)
         provided = set()
         for name, value in zip(fields, args):
             setattr(self, name, value)
@@ -42,6 +77,60 @@ class AST:
                 setattr(self, name, Load())
             elif field_types.get(name) is _ListField:
                 setattr(self, name, [])
+        for name in _IDENTIFIER_FIELDS.get(type(self).__name__, ()):
+            try:
+                value = getattr(self, name)
+            except AttributeError:
+                continue
+            if isinstance(value, str):
+                setattr(self, name, _sys.intern(value))
+            elif isinstance(value, list):
+                setattr(self, name, [_sys.intern(item) if isinstance(item, str) else item
+                                     for item in value])
+
+    @staticmethod
+    def _init_from_mapping(node, args, mapping):
+        """`ast_type_init` for a mapping that has a key no Python parameter name can spell.
+
+        <p>The runtime has already built `node` from the positional arguments. The rules are the
+        reference's: a key naming a field the positionals filled is `got multiple values for
+        argument`; a field or attribute is set; anything else warns, then fails at `setattr`
+        because the name is not a string.
+        """
+        cls = type(node)
+        fields = cls._fields
+        attributes = cls._attributes
+        provided = set(fields[:len(args)])
+        for name, value in mapping.items():
+            if name in fields:
+                if name in provided:
+                    raise TypeError("%s got multiple values for argument %r" % (
+                        cls.__name__, name))
+            elif name not in attributes:
+                import warnings
+                warnings.warn(
+                    "%s.__init__ got an unexpected keyword argument %r. "
+                    "Support for arbitrary keyword arguments is deprecated "
+                    "and will be removed in Python 3.15." % (cls.__name__, name),
+                    DeprecationWarning)
+            setattr(node, name, value)
+
+    @staticmethod
+    def _replace_from_mapping(node, mapping):
+        """`__replace__` for a mapping a keyword-name table could not carry."""
+        cls = type(node)
+        allowed = set(cls._fields) | set(cls._attributes)
+        changes = {}
+        for name, value in mapping.items():
+            if name not in allowed:
+                raise TypeError("%s.__replace__ got an unexpected keyword argument %r." % (
+                    cls.__name__, name))
+            if not isinstance(name, str):
+                # A non-string key cannot be set as an attribute either, which is where the
+                # reference's own constructor would fail.
+                raise TypeError("attribute name must be string, not %r" % type(name).__name__)
+            changes[name] = value
+        return AST.__replace__(node, **changes)
 
     def __repr__(self):
         return _ast_repr(self, 3)
@@ -810,12 +899,16 @@ def _ast_list_repr(sequence, depth, opening, closing):
     length = len(sequence)
     if length == 0:
         return repr(sequence)
-    parts = []
-    for index, item in enumerate(sequence):
+    parts = [
         # A node inside a list is already one level down, so it is rendered at `depth - 1` without
         # passing through `_ast_value_repr` again; `ast_repr_list` calls `ast_repr_max_depth` directly.
-        parts.append(_ast_repr(item, depth - 1) if isinstance(item, AST) else repr(item))
-        if index == 0 and length > 2:
-            parts.append("...")
-            break
+        _ast_repr(sequence[0], depth - 1) if isinstance(sequence[0], AST) else repr(sequence[0])
+    ]
+    # `ast_repr_list` always shows the first item, then `...` when there are more than two, and
+    # finally the last item when there is more than one.
+    if length > 2:
+        parts.append("...")
+    if length > 1:
+        last = sequence[length - 1]
+        parts.append(_ast_repr(last, depth - 1) if isinstance(last, AST) else repr(last))
     return opening + ", ".join(parts) + closing

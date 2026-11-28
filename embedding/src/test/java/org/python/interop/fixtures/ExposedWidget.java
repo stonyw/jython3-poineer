@@ -1,5 +1,7 @@
 package org.python.interop.fixtures;
 
+import org.python.core.PyType;
+import org.python.javaclass.ExposedClassMethod;
 import org.python.javaclass.ExposedDelete;
 import org.python.javaclass.ExposedGet;
 import org.python.javaclass.ExposedMethod;
@@ -44,6 +46,11 @@ public class ExposedWidget {
     @ExposedMethod(names = "grown")
     public static String grown(int size) {
         return "gadget:" + size;
+    }
+
+    @ExposedClassMethod(names = "made")
+    public static String made(PyType type, int size) {
+        return type.name() + ":" + size;
     }
 
     @ExposedGet(name = "size")

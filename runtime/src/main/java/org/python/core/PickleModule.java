@@ -175,6 +175,59 @@ final class PickleModule {
             "    return Unpickler(_io.BytesIO(s), fix_imports=fix_imports,",
             "                     encoding=encoding, errors=errors,",
             "                     buffers=buffers).load()",
+            "",
+            "# The C engine refuses a second dump/load on an object already busy with one; the Python",
+            "# engine it delegates to has no such guard. These wrappers put the guard back on the",
+            "# engine's own classes, without changing their identity, so the C-only contract tests",
+            "# still skip themselves while the reentrancy tests see the reference's RuntimeError.",
+            "def _install_guards():",
+            "    import pickle as _engine",
+            "    pickler = _engine._Pickler",
+            "    if getattr(pickler, '_jy3_guarded', False):",
+            "        return",
+            "    orig_dump = pickler.dump",
+            "    orig_pinit = pickler.__init__",
+            "",
+            "    def dump(self, obj):",
+            "        if getattr(self, '_busy', False):",
+            "            raise RuntimeError('Pickler objects cannot be pickled concurrently')",
+            "        self._busy = True",
+            "        try:",
+            "            return orig_dump(self, obj)",
+            "        finally:",
+            "            self._busy = False",
+            "",
+            "    def pickler_init(self, *args, **kwargs):",
+            "        if getattr(self, '_busy', False):",
+            "            raise RuntimeError('Pickler objects cannot be initialized concurrently')",
+            "        orig_pinit(self, *args, **kwargs)",
+            "",
+            "    pickler.dump = dump",
+            "    pickler.__init__ = pickler_init",
+            "    pickler._jy3_guarded = True",
+            "",
+            "    unpickler = _engine._Unpickler",
+            "    orig_load = unpickler.load",
+            "    orig_uinit = unpickler.__init__",
+            "",
+            "    def load(self):",
+            "        if getattr(self, '_busy', False):",
+            "            raise RuntimeError('Unpickler objects cannot be loaded concurrently')",
+            "        self._busy = True",
+            "        try:",
+            "            return orig_load(self)",
+            "        finally:",
+            "            self._busy = False",
+            "",
+            "    def unpickler_init(self, *args, **kwargs):",
+            "        if getattr(self, '_busy', False):",
+            "            raise RuntimeError('Unpickler objects cannot be initialized concurrently')",
+            "        orig_uinit(self, *args, **kwargs)",
+            "",
+            "    unpickler.load = load",
+            "    unpickler.__init__ = unpickler_init",
+            "",
+            "_install_guards()",
             "");
 
     private static PyModule module;
@@ -280,6 +333,11 @@ final class PickleModule {
         String name = asked.getValue();
         if (name.equals("Unpickler") || name.startsWith("_facade_")) {
             return selfMember(name);
+        }
+        if (name.equals("Pickler")) {
+            // Building the facade is also what installs the reentrancy guards on the engine's
+            // classes; the pickler is the engine's own class, so nothing else would trigger it.
+            buildFacade();
         }
         String member = null;
         for (String[] entry : DELEGATED) {

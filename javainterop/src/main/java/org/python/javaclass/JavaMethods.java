@@ -83,6 +83,25 @@ final class JavaMethods {
         return Modifier.isStatic(method.getModifiers());
     }
 
+    /**
+     * An {@code @ExposedClassMethod}: the owner is always the type, whichever object it was read from.
+     *
+     * <p>That is the difference from a static method, which is bound to whatever instance it was reached
+     * through; here the Java signature's first parameter is the type, so an instance spelling must still
+     * pass the class.
+     */
+    static PyObject classMethod(PyJavaType owner, String name, List<Method> candidates) {
+        return new PyBoundMethod(
+                owner,
+                name,
+                (self, args, kwNames) -> {
+                    PyObject[] all = new PyObject[args.length + 1];
+                    all[0] = owner;
+                    System.arraycopy(args, 0, all, 1, args.length);
+                    return Overloads.call(name, candidates, all, kwNames, null);
+                });
+    }
+
     private static PyObject asUnbound(
             String name, List<Method> instances, PyObject[] args, String[] kwNames) {
         if (args.length == 0) {

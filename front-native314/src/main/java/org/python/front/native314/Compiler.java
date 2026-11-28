@@ -5903,6 +5903,12 @@ public final class Compiler {
             // CALL_FUNCTION_EX reads a null keyword slot, not None: the runtime checks Java null
             // before it checks the mapping type.
             builder.emit(Opcodes.PUSH_NULL);
+        } else if (args.isEmpty() && keywords.size() == 1
+                && ast(keywords.get(0)).field("arg") == null) {
+            // `f(**b)` hands the mapping over untouched, as the reference compiler does. Building and
+            // merging into a fresh dict here would also lose the callee's name from a refusal.
+            exprDepth = argumentDepth + 2;
+            expression(ast(ast(keywords.get(0)).field("value")));
         } else {
             builder.emit(Opcodes.BUILD_MAP, 0);
             // callable, receiver slot, positional tuple, keyword map.
@@ -5913,7 +5919,9 @@ public final class Compiler {
                     exprDepth = mapDepth;
                     expression(ast(item.field("value")));
                     builder.at(item);
-                    builder.emit(Opcodes.DICT_UPDATE, 1);
+                    // A call's `**` merge names the callable in its refusal, which DICT_MERGE can
+                    // still see under the dict; DICT_UPDATE would lose it.
+                    builder.emit(Opcodes.DICT_MERGE, 1);
                 } else {
                     builder.emit(
                             Opcodes.LOAD_CONST, builder.addConst(PyStr.of(str(item.field("arg")))));

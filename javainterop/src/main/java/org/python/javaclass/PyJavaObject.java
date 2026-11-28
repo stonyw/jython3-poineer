@@ -97,6 +97,10 @@ public final class PyJavaObject extends PyObject {
                     return Slots.DECLINED;
                 }
             }
+            List<Method> classMethods = Exposed.classMethodsNamed(reflected, attribute);
+            if (!classMethods.isEmpty()) {
+                return JavaMethods.classMethod(PyJavaType.of(reflected), attribute, classMethods);
+            }
             List<Method> exposed = Exposed.methodsNamed(reflected, attribute);
             if (!exposed.isEmpty()) {
                 return JavaMethods.instance(owner, attribute, exposed, target);

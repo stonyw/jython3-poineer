@@ -36,8 +36,19 @@ final class TreeSource {
 
     /** Reads and validates {@code text}, then writes the normalized constructor expression back. */
     static String rebuild(String text, String fileName, String mode) {
+        return rebuild(text, fileName, mode, 0, 0);
+    }
+
+    /**
+     * {@link #rebuild(String, String, String)} with the preprocessor applied when the caller asked
+     * for an optimized tree ({@code ast.parse(tree, optimize=...)} goes through here).
+     */
+    static String rebuild(String text, String fileName, String mode, int flags, int optimize) {
         Ast root = root(interpret(text), mode);
         validate(root);
+        if ((flags & Native314AstParser.OPTIMIZED_AST) != 0) {
+            AstOptimizer.fold(root, Math.max(optimize, 0), false);
+        }
         return root.constructorText();
     }
 

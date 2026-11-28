@@ -81,12 +81,15 @@ class Native314AstParserTest {
     }
 
     @Test
-    void featureVersionIsRefusedRatherThanIgnored() {
+    void featureVersionGatesSyntaxRatherThanBeingIgnored() {
         SourceRefused refused = refusal(() ->
                 parser.parseAst("match x:\n    case 1: pass\n", "<memory>", "exec", 0, 0, 9));
 
-        assertThat(refused.report()).startsWith("ValueError: ")
-                .contains("_feature_version");
+        assertThat(refused.report())
+                .contains("Pattern matching is only supported in Python 3.10 and greater");
+
+        assertThat(parser.parseAst("match x:\n    case 1: pass\n", "<memory>", "exec", 0, 0, 10))
+                .isNotEmpty();
     }
 
     private static SourceRefused refusal(Executable action) {

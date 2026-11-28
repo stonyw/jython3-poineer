@@ -58,12 +58,14 @@ final class FunctoolsModule {
     static final PlaceholderType PLACEHOLDER = new PlaceholderType();
 
     /**
-     * {@code _functools}: the three names {@code functools.py} takes from C in one import.
+     * {@code _functools}: the names {@code functools.py} takes from C in one import.
      *
-     * <p>Only that import is answered. The reference's accelerator also carries {@code reduce},
-     * {@code cmp_to_key} and {@code _lru_cache_wrapper}; leaving those names out makes each optional
-     * import in {@code functools.py} fail separately, so the module keeps the Python body it defines
-     * for them rather than replacing it with a Java stand-in that behaves differently.
+     * <p>{@code partial}, {@code Placeholder}, {@code _PlaceholderType} and {@code reduce} are
+     * answered here. {@code cmp_to_key} and {@code _lru_cache_wrapper} are deliberately left out, so
+     * each optional import in {@code functools.py} fails separately and the module keeps the Python
+     * body it defines for them rather than replacing it with a Java stand-in that behaves differently.
+     * {@code reduce} is provided because it is part of the accelerator's public surface — code reads
+     * {@code _functools.reduce} directly — and its body is small enough to restate.
      */
     static PyModule newAccelerator() {
         PyModule module = new PyModule("_functools");
@@ -72,7 +74,31 @@ final class FunctoolsModule {
         module.set("partial", PyType.PARTIAL);
         module.set("Placeholder", PLACEHOLDER);
         module.set("_PlaceholderType", PyType.PLACEHOLDER_TYPE);
+        module.set("reduce", PyNativeFunction.positional("reduce", FunctoolsModule::reduce));
         return module;
+    }
+
+    /** {@code _functools.reduce}: {@code functools_reduce_impl} in the reference. */
+    private static PyObject reduce(PyObject[] args) {
+        Arguments.between("reduce", args, null, 2, 3);
+        PyObject function = args[0];
+        PyObject result = args.length == 3 ? args[2] : null;
+        PyIterator iterator = Slots.iteratorOrNull(args[1]);
+        if (iterator == null) {
+            throw Slots.typeError("reduce() arg 2 must support iteration");
+        }
+        PyObject item;
+        while ((item = iterator.nextOrNull()) != null) {
+            if (result == null) {
+                result = item;
+            } else {
+                result = Slots.call(function, new PyObject[] {result, item}, null);
+            }
+        }
+        if (result == null) {
+            throw Slots.typeError("reduce() of empty iterable with no initial value");
+        }
+        return result;
     }
 
     /** {@code _PlaceholderType()}: the singleton, and the only value this type ever makes. */

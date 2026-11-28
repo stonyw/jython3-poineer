@@ -526,13 +526,11 @@ public final class Tokenizer {
                 boolean isPunctuation = c == ':' || c == '}' || c == '!' || c == '{';
                 if (isPunctuation && modeIndex != 0 && current.curlyBracketExprStartDepth >= 0) {
                     int cursor = current.curlyBracketDepth - (c != '{' ? 1 : 0);
-                    boolean inFormatSpec = current.inFormatSpec
-                            && current.curlyBracketExprStartDepth >= 0;
-                    boolean cursorInFormatWithDebug = cursor == 1 && (current.inDebug || inFormatSpec);
-                    boolean cursorValid = cursor == 0 || cursorInFormatWithDebug;
                     // set_ftstring_expr() at this point only records token metadata; it never
-                    // changes the token stream, so it is not modelled.
-                    if (cursorValid && c == ':' && cursor == current.curlyBracketExprStartDepth) {
+                    // changes the token stream, so it is not modelled. The format-spec switch below
+                    // is a separate check in the reference and must not be skipped when `cursor` is
+                    // outside the expression — a second nested field inside a spec lands here.
+                    if (c == ':' && cursor == current.curlyBracketExprStartDepth) {
                         current.kind = TOK_FSTRING_MODE;
                         current.inFormatSpec = true;
                         pStart = start;

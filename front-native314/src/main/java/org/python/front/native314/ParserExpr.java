@@ -154,6 +154,7 @@ abstract class ParserExpr extends Peg {
                 Ast value = expression();
                 Ast target = Ast.node("Name", "id", name, "ctx", Ast.node("Store"))
                         .at(startRow(start), startCol(start), endRow(start), endCol(start));
+                requireFeature(8, "Assignment expressions are");
                 return at(Ast.node("NamedExpr", "target", target, "value", value), start);
             }
             Ast value = expression();
@@ -173,6 +174,7 @@ abstract class ParserExpr extends Peg {
             Ast value = expression();
             Ast target = Ast.node("Name", "id", name, "ctx", Ast.node("Store"))
                     .at(startRow(start), startCol(start), endRow(start), endCol(start));
+            requireFeature(8, "Assignment expressions are");
             return at(Ast.node("NamedExpr", "target", target, "value", value), start);
         }
         return expression();
@@ -856,6 +858,9 @@ abstract class ParserExpr extends Peg {
     }
 
     private Ast joinedStr(boolean template) {
+        if (template) {
+            requireFeature(14, "t-strings are");
+        }
         int start = mark();
         String prefix = tok().string().toLowerCase();
         boolean raw = prefix.indexOf('r') >= 0;
@@ -1792,6 +1797,7 @@ abstract class ParserExpr extends Peg {
     // ----------------------------------------------------------- type parameters
 
     protected List<Object> typeParams() {
+        requireFeature(12, "Type parameter lists are");
         expectOp("[");
         List<Object> params = new ArrayList<>();
         while (!isOp("]")) {
@@ -1801,6 +1807,11 @@ abstract class ParserExpr extends Peg {
             }
         }
         expectOp("]");
+        for (Object param : params) {
+            if (param instanceof Ast node && node.field("default_value") != null) {
+                requireFeature(13, "Type parameter defaults are");
+            }
+        }
         return params;
     }
 
@@ -1935,6 +1946,7 @@ abstract class ParserExpr extends Peg {
                     }
                 }
                 expectOp("/");
+                requireFeature(8, "Positional-only parameters are");
                 expectSlashFollow(lambda);
                 while (true) {
                     int saved = mark();
@@ -1982,6 +1994,7 @@ abstract class ParserExpr extends Peg {
                     }
                 }
                 expectOp("/");
+                requireFeature(8, "Positional-only parameters are");
                 expectSlashFollow(lambda);
                 while (true) {
                     int saved = mark();

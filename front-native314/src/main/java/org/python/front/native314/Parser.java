@@ -15,9 +15,10 @@ public final class Parser extends ParserExpr {
     /** The name a refusal reports when the caller has none, as {@code ast.parse}'s default. */
     static final String DEFAULT_FILENAME = "<unknown>";
 
-    private Parser(String source, List<Token> tokens, String filename) {
+    private Parser(String source, List<Token> tokens, String filename, int featureVersion) {
         super(source, tokens);
         this.filename = filename;
+        this.featureVersion = featureVersion;
     }
 
     /** Parses a module; throws {@link ParseError} for anything CPython rejects. */
@@ -27,7 +28,12 @@ public final class Parser extends ParserExpr {
 
     /** Parses a module, reporting refusals against {@code filename}. */
     public static Ast parse(String source, String filename) {
-        Loaded loaded = load(source, filename);
+        return parse(source, filename, -1);
+    }
+
+    /** Parses a module against the requested minor version ({@code -1} means this interpreter). */
+    public static Ast parse(String source, String filename, int featureVersion) {
+        Loaded loaded = load(source, filename, featureVersion);
         loaded.throwLexicalFailure();
         Parser parser = loaded.parser();
         try {
@@ -41,7 +47,11 @@ public final class Parser extends ParserExpr {
 
     /** Parses one expression, the way {@code ast.parse(..., mode="eval")} does. */
     public static Ast parseExpression(String source, String filename) {
-        Loaded loaded = load(source, filename);
+        return parseExpression(source, filename, -1);
+    }
+
+    public static Ast parseExpression(String source, String filename, int featureVersion) {
+        Loaded loaded = load(source, filename, featureVersion);
         loaded.throwLexicalFailure();
         Parser parser = loaded.parser();
         try {
@@ -63,7 +73,11 @@ public final class Parser extends ParserExpr {
      * error, and this keeps that distinction.
      */
     public static Ast parseInteractive(String source, String filename) {
-        Loaded loaded = load(source, filename);
+        return parseInteractive(source, filename, -1);
+    }
+
+    public static Ast parseInteractive(String source, String filename, int featureVersion) {
+        Loaded loaded = load(source, filename, featureVersion);
         loaded.throwLexicalFailure();
         Parser parser = loaded.parser();
         try {
@@ -191,11 +205,13 @@ public final class Parser extends ParserExpr {
         }
     }
 
-    private static Loaded load(String source, String filename) {
+    private static Loaded load(String source, String filename, int featureVersion) {
         try {
-            return new Loaded(new Parser(source, Tokenizer.tokenize(source), filename), null);
+            return new Loaded(
+                    new Parser(source, Tokenizer.tokenize(source), filename, featureVersion), null);
         } catch (TokenizerException e) {
-            return new Loaded(new Parser(source, e.tokens(), filename), e);
+            return new Loaded(
+                    new Parser(source, e.tokens(), filename, featureVersion), e);
         }
     }
 
@@ -536,6 +552,9 @@ public final class Parser extends ParserExpr {
             advance();
             star = isOp("*");
             reset(saved);
+            if (star) {
+                requireFeature(11, "Exception groups are");
+            }
             while (isName("except")) {
                 handlers.add(exceptBlock(star));
             }
@@ -608,6 +627,7 @@ public final class Parser extends ParserExpr {
                 }
                 type = at(Ast.node("Tuple", "elts", elts, "ctx", Ast.node("Load")), typeStart);
                 bareTuple = true;
+                requireFeature(14, "except expressions without parentheses are");
             } else {
                 type = first;
             }
@@ -685,6 +705,7 @@ public final class Parser extends ParserExpr {
     private Ast matchStmt() {
         int start = mark();
         expectWord("match");
+        requireFeature(10, "Pattern matching is");
         Ast subject = subjectExpr();
         expectColon();
         expectNewline();
@@ -974,6 +995,7 @@ public final class Parser extends ParserExpr {
     private Ast typeAlias() {
         int start = mark();
         expectWord("type");
+        requireFeature(12, "Type statement is");
         String name = expectName();
         Ast target = nameNode(name, pos - 1, "Store");
         List<Object> tparams = isOp("[") ? typeParams() : List.of();

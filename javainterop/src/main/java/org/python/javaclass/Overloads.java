@@ -65,7 +65,7 @@ final class Overloads {
                     name, describeArguments(given), describeCandidates(name, ordered));
         }
         Candidate chosen = pick(name, applicable);
-        Object[] arguments = chosen.convert(given);
+        Object[] arguments = convertAny(chosen, applicable, given);
         try {
             if (chosen.executable instanceof Method method) {
                 Object result = method.invoke(receiver, arguments);
@@ -300,7 +300,10 @@ final class Overloads {
             return false;
         }
         for (int i = 0; i < mine.length; i++) {
-            if (!JavaConvert.boxedForm(theirs[i]).isAssignableFrom(JavaConvert.boxedForm(mine[i]))) {
+            // Primitive widening counts here too: when two candidates cost the same, `abs(int)` has to
+            // beat `abs(float)` and `abs(double)`, which Java's own rule does by widening, not boxing.
+            if (JavaConvert.wideningSteps(mine[i], theirs[i]) < 0
+                    && !JavaConvert.boxedForm(theirs[i]).isAssignableFrom(JavaConvert.boxedForm(mine[i]))) {
                 return false;
             }
         }
@@ -367,31 +370,70 @@ final class Overloads {
         return type.getSimpleName();
     }
 
+    /**
+     * The arguments of the nearest candidate that can actually take them.
+     *
+     * <p>A candidate admitted by {@code __tojava__} has only promised that a hook exists; what the hook
+     * answers is known when it runs. So when the nearest candidate cannot convert an argument, the rest
+     * of the same phase are tried in cost order. Every candidate admitted by the conversion table alone
+     * converts, so this only adds a second chance to a hook that answered a different shape than the
+     * nearest parameter asked for — a hook returning an {@code int} reaching {@code f(int)} after the
+     * nearer {@code f(str)} turned out to be wrong.
+     */
+    private static Object[] convertAny(Candidate chosen, List<Candidate> applicable, PyObject[] given) {
+        List<Candidate> attempts = new ArrayList<>();
+        attempts.add(chosen);
+        applicable.stream()
+                .filter(candidate -> candidate != chosen)
+                .sorted(java.util.Comparator.comparingInt(Candidate::cost))
+                .forEach(attempts::add);
+        int failedAt = 0;
+        for (Candidate candidate : attempts) {
+            Converted converted = candidate.convert(given);
+            if (converted.arguments != null) {
+                return converted.arguments;
+            }
+            failedAt = converted.failedAt;
+        }
+        throw Slots.typeError("cannot pass argument %d of this call", failedAt);
+    }
+
     // --- one applicable candidate --------------------------------------------------------
+
+    /** The Java arguments, or the position that could not be converted. */
+    private record Converted(Object[] arguments, int failedAt) {}
 
     private record Candidate(Executable executable, Class<?>[] parameters, int phase, int cost) {
 
         /** Turn the Python arguments into the Java objects this candidate's signature wants. */
-        Object[] convert(PyObject[] args) {
+        Converted convert(PyObject[] args) {
             Object[] out = new Object[parameters.length];
             int fixed = executable.isVarArgs() ? parameters.length - 1 : parameters.length;
             for (int i = 0; i < Math.min(args.length, fixed); i++) {
-                out[i] = require(JavaConvert.toJava(args[i], parameters[i]), i);
+                Object converted = JavaConvert.toJava(args[i], parameters[i]);
+                if (converted == JavaConvert.NO_CONVERSION) {
+                    return new Converted(null, i);
+                }
+                out[i] = converted;
             }
             if (executable.isVarArgs()) {
                 Class<?> component = parameters[fixed].getComponentType();
                 Object passed = passedAsTheArray(args, fixed);
                 if (passed != null) {
                     out[fixed] = passed;
-                    return out;
+                    return new Converted(out, -1);
                 }
                 Object tail = Array.newInstance(component, Math.max(0, args.length - fixed));
                 for (int i = fixed; i < args.length; i++) {
-                    Array.set(tail, i - fixed, require(JavaConvert.toJava(args[i], component), i));
+                    Object converted = JavaConvert.toJava(args[i], component);
+                    if (converted == JavaConvert.NO_CONVERSION) {
+                        return new Converted(null, i);
+                    }
+                    Array.set(tail, i - fixed, converted);
                 }
                 out[fixed] = tail;
             }
-            return out;
+            return new Converted(out, -1);
         }
 
         /**
@@ -415,13 +457,6 @@ final class Overloads {
             }
             Object converted = JavaConvert.toJava(only, parameters[fixed]);
             return converted == JavaConvert.NO_CONVERSION ? null : converted;
-        }
-
-        private static Object require(Object converted, int position) {
-            if (converted == JavaConvert.NO_CONVERSION) {
-                throw Slots.typeError("cannot pass argument %d of this call", position);
-            }
-            return converted;
         }
     }
 }

@@ -224,6 +224,11 @@ final class CodeBuilder {
 
     /** The index of {@code value} in the constant pool, adding it at the end when it is new. */
     int addConst(PyObject value) {
+        // `intern_constants`: a string constant made only of ASCII letters, digits and underscores
+        // is interned, which is what lets `node.id is 'x'` hold for trees and code alike.
+        if (value instanceof PyStr text && internable(text.getValue())) {
+            value = PyStr.interned(text.getValue());
+        }
         Object key = constantKey(value);
         Integer existing = constantIndex.get(key);
         if (existing != null) {
@@ -233,6 +238,21 @@ final class CodeBuilder {
         constantIndex.put(key, index);
         constantValues.add(value);
         return index;
+    }
+
+    /** {@code should_intern_string}: ASCII-only and only {@code [A-Za-z0-9_]}. */
+    private static boolean internable(String value) {
+        if (value.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                    || (c >= '0' && c <= '9') || c == '_')) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** The index of {@code name} in the name pool, adding it at the end when it is new. */

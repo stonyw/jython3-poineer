@@ -127,7 +127,7 @@ public final class Native314SourceCompiler implements SourceCompiler {
             int featureVersion) {
         checkMode(mode, fileName);
         checkFeatureVersion(featureVersion, fileName);
-        return TreeSource.rebuild(tree, fileName, mode);
+        return TreeSource.rebuild(tree, fileName, mode, flags, optimize);
     }
 
     @Override

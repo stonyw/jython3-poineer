@@ -107,6 +107,15 @@ public final class PyJavaType extends PyType {
                     "%s is an interface and cannot be constructed; pass an implementation",
                     reflected.getName());
         }
+        if (Exposed.annotated(reflected)) {
+            // `@ExposedNew` replaces construction: an annotated class constructs through what it
+            // annotated, just as it exposes only what it annotated.
+            List<Method> news = Exposed.newMethods(reflected);
+            if (!news.isEmpty()) {
+                return Overloads.call(
+                        reflected.getSimpleName(), news, args, names(kwNames), null);
+            }
+        }
         return Overloads.call(
                 reflected.getSimpleName(),
                 Overloads.visibleConstructors(reflected),
@@ -145,6 +154,14 @@ public final class PyJavaType extends PyType {
         if (attribute.equals("__module__")) {
             return PyStr.of(PackageIndex.packageOf(reflected));
         }
+        if (Exposed.annotated(reflected) && attribute.equals("__new__")) {
+            // `__new__` is asked before the inherited one, because a type always has a constructor of
+            // its own and the annotation has to replace it, not lose to it.
+            List<Method> news = Exposed.newMethods(reflected);
+            if (!news.isEmpty()) {
+                return JavaMethods.onClass(this, "__new__", news);
+            }
+        }
         PyObject inherited = super.getAttr(attribute);
         if (inherited != Slots.DECLINED) {
             return inherited;
@@ -152,6 +169,10 @@ public final class PyJavaType extends PyType {
         if (Exposed.annotated(reflected)) {
             // Annotated classes declare their surface, so an unannotated member is not reachable even
             // though Java makes it public: that is the difference between "is public" and "is Python".
+            List<Method> classMethods = Exposed.classMethodsNamed(reflected, attribute);
+            if (!classMethods.isEmpty()) {
+                return JavaMethods.classMethod(this, attribute, classMethods);
+            }
             List<Method> exposed = Exposed.methodsNamed(reflected, attribute);
             return exposed.isEmpty()
                     ? Slots.DECLINED

@@ -555,31 +555,40 @@ M6-j 把 M2 的三条残差按「先补能直接观察到的面」收口，每�
   `byte[]` 读成 `bytes`，切片也返回 `bytes`，因此 `bytes` 的切片语义由运行时自己的类型负责，
   不在这里另开一条。
 - **`@Exposed`** 已实现 `@ExposedType(name)`、`@ExposedMethod(names)`、`@ExposedGet(name)`、
-  `@ExposedSet(name)` 与 `@ExposedDelete(name)` 五件；`@ExposedGet/@ExposedSet` 可用于方法或字段
-  （字段含私有时走 `trySetAccessible`），`@ExposedDelete` 接 `del obj.attr`。
-  `@ExposedType` 把类切到「只认注解」的声明面：未标注的公开方法、静态方法、字段与嵌套类都不可见；
-  标注成员用 `trySetAccessible` 打开包私有访问，但模块未 `opens` 时仍由 JVM 在调用点拒绝。
-  未实现：`@ExposedNew`（构造仍走公开 Java 构造器）、`@ExposedClassMethod`。
-- **`__tojava__` 另一侧**只对 Python 实例（`PyInstance`）生效，且只用于**非原始**引用参数：
-  钩子参数是 `PyJavaType` 包裹的目标类，返回值再走同一转换表，且不再链式询问返回值的
-  `__tojava__`。这样 `f(int)` 与 `f(str)` 并存时，一个返回字符串的钩子只让 `f(str)` 命中，
-  不会把两者变成同代价的 tie。未做：把 Python 对象显式转成原始参数（`int` 等）的猜测，
-  以及把钩子接到 `PyJavaObject`/内建类型上——后者的转换表就是内建答案，无需钩子。
+  `@ExposedSet(name)`、`@ExposedDelete(name)`、`@ExposedNew` 与 `@ExposedClassMethod(names)` 七件；
+  `@ExposedGet/@ExposedSet` 可用于方法或字段（字段含私有时走 `trySetAccessible`），
+  `@ExposedDelete` 接 `del obj.attr`。`@ExposedType` 把类切到「只认注解」的声明面：未标注的
+  公开方法、静态方法、字段与嵌套类都不可见；标注成员用 `trySetAccessible` 打开包私有访问，
+  但模块未 `opens` 时仍由 JVM 在调用点拒绝。`@ExposedNew` 取代公开构造器（`PyJavaType.call`
+  优先它，`__new__` 也在继承的同名属性之前应答），`@ExposedClassMethod` 的静态方法以 `PyType`
+  为首参，绑定到类上调用。未做：注解面上仍没有「多个 `@ExposedNew` 按 Java 重载规则择一」以外的
+  额外构造语义（这与公开构造器的选择共用 `Overloads`，不是缺口）。
+- **`__tojava__` 另一侧**对 Python 实例（`PyInstance`）生效，引用参数与**原始参数**都可到达：
+  钩子参数是 `PyJavaType` 包裹的目标类，返回值再走同一转换表；返回值若自己也声明 `__tojava__`
+  会继续被追问，步数以 `HOOK_STEPS=4` 为限，返回自身立即停止，因此环不会死循环。为避免
+  `f(int)` 与 `f(str)` 变成同代价 tie，原始目标在 `distance` 里记 `HOOK_PRIMITIVE`（引用目标
+  仍记 0），最近候选转换失败时 `Overloads` 会按代价重试其余候选——这使一个返回 `int` 的钩子在
+  `f(str)` 先被选中并失败后仍能落到 `f(int)`。未做：把钩子接到 `PyJavaObject`/内建类型上——
+  后者的转换表就是内建答案，无需钩子。
 
-### 3.18 M6-k 标准库失败图谱的剩余（2026-11-28）
+### 3.18 M6-k/M6-l 标准库失败图谱的剩余（2026-11-28）
 
 - **io 子类构造**已按 `tp_new`/`tp_init` 分工修好：`StringIO`/`BytesIO` 的子类分配不再读参数，
   交给 `__init__`；`_io` 的 `readable/writable/seekable` 恢复为常量 False（关闭后也不抛），
   `isatty` 仍然先查 `closed`。
-- **`test_zipfile` 仅余 1 例**：`test_write_filtered_python_package` 会编译 `test` 包，其中
-  `test_fstring.py` 含 3.14 的三层嵌套 f-string 格式说明符；本运行时 parser 尚不接受，属
-  lexer/parser 缺口，与 zipfile 无关。
-- **`test_ast` 余 99F/43E**：常量折叠（`%` 格式化、`match_case` 模式值）、`optimize`/
-  `exec`/`func_type` 编译标志、`feature_version`（`type_params`）、标识符驻留
-  （`node.id is 'x'` 为 False，因为 parser 未驻留 identifier）、非字符串关键字
-  （C builtin 的 `**` 直传；Python 函数在 binder 处统一报 `keywords must be strings`）。
-  `AST` 侧的 `__replace__`、默认 `ctx=Load()`、空列表字段、可选字段 `None`、三级 repr 已补齐。
-- **`_pickle` 余 35F/2E**：gc 追踪（`gc.is_tracked` 恒 False）、弱引用释放时机、
-  `object.__sizeof__` 对 Python 类返回 0、线程竞态用例、`**` 非映射的错误文案。`Pickler` 有意
-  保持 Python 引擎类，使 C-only 契约测试按 `pickler is not pickle._Pickler` 自跳过；`Unpickler`
-  的 memo 代理与键校验已按 C 形状补齐。
+- **`test_zipfile` 已全绿**（388 例、3 skip）：`time.strptime` 委托 `_strptime`、`os.access`
+  关键字、`_io` repr/关闭谓词、`BytesIO.seek` 相对负偏移与 `gethostbyname_ex` 之后，最后一例
+  `test_write_filtered_python_package` 由 M6-l 切片 5 的嵌套 f-string tokenizer 修复转绿。
+- **`test_ast` 余 19F/16E**：本批已收掉常量折叠（`__debug__`、docstring、模式值、`%` 格式化）、
+  `optimize`、`feature_version`、标识符驻留 **与非字符串关键字**。剩余集中在 PEP 758 之外的
+  语法面（`test_invocation` 一类）、type comment、`func_type` mode、`source_segment`、
+  `_field_types` 缺省检查与 `NodeTransformer` visitor 细节，均与本批七项无关。
+- **`test_pickle` 余 27F/0E**：重入守卫（`_Pickler`/`_Unpickler` 的 `_busy`）、`id()` 唯一序列
+  （memo 不再碰撞）、`_functools.reduce` 与 `**` 文案已收口；余下是运行时 **gc 追踪**
+  （`gc.is_tracked` 恒 False）、**弱引用/`__del__` 终结确定性**（`test_*_reference_cycle` 一族）、
+  **`object.__sizeof__` 对 Python 类返回 0**、`_MemoProxy`/`Unpickler` 的 C 堆类型身份
+  （`test_immutable`、`test_c_pickler_attributes`）与 `test_unpickle_module_race` 的线程竞态。
+  这些需要 C 堆类型或确定性终结器，不是 pickle 逻辑缺口，故保留为硬墙。
+- **`test_fstring` 的整模块中断**不是 f-string 解析问题：失败用例的 traceback 渲染要读
+  `unicodedata.east_asian_width`，而本运行时该模块只把这一族放在 `ucd_3_2_0`，主模块尚无
+  `east_asian_width`/`category`。嵌套格式说明符已由 `test_zipfile` 与四个探针覆盖。

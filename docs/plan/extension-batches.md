@@ -525,3 +525,32 @@ Python 对象转成 `int` 这类原始参数不做猜测，避免与同名的引
 运行时 gc/weakref/`__sizeof__`/线程与 `**` 错误文案，不是 pickle 逻辑。④ `@ExposedNew`、
 `@ExposedClassMethod` 与 `__tojava__` 的原始参数/链式仍未做。前三条记入
 [hard-walls-and-deviations.md](hard-walls-and-deviations.md) §3.18，最后一条并入 §3.17。
+
+## 11. M6-l：M6-k 具名余项（2026-11-28）
+
+来源：M6-k 结尾列出的七项具名余项。每一片都以「参考实测 → 根因 → 最小改动 → 复测」推进，
+失败簇仍按根因归类，而不是按套件拆库。
+
+| 切片 | 内容 | 验收 |
+|---|---|---|
+| 1 ast 预处理 | 新增 `AstOptimizer`：`__debug__`→`Constant(optimize==0)`（`syntax_check_only` 时不动）、`optimize>=2` 删 docstring（单语句 body 换 `Pass`）、`match_case` 模式值常量折叠（含 `MatchMapping` keys 与 `USub`/加减）、`'%s' % (x,)`→`JoinedStr`；`ast.parse`/`compile` 的 `optimize` 参数与 `PyCF_OPTIMIZED_AST=32768` 接通 | `test_ast` 的 `test_optimize*`、`test_docstring*`、`test_debug*`、`test_pattern*` 由 red 转绿；`compile(..., optimize=2)` 与 `ast.parse(..., optimize=2)` 同解 |
+| 2 ast 标识符 | `Peg` 对非 ASCII name 做 NFKC 后拒绝 `True/False/None`（`ValueError: identifier field can't represent ...`）；`CodeBuilder.addConst` 对 ASCII 标识符形状的常量 `PyStr.interned`；`ast-bootstrap.py` 的 `AST.__init__` 对 identifier 字段做 `sys.intern` | `node.id is 'x'` 成立；`Truᵉ` 一类的 name 报 ValueError 而不是被当成 `True` |
+| 3 `feature_version` 与非字符串 kwargs | `Parser`/`ParserExpr` 增带 `featureVersion` 的入口，match/type alias/exception group/无括号 except/NamedExpr/posonly/type params/defaults/t-string 各自门禁；`mergeInto` 不再在调用合并处拒绝非字符串键，`CALL_FUNCTION_EX` 与 `callWithMapping` 把映射交给 `_ast` 的 `_init_from_mapping`/`_replace_from_mapping` | `test_ast` 的 `test_feature_version*` 转绿；`ast.Name(**{object(): 'y'})` 先 `DeprecationWarning` 后 `TypeError`，`Name("x", **{FakeStr('id'): 'y'})` 报 `got multiple values for argument`，`__replace__` 同类拒绝 |
+| 4 pickle 重入与 `**` | `PickleModule` 的 FACADE 给 `_Pickler.dump/__init__`、`_Unpickler.load/__init__` 打 `_busy` 重入守卫；`PyObject.identity()` 用唯一序列替代 `identityHashCode`（memo 不再碰撞）；补 `_functools.reduce`；`**` 调用改 `DICT_MERGE` 并给错误文案加 callee 前缀 | `test_pickle` 28F→27F，`test_framed_write_*`、并发重入用例转绿；`test_pickle` 无 error |
+| 5 嵌套 f-string | `Tokenizer` 的格式说明符冒号分支从 `cursorValid` 内移出，按 `curlyBracketExprStartDepth` 判定 | `f'{v:{w}.{p}f}'`、`f'{f"{v:>{w}}"}'` 等探针通过；`test_zipfile` 的 `test_write_filtered_python_package` 转绿，388 例全绿 |
+| 6 `@ExposedNew`/`@ExposedClassMethod` | 新增两个注解；`Exposed` 收集 `news`/`classMethods`；`PyJavaType.call` 优先 `@ExposedNew`，`PyJavaType.getAttr` 在继承的 `__new__` 之前应答，`classMethodsNamed` 绑定 `owner` 为首参；`JavaConvert` 让已是目标类型的 Python 值（`PyType`/`PyStr`）直接通过 | `ExposedFactory("hinge").label == "made:hinge"`、`ExposedFactory.__new__("pin")` 同；`ExposedWidget.made(3) -> "Gadget:3"` |
+| 7 `__tojava__` 原始参数与链式 | `phase` 对带钩子的实例放开原始目标；`distance` 给原始目标记 `HOOK_PRIMITIVE` 使引用候选先胜；`convert` 以 `HOOK_STEPS=4` 链式追问返回值的钩子；`Overloads` 在最近候选转换失败时按代价重试其余候选；`moreSpecific` 计入原始拓宽 | `Math.abs(Count(-4))==4`；`Outer→Inner→"iron"` 满足 `describe(str)`；自指钩子报 `TypeError` 而非死循环；`abs(int)` 在 `abs(float)/abs(double)` 同代价时胜出 |
+
+**关键实现**：`front-native314/AstOptimizer.java`、`Peg.identifier`、`CodeBuilder.internable`、
+`Parser.requireFeature`、`Interpreter.callWithMapping`、`ast-bootstrap.py` 的
+`_accepts_keyword_mapping`/`_init_from_mapping`/`_replace_from_mapping`、`PickleModule` FACADE 的
+`_install_guards`、`Tokenizer` 的 spec 冒号、`Exposed` 的 `news`/`classMethods`、`JavaConvert` 的
+`HOOK_STEPS`/`HOOK_PRIMITIVE`。
+
+**具名余项**：① `test_ast` 余 19F/16E 集中在 PEP 758 无括号 except 以外的语法面、type comment、
+`func_type` mode、`source_segment`、`_field_types` 缺省检查与 `NodeTransformer` 的 visitor 细节，
+与本批七项无关。② `test_pickle` 余 27F 均为运行时 gc/weakref/`__del__` 终结确定性、
+`object.__sizeof__` 返回值、`_MemoProxy`/`Unpickler` 的 C 堆类型身份与 `test_unpickle_module_race`
+线程竞态，属 §3.18 已具名硬墙。③ `test_fstring` 整模块在失败用例的 traceback 渲染处中断：
+`unicodedata` 模块缺 `east_asian_width`/`category`（仅 `ucd_3_2_0` 有），不是 f-string 解析问题；
+嵌套说明符已由 `test_zipfile` 与探针覆盖。

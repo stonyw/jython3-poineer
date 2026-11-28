@@ -6344,3 +6344,27 @@ Java 侧 `_tokenize.TokenizerIter`（3.14 的 `tokenize`／`generate_tokens` 已
 字段/删除器扫描，`PyJavaObject` 增 `delAttr`。
 
 **门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
+
+
+## M6-l 切片 1–7：M6-k 具名余项（2026-11-28）
+
+**起点**：M6-k 结尾的七项具名余项。每片先以 3.14.10 套件实测定位根因，再补最小面并复测。
+
+| 套件/面 | 起点 | 结果 | 根因与改动 |
+|---|---|---|---|
+| `test_ast` 折叠 | 21F/17E 中的 optimize/docstring/`__debug__`/pattern 值 | **19F/16E** | 新增 `AstOptimizer`：`__debug__`→`Constant`、optimize≥2 删 docstring、`match_case` 模式常量折叠、`'%s' % (x,)`→`JoinedStr`；`PyCF_OPTIMIZED_AST=32768` 与 `optimize` 参数接通 |
+| `test_ast` 标识符与 feature_version | `node.id is 'x'` 为 False；`Truᵉ` 被当常量；feature_version 未门禁 | 同上 | `Peg.identifier` 做 NFKC 并拒绝 `True/False/None`；`CodeBuilder` 驻留 ASCII 常量；AST 构造器 `sys.intern` identifier 字段；`Parser.requireFeature` 覆盖 match/type/except*/namedexpr/posonly/type params/t-string |
+| `test_ast` 非字符串 kwargs | `keywords must be strings`（两例） | 转绿 | `mergeInto` 保留键，`CALL_FUNCTION_EX` 对 `_ast` 走 `_init_from_mapping`/`_replace_from_mapping`；`AST.__init__` 对未知 str 关键字改为 `DeprecationWarning` 后设置（`test_custom_attributes` 一并转绿） |
+| `test_pickle` | 28F/0E | **27F/0E** | FACADE 给 `_Pickler`/`_Unpickler` 打 `_busy` 重入守卫；`PyObject.identity()` 唯一序列（memo 不再碰撞）；补 `_functools.reduce`；`**` 改 `DICT_MERGE` 并带 callee 前缀。余项全是 gc/weakref/`__sizeof__`/线程/`__del__` 确定性硬墙 |
+| `test_zipfile` | 1F（`test_write_filtered_python_package`） | **OK（388 例，3S）** | `Tokenizer` 的 f-string 格式说明符冒号分支移出 `cursorValid`，按表达式起始深度判定；嵌套说明符探针全通过 |
+| `@ExposedNew`/`@ExposedClassMethod` | 未实现 | 落地 | `Exposed` 收集 `news`/`classMethods`；`PyJavaType.call` 走 `@ExposedNew`，`getAttr` 先应答 `__new__`；`classMethod` 把 `owner` 作为首参；`JavaConvert` 让已是目标类型的值直接通过 |
+| `__tojava__` 原始参数与链式 | 只支持非原始引用、不链式 | 落地 | `phase` 放开原始目标，`distance` 记 `HOOK_PRIMITIVE`；`convert` 以 `HOOK_STEPS=4` 链式；`Overloads` 在转换失败时按代价重试；`moreSpecific` 计入原始拓宽 |
+
+**具名余项**：`test_ast` 余 19F/16E 为 PEP 758 之外语法面、type comment、`func_type` mode、
+`source_segment`、`_field_types` 缺省与 visitor 细节；`test_pickle` 余 27F 为 gc/weakref/
+`__sizeof__`/线程/`__del__`；`test_fstring` 整模块在失败用例的 traceback 渲染处中断，根因是
+`unicodedata` 模块缺 `east_asian_width`/`category`（仅 `ucd_3_2_0` 有），不是 f-string 解析。
+见 `hard-walls-and-deviations.md` §3.17、§3.18 与
+[extension-batches.md](docs/plan/extension-batches.md) §11。
+
+**门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。

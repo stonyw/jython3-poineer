@@ -1,5 +1,6 @@
 package org.python.front.native314;
 
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -393,7 +394,59 @@ public abstract class Peg {
         if (!isIdentifier()) {
             throw Fail.INSTANCE;
         }
-        return toks[pos++].string();
+        return identifier(toks[pos++].string());
+    }
+
+    /**
+     * {@code cf_feature_version}: the minor version the caller asked the grammar to pretend to be,
+     * or {@code -1} for "this interpreter's version". {@code CHECK_VERSION} in the reference grammar
+     * refuses newer syntax when the request is lower.
+     */
+    protected int featureVersion = -1;
+
+    /** {@code CHECK_VERSION}: refuses a construct newer than the requested minor version. */
+    protected void requireFeature(int minor, String what) {
+        if (featureVersion >= 0 && featureVersion < minor) {
+            throw error(
+                    "SyntaxError",
+                    what + " only supported in Python 3." + minor + " and greater",
+                    tok());
+        }
+    }
+
+    /**
+     * {@code _PyPegen_new_identifier}: NFKC-normalizes a non-ASCII spelling, then refuses a value the
+     * tokenizer never meant as a name. The error is a {@code ValueError}, not a syntax error, so it
+     * travels as its own unchecked exception instead of {@link Fail} or {@link ParseError}.
+     */
+    private static String identifier(String text) {
+        boolean ascii = true;
+        for (int i = 0; i < text.length(); i++) {
+            if (text.charAt(i) > 0x7f) {
+                ascii = false;
+                break;
+            }
+        }
+        String name = ascii ? text : Normalizer.normalize(text, Normalizer.Form.NFKC);
+        if (name.equals("True") || name.equals("False") || name.equals("None")) {
+            throw new ReservedName(name);
+        }
+        return name;
+    }
+
+    /** The identifier spelled like a constant after NFKC; {@code Native314AstParser} turns this into
+     * a {@code ValueError}. */
+    static final class ReservedName extends RuntimeException {
+        private final String name;
+
+        ReservedName(String name) {
+            super(name, null, false, false);
+            this.name = name;
+        }
+
+        String name() {
+            return name;
+        }
     }
 
     protected void expectType(int tokenType) {

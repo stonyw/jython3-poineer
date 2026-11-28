@@ -58,6 +58,18 @@ public final class Ast {
     private static final Set<String> POSITIONAL_KINDS = Set.of(
             "ExceptHandler", "arg", "keyword", "alias");
 
+    static boolean isStatementKind(String kind) {
+        return STMT_KINDS.contains(kind);
+    }
+
+    static boolean isExpressionKind(String kind) {
+        return EXPR_KINDS.contains(kind);
+    }
+
+    static boolean isPatternKind(String kind) {
+        return PATTERN_KINDS.contains(kind);
+    }
+
     private final String kind;
     private final String[] names;
     private final Object[] values;
@@ -126,6 +138,35 @@ public final class Ast {
             }
         }
         return null;
+    }
+
+    /** The ASDL field count, for the preprocessor's generic walk. */
+    public int fieldCount() {
+        return names.length;
+    }
+
+    public String fieldName(int index) {
+        return names[index];
+    }
+
+    public Object fieldValue(int index) {
+        return values[index];
+    }
+
+    public void setFieldValue(int index, Object value) {
+        values[index] = value;
+    }
+
+    /** Copies the source attributes of {@code other} onto this node, returning this node. */
+    public Ast at(Ast other) {
+        if (other.hasPosition) {
+            this.lineno = other.lineno;
+            this.colOffset = other.colOffset;
+            this.endLineno = other.endLineno;
+            this.endColOffset = other.endColOffset;
+            this.hasPosition = true;
+        }
+        return this;
     }
 
     public int lineno() {

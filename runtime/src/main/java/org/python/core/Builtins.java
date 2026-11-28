@@ -251,7 +251,7 @@ final class Builtins {
                                 + "the reverse is not necessarily true.  Hash values may differ between\n"
                                 + "Python processes.  Not all objects are hashable; calling hash() on an\n"
                                 + "unhashable object raises TypeError."));
-        put(out, "id", unary("id", value -> PyInt.of(System.identityHashCode(value)))
+        put(out, "id", unary("id", value -> PyInt.of(value.identity()))
                 .documented(
                         "id($module, obj, /)\n"
                                 + "--\n"
