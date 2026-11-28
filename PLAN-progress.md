@@ -6645,3 +6645,24 @@ UserList("eggs")`（`t` ∈ list/str/tuple/iter）：参考的 `list`/`tuple`/`s
 `test_key_with_mutating_del`，均属引用计数/`__sizeof__` 硬墙。
 
 **门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
+
+## M6-n 切片 9：match 的隐藏局部名、`__abc_tpflags__` 与两处弃用警告（2026-11-29）
+
+**match 泄漏**：编译 `match` 时捕获与映射模式用 `.native_cap.*` 之类的隐藏快局部暂存，成功后再写入目标
+名；这些名字此前随 `co_varnames` 出现在 `locals()` 里。`Frame.localValues()` 与 `PyFrameLocals` 的
+`bound()`/`snapshotKeys()` 现在跳过 `.native_*`，与 CPython 不把隐藏局部放进 `co_varnames` 一致。
+
+**序列/映射标志**：CPython 的 `ABCMeta.__new__` 读取类体里的 `__abc_tpflags__` 并并入类型标志，
+`_collections_abc` 用它给 `Sequence`/`Mapping` 打标记。类创建工作现在读取该属性，把 CPython 的
+`1<<5`/`1<<6` 映射到本运行时的 `SEQUENCE`/`MAPPING`，于是继承 `collections.abc.Sequence` 的用户类
+可被 `case [...]` 匹配。`array.array` 与 `memoryview` 也补上 `SEQUENCE` 标志。
+
+**弃用警告**：`~True`/`~False` 在运算符路径（`PyBool.unaryOp`）与 `bool.__invert__` 上发出 CPython
+原文的 `DeprecationWarning`；`Numbers.asIndex` 在 `__index__` 返回 `int` 的严格子类（如 `bool`）时
+发出 `__index__ returned non-int (type ...)` 的弃用警告，同时仍取其整数值。
+
+**验收**：`test_patma` 58F/5E→46F/0E（修复了捕获名泄漏、`collections.abc.Sequence` 子类与
+`array.array`/`memoryview` 的序列模式；余项多为编译器 `SyntaxError` 文案/位置、`__future__` 标志与
+跳线程行号）；`test_bool` 1F→OK；`test_index` 1F→OK。
+
+**门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。

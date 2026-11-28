@@ -320,7 +320,10 @@ public class PyType extends PyObject {
      * is the one {@code arraymodule.c} gives the type.
      */
     public static final PyType ARRAY =
-            builtin("array").documented(ArrayDocs.TYPE_DOC).filedUnder("array.array");
+            builtin("array")
+                    .documented(ArrayDocs.TYPE_DOC)
+                    .filedUnder("array.array")
+                    .flagged(SEQUENCE);
 
     /** {@code type(iter(array.array('i')))}, which can be pickled but offers no length estimate. */
     static final PyType ARRAY_ITERATOR =
@@ -338,7 +341,8 @@ public class PyType extends PyObject {
     static final String MEMORYVIEW_DOC =
             "(object)\n--\n\nCreate a new memoryview object which references the given object.";
 
-    public static final PyType MEMORYVIEW = builtin("memoryview").documented(MEMORYVIEW_DOC);
+    public static final PyType MEMORYVIEW =
+            builtin("memoryview").documented(MEMORYVIEW_DOC).flagged(SEQUENCE);
 
     /**
      * {@code mmap.mmap}: a window onto a file's octets, reachable only through the {@code mmap} module.
@@ -2259,13 +2263,21 @@ public class PyType extends PyObject {
     /**
      * The pattern bits this type declares, named where the type is.
      *
-     * <p>Only a built-in arrives with them: a class statement has no way to set them, which is CPython's
-     * rule too — its {@code Py_TPFLAGS_SEQUENCE} lives in the static type's own {@code tp_flags}, and the
-     * one route by which a written class can acquire it is {@code collections.abc} registration, which
-     * needs the standard library this runtime does not import yet.
+     * <p>Only a built-in arrives with them from its declaration; a class statement acquires them through
+     * {@code __abc_tpflags__}, which {@code _collections_abc} writes on {@code Sequence} and
+     * {@code Mapping} — see {@link #addingFeatures(int)}.
      */
     PyType flagged(int bits) {
         features = bits;
+        return this;
+    }
+
+    /**
+     * The bits a class body asked for through {@code __abc_tpflags__}, which is how {@code
+     * _collections_abc} gives {@code Sequence} the sequence bit and {@code Mapping} the mapping bit.
+     */
+    PyType addingFeatures(int bits) {
+        features |= bits;
         return this;
     }
 

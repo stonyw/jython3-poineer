@@ -155,7 +155,7 @@ final class PyFrameLocals extends PyObject {
         }
         for (int i = 0; i < frame.localSlotCount(); i++) {
             PyObject value = frame.localSlotValue(i);
-            if (value != null) {
+            if (value != null && !hidden(frame.localSlotName(i))) {
                 names.put(frame.localSlotName(i), value);
             }
         }
@@ -181,11 +181,19 @@ final class PyFrameLocals extends PyObject {
         return listing;
     }
 
-    private java.util.List<PyObject> snapshotKeys() {
-        java.util.List<PyObject> keys = new java.util.ArrayList<>();
+    /**
+     * Whether a slot is one of the compiler's hidden fast locals, which CPython keeps out of
+     * {@code co_varnames} and {@code locals()}: the return temp of a {@code finally}, and the capture and
+     * mapping-pattern temps of a {@code match}.
+     */
+    private static boolean hidden(PyStr name) {
+        return name.getValue().startsWith(".native_");
+    }
+
+    private java.util.List<PyObject> snapshotKeys() {        java.util.List<PyObject> keys = new java.util.ArrayList<>();
         if (!frame.localsCleared()) {
             for (int i = 0; i < frame.localSlotCount(); i++) {
-                if (frame.localSlotValue(i) != null) {
+                if (frame.localSlotValue(i) != null && !hidden(frame.localSlotName(i))) {
                     keys.add(frame.localSlotName(i));
                 }
             }

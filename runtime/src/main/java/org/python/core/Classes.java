@@ -549,6 +549,22 @@ final class Classes {
         }
 
         PyClass kind = new PyClass(name, bases, dict, qualified, metatype);
+        // `ABCMeta.__new__` reads `__abc_tpflags__` from the body and ORs it into the type's flags;
+        // `_collections_abc` uses CPython's bit numbers for the two a pattern match reads.
+        PyObject abcFlags = dict.get(PyStr.interned("__abc_tpflags__"));
+        if (abcFlags != null) {
+            java.math.BigInteger asked = Numbers.asInteger(abcFlags);
+            if (asked != null) {
+                int bits = 0;
+                if ((asked.intValue() & (1 << 5)) != 0) {
+                    bits |= PyType.SEQUENCE;
+                }
+                if ((asked.intValue() & (1 << 6)) != 0) {
+                    bits |= PyType.MAPPING;
+                }
+                kind.addingFeatures(bits);
+            }
+        }
         // `type_new_check_dict` warns about every key of the namespace that is not a string; the class is
         // still made, and the sentence names only the class, never the key.
         for (PyObject key : dict.keys()) {

@@ -264,8 +264,11 @@ public final class Frame {
         PyTuple localsPlus = code.localNames();
         for (int i = 0; i < localsPlus.size() && i < slots.length; i++) {
             PyObject value = slots[i] instanceof PyCell cell ? cell.value() : slots[i];
-            if (value != null) {
-                names.put((PyStr) localsPlus.at(i), value);
+            PyStr name = (PyStr) localsPlus.at(i);
+            // `.native_*` names are the compiler's hidden fast locals, which CPython keeps out of
+            // `co_varnames` and therefore out of `locals()`.
+            if (value != null && !name.getValue().startsWith(".native_")) {
+                names.put(name, value);
             }
         }
         return names;

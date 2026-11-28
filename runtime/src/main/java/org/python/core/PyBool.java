@@ -64,7 +64,22 @@ public final class PyBool extends PyObject {
 
     @Override
     public PyObject unaryOp(UnaryOp op) {
+        if (op == UnaryOp.INVERT) {
+            warnInverted();
+        }
         return Numeric.unary(op, this);
+    }
+
+    /** {@code bool_invert}'s DeprecationWarning, written by the operator and by {@code __invert__}. */
+    static void warnInverted() {
+        PyRuntime.warn(
+                "Bitwise inversion '~' on bool is deprecated and will be removed "
+                        + "in Python 3.16. This returns the bitwise inversion of the "
+                        + "underlying int object and is usually not what you expect from "
+                        + "negating a bool. Use the 'not' operator for boolean negation or "
+                        + "~int(x) if you really want the bitwise inversion of the "
+                        + "underlying int.",
+                "DeprecationWarning");
     }
 
     @Override

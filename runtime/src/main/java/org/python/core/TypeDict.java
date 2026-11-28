@@ -3388,7 +3388,10 @@ final class TypeDict {
         Table table = new Table(owner, into);
         table.raw("__new__", NEW_DOC, TypeDict::boolsNew);
         table.wrapper("__repr__", REPR_DOC, args -> PyStr.of(args[0].repr()));
-        table.wrapper("__invert__", INVERT_DOC, args -> Numeric.unary(UnaryOp.INVERT, args[0]));
+        table.wrapper("__invert__", INVERT_DOC, args -> {
+            PyBool.warnInverted();
+            return Numeric.unary(UnaryOp.INVERT, args[0]);
+        });
         table.wrapper("__and__", AND_DOC, boolBit(BinaryOp.AND));
         table.wrapper("__rand__", RAND_DOC, reflectedBoolBit(BinaryOp.AND));
         table.wrapper("__xor__", XOR_DOC, boolBit(BinaryOp.XOR));

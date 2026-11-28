@@ -53,8 +53,7 @@ final class Numbers {
      *
      * <p>CPython additionally warns when the answer is a strict subclass of {@code int} —
      * {@code __index__} returning {@code True} is a {@code DeprecationWarning} whose value is still
-     * {@code 1}. This runtime has no warnings machinery to write it with, so the number it stands for is
-     * taken without the complaint.
+     * {@code 1}. That complaint is written from here, with the number still taken.
      */
     static BigInteger asIndex(PyObject value) {
         BigInteger number = asInteger(value);
@@ -70,6 +69,14 @@ final class Numbers {
         if (index == null) {
             throw Slots.typeError(
                     "__index__ returned non-int (type %s)", answer.getType().filedName());
+        }
+        if (answer.getType() != PyType.INT) {
+            // `_PyNumber_Index` still takes the value, but says the strict subclass answer is deprecated.
+            PyRuntime.warn(
+                    "__index__ returned non-int (type " + answer.getType().filedName()
+                            + ").  The ability to return an instance of a strict subclass of int "
+                            + "is deprecated, and may be removed in a future version of Python.",
+                    "DeprecationWarning");
         }
         return index;
     }
