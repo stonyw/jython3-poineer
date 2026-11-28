@@ -104,7 +104,16 @@ final class DictViews {
          */
         @Override
         public String repr() {
-            return getType().name() + "(" + PyList.of(elements()).repr() + ")";
+            // `dictview_repr` enters the view before it lists its values, so a dict that holds one of its
+            // own views prints it as `dict_values(...)` rather than recursing forever.
+            if (enteringRepr(this)) {
+                return getType().name() + "(...)";
+            }
+            try {
+                return getType().name() + "(" + PyList.of(elements()).repr() + ")";
+            } finally {
+                leavingRepr(this);
+            }
         }
 
         /** The window over the dict this view reads, made fresh. */

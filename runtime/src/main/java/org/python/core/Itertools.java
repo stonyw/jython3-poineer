@@ -241,55 +241,41 @@ final class Itertools {
 
     /** {@code count(start=0, step=1, /)}: consecutive values, integral until one argument is not. */
     static final class Count extends Cursor {
-        private final boolean floating;
+        private final boolean general;
         private BigInteger integer;
         private final BigInteger integerStep;
-        private double real;
-        private final double realStep;
-        private final PyObject start;
+        private PyObject current;
         private final PyObject step;
 
         Count(PyObject start, PyObject step) {
             super(PyType.COUNT);
-            this.start = start;
             this.step = step;
+            if (!Numbers.isNumber(start) || !Numbers.isNumber(step)) {
+                throw Slots.typeError("a number is required");
+            }
             BigInteger from = Numbers.asInteger(start);
             BigInteger by = Numbers.asInteger(step);
             if (from != null && by != null) {
-                floating = false;
+                general = false;
                 integer = from;
                 integerStep = by;
-                real = 0;
-                realStep = 0;
             } else {
-                floating = true;
+                // `count` keeps the start object and adds with the number protocol, so the first value is
+                // the start itself — `count(10, 2.5)` yields the integer 10 — and a complex, a `Decimal`
+                // or a `Fraction` steps as `start + step` would and keeps its type.
+                general = true;
                 integer = BigInteger.ZERO;
                 integerStep = BigInteger.ZERO;
-                real = real(start);
-                realStep = real(step);
+                current = start;
             }
-        }
-
-        /**
-         * A count's start or step, as the double the reference keeps once either is one.
-         *
-         * <p>{@code PyNumber_AsSsize_t} is not what reads these: {@code count} takes a number, and the two
-         * refusals are "an integer is required" for a value with no number slots at all.
-         */
-        private static double real(PyObject value) {
-            Double number = Numbers.floatOf(value);
-            if (number == null) {
-                throw Slots.typeError("a number is required");
-            }
-            return number;
         }
 
         @Override
         public PyObject nextOrNull() {
-            if (floating) {
-                double value = real;
-                real += realStep;
-                return PyFloat.of(value);
+            if (general) {
+                PyObject value = current;
+                current = Slots.binary(BinaryOp.ADD, current, step);
+                return value;
             }
             BigInteger value = integer;
             integer = integer.add(integerStep);
@@ -298,20 +284,27 @@ final class Itertools {
 
         @Override
         public String repr() {
-            boolean unit = floating
-                    ? realStep == 1.0
-                    : integerStep.equals(ONE);
-            return "count(" + start.repr() + (unit ? "" : ", " + step.repr()) + ")";
+            // `count_repr` leaves the step out only when it is the integer 1 itself: a float `1.0` is
+            // shown, while `True` is an `int` and is not.
+            PyObject shown = general ? current : PyInt.of(integer);
+            BigInteger stepInteger = Numbers.asInteger(step);
+            boolean unit = stepInteger != null && stepInteger.equals(ONE);
+            return "count(" + shown.repr() + (unit ? "" : ", " + step.repr()) + ")";
         }
     }
 
-    /** {@code count('start=', 'step=', /)}: the two arguments, both optional. */
+    /** {@code count('start=', 'step=', /)}: the two arguments, both optional and both by keyword too. */
     static PyObject counting(PyObject[] args, String[] kwNames) {
-        Arguments.noKeywords("count()", kwNames);
         Arguments.atMostQualified("count", args, kwNames, 2);
+        PyObject[] values = Arguments.fill(
+                "count",
+                args,
+                kwNames,
+                new String[] {"start", "step"},
+                new PyObject[] {null, null});
         return new Count(
-                args.length > 0 ? args[0] : PyInt.of(0),
-                args.length > 1 ? args[1] : PyInt.of(1));
+                values[0] != null ? values[0] : PyInt.of(0),
+                values[1] != null ? values[1] : PyInt.of(1));
     }
 
     /** {@code repeat(object[, times])}: the same value, a counted number of times or forever. */
@@ -324,7 +317,9 @@ final class Itertools {
             super(PyType.REPEAT);
             this.value = value;
             this.times = times;
-            this.remaining = times == null ? null : Numbers.asIndex(times);
+            BigInteger count = times == null ? null : Numbers.asIndex(times);
+            // `repeat_new` keeps a negative count as nought, which is why `repeat('a', -1)` shows 0.
+            this.remaining = count != null && count.signum() < 0 ? BigInteger.ZERO : count;
         }
 
         @Override
@@ -341,7 +336,16 @@ final class Itertools {
 
         @Override
         public String repr() {
-            return "repeat(" + value.repr() + (times == null ? "" : ", " + times.repr()) + ")";
+            // `repeat_repr` shows the count still to come, so a consumed repeat reads `repeat(x, 0)`.
+            return "repeat(" + value.repr() + (remaining == null ? "" : ", " + remaining) + ")";
+        }
+
+        /** {@code repeat_length_hint}: the remaining count, or the refusal an endless repeat makes. */
+        PyObject hint() {
+            if (remaining == null) {
+                throw Slots.typeError("len() of unsized object");
+            }
+            return PyInt.of(remaining);
         }
     }
 
@@ -415,21 +419,29 @@ final class Itertools {
 
         @Override
         public PyObject nextOrNull() {
-            if (stop != null && next.compareTo(stop) >= 0) {
-                return null;
-            }
+            // The skip runs before the stop is consulted: `islice(it, 3, 3)` still consumes three, and
+            // `islice(it, 5, 3)` five, which is what the reference leaves the wrapped iterator at.
             while (index.compareTo(next) < 0) {
                 if (source.nextOrNull() == null) {
                     return null;
                 }
                 index = index.add(ONE);
             }
+            if (stop != null && index.compareTo(stop) >= 0) {
+                return null;
+            }
             PyObject item = source.nextOrNull();
             if (item == null) {
                 return null;
             }
             index = index.add(ONE);
+            BigInteger before = next;
             next = next.add(step);
+            // `islice_next` pulls the next index back to the stop when the step has overshot it (or the
+            // signed addition wrapped), so a later call skips at most up to the stop and no further.
+            if (next.compareTo(before) < 0 || (stop != null && next.compareTo(stop) > 0)) {
+                next = stop;
+            }
             return item;
         }
     }
@@ -457,7 +469,11 @@ final class Itertools {
             stop = bound(args[2], "Stop argument for islice() must be None or an integer:"
                     + " 0 <= x <= sys.maxsize.", true);
             if (args.length > 3) {
-                step = bound(args[3], "Step for islice() must be a positive integer or None.", false);
+                // A `None` step is the same as leaving it out, so it means one and never the refusal.
+                step = args[3] == PyNone.INSTANCE
+                        ? ONE
+                        : bound(args[3], "Step for islice() must be a positive integer or None.",
+                                false);
                 if (step.signum() <= 0) {
                     throw Slots.valueError(
                             "Step for islice() must be a positive integer or None.");
@@ -545,7 +561,8 @@ final class Itertools {
                     case "func" -> function = value;
                     case "initial" -> {
                         initial = value;
-                        hasInitial = true;
+                        // `initial=None` is the default's sentinel, which means there is no initial.
+                        hasInitial = value != PyNone.INSTANCE;
                     }
                     default -> throw Slots.typeError(
                             "accumulate() got an unexpected keyword argument '%s'", kwNames[i]);
@@ -714,9 +731,20 @@ final class Itertools {
 
     /** {@code compress(data, selectors, /)}: two positional arguments. */
     static PyObject compressing(PyObject[] args, String[] kwNames) {
-        Arguments.noKeywords("compress()", kwNames);
-        Arguments.exactly("compress", args, kwNames, 2);
-        return new Compress(args[0], args[1]);
+        Arguments.atMostQualified("compress", args, kwNames, 2);
+        PyObject[] values = Arguments.fill(
+                "compress",
+                args,
+                kwNames,
+                new String[] {"data", "selectors"},
+                new PyObject[] {null, null});
+        if (values[0] == null) {
+            throw Slots.typeError("compress() missing required argument 'data' (pos 1)");
+        }
+        if (values[1] == null) {
+            throw Slots.typeError("compress() missing required argument 'selectors' (pos 2)");
+        }
+        return new Compress(values[0], values[1]);
     }
 
     /** {@code dropwhile(predicate, iterable)}: the head the predicate takes, then everything. */

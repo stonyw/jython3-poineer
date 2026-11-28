@@ -155,6 +155,11 @@ final class SequenceIterators {
         /** {@code dequeiter_len}: the count comes off the deque as it stands, and a negative is nought. */
         @Override
         PyObject hint() {
+            // A deque that changed since the cursor was made answers nought, as CPython's does, so
+            // `length_hint` agrees with the step that refuses the walk.
+            if (((PyDeque) source).state != state) {
+                return PyInt.of(0);
+            }
             return PyInt.of(Math.max(0, size() - at));
         }
 
@@ -218,6 +223,9 @@ final class SequenceIterators {
 
         @Override
         PyObject hint() {
+            if (((PyDeque) source).state != state) {
+                return PyInt.of(0);
+            }
             return PyInt.of(Math.max(0, size() - at));
         }
 

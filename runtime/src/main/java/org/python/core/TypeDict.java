@@ -1073,6 +1073,13 @@ final class TypeDict {
             Table table = new Table(owner, into);
             table.wrapper("__iter__", ITER_DOC, args -> args[0].iterator());
             table.wrapper("__next__", NEXT_DOC, args -> ((PyIterator) args[0]).stepped());
+            if (owner == PyType.REPEAT) {
+                // `repeat_methods` is the one itertools table with a second row: its remaining count.
+                table.method(
+                        "__length_hint__",
+                        "Private method returning an estimate of len(list(it)).",
+                        args -> ((Itertools.Repeat) args[0]).hint());
+            }
             return;
         }
         fromTable(owner, into);

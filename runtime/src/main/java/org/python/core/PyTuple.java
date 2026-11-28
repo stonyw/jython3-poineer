@@ -236,7 +236,9 @@ public class PyTuple extends PyObject {
             return false;
         }
         for (int i = 0; i < items.length; i++) {
-            if (!items[i].eq(t.items[i])) {
+            // `PyObject_RichCompareBool` answers identity first, so a tuple holding a NaN compares equal
+            // to itself even though the element is not equal to itself.
+            if (items[i] != t.items[i] && !items[i].eq(t.items[i])) {
                 return false;
             }
         }

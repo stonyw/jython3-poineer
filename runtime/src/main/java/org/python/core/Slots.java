@@ -271,6 +271,16 @@ public final class Slots {
 
     /** {@code left cmp right} already reduced to a Java boolean, as an {@code if} needs. */
     public static boolean compareTrue(CompareOp cmp, PyObject left, PyObject right) {
+        // `PyObject_RichCompareBool` answers identity before it asks either operand: a value that is not
+        // equal to itself — a NaN — is still equal to the same object, and an identical pair orders equal.
+        if (left == right) {
+            if (cmp == CompareOp.EQ) {
+                return true;
+            }
+            if (cmp == CompareOp.NE) {
+                return false;
+            }
+        }
         return truth(compare(cmp, left, right));
     }
 
@@ -343,8 +353,20 @@ public final class Slots {
         if (special == null || !isCallable(special)) {
             return fallback;
         }
-        PyObject answer = Slots.call(special, new PyObject[0], null);
-        if (answer == DECLINED) {
+        PyObject answer;
+        try {
+            answer = Slots.call(special, new PyObject[0], null);
+        } catch (PyRaise refusal) {
+            // `PyObject_LengthHint` treats a `TypeError` from the hint as no hint at all — an endless
+            // `repeat` says `len() of unsized object` — while every other exception is the answer.
+            if (refusal.value().exceptionType().matches(ExceptionTypes.TYPE_ERROR)) {
+                return fallback;
+            }
+            throw refusal;
+        }
+        // `NotImplemented` from `__length_hint__` is the method saying it has no estimate, which is the
+        // same answer as writing no method at all.
+        if (declined(answer)) {
             return fallback;
         }
         java.math.BigInteger hint = Numbers.asInteger(answer);

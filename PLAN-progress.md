@@ -6610,3 +6610,38 @@ UserList("eggs")`（`t` ∈ list/str/tuple/iter）：参考的 `list`/`tuple`/`s
 硬墙。
 
 **门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
+
+## M6-n 切片 8：相等性恒等快路、长度提示与 itertools 的数值/切片语义（2026-11-29）
+
+**相等性**：`PyObject_RichCompareBool` 在问 `__eq__` 之前先答恒等。`Slots.compareTrue` 按
+`v == w` 先答 EQ/NE；`Sequences.compare` 与 `PyTuple.eq` 对每个元素同样先比引用。于是
+`tuple`/`deque` 里同一个 `NaN` 对象使两个容器相等，而集合、字典经 `equals` 早已如此。
+
+**长度提示**：`Slots.lengthHint` 把 `__length_hint__` 返回的 `NotImplemented` 当作“没有估计”，
+并把该方法抛出的 `TypeError` 吞掉回落到默认值（`PyObject_LengthHint` 的规则）；其余异常照旧传播。
+`bytearray.extend` 先问一次长度提示，`BadLen().__len__` 的异常因此在读取元素前被听见。
+
+**生成器与迭代器**：生成器类型补上 `__iter__` 槽包装（`PyObject_SelfIter`），`hasattr(gen,
+'__iter__')` 为真，`test_shelve` 的 `check_iterandlist` 因而全过。`deque` 迭代器在容器变动后
+`length_hint` 答 0，与它会拒绝下一步一致。
+
+**字典视图**：`repr(d)` 里含自身 `d.values()`/`d.items()` 时按 `Py_ReprEnter` 印 `dict_values(...)`，
+不再无限递归；`values().__contains__` 走槽回落的 `Slots.compareTrue`，恒等元素不再触发 `__eq__`。
+
+**range**：`range.__contains__/count/index` 只在 `type(x) is int` 时走算术快路，`int` 子类交给
+`_PySequence_IterSearch`，于是 `C3(11) in range(10)` 由子类的 `__eq__` 决定。
+
+**itertools**：`count` 接受 `start`/`step` 关键字，保留起始对象并用数字协议相加（`Decimal`、
+`Fraction`、复数、`count(10, 2.5)` 的首项都是原对象）；`repr` 显示下一项、仅当 step 是整数 1 时省略。
+`islice` 把 `None` 的 step 当 1，先跳过 `start` 再判 stop，并在 step 越过 stop 时把下一索引夹回 stop
+（`islice(it,3,3)` 消耗三个、`islice(count(),1,10,maxsize)` 只取一个）。`compress` 接受 `data`/
+`selectors` 关键字；`accumulate(initial=None)` 视为无初值；`repeat` 的 `repr` 显示剩余次数、
+负次数归零、无限重复的 `__length_hint__` 抛 `len() of unsized object`。
+
+**验收**：`test_range` 1F→OK，`test_dictviews` 2E→OK，`test_shelve` 12F→OK，`test_contains`
+1F→OK，`test_iterlen` 4F/1E→OK，`test_userlist` 1F→OK；`test_itertools` 10F/46E→8F/39E（余项为
+结果元组复用、`groupby` 重入、`islice` 弱引用释放，以及 32 个 C 类型不可派生的 error 与
+`sys.getsizeof`/`_grouper` 内部名）。`test_deque` 余 `test_sizeof`、`test_sort` 余
+`test_key_with_mutating_del`，均属引用计数/`__sizeof__` 硬墙。
+
+**门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。

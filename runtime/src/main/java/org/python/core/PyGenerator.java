@@ -102,6 +102,7 @@ public final class PyGenerator extends PyIterator {
                                 return ((PyGenerator) self).throwIn(args);
                             })
                     .addNoArgument("close", self -> ((PyGenerator) self).close())
+                    .addNoArgument("__iter__", "Implement iter(self).", self -> self)
                     .addNoArgument(
                             "__next__",
                             "Implement next(self).",

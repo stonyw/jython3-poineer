@@ -51,7 +51,9 @@ final class Sequences {
     static PyObject compare(CompareOp cmp, PyObject[] left, PyObject[] right) {
         int common = Math.min(left.length, right.length);
         for (int i = 0; i < common; i++) {
-            if (!left[i].eq(right[i])) {
+            // `PyObject_RichCompareBool` answers identity before it asks `__eq__`, so two sequences that
+            // share an element which is not equal to itself — a NaN — still compare equal on it.
+            if (left[i] != right[i] && !left[i].eq(right[i])) {
                 return Slots.compare(cmp, left[i], right[i]);
             }
         }

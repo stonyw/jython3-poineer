@@ -184,10 +184,12 @@ public final class PyRange extends PyObject {
         return RangeIterators.reversed(this);
     }
 
-    /** {@code range_contains}: the arithmetic for an integer, a walk for anything else. */
+    /** {@code range_contains}: the arithmetic for an exact integer, a walk for anything else. */
     @Override
     public PyObject contains(PyObject item) {
-        BigInteger whole = Numbers.asInteger(item);
+        // `range_contains` only takes the arithmetic for `PyLong_CheckExact`; an `int` subclass can
+        // override `__eq__`, so it has to be compared with the values the range walks.
+        BigInteger whole = item.getType() == PyType.INT ? Numbers.asInteger(item) : null;
         if (whole != null) {
             return PyBool.of(containsLong(whole));
         }
@@ -196,7 +198,7 @@ public final class PyRange extends PyObject {
 
     /** {@code range_count}. */
     private long counted(PyObject target) {
-        BigInteger whole = Numbers.asInteger(target);
+        BigInteger whole = target.getType() == PyType.INT ? Numbers.asInteger(target) : null;
         if (whole != null) {
             return containsLong(whole) ? 1 : 0;
         }
@@ -211,7 +213,7 @@ public final class PyRange extends PyObject {
      * search the list and the tuple share — so {@code range(3).index("x")} names no range at all.
      */
     private PyObject positionOf(PyObject target) {
-        BigInteger whole = Numbers.asInteger(target);
+        BigInteger whole = target.getType() == PyType.INT ? Numbers.asInteger(target) : null;
         if (whole != null) {
             if (!containsLong(whole)) {
                 throw Slots.valueError("range.index(x): x not in range");

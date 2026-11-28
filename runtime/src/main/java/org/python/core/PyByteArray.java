@@ -813,6 +813,12 @@ public class PyByteArray extends PyObject {
                         "can't extend bytearray with %s", source.getType().filedName());
             }
             byte[] grown = new byte[0];
+            // `bytearray_extend` asks the iterable for a length hint before walking it, so a `__len__` or
+            // `__length_hint__` that raises is heard here rather than after the items are read.
+            int hint = Slots.lengthHint(source, 8);
+            if (hint > 0) {
+                grown = new byte[hint];
+            }
             int size = 0;
             for (PyObject item = iterator.nextOrNull(); item != null; item = iterator.nextOrNull()) {
                 byte octet = octetOf(item);
