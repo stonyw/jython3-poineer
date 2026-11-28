@@ -164,6 +164,13 @@ public class PyModule extends PyObject {
         if (!(shown instanceof PyDict entries)) {
             throw Slots.typeError("<module>.__dict__ is not a dictionary");
         }
+        // `module_dir` lets the module answer for itself first: a `__dir__` filed in its own
+        // dictionary — PEP 562's shape, which `zoneinfo/__init__.py` uses for `TZPATH` — is called,
+        // and only its absence falls back to the dictionary's keys.
+        PyObject own = entries.get(PyStr.interned("__dir__"));
+        if (own != null) {
+            return Slots.call(own, new PyObject[0], null);
+        }
         java.util.List<String> names = new java.util.ArrayList<>();
         for (PyObject key : entries.keys()) {
             if (key instanceof PyStr text) {

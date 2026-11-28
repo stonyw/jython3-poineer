@@ -7665,10 +7665,17 @@ final class TypeDict {
         PyObject[] given = tail(args, kwNames);
         Arguments.exactlyOne(qualified + "()", given, kwNames);
         PyObject value = args[0];
-        PyObject declared = Specials.member(value.getType(), "__reduce__");
-        if (declared != null && declared != objectReduceRow()) {
-            return Slots.call(
-                    Descriptors.get(declared, value, value.getType()), new PyObject[0], null);
+        // `object___reduce_ex___impl` first reads `self.__reduce__` with ordinary attribute lookup, so
+        // an instance attribute shadows the class method — `_zoneinfo.ZoneInfo.from_file` files
+        // `_file_reduce` on the instance that way. It then compares the type's `__reduce__` with
+        // `object.__reduce__`: only a class that overrode it makes that instance-level member the
+        // answer. A class that merely inherits `object.__reduce__` keeps the new-object recipe.
+        PyObject reduce = optionalAttr(value, PyStr.of("__reduce__"));
+        if (reduce != null) {
+            PyObject declared = Specials.member(value.getType(), "__reduce__");
+            if (declared != null && declared != objectReduceRow()) {
+                return Slots.call(reduce, new PyObject[0], null);
+            }
         }
         return reduceRecipe(value, Numbers.cInteger(given[0]));
     }

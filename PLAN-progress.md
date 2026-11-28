@@ -6234,3 +6234,30 @@ Java 侧 `_tokenize.TokenizerIter`（3.14 的 `tokenize`／`generate_tokens` 已
 - 切片 7：`SourceEncoding.decode` 改严格（非法字节在编译前 SyntaxError；`tokenize` 的字节路径
   仍按 replace），`Encoder`／`Decoder` 补 `iso8859_15`（€ 与 8 个替换位），`test_open` 可用。
 
+
+## M6-h 切片 1–3：P0 收尾三片（2026-11-28）
+
+**起点**：`test_hashlib` 90 例 1F/5E/6S、`test_zoneinfo` 277 例 6F/37E/32S、`compression.zstd`
+在导入期失败（`_zstd` 缺席）。三片逐一收口，门禁全绿。
+
+- 切片 1（hashlib）：`PyType.HASHXOF` 改为 `subclass("HASHXOF", HASH)`；`_hashlib` 不再生成
+  `openssl_blake2b`／`openssl_blake2s`（`openssl_md_meth_names` 仍列出两个名字）；BLAKE2s 的
+  `v[13]` 取 `counterLow >>> 32`；`sizeArgument` 分两条路径——`_sha3` 的 shake 读
+  `unsigned long`（负值 `ValueError: Cannot convert negative int`、超 64 位 `OverflowError`、
+  `>= 1 << 29` 为 `ValueError: length is too large`），`_hashlib` 的仍走
+  `PyBytes_FromStringAndSize` 的 `SystemError`。**终点：90 ran / OK / 6S**。
+- 切片 2（zoneinfo）：`objectReduceEx` 先 `optionalAttr(value, "__reduce__")`，再与类型的
+  `__reduce__` 比 `objectReduceRow()`，一致才落回 `reduceRecipe`；`PyModule.names` 先调用模块
+  字典里的 `__dir__`（PEP 562）。**终点：277 ran / 4F / 1E / 32S**（36 个 pickle error 清零；
+  `TZPATH` 两例转 ok）。余 5 例是 C `_zoneinfo` 专属：弱缓存一致性 3 例、non-ASCII tzstr 的
+  bytes repr 2 例——本运行时没有原生 `_zoneinfo`，两个模块对象都是纯 Python 版，按 C-only 具名。
+- 切片 3（zstd）：新增 `io.airlift:aircompressor:0.27`（D10 追加）与 `ZstdModule`
+  （`PyZstdCompressor`／`PyZstdDecompressor`／`PyZstdDict` 同文件内实现）；帧头与 block 链
+  自行走查以回答 `get_frame_size`／`get_frame_info`／`unused_data`／`eof`／`needs_input`；
+  `CONTINUE` 起帧去掉 FCS，`FLUSH_FRAME` 起帧保留实际大小；解压端支持 `max_length` 切片、
+  skippable 帧、block 已全但校验和未到的提前解码。**终点：121 ran / 12F / 3E / 3S**；
+  `test_tarfile` 768 ran，`requires zstd` 的 skip 归零（另有 9F/1E 与 zstd 无关，各格式共有）。
+  余项为 aircompressor 的结构限制（字典条件编码／COVER 训练／block flush）与 `len(ZstdDict)`，
+  见 `hard-walls-and-deviations.md` §3.12。
+
+**门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。

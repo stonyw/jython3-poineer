@@ -3,6 +3,7 @@ junit = "5.11.4"
 assertj = "3.26.3"
 xz = "1.10"
 commons-compress = "1.28.0"
+aircompressor = "0.27"
 
 [libraries]
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
@@ -11,3 +12,4 @@ junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher
 assertj-core = { module = "org.assertj:assertj-core", version.ref = "assertj" }
 xz = { module = "org.tukaani:xz", version.ref = "xz" }
 commons-compress = { module = "org.apache.commons:commons-compress", version.ref = "commons-compress" }
+aircompressor = { module = "io.airlift:aircompressor", version.ref = "aircompressor" }

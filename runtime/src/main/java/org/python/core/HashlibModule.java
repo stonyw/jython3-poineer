@@ -416,7 +416,9 @@ final class HashlibModule {
                     v[8 + i] = IV32[i] & 0xFFFFFFFFL;
                 }
                 v[12] ^= counterLow & 0xFFFFFFFFL;
-                v[13] ^= counterHigh & 0xFFFFFFFFL;
+                // BLAKE2s' counter is 64 bits wide and split into two 32-bit words: the upper half of
+                // `counterLow` is what `test_blake2_update_over_4gb` reaches after 2**32 bytes.
+                v[13] ^= (counterLow >>> 32) & 0xFFFFFFFFL;
                 if (last) {
                     v[14] = ~v[14] & 0xFFFFFFFFL;
                     if (lastNode) {
@@ -618,22 +620,22 @@ final class HashlibModule {
         }
 
         private PyObject digestXof(PyObject[] args, String[] kwNames) {
-            int length = length(args, kwNames, "digest");
+            int length = length(args, kwNames, "digest", getType());
             return PyBytes.of(engine.digest(length));
         }
 
         private PyObject hexdigestXof(PyObject[] args, String[] kwNames) {
-            int length = length(args, kwNames, "hexdigest");
+            int length = length(args, kwNames, "hexdigest", getType());
             return PyStr.of(hex(engine.digest(length)));
         }
 
-        private static int length(PyObject[] args, String[] kwNames, String method) {
+        private static int length(PyObject[] args, String[] kwNames, String method, PyType type) {
             String[] names = {"length"};
             PyObject[] values = Arguments.fill(
                     method, args, kwNames, names, new PyObject[] {null});
             Arguments.atMostQualified(method, args, kwNames, 1);
             Arguments.required(method, names, values, 0);
-            long value = sizeArgument(values[0]);
+            long value = sizeArgument(values[0], type == PyType.SHAKE_128 || type == PyType.SHAKE_256);
             return (int) Math.min(value, Integer.MAX_VALUE);
         }
 
@@ -657,12 +659,30 @@ final class HashlibModule {
     }
 
     /**
-     * SHAKE's {@code length}, which the reference reads as a {@code Py_ssize_t} and then hands to
-     * {@code PyBytes_FromStringAndSize}: a value that does not fit is an {@code OverflowError}, and a
-     * negative one is the {@code SystemError} that C function raises rather than a {@code ValueError}.
+     * SHAKE's {@code length}, in the two shapes the reference's two modules parse it with.
+     *
+     * <p>{@code _hashlib}'s extendable objects hand the value to {@code PyBytes_FromStringAndSize}, so
+     * one that does not fit is an {@code OverflowError} and a negative one is that function's
+     * {@code SystemError}. {@code _sha3}'s own shake types parse an {@code unsigned long} instead: a
+     * negative value is {@code ValueError: Cannot convert negative int}, one past 64 bits is the
+     * {@code unsigned long} overflow, and the HACL squeeze caps the output at {@code 1 << 29} with
+     * {@code ValueError: length is too large} ({@code sha3module.c}).
      */
-    private static long sizeArgument(PyObject value) {
+    private static long sizeArgument(PyObject value, boolean hacleShake) {
         java.math.BigInteger number = Numbers.asIndex(value);
+        if (hacleShake) {
+            if (number.signum() < 0) {
+                throw Slots.valueError("Cannot convert negative int");
+            }
+            if (number.bitLength() > 64) {
+                throw PyRaise.raise(
+                        ExceptionTypes.OVERFLOW_ERROR, "Python int too large for C unsigned long");
+            }
+            if (number.compareTo(java.math.BigInteger.ONE.shiftLeft(29)) >= 0) {
+                throw Slots.valueError("length is too large");
+            }
+            return number.longValue();
+        }
         if (number.bitLength() > 63) {
             throw PyRaise.raise(
                     ExceptionTypes.OVERFLOW_ERROR, "Python int too large to convert to C ssize_t");
@@ -1282,12 +1302,19 @@ final class HashlibModule {
         List<PyObject> names = new ArrayList<>();
         PyDict constructors = PyDict.empty();
         for (String name : NAMES) {
+            names.add(PyStr.of(name));
+            // The reference's OpenSSL build has no BLAKE2 constructor: `hashlib.blake2b` is
+            // `_blake2.blake2b` and `openssl_md_meth_names` still lists the algorithm. Exposing
+            // `openssl_blake2b` would put a constructor without BLAKE2's keyword surface into
+            // `test_hashlib`'s constructor set.
+            if (name.equals("blake2b") || name.equals("blake2s")) {
+                continue;
+            }
             PyNativeFunction openssl = new PyNativeFunction(
                     "openssl_" + name,
                     (args, kwNames) -> construct(name, args, kwNames, "openssl_" + name));
             hashlib.set("openssl_" + name, openssl);
             constructors.setItem(openssl, PyStr.of(name));
-            names.add(PyStr.of(name));
         }
         // The reference files its own constructors as a read-only {constructor: name} mapping; the
         // `hashlib` wrapper and its tests ask whether a constructor is one of them.

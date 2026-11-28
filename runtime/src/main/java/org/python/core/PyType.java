@@ -1924,6 +1924,17 @@ public class PyType extends PyObject {
     public static final PyType LZMA_DECOMPRESSOR =
             builtin("LZMADecompressor").filedUnder("_lzma.LZMADecompressor");
 
+    /** {@code _zstd.ZstdCompressor}: the frame writer {@code compression.zstd} drives. */
+    public static final PyType ZSTD_COMPRESSOR =
+            builtin("ZstdCompressor").filedUnder("_zstd.ZstdCompressor");
+
+    /** {@code _zstd.ZstdDecompressor}: the frame reader {@code compression.zstd} drives. */
+    public static final PyType ZSTD_DECOMPRESSOR =
+            builtin("ZstdDecompressor").filedUnder("_zstd.ZstdDecompressor");
+
+    /** {@code _zstd.ZstdDict}: a dictionary value, carried as content by this runtime. */
+    public static final PyType ZSTD_DICT = builtin("ZstdDict").filedUnder("_zstd.ZstdDict");
+
     /**
      * {@code _lsprof.Profiler}: the collector {@code cProfile.Profile} is written over.
      *
@@ -1935,9 +1946,16 @@ public class PyType extends PyObject {
     /** {@code _hashlib.HASH}: a fixed-length digest object. */
     public static final PyType HASH = builtin("HASH").filedUnder("_hashlib.HASH").withoutNew();
 
-    /** {@code _hashlib.HASHXOF}: a digest object whose length the caller chooses. */
+    /**
+     * {@code _hashlib.HASHXOF}: a digest object whose length the caller chooses.
+     *
+     * <p>It is a subclass of {@link #HASH} in the reference — {@code HASHXOF.__mro__} is
+     * {@code (HASHXOF, HASH, object)} — and {@code test_hashlib} leans on that: the OpenSSL
+     * extendable-output objects are {@code isinstance(..., HASH)} and their {@code size_t} digest
+     * length is skipped by the overflow test, while only {@code _sha3}'s own shake types reach it.
+     */
     public static final PyType HASHXOF =
-            builtin("HASHXOF").filedUnder("_hashlib.HASHXOF").withoutNew();
+            subclass("HASHXOF", HASH).filedUnder("_hashlib.HASHXOF").withoutNew();
 
     /** {@code _hashlib.HMAC}: the keyed digest {@code hmac.new} wraps. */
     public static final PyType HMAC = builtin("HMAC").filedUnder("_hashlib.HMAC").withoutNew();

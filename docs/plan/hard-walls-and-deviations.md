@@ -401,8 +401,22 @@ Task/Future 组合类复制（`test_task_created_during_thread_state_clear` 只�
   `DecompressionParameter`／`Strategy`、`get_frame_info`、`train_dict`／`finalize_dict`）是一个
   独立切片，不是同片可附带的小改动。
 
-**结论**：停手并具名，不引入 JNI 依赖、不写半套外壳。若决策采用 aircompressor，下一片的验收口径
-是 `test_zstd` 的可收集例数（0 → 121）与 `test_tarfile` 那 101 条 `requires zstd` 的 skip 转实跑。
+**结论（2026-11-28，M6-h 切片 3 已落地）**：按 D10 引入 `io.airlift:aircompressor:0.27`，
+`_zstd` 已注册，`compression.zstd` 可导入，`test_zstd` 由 **0 例可收集 → 121 例**（12F/3E/3S），
+`test_tarfile` 768 ran，`requires zstd` 的 skip 归零。aircompressor 只提供整帧 API，以下按真实缺陷
+具名，不做假：
+
+1. **字典条件编码不存在**：帧头一旦出现非零 dict id，aircompressor 直接抛
+   `Custom dictionaries not supported`（实测），所以 `ZstdDict` 只作内容载体，帧的
+   `dictionary_id` 恒 0，`test_get_frame_info` 的 dict 断言、字典不匹配、`test_invalid_dict`
+   均不成立。
+2. **没有 COVER 训练器**：`train_dict`／`finalize_dict` 改为按样本内容选取（内容是合法的
+   zstd 字典头 + 数据，但压缩率与参考不同），`test_finalize_dict` 一类要求真实训练结果的用例不成立。
+3. **block 粒度 flush 不可达**：`FLUSH_BLOCK` 只能按整帧输出，`test_compress_flushblock`／
+   `test_write_empty_block` 等断言不成立；`CONTINUE` 起帧的帧按参考去掉 FCS，`FLUSH_FRAME`
+   起帧保留实际大小。
+4. **`len(ZstdDict)`**：builtin 类型未接 `__len__` 槽，`len()` 报 `object has no len()`。
+5. **多线程参数**：无多线程后端，`nb_workers` 的 bounds 回 `(0,0)`，MT 用例转 skip。
 
 **后续（P0 第 4 项，2026-11-26）：打包说明与 DB-API 2.0 差异**。§3.10 的路线不变
 （`_sqlite3` 不做），补的是使用者要用的两份东西：`docs/sqlite3-inventory.md` §8 给出驱动坐标

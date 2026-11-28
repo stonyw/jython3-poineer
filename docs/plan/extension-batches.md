@@ -391,3 +391,57 @@ M6-f 的执行级普查里，`test.test_tokenize` 是失败面最集中的单套
 - 切片 7：`SourceEncoding.decode` 改为严格解码，非法字节在编译前以 SyntaxError 结束
   （`tokenize` 模块的字节输入仍是 replace，两条路径各有归属）；`Encoder`／`Decoder` 补
   `iso8859_15`（€ 与 Š／š／Ž／ž／Œ／œ／Ÿ 八个替换位），`test_open` 的 coding cookie 往返可用。
+
+## 7. M6-h：P0 收尾三片（2026-11-28）
+
+来源：一次新的执行级复核——`test_hashlib` 90 例 1F/5E/6S、`test_zoneinfo` 277 例 6F/37E/32S、
+`compression.zstd` 仍停在导入期（`_zstd` 缺席，`test_zstd` 0 例可收集）。三项都是真缺陷：
+
+- **hashlib 三处**：`_hashlib.HASHXOF` 在参考里是 `HASH` 的子类（`__mro__ == (HASHXOF, HASH,
+  object)`），我们两者平行，`test_digest_length_overflow` 因此没有跳过 OpenSSL 的 `size_t` 面；
+  参考 3.14.10 的 OpenSSL 构建没有 `_hashlib.openssl_blake2b/blake2s`，我们多暴露两个，测试把它们
+  自动收进构造器集合后在错误的构造器上报 `unexpected keyword`；BLAKE2s 的 64 位计数器被
+  `& 0xFFFFFFFF` 截断，第 2^32 字节起的高位丢失；`_sha3.shake_*` 的负长度在参考是
+  `ValueError: Cannot convert negative int`，我们与 `_hashlib` 一样抛 `SystemError`。
+- **zoneinfo 的实例级 `__reduce__`**：`_zoneinfo.ZoneInfo.from_file` 用
+  `obj.__reduce__ = obj._file_reduce` 在实例上遮蔽类方法；参考的 `object.__reduce_ex__` 先做
+  `self.__reduce__` 的普通属性查找，再比 `type(self).__reduce__` 是否仍是 `object.__reduce__`，
+  是覆写才调用它。我们只查类型的 `__reduce__`，于是 `from_file` 的对象仍走类方法，报
+  `_from_cache` 缺失（36 error）。同片修 **`dir(module)` 未走模块自身的 `__dir__`**：参考的
+  `module.__dir__` 优先调用模块字典里的 PEP 562 钩子，`zoneinfo/__init__.py` 靠它补 `TZPATH`。
+- **`_zstd`／`compression.zstd`**：JDK 无 codec；按 D10 引入纯 Java
+  `io.airlift:aircompressor:0.27`，落成 `_zstd` 的构造器／参数／字典／帧信息面。
+
+| 切片 | 内容 | 验收 |
+|---|---|---|
+| 1 | hashlib：`HASHXOF` 继承 `HASH`；`_hashlib` 不再暴露 BLAKE2 构造器（`openssl_md_meth_names` 仍含这两个名字）；BLAKE2s 计数器高 32 位进 `v[13]`；`_sha3` shake 的负长度／64 位溢出／`1<<29` 上限 | `test_hashlib` 90 例 **0F/0E/6S** |
+| 2 | zoneinfo：`object.__reduce_ex__` 先取实例级 `__reduce__`，再看类是否覆写；`PyModule.names` 先调模块字典里的 `__dir__` | `test_zoneinfo` 277 例 **4F/1E/32S**（36 个 pickle error 清零、`TZPATH` 两例转 ok） |
+| 3 | `_zstd`：`ZstdCompressor`／`ZstdDecompressor`／`ZstdDict`／帧头与 block 走查／`get_frame_size`／`get_frame_info`／参数常量与 `get_param_bounds`／`train_dict`／`finalize_dict` | `test_zstd` **121 ran / 12F / 3E / 3S**（收集 0→121）；`test_tarfile` 768 ran，zstd skip 归零 |
+
+**完成情况（2026-11-28）**：三片全部落地，门禁全绿。
+
+- 切片 1：`HASHXOF` 改 `subclass("HASHXOF", HASH)`；`openssl_blake2b/blake2s` 不再生成；
+  BLAKE2s 的 `v[13] ^= (counterLow >>> 32)`；`sizeArgument` 按对象类型分两条路径——
+  `_sha3` 的 shake 读 `unsigned long`（负值 `ValueError: Cannot convert negative int`、
+  超 64 位 `OverflowError`、`>= 1<<29` 为 `ValueError: length is too large`），
+  `_hashlib` 的仍走 `PyBytes_FromStringAndSize` 的 `SystemError`。
+- 切片 2：`objectReduceEx` 先 `optionalAttr(value, "__reduce__")`，再与
+  `Specials.member(type, "__reduce__")`／`objectReduceRow()` 比对；`PyModule.names` 先取
+  模块字典的 `__dir__` 并调用。余下 5 例是参考 C `_zoneinfo` 的专属行为：`_weak_cache`
+  一致性 3 例（C 版 `__new__` 的防御性 `RuntimeError`／`AttributeError`）与 non-ASCII
+  tzstr 的 bytes repr 2 例（测试按 `self.module is py_zoneinfo` 分流，而本运行时没有原生
+  `_zoneinfo`，两个模块对象都是纯 Python 版）。这 5 例按 C-only 具名，等原生 `_zoneinfo` 落地再谈。
+- 切片 3：`ZstdModule` 用 aircompressor 的整帧 `compress`／`decompress`，自己走查帧头
+  （magic、descriptor、window、dict id、FCS）与 block 链，以回答 `get_frame_size`、
+  `get_frame_info`、`unused_data` 与 `eof`／`needs_input`。流式压缩在内存里累积，`CONTINUE`
+  起帧的帧按参考去掉 FCS（`get_frame_info` 回 `None`），`FLUSH_FRAME` 起帧保留实际大小；
+  解压端支持任意 `max_length` 切片、skippable 帧与「block 已全、校验和未到」的提前解码。
+  具名余项：① aircompressor **不支持字典条件编码**（帧头出现非零 dict id 即抛
+  `Custom dictionaries not supported`），所以 `ZstdDict` 只作内容载体，`get_frame_info`
+  的 `dictionary_id` 恒 0，字典不匹配与 `test_invalid_dict` 无法检测；② 没有 COVER 训练器，
+  `train_dict`／`finalize_dict` 改为按样本内容选取（仍是合法的内容字典对象，压缩率与参考不同）；
+  ③ 只有整帧 API，`FLUSH_BLOCK` 按帧粒度输出，`test_compress_flushblock`／
+  `test_write_empty_block` 等 block 粒度断言不成立；④ `len(ZstdDict)` 需要序列槽，本运行时的
+  builtin 类型未接 `__len__` 槽；⑤ `nb_workers` 的 bounds 回 `(0,0)`（无多线程后端），
+  多线程用例转为 skip。这些连同实现事实记入
+  [hard-walls-and-deviations.md](hard-walls-and-deviations.md) §3.12。

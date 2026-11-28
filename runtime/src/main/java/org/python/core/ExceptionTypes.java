@@ -281,6 +281,9 @@ public final class ExceptionTypes {
     public static final PyType LZMA_ERROR =
             child("LZMAError", EXCEPTION).filedUnder("_lzma.LZMAError");
 
+    /** {@code _zstd.ZstdError}: every failure the Zstandard frame codec reports. */
+    public static final PyType ZSTD_ERROR = child("ZstdError", EXCEPTION).filedUnder("_zstd.ZstdError");
+
     /**
      * {@code termios.error}: a plain {@code Exception}, deliberately not an {@code OSError}, so its
      * {@code args} stay the {@code (errno, text)} pair the reference hands back.

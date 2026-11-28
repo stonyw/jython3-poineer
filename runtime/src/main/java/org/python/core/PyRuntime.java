@@ -379,6 +379,9 @@ public final class PyRuntime {
         PyModule zlibModule = ZlibModule.newModule();
         PyModule bz2Module = Bz2Module.newModule();
         PyModule lzmaModule = LzmaModule.newModule();
+        // The frame codec `compression.zstd` is written over; the Python layer, `_zstdfile.py` and
+        // `tarfile`'s zstd branch all reach it through this one module.
+        PyModule zstdModule = ZstdModule.newModule();
         // The collector `cProfile` is written against: it claims `sys.monitoring`'s own profiler slot
         // (tool 2, named "cProfile") and records through the events the interpreter fires.
         PyModule lsprofModule = LsprofModule.newModule();
@@ -506,6 +509,7 @@ public final class PyRuntime {
         modules.put(PyStr.interned("zlib"), zlibModule);
         modules.put(PyStr.interned("_bz2"), bz2Module);
         modules.put(PyStr.interned("_lzma"), lzmaModule);
+        modules.put(PyStr.interned("_zstd"), zstdModule);
         modules.put(PyStr.interned("_lsprof"), lsprofModule);
         for (PyModule hashlibModule : hashlibModules) {
             modules.put(PyStr.interned(((PyStr) hashlibModule.get("__name__")).getValue()), hashlibModule);
@@ -590,6 +594,7 @@ public final class PyRuntime {
         belongTo(structModule);
         belongTo(binasciiModule);
         belongTo(zlibModule);
+        belongTo(zstdModule);
         for (PyModule hashlibModule : hashlibModules) {
             belongTo(hashlibModule);
         }
