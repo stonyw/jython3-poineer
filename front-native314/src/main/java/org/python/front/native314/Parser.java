@@ -245,6 +245,11 @@ public final class Parser extends ParserExpr {
         }
 
         ParseError choose(ParseError parserError) {
+            if (!"SyntaxError".equals(parserError.typeName())) {
+                // A non-syntax refusal from the front end (the parser-stack overflow MemoryError)
+                // is decided already; only the two generic syntax sources compete below.
+                return parserError;
+            }
             if (failure == null) {
                 return parserError;
             }
@@ -284,9 +289,11 @@ public final class Parser extends ParserExpr {
             }
             boolean atStreamEnd = parser.toks.length > 0
                     && parser.furthest >= parser.toks.length - 1;
-            if (atStreamEnd && parserError.msg().equals("invalid syntax")) {
-                // The generic refusal landed on the token the tokenizer failed to produce, so the
-                // EOF shape ("'(' was never closed", ...) is the reference's answer.
+            boolean generic = parserError.msg().equals("invalid syntax");
+            if (generic && (atStreamEnd || parserError.lineno() > tokenizerError.lineno())) {
+                // The generic refusal carries no information of its own; the reference replaces it
+                // with the tokenizer's end-of-input shape, which is the unused opening bracket the
+                // parser read past.
                 return tokenizerError;
             }
             return parserError;
@@ -1276,6 +1283,14 @@ public final class Parser extends ParserExpr {
         } else {
             names = importAsNames();
         }
+        if (level == 0 && "__future__".equals(module)) {
+            for (Object alias : names) {
+                if ("barry_as_FLUFL".equals(((Ast) alias).field("name"))) {
+                    // From here on `<>` means not-equal and `!=` is refused, as in the reference.
+                    barryAsFlufl = true;
+                }
+            }
+        }
         return at(Ast.node("ImportFrom", "module", module, "names", names,
                 "level", level), start);
     }
@@ -1593,6 +1608,11 @@ public final class Parser extends ParserExpr {
                     continue;
                 }
                 if (levels[mark() - 1] == 0) {
+                    continue;
+                }
+                if (left.endLineno() != right.lineno()) {
+                    // The reference's hint pairs two expressions on one physical line; a line break
+                    // inside the brackets leaves the unused opening bracket as the real problem.
                     continue;
                 }
                 return new ParseError("SyntaxError",

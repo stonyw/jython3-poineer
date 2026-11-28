@@ -76,6 +76,9 @@ public abstract class Peg {
     private final String[] sourceLines;
     /** Name reported in syntax errors; {@code <unknown>} is {@code ast.parse}'s default. */
     protected String filename = "<unknown>";
+
+    /** Whether a leading {@code from __future__ import barry_as_FLUFL} governs the comparisons. */
+    protected boolean barryAsFlufl;
     protected int pos;
     private final Map<Key, Memo> memo = new HashMap<>();
     private final java.util.Set<Key> inProgress = new java.util.HashSet<>();

@@ -274,6 +274,23 @@ abstract class ParserExpr extends Peg {
             return "Eq";
         }
         if (isOp("!=")) {
+            if (barryAsFlufl) {
+                throw errorSpan("SyntaxError",
+                        "with Barry as BDFL, use '<>' instead of '!='", tok(), tok());
+            }
+            advance();
+            return "NotEq";
+        }
+        if (isOp("<") && isDiamondFollow()) {
+            // invalid_noteq: an adjacent '<' '>' pair. The lexer splits it into two OP tokens, and
+            // only the barry_as_FLUFL future flag makes it a NotEq comparison.
+            Token first = tok();
+            Token second = tok(1);
+            if (!barryAsFlufl) {
+                throw errorSpan("SyntaxError",
+                        "invalid syntax.  Maybe you meant '!=' instead of '<>'?", first, second);
+            }
+            advance();
             advance();
             return "NotEq";
         }
@@ -311,6 +328,16 @@ abstract class ParserExpr extends Peg {
             return "Is";
         }
         return null;
+    }
+
+    /** Whether the next two tokens are an adjacent {@code '<' '>'} pair, i.e. a diamond. */
+    private boolean isDiamondFollow() {
+        Token first = tok();
+        Token second = tok(1);
+        return second.type() == Tokens.OP
+                && ">".equals(second.string())
+                && first.endRow() == second.startRow()
+                && first.endCol() == second.startCol();
     }
 
     protected Ast bitwiseOr() {
@@ -405,23 +432,38 @@ abstract class ParserExpr extends Peg {
         return left;
     }
 
+    /** How many recursive expression entries are on the Java stack, for the reference's limit. */
+    private int parseDepth;
+
     private Ast factor() {
         return (Ast) rule(R_FACTOR, () -> {
-            int start = mark();
-            String op = null;
-            if (isOp("+")) {
-                op = "UAdd";
-            } else if (isOp("-")) {
-                op = "USub";
-            } else if (isOp("~")) {
-                op = "Invert";
+            if (++parseDepth > 3500) {
+                // The reference overflows its C stack on a long chain of unary operators and reports
+                // MemoryError; refusing at the same depth keeps the Java stack from unwinding first.
+                int line = tok().startRow();
+                throw new ParseError("MemoryError",
+                        "Parser stack overflowed - Python source too complex to compile",
+                        line, 1, line, 1, null, filename);
             }
-            if (op != null) {
-                advance();
-                Ast operand = factor();
-                return at(Ast.node("UnaryOp", "op", Ast.node(op), "operand", operand), start);
+            try {
+                int start = mark();
+                String op = null;
+                if (isOp("+")) {
+                    op = "UAdd";
+                } else if (isOp("-")) {
+                    op = "USub";
+                } else if (isOp("~")) {
+                    op = "Invert";
+                }
+                if (op != null) {
+                    advance();
+                    Ast operand = factor();
+                    return at(Ast.node("UnaryOp", "op", Ast.node(op), "operand", operand), start);
+                }
+                return power();
+            } finally {
+                parseDepth--;
             }
-            return power();
         });
     }
 

@@ -616,7 +616,9 @@ public final class Tokenizer {
                 int c2 = nextc();
                 int tokenType = Tokens.twoChars(c, c2);
                 if (c == '<' && c2 == '>') {
-                    // barry_as_bdfl is off, so '<>' is two separate operators.
+                    // The lexer emits '<' and '>' as two OP tokens unless the barry_as_FLUFL
+                    // future flag is set. Extra-token mode (tokenize) never sets it, and the
+                    // parser recognises the adjacent pair, so the split is always observable here.
                     tokenType = Tokens.OP;
                 }
                 if (tokenType != Tokens.OP) {
@@ -656,7 +658,21 @@ public final class Tokenizer {
                                     stringPrefix(current)));
                         }
                         if (level > 0) {
-                            char opening = parenstack[--level];
+                            char opening = parenstack[level - 1];
+                            if (modeIndex == 0 && !bracketMatches(opening, (char) c)) {
+                                // The lexer refuses a closer that does not match the innermost
+                                // opener, naming both and the opener's line when it differs.
+                                String message = String.format(
+                                        "closing parenthesis '%c' does not match "
+                                                + "opening parenthesis '%c'",
+                                        c, opening);
+                                if (parenlinenostack[level - 1] != lineno) {
+                                    message += String.format(" on line %d",
+                                            parenlinenostack[level - 1]);
+                                }
+                                throw syntaxError(message);
+                            }
+                            level--;
                             // The closing bracket matched the '{' that opened the f-string
                             // expression: CPython reports this even in extra-token mode.
                             if (modeIndex != 0 && opening == '{' && c != '}'
@@ -1344,6 +1360,12 @@ public final class Tokenizer {
      * {@code tokenize} rewrites it to a {@code TokenError} with the transformed message and no
      * text.
      */
+    private static boolean bracketMatches(char opening, char closing) {
+        return (opening == '(' && closing == ')')
+                || (opening == '[' && closing == ']')
+                || (opening == '{' && closing == '}');
+    }
+
     private TokenizerException syntaxError(String message) {
         int offset = cur - lineStart;
         TokenizerException.ParseShape shape = new TokenizerException.ParseShape(

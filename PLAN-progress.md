@@ -6775,3 +6775,32 @@ stdlib 校验）、`test_grammar`、`test_syntax`、`test_compile`、`test_sourc
 **门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿（`<string>:5` 的 `SyntaxWarning`
 按参考打印到 stderr，不影响退出码）。
 
+## M6-n 切片 14：菱形的分词面、括号不匹配与解析递归上限（2026-11-29）
+
+**菱形与 Barry**：切片 13 的 `<>` 单 token 方案与参考的分词输出不一致（`tokenize` 对 `<>` 答两个
+OP）。分词器改回参考行为：`_PyToken_TwoChars('<','>')` 在未开 `barry_as_bdfl` 时退回 OP，`<` 单独
+成 token、`>` 留给下一次扫描。解析器在 `comparisonOperator` 里检查同一行且首尾相接的 `<` `>`
+对（对应 grammar 的 `invalid_noteq`）：非 Barry 模式报
+`invalid syntax.  Maybe you meant '!=' instead of '<>'?`（跨度覆盖两个 token），Barry 模式把它们
+当作 `NotEq`；不相邻的 `<` `>` 仍走普通比较，由右操作数解析失败给出通用 `invalid syntax`。
+
+**括号配对**：分词器在括号层级归零时校验 `)`/`]`/`}` 与最近的开括号配对，报
+`closing parenthesis '%c' does not match opening parenthesis '%c'`，开启行不同时补
+` on line %d`（`Parser/lexer/lexer.c` 的 `tok_get_normal_mode` 末段）。
+
+**未闭合括号的优先级**：`Loaded.choose` 不再把解析器的所有错误都压成 `SyntaxError`——非
+`SyntaxError` 的解析错误（如递归上限的 `MemoryError`）直接采用；通用 `invalid syntax` 在分词器
+停在流末尾或解析错误落在更后行时，改用分词器的错误形状（指向未闭合的括号）。`commaHint` 只在
+两个 token 位于同一物理行时生效，避免跨行把未闭合括号误报成缺逗号。`SourceEncoding.normalize`
+补 `latin`/`latin1` 别名，`coding: latin` 的源文件不再被判为未知编码。
+
+**解析递归上限**：`factor()` 记录当前解析深度，超过 3500 抛
+`MemoryError: Parser stack overflowed - Python source too complex to compile`（参考在 C 栈耗尽时
+答此错误）；`SourceRefused.python()` 把 `MemoryError` 映射为同名内建异常，无位置的分支同样处理。
+
+**验收**：`test_syntax` 7 失败→**1（1F/0E）**，`Ran 48 tests ... FAILED (failures=1)`：菱形两例、
+`test_error_parenthesis`、`test_parser_stack_overflow` 等转 OK，余下仅模块自身 doctest。
+`TokenizerDifferentialTest` 的 `06_operators.py` 与参考逐 token 一致。
+
+**门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
+

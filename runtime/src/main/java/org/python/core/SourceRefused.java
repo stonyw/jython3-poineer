@@ -75,11 +75,13 @@ public class SourceRefused extends RuntimeException {
                     case "OverflowError" -> ExceptionTypes.OVERFLOW_ERROR;
                     case "NotImplementedError" -> ExceptionTypes.NOT_IMPLEMENTED_ERROR;
                     case "SystemError" -> ExceptionTypes.SYSTEM_ERROR;
+                    case "MemoryError" -> ExceptionTypes.MEMORY_ERROR;
                     default -> ExceptionTypes.SYNTAX_ERROR;
                 };
         String sentence = message == null ? "" : message;
         if (type == ExceptionTypes.VALUE_ERROR
                 || type == ExceptionTypes.TYPE_ERROR
+                || type == ExceptionTypes.MEMORY_ERROR
                 || lineno == ABSENT) {
             PyBaseException failure =
                     new PyBaseException(type, new PyObject[] {PyStr.of(sentence)});

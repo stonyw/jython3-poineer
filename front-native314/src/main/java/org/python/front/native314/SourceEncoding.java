@@ -145,7 +145,8 @@ public final class SourceEncoding {
         if (enc.equals("utf-8") || enc.startsWith("utf-8-")) {
             return "utf-8";
         }
-        if (enc.equals("latin-1") || enc.equals("iso-8859-1") || enc.equals("iso-latin-1")
+        if (enc.equals("latin-1") || enc.equals("latin1") || enc.equals("latin")
+                || enc.equals("iso-8859-1") || enc.equals("iso-latin-1")
                 || enc.startsWith("latin-1-") || enc.startsWith("iso-8859-1-")
                 || enc.startsWith("iso-latin-1-")) {
             return "iso-8859-1";
