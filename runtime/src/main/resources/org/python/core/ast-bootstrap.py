@@ -18,20 +18,64 @@ class AST:
         if len(args) > len(fields):
             raise TypeError("%s constructor takes at most %d positional argument%s" % (
                 type(self).__name__, len(fields), "" if len(fields) == 1 else "s"))
+        allowed = set(fields) | set(type(self)._attributes)
+        for name in kwargs:
+            if name not in allowed:
+                raise TypeError("%s.__init__ got an unexpected keyword argument %r" % (
+                    type(self).__name__, name))
+        provided = set()
         for name, value in zip(fields, args):
             setattr(self, name, value)
+            provided.add(name)
         for name, value in kwargs.items():
             setattr(self, name, value)
+            provided.add(name)
+        # `ast_type_init` fills what the caller left out: a list field is an empty list, an
+        # expression-context field is the `Load` singleton, and an optional field is a class
+        # attribute that is already `None`. A required field stays absent, which is the reference's
+        # deprecation case rather than a default.
+        field_types = type(self)._field_types
+        for name in fields:
+            if name in provided:
+                continue
+            if name == 'ctx':
+                setattr(self, name, Load())
+            elif field_types.get(name) is _ListField:
+                setattr(self, name, [])
 
     def __repr__(self):
-        parts = []
-        for name in type(self)._fields:
+        return _ast_repr(self, 3)
+
+    def __replace__(self, /, **changes):
+        """`copy.replace` support: a shallow copy with the named fields replaced.
+
+        <p>The reference validates before it copies, and the two refusals are part of the contract:
+        a keyword that is not a field or attribute, and a required field that neither the node nor
+        the call supplies. Optional fields are exempt because their class attribute is `None`; the
+        lists are copied so the result does not share a mutable field with the original.
+        """
+        cls = type(self)
+        allowed = set(cls._fields) | set(cls._attributes)
+        for name in changes:
+            if name not in allowed:
+                raise TypeError("%s.__replace__ got an unexpected keyword argument %r." % (
+                    cls.__name__, name))
+        payload = {}
+        for name in allowed:
             try:
                 value = getattr(self, name)
             except AttributeError:
                 continue
-            parts.append("%s=%r" % (name, value))
-        return "%s(%s)" % (type(self).__name__, ", ".join(parts))
+            payload[name] = list(value) if isinstance(value, list) else value
+        payload.update(changes)
+        optional = _OPTIONAL.get(cls.__name__, ())
+        missing = sorted(name for name in cls._fields
+                         if name not in payload and name not in optional)
+        if missing:
+            raise TypeError("%s.__replace__ missing %d keyword argument%s: %s." % (
+                cls.__name__, len(missing), "" if len(missing) == 1 else "s",
+                ", ".join(repr(name) for name in missing)))
+        return cls(**payload)
 
 
 class _ListField:
@@ -688,3 +732,90 @@ PyCF_ALLOW_TOP_LEVEL_AWAIT = 8192
 PyCF_ONLY_AST = 1024
 PyCF_OPTIMIZED_AST = 33792
 PyCF_TYPE_COMMENTS = 4096
+
+
+# --- fields the reference treats as optional ---------------------------------------------
+#
+# `ast_type_init` lets a field be left out without complaint when its declared type is a union, and
+# the class carries `None` for it. The mapping is transcribed from the reference's `_field_types`;
+# `__init__` and `__replace__` consult it, and the loop below installs the `None`s so `repr`,
+# `ast.dump` and a plain attribute read answer what a C node answers.
+
+_OPTIONAL = {
+    "AnnAssign": ('value',),
+    "Assert": ('msg',),
+    "Assign": ('type_comment',),
+    "AsyncFor": ('type_comment',),
+    "AsyncFunctionDef": ('returns', 'type_comment'),
+    "AsyncWith": ('type_comment',),
+    "Constant": ('kind',),
+    "ExceptHandler": ('type', 'name'),
+    "For": ('type_comment',),
+    "FormattedValue": ('format_spec',),
+    "FunctionDef": ('returns', 'type_comment'),
+    "ImportFrom": ('module', 'level'),
+    "Interpolation": ('format_spec',),
+    "MatchAs": ('pattern', 'name'),
+    "MatchMapping": ('rest',),
+    "MatchStar": ('name',),
+    "ParamSpec": ('default_value',),
+    "Raise": ('exc', 'cause'),
+    "Return": ('value',),
+    "Slice": ('lower', 'upper', 'step'),
+    "TypeVar": ('bound', 'default_value'),
+    "TypeVarTuple": ('default_value',),
+    "With": ('type_comment',),
+    "Yield": ('value',),
+}
+
+for _optional_owner, _optional_names in _OPTIONAL.items():
+    _optional_class = globals()[_optional_owner]
+    for _optional_name in _optional_names:
+        if _optional_name not in _optional_class.__dict__:
+            setattr(_optional_class, _optional_name, None)
+
+
+# --- repr --------------------------------------------------------------------------------
+#
+# `ast_repr_max_depth` gives up after three levels: a node at depth 0 prints as `Name(...)`, a
+# list prints its first two items with a `...` between them, and everything else is `repr`. The
+# reference reads every field, and the snapshot tests depend on that shape; a missing field is
+# skipped here rather than raised, because this runtime's parser may leave a required field unset
+# and a repr should not be the thing that reports it.
+
+def _ast_repr(node, depth):
+    if depth <= 0:
+        return "%s(...)" % type(node).__name__
+    parts = []
+    for name in type(node)._fields:
+        try:
+            value = getattr(node, name)
+        except AttributeError:
+            continue
+        parts.append("%s=%s" % (name, _ast_value_repr(value, depth)))
+    return "%s(%s)" % (type(node).__name__, ", ".join(parts))
+
+
+def _ast_value_repr(value, depth):
+    if isinstance(value, list):
+        return _ast_list_repr(value, depth, "[", "]")
+    if isinstance(value, tuple):
+        return _ast_list_repr(value, depth, "(", ")")
+    if isinstance(value, AST):
+        return _ast_repr(value, depth - 1)
+    return repr(value)
+
+
+def _ast_list_repr(sequence, depth, opening, closing):
+    length = len(sequence)
+    if length == 0:
+        return repr(sequence)
+    parts = []
+    for index, item in enumerate(sequence):
+        # A node inside a list is already one level down, so it is rendered at `depth - 1` without
+        # passing through `_ast_value_repr` again; `ast_repr_list` calls `ast_repr_max_depth` directly.
+        parts.append(_ast_repr(item, depth - 1) if isinstance(item, AST) else repr(item))
+        if index == 0 and length > 2:
+            parts.append("...")
+            break
+    return opening + ", ".join(parts) + closing

@@ -1,5 +1,6 @@
 package org.python.javaclass;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
@@ -53,10 +54,28 @@ final class Exposed {
         return surface == null ? null : surface.getters.get(name);
     }
 
+    /** The field behind a readable attribute, or null. */
+    static Field readableField(Class<?> type, String name) {
+        Surface surface = surfaceOf(type);
+        return surface == null ? null : surface.readable.get(name);
+    }
+
     /** The one-argument method behind a writable attribute, or null. */
     static Method setterNamed(Class<?> type, String name) {
         Surface surface = surfaceOf(type);
         return surface == null ? null : surface.setters.get(name);
+    }
+
+    /** The field behind a writable attribute, or null. */
+    static Field writableField(Class<?> type, String name) {
+        Surface surface = surfaceOf(type);
+        return surface == null ? null : surface.writable.get(name);
+    }
+
+    /** The zero-argument method that deletes an attribute, or null. */
+    static Method deleterNamed(Class<?> type, String name) {
+        Surface surface = surfaceOf(type);
+        return surface == null ? null : surface.deleters.get(name);
     }
 
     private static Surface surfaceOf(Class<?> type) {
@@ -76,6 +95,13 @@ final class Exposed {
                 exposedMethod(surface, method);
                 exposedGet(surface, method);
                 exposedSet(surface, method);
+                exposedDelete(surface, method);
+            }
+            for (Field field : walk.getDeclaredFields()) {
+                if (Modifier.isStatic(field.getModifiers())) {
+                    continue;
+                }
+                exposedField(surface, field);
             }
         }
         return surface;
@@ -114,6 +140,38 @@ final class Exposed {
         surface.setters.putIfAbsent(attributeName(exposed.name(), method, "set"), method);
     }
 
+    private static void exposedDelete(Surface surface, Method method) {
+        ExposedDelete exposed = method.getAnnotation(ExposedDelete.class);
+        if (exposed == null || method.getParameterCount() != 0) {
+            return;
+        }
+        open(method);
+        surface.deleters.putIfAbsent(attributeName(exposed.name(), method, "del"), method);
+    }
+
+    /**
+     * A field can carry one or both of the accessor annotations; the field's own name is the default.
+     *
+     * <p>Unlike a method there is no prefix to strip, so an empty {@code name} keeps the field name,
+     * which is the only spelling an author could mean. A final field is not offered for writing because
+     * reflection's write would fail anyway and the failure would arrive without a Python-shaped reason.
+     */
+    private static void exposedField(Surface surface, Field field) {
+        String name = null;
+        ExposedGet readable = field.getAnnotation(ExposedGet.class);
+        if (readable != null) {
+            trySetAccessible(field);
+            name = readable.name().isEmpty() ? field.getName() : readable.name();
+            surface.readable.putIfAbsent(name, field);
+        }
+        ExposedSet writable = field.getAnnotation(ExposedSet.class);
+        if (writable != null && !Modifier.isFinal(field.getModifiers())) {
+            trySetAccessible(field);
+            surface.writable.putIfAbsent(
+                    writable.name().isEmpty() ? field.getName() : writable.name(), field);
+        }
+    }
+
     /**
      * The attribute an accessor names: the annotation's own name, else the bean spelling.
      *
@@ -148,10 +206,21 @@ final class Exposed {
         }
     }
 
+    /** The field's counterpart of {@link #open}: same rule, same JVM refusal when it cannot be granted. */
+    private static void trySetAccessible(Field field) {
+        if (!Modifier.isPublic(field.getModifiers())
+                || !Modifier.isPublic(field.getDeclaringClass().getModifiers())) {
+            field.trySetAccessible();
+        }
+    }
+
     /** One class's declared surface. */
     private static final class Surface {
         private final Map<String, List<Method>> methods = new LinkedHashMap<>();
         private final Map<String, Method> getters = new LinkedHashMap<>();
         private final Map<String, Method> setters = new LinkedHashMap<>();
+        private final Map<String, Method> deleters = new LinkedHashMap<>();
+        private final Map<String, Field> readable = new LinkedHashMap<>();
+        private final Map<String, Field> writable = new LinkedHashMap<>();
     }
 }

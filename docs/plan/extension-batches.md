@@ -502,3 +502,26 @@ M6-f 的执行级普查里，`test.test_tokenize` 是失败面最集中的单套
 Python 对象转成 `int` 这类原始参数不做猜测，避免与同名的引用重载制造歧义；返回值不再链式询问
 它自己的 `__tojava__`。两条都记入
 [hard-walls-and-deviations.md](hard-walls-and-deviations.md) §3.17。
+
+## 10. M6-k：标准库失败图谱与互操作余项（2026-11-28）
+
+来源：对五个套件用 3.14.10 测试包逐套件实测（`jy3 -m test.test_xxx`），以及 M6-j 具名余项。
+失败簇大多不是「某个库没实现」，而是同一条运行时规则在多个库里被踩到，因此按根因切片：
+
+| 切片 | 根因 | 验收 |
+|---|---|---|
+| 1 io 子类构造 | `io.StringIO`/`BytesIO` 的 Java 分配提前解析参数，Python 子类自己的 `__init__` 还没轮到 | `MockResponse(io.StringIO)` 这类四参子类可构造；`test_urllib2` 26E→0 |
+| 2 `time.strptime` | `time` 模块缺此项（`_strptime` 已可用） | 委托 `_strptime._strptime_time`，`test_zipfile` 的 15E 消除 |
+| 3 抽象类实例化 | `ABC` 的 `__abstractmethods__` 收集正确，但 `Classes.construct` 不拒绝 | 按 3.14 排序/引号/单复数文案拒绝；`test_abc` 32F→0 |
+| 4 zipfile 残余 | `os.access(effective_ids=)`、`_io` 缺 `__repr__` 的 `name/mode`、关闭流谓词、`BytesIO.seek` 相对负偏移、`socket.gethostbyname_ex` | `test_zipfile` 由 5F/32E 到 1F（只剩 parser 的 3.14 嵌套 f-string）；`test_urllib2` 全绿 |
+| 5 `_pickle` | `_pickle` 是 Python 引擎的 facade；把 `Pickler` 换成独立子类会激活 C-only 契约测试（20+ 例反增） | `Pickler` 保持引擎类，C-only 测试按设计自跳过；`Unpickler` 增 memo 代理（C 形状、键校验），`test_c_unpickler_attributes`/`test_issue18339` 转绿。整体 38F/2E→35F/2E，余下为 gc/weakref/sizeof/线程/错误文案 |
+| 6 `ast` | 缺 `AST.__replace__`；构造器不补空列表/`ctx=Load()`；可选字段无 `None`；repr 无三级截断 | `test_ast` 714→142（99F/43E）；`test_replace_*` 与 211 个 `test_repr` 子例基本转绿 |
+| 7 M6-j 余项 | 字段注解与删除器未实现 | `@ExposedGet/@ExposedSet` 支持字段（含非公开），`@ExposedDelete` 接 `del obj.attr`；夹具 `ExposedWidget` 增 `serial` 字段与 `token` 删除器 |
+
+**具名余项**：① `test_zipfile` 的 `test_write_filtered_python_package` 由 `test_fstring.py` 的
+三层嵌套 f-string 触发，属 parser 词法/语法面，不是 zipfile。② `test_ast` 余项集中在常量折叠
+（`match_case`/`%` 格式化）、`optimize`/`exec`/`func_type` 标志、`feature_version`、
+标识符驻留（`node.id is 'x'`）与非字符串关键字（C builtin 的 `**` 透传）。③ `_pickle` 余项是
+运行时 gc/weakref/`__sizeof__`/线程与 `**` 错误文案，不是 pickle 逻辑。④ `@ExposedNew`、
+`@ExposedClassMethod` 与 `__tojava__` 的原始参数/链式仍未做。前三条记入
+[hard-walls-and-deviations.md](hard-walls-and-deviations.md) §3.18，最后一条并入 §3.17。

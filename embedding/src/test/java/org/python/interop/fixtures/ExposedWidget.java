@@ -1,5 +1,6 @@
 package org.python.interop.fixtures;
 
+import org.python.javaclass.ExposedDelete;
 import org.python.javaclass.ExposedGet;
 import org.python.javaclass.ExposedMethod;
 import org.python.javaclass.ExposedSet;
@@ -19,6 +20,11 @@ public class ExposedWidget {
 
     private int size;
     private String label;
+    private String token = "open";
+
+    @ExposedGet(name = "serial")
+    @ExposedSet(name = "serial")
+    private int serial = 7;
 
     public ExposedWidget(int size) {
         this.size = size;
@@ -48,6 +54,16 @@ public class ExposedWidget {
     @ExposedSet(name = "size")
     public void resize(int size) {
         this.size = size;
+    }
+
+    @ExposedGet(name = "token")
+    public String token() {
+        return token;
+    }
+
+    @ExposedDelete(name = "token")
+    public void clearToken() {
+        token = "closed";
     }
 
     @ExposedMethod(names = "secret")

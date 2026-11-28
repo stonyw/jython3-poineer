@@ -76,7 +76,11 @@
 | `test_importlib` | `jy3 -m test.test_importlib` | **335 例：297 pass / 38 skip / 0F / 0E** |
 | `test_types` | `jy3 --harness test_types` | **128 例：126 pass / 2 skip / 0F / 0E** |
 | `test_decimal` | `jy3 --harness test_decimal` | **584 例：383 pass / 201 skip / 0F / 0E**（skip 全是 `requires_cdecimal`） |
-| `test_pickle` | `jy3 --harness test_pickle` | **1014 例：922 pass / 39 fail / 2 error / 51 skip**（C 状态机布局、并发、引用环终结） |
+| `test_pickle` | `jy3 --harness test_pickle` | **1014 例：926 pass / 35 fail / 2 error / 51 skip**（`Unpickler.memo` 代理与 `_MemoProxy` 已补；余 `Pickler` C 布局、`__sizeof__`、并发/引用环终结） |
+| `test_abc` | `jy3 -m test.test_abc` | **32 例全绿**（`refuseAbstract` 按 CPython 文案拒绝实例化抽象类） |
+| `test_urllib2` | `jy3 -m test.test_urllib2` | **OK（skipped=1）**（`socket.gethostbyname_ex` 落地后消解全部 26 个 error） |
+| `test_zipfile` | `jy3 -m test.test_zipfile` | **1 fail**（`test_write_filtered_python_package`：`test_fstring.py` 三层嵌套 f-string，parser 缺口） |
+| `test_ast` | `jy3 -m test.test_ast.test_ast` | **99 fail / 43 error**（`__replace__`/默认值/`repr` 三层截断已对齐；余折叠 `match_case`、PEP 758、optimize/feature_version、标识符驻留） |
 | `test_hashlib` | `jy3 --harness test_hashlib` | **90 例：78 pass / 1 fail / 5 error / 6 skip**（余项见硬墙文档 §3.4：`_scproxy` 缺失、blake2 >4GB 等） |
 | `test_sys_settrace` | `jy3 --harness test_sys_settrace` | **448 例：432 pass / 6 fail / 10 skip**，6 例全为确定性终结（`test_13_genexp`×5、`test_reentrancy`） |
 | `test_profile` | `jy3 --harness test_profile` | **7 例：6 pass / 1 fail** |
@@ -149,7 +153,7 @@
 | `test_asyncio.test_tasks` 余项（25F/16E/2S） | 任务状态机、取消传播、`PyThreadState_Clear` 相关 | 按失败类别逐类归因；能对齐的对齐，JVM 结构性的登记硬墙 |
 | trace 最后 6 例 | `test_13_genexp`×5 依赖临时生成器引用计数归零即时 `close()`；`test_reentrancy` 依赖 `__del__` | 已全部落在硬墙 §1 第 2 条；不再尝试造假值，等 JVM 侧有可用的确定性回收机制再评估 |
 | `test_profile` 1F / `test_cprofile` 3F | 同源于 `marshal` 不能写 code object（stats 键含假帧的 cmd 对象）、缺 `_multiprocessing`、`__del__`/生成器 close 的同步终结 | 前两项可按需补；终结时点归硬墙 |
-| `test_pickle` 39F/2E | `_pickle` 已存在但转发纯 Python 引擎，没有 C 状态机（`bin`/`fast`/memo proxy、`__sizeof__`、并发竞态、引用环终结） | 已具名；C 布局部分维持不做，并发/终结部分归硬墙 |
+| `test_pickle` 35F/2E | `Pickler` 保持转发纯 Python 引擎（`test_c_pickler_attributes` 仍 3F），没有 C 状态机（`bin`/`fast`、`__sizeof__`、并发竞态、引用环终结）；`Unpickler.memo`/`_MemoProxy` 已补（M6-k 切片 5） | 已具名；C 布局部分维持不做，并发/终结部分归硬墙 |
 | `test_hashlib` 1F/5E/6S | `_scproxy` 缺失（macOS 系统代理）、blake2 >4GB 等 | `_scproxy` 可补（读系统代理配置）；其余按具名清单收口（硬墙文档 §3.4） |
 | `_decimal` | `_pydecimal` 可用，`test_decimal` 383 ok/201S/0F/0E | 维持硬墙（无 libmpdec，忠实实现等于移植整个 C 库） |
 | `zstd` / `Compression` | `_zstd` 缺失，`compression.zstd` 不可导入 | 纯 Java zstd 库（如 aircompressor）只覆盖部分能力；先评估再排期 |

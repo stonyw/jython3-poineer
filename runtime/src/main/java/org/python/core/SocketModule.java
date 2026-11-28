@@ -152,6 +152,8 @@ final class SocketModule {
         nativeFunction(globals, "_pair", "socketpair", SocketModule::pair);
         nativeFunction(globals, "_gethostname", "gethostname", SocketModule::hostName);
         nativeFunction(globals, "_gethostbyname", "gethostbyname", SocketModule::hostByName);
+        nativeFunction(
+                globals, "_gethostbyname_ex", "gethostbyname_ex", SocketModule::hostByNameEx);
         nativeFunction(globals, "_gethostbyaddr", "gethostbyaddr", SocketModule::hostByAddress);
         nativeFunction(globals, "_getaddrinfo", "getaddrinfo", SocketModule::addressInfo);
         nativeFunction(globals, "_inet_aton", "inet_aton", SocketModule::aton);
@@ -1308,6 +1310,33 @@ final class SocketModule {
         String name = text(args[0]);
         try {
             return PyStr.of(InetAddress.getByName(name).getHostAddress());
+        } catch (UnknownHostException e) {
+            throw gaiError(8, NODENAME);
+        }
+    }
+
+    /**
+     * {@code gethostbyname_ex}: the canonical name, aliases and all addresses, as the reference's
+     * three-tuple.
+     *
+     * <p>{@link InetAddress#getAllByName} answers the addresses; the canonical name is the first one's
+     * {@code getCanonicalHostName}. The alias list stays empty for the same reason
+     * {@link #hostByAddress} keeps it empty: the JDK does not expose the other PTR names. Callers that
+     * only probe the canonical name and the addresses — {@code urllib.request} does — get both.
+     */
+    private static PyObject hostByNameEx(PyObject[] args) {
+        Arguments.exactlyOne("gethostbyname_ex", args, null);
+        String name = text(args[0]);
+        try {
+            InetAddress[] found = InetAddress.getAllByName(name);
+            List<PyObject> addresses = new ArrayList<>();
+            for (InetAddress address : found) {
+                addresses.add(PyStr.of(address.getHostAddress()));
+            }
+            return PyTuple.of(
+                    PyStr.of(found[0].getCanonicalHostName()),
+                    PyList.of(),
+                    PyList.of(addresses.toArray(new PyObject[0])));
         } catch (UnknownHostException e) {
             throw gaiError(8, NODENAME);
         }

@@ -23,7 +23,7 @@
 | **M2** | 测试基线 | 用例数与版本号 | 2026-10-19 | 测试基线：`:runtime:test` 176 例、`:embedding:test` 92 例、`:front-cpython314:test` 77 例全绿，harness smoke 12/12 零意外，`jy3 --version` 改为 `0.1.0-M2`。 | — |
 | **M2** | 偏差 ⓪ | 判据里的 `tests/java` 只是示意 | — | — | 判据里的 `tests/java` 是 §6 骨架的示意位置，M0 起 JUnit 用例实际就随模块放在各 `*/src/test/java`，互操作用例集中在 `embedding` |
 | **M2** | 偏差 ① | 数组不另立类型 | — | — | 不做独立 `PyArray` 类型，数组由 `PyJavaObject` 的数组协议服务（长度/下标/赋值/`in`/迭代），`str(array)` 是 Java 的 identity 形式。~~切片未支持 → M3~~ **已作废**：M6-j 切片 1 让 `PyJavaObject` 对数组的 `getItem` 支持切片（`PySlice.indices(int)` 复用 `Slices` 的参考算术，返回同组件类型的新数组），写切片按 Java 定长数组报 `TypeError`；`byte[]` 仍由 `toPython` 读成 `bytes` |
-| **M2** | 偏差 ② | `@Exposed` 未实现 | — | — | ~~`@Exposed` 未实现，改为「JVM 在调用点判定 + `invocable()` 把包私有声明类重绑到最近公开父类型」，因此 `--add-opens`/`--add-exports` 是唯一开关~~ **已作废（部分）**：M6-j 切片 2 落地 `@ExposedType`/`@ExposedMethod`/`@ExposedGet`/`@ExposedSet`，`@ExposedType` 把类切到只认注解的声明面，标注的包私有成员由 `trySetAccessible` 打开；`@ExposedNew`/`@ExposedDelete`/`@ExposedClassMethod` 与字段注解未实现（hard-walls §3.17） |
+| **M2** | 偏差 ② | `@Exposed` 未实现 | — | — | ~~`@Exposed` 未实现，改为「JVM 在调用点判定 + `invocable()` 把包私有声明类重绑到最近公开父类型」，因此 `--add-opens`/`--add-exports` 是唯一开关~~ **已作废（部分）**：M6-j 切片 2 落地 `@ExposedType`/`@ExposedMethod`/`@ExposedGet`/`@ExposedSet`，M6-k 切片 7 补字段注解与 `@ExposedDelete`；`@ExposedType` 把类切到只认注解的声明面，标注的包私有成员由 `trySetAccessible` 打开；`@ExposedNew`/`@ExposedClassMethod` 未实现（hard-walls §3.17） |
 | **M2** | 偏差 ③ | `__tojava__` 只做一侧 | — | — | ~~`__tojava__` 只实现 `PyJavaType → Class<?>`，Python 自定义的一侧留 M3（它唯一的可能是用户自己的类）~~ **已作废**：M6-j 切片 3 让 `JavaConvert` 在普通规则全部拒绝后，对非原始引用参数询问 `PyInstance` 的 `__tojava__`（参数为 `PyJavaType` 包裹的目标类），返回值再走同一转换表；只对引用参数生效、不链式追问返回值（hard-walls §3.17） |
 | **M2** | 偏差 ④ | 类型上的方法先于任何值 | — | — | ~~内建方法表随值类加载才注册，从未实例化过的类型上 `float.hex` 一类属性可能 AttributeError~~ **已作废**：M3 切片 2 让 `Members.tableOf` 按 `VALUE_CLASSES` 主动初始化值类，类型上的方法与实例上的一样先于任何值可答 |
 | **M2** | 偏差 ⑤ | 继承来的方法答不出 | — | — | ~~`bool` 不继承 `int` 的方法（`True.bit_length()` AttributeError），与④同源于 M3 的 MRO/descriptor，`PyMethodDescriptor` 已改为委托接收者自身查找，两种写法必然同解~~ **已作废**：`bool.bit_length` 给出 `int` 的描述符、`True.bit_length()` 与 `int.bit_length(True)` 同解（绑定保留 bool 作 `__self__`，Java 方法体看到 `adaptedFor` 适配后的 int） |
@@ -6316,8 +6316,31 @@ Java 侧 `_tokenize.TokenizerIter`（3.14 的 `tokenize`／`generate_tokens` 已
   返回值经同一转换表再转，且不链式询问返回值的钩子。`Label→str`、`Money→Number` 实测通过；
   无钩子仍 `TypeError`，钩子返回 `list` 对 `str` 参数报 `TypeError: cannot pass argument 0 of this call`。
 
-**具名余项**：`@Exposed` 的 `@ExposedNew`/`@ExposedDelete`/`@ExposedClassMethod`、字段注解与
-构造器注解面未实现；`__tojava__` 只覆盖 `PyInstance` 与非原始引用参数，不链式。见
-`hard-walls-and-deviations.md` §3.17 与 [extension-batches.md](docs/plan/extension-batches.md) §9。
+**具名余项**：~~`@Exposed` 的 `@ExposedNew`/`@ExposedDelete`/`@ExposedClassMethod`、字段注解与
+构造器注解面未实现~~ M6-k 切片 7 补上字段上的 `@ExposedGet`/`@ExposedSet` 与 `@ExposedDelete`；
+`@ExposedNew`/`@ExposedClassMethod` 与构造器注解面仍未实现。`__tojava__` 只覆盖 `PyInstance`
+与非原始引用参数，不链式。见 `hard-walls-and-deviations.md` §3.17 与
+[extension-batches.md](docs/plan/extension-batches.md) §9、§10。
+
+**门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
+
+
+## M6-k 切片 1–7：标准库失败图谱与 M6-j 余项（2026-11-28）
+
+**起点**：五个套件按 3.14.10 测试包实测（`jy3 -m test.test_xxx`）与 M6-j 具名余项。
+
+| 套件 | 起点 | 结果 | 根因/余项 |
+|---|---|---|---|
+| `test_abc` | 32F | **OK** | `Classes.construct` 增 `refuseAbstract`，按 `object_new` 的排序/引号/单复数文案拒绝 |
+| `test_urllib2` | 26E | **OK（skip 1）** | `io.StringIO/BytesIO` 子类分配改走 `tp_new` 空构造，`__init__` 读参数；补 `socket.gethostbyname_ex` |
+| `test_zipfile` | 5F/32E | **1F** | `time.strptime` 委托 `_strptime`；`os.access` 关键字、`_io` repr/关闭谓词、`BytesIO.seek` 相对负偏移；余 1 例是 `test_fstring.py` 的 3.14 嵌套 f-string |
+| `test_ast` | 400F/314E | **99F/43E** | 补 `AST.__replace__`、空列表/`ctx=Load()`/可选字段 `None`、三级 repr；余项为折叠、optimize/feature_version、标识符驻留、非字符串 kwargs |
+| `test_pickle` | 38F/2E | **35F/2E** | `Pickler` 保持 Python 引擎（C-only 测试自跳过），`Unpickler` memo 代理与键校验；余项为 gc/weakref/sizeof/线程/文案 |
+| M6-j 余项 | 字段注解、`@ExposedDelete` 未做 | **已补** | `@ExposedGet/@ExposedSet` 支持字段（含非公开），`@ExposedDelete` 接 `del obj.attr`；`@ExposedNew`/`@ExposedClassMethod`、`__tojava__` 原始参数/链式仍具名 |
+
+**关键实现**：`Classes.allocate` 的 io 分支只建空对象；`TimeModule` 增 `strptime`；`IoBases.Value.repr`
+先查类上的 `__repr__`；`PyBytesIO.seek` 相对负偏移夹到 0；`PickleModule.FACADE` 的 `_MemoProxy`
+与 `Unpickler.memo`；`ast-bootstrap.py` 的 `_OPTIONAL`/`_ast_repr`/`__replace__`；`Exposed` 增
+字段/删除器扫描，`PyJavaObject` 增 `delAttr`。
 
 **门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。

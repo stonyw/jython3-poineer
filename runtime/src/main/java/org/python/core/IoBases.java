@@ -43,9 +43,13 @@ final class IoBases {
                 .addRevealingClass("truncate", IoBases::truncate)
                 .addNoArgument("flush", IoBases::flush)
                 .addNoArgument("close", IoBases::close)
-                .addNoArgument("seekable", self -> notClosed(self))
-                .addNoArgument("readable", self -> notClosed(self))
-                .addNoArgument("writable", self -> notClosed(self))
+                // The three predicates are the reference's constant answers, not questions about the
+                // stream: `_IOBase.seekable`, `readable` and `writable` return False even on a closed
+                // value, and a concrete type that can do the operation files its own row. `isatty` is
+                // the one that checks `closed` first, which is why it keeps `notClosed`.
+                .addNoArgument("seekable", self -> PyBool.FALSE)
+                .addNoArgument("readable", self -> PyBool.FALSE)
+                .addNoArgument("writable", self -> PyBool.FALSE)
                 .addNoArgument("_checkClosed", IoBases::checkClosedMethod)
                 .addNoArgument(
                         "_checkSeekable",
@@ -529,6 +533,16 @@ final class IoBases {
 
         @Override
         public String repr() {
+            // `slot_tp_repr` asks the class before it falls back to the address form, so a class that
+            // writes `__repr__` — `zipfile.ZipExtFile` does, and the address form would hide its name —
+            // is answered by its own row even though this value is made in Java.
+            if (getType() instanceof PyClass) {
+                PyObject declared = Specials.lookUp(getType(), "__repr__");
+                if (declared != null) {
+                    return Numbers.asText(Slots.call(
+                            Descriptors.get(declared, this, getType()), NO_ARGUMENTS, null));
+                }
+            }
             return "<" + getType().filedName() + " object at 0x"
                     + Integer.toHexString(System.identityHashCode(this)) + ">";
         }

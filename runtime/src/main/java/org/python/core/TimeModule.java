@@ -16,9 +16,10 @@ import java.util.TimeZone;
  *
  * <p>What a Python program reaches for here is a small core — {@code time}, {@code monotonic},
  * {@code perf_counter}, {@code sleep}, and the {@code gmtime}/{@code localtime}/{@code strftime} family
- * over {@code struct_time}. Everything below that core is implemented; {@code strptime},
- * {@code clock_settime} and {@code pthread_getcpuclockid} are named gaps, and {@code process_time} is
- * the current thread's CPU time rather than the process's, which is denoted in {@code PLAN.md}.
+ * over {@code struct_time}. Everything below that core is implemented; {@code clock_settime} and
+ * {@code pthread_getcpuclockid} are named gaps, and {@code process_time} is the current thread's CPU
+ * time rather than the process's, which is denoted in {@code PLAN.md}. {@code strptime} delegates to
+ * {@code _strptime}, the same parser the reference's C body calls.
  *
  * <p>The constants are the reference's macOS values, because that is the platform this runtime is
  * measured on. The zone offsets and abbreviations are read from the JVM's default zone at import time,
@@ -132,6 +133,24 @@ final class TimeModule {
                 f = fieldsOf(local(instant(now())), "strftime");
             }
             return PyStr.of(strftime(format, f, given));
+        }));
+
+        module.set("strptime", PyNativeFunction.positional("strptime", args -> {
+            // The reference's `time_strptime` is the `_strptime` module's parser, and the Python
+            // implementation is already on the path: hand it the two strings and let it answer the
+            // nine-item tuple. Resolved at call time so importing `time` does not import `_strptime`.
+            Arguments.exactly("strptime", args, null, 2);
+            if (!(args[0] instanceof PyStr)) {
+                throw Slots.typeError(
+                        "strptime() argument 1 must be str, not %s", args[0].getType().name());
+            }
+            if (!(args[1] instanceof PyStr)) {
+                throw Slots.typeError(
+                        "strptime() argument 2 must be str, not %s", args[1].getType().name());
+            }
+            PyObject parser = Slots.getAttr(
+                    PyRuntime.importModule("_strptime"), "_strptime_time");
+            return Slots.call(parser, args, null);
         }));
 
         module.set("get_clock_info", PyNativeFunction.positional("get_clock_info", args -> {

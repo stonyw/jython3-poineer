@@ -174,9 +174,10 @@ final class PosixModule {
     private static final String[] PATH_AND_FOLLOW = {"path", "follow_symlinks"};
     private static final PyObject[] PATH_AND_FOLLOW_DEFAULTS = {null, PyBool.TRUE};
 
-    private static final String[] ACCESS = {"path", "mode", "follow_symlinks"};
-    private static final PyObject[] ACCESS_DEFAULTS =
-            {null, PyInt.of(0), PyBool.TRUE};
+    private static final String[] ACCESS = {
+        "path", "mode", "dir_fd", "effective_ids", "follow_symlinks"};
+    private static final PyObject[] ACCESS_DEFAULTS = {
+        null, PyInt.of(0), PyNone.INSTANCE, PyBool.FALSE, PyBool.TRUE};
 
     private static final String[] TWO_PATHS = {"src", "dst"};
     private static final PyObject[] NO_DEFAULTS = {};
@@ -1026,6 +1027,17 @@ final class PosixModule {
                             "access", args, kwNames, ACCESS, ACCESS_DEFAULTS, 2);
                     FsPath path = fsPath(values[0], "access");
                     int mode = Numbers.asIndex(values[1]).intValueExact();
+                    // `_have_functions` is empty, so the three optional capabilities are absent and
+                    // asking for one is the reference's `NotImplementedError`, not a silent answer.
+                    if (values[2] != null && values[2] != PyNone.INSTANCE) {
+                        throw Slots.notImplemented("access() with dir_fd");
+                    }
+                    if (values[3] != null && Slots.truth(values[3])) {
+                        throw Slots.notImplemented("access() with effective_ids");
+                    }
+                    if (!Slots.truth(values[4])) {
+                        throw Slots.notImplemented("access() with follow_symlinks=False");
+                    }
                     return PyBool.of(allowed(resolve(path.text()), mode));
                 }));
         module.set("utime", function(

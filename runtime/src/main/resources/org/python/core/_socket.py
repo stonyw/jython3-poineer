@@ -245,6 +245,10 @@ def gethostbyname(hostname):
     return _jy3_gethostbyname(hostname)
 
 
+def gethostbyname_ex(hostname):
+    return _jy3_gethostbyname_ex(hostname)
+
+
 def gethostbyaddr(ip_address):
     return _jy3_gethostbyaddr(ip_address)
 

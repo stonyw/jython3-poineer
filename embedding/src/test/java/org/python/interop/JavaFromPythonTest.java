@@ -643,6 +643,11 @@ class JavaFromPythonTest {
                 gadget.size = 4
                 print(gadget.area(), gadget.size, gadget.secret())
                 print(ExposedWidget.grown(5))
+                print(gadget.serial)
+                gadget.serial = 9
+                print(gadget.serial, gadget.token)
+                del gadget.token
+                print(gadget.token)
                 """);
 
         assertThat(out).isEqualTo("""
@@ -650,6 +655,9 @@ class JavaFromPythonTest {
                 9 gadget 3
                 16 4 40
                 gadget:5
+                7
+                9 open
+                closed
                 """);
 
         Result hidden = run1("""

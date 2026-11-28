@@ -554,13 +554,32 @@ M6-j 把 M2 的三条残差按「先补能直接观察到的面」收口，每�
   拒绝切片赋值）。未做的是 `byte[]` 的切片视图：`JavaConvert.toPython(byte[])` 早已把整段
   `byte[]` 读成 `bytes`，切片也返回 `bytes`，因此 `bytes` 的切片语义由运行时自己的类型负责，
   不在这里另开一条。
-- **`@Exposed`** 只实现 `@ExposedType(name)`、`@ExposedMethod(names)`、`@ExposedGet(name)`、
-  `@ExposedSet(name)` 四件。`@ExposedType` 把类切到「只认注解」的声明面：未标注的公开方法、
-  静态方法、字段与嵌套类都不可见；标注成员用 `trySetAccessible` 打开包私有访问，但模块未
-  `opens` 时仍由 JVM 在调用点拒绝。未实现：`@ExposedNew`（构造仍走公开 Java 构造器）、
-  `@ExposedDelete`、`@ExposedClassMethod`，以及字段上的 `@ExposedGet`/`@ExposedSet`。
+- **`@Exposed`** 已实现 `@ExposedType(name)`、`@ExposedMethod(names)`、`@ExposedGet(name)`、
+  `@ExposedSet(name)` 与 `@ExposedDelete(name)` 五件；`@ExposedGet/@ExposedSet` 可用于方法或字段
+  （字段含私有时走 `trySetAccessible`），`@ExposedDelete` 接 `del obj.attr`。
+  `@ExposedType` 把类切到「只认注解」的声明面：未标注的公开方法、静态方法、字段与嵌套类都不可见；
+  标注成员用 `trySetAccessible` 打开包私有访问，但模块未 `opens` 时仍由 JVM 在调用点拒绝。
+  未实现：`@ExposedNew`（构造仍走公开 Java 构造器）、`@ExposedClassMethod`。
 - **`__tojava__` 另一侧**只对 Python 实例（`PyInstance`）生效，且只用于**非原始**引用参数：
   钩子参数是 `PyJavaType` 包裹的目标类，返回值再走同一转换表，且不再链式询问返回值的
   `__tojava__`。这样 `f(int)` 与 `f(str)` 并存时，一个返回字符串的钩子只让 `f(str)` 命中，
   不会把两者变成同代价的 tie。未做：把 Python 对象显式转成原始参数（`int` 等）的猜测，
   以及把钩子接到 `PyJavaObject`/内建类型上——后者的转换表就是内建答案，无需钩子。
+
+### 3.18 M6-k 标准库失败图谱的剩余（2026-11-28）
+
+- **io 子类构造**已按 `tp_new`/`tp_init` 分工修好：`StringIO`/`BytesIO` 的子类分配不再读参数，
+  交给 `__init__`；`_io` 的 `readable/writable/seekable` 恢复为常量 False（关闭后也不抛），
+  `isatty` 仍然先查 `closed`。
+- **`test_zipfile` 仅余 1 例**：`test_write_filtered_python_package` 会编译 `test` 包，其中
+  `test_fstring.py` 含 3.14 的三层嵌套 f-string 格式说明符；本运行时 parser 尚不接受，属
+  lexer/parser 缺口，与 zipfile 无关。
+- **`test_ast` 余 99F/43E**：常量折叠（`%` 格式化、`match_case` 模式值）、`optimize`/
+  `exec`/`func_type` 编译标志、`feature_version`（`type_params`）、标识符驻留
+  （`node.id is 'x'` 为 False，因为 parser 未驻留 identifier）、非字符串关键字
+  （C builtin 的 `**` 直传；Python 函数在 binder 处统一报 `keywords must be strings`）。
+  `AST` 侧的 `__replace__`、默认 `ctx=Load()`、空列表字段、可选字段 `None`、三级 repr 已补齐。
+- **`_pickle` 余 35F/2E**：gc 追踪（`gc.is_tracked` 恒 False）、弱引用释放时机、
+  `object.__sizeof__` 对 Python 类返回 0、线程竞态用例、`**` 非映射的错误文案。`Pickler` 有意
+  保持 Python 引擎类，使 C-only 契约测试按 `pickler is not pickle._Pickler` 自跳过；`Unpickler`
+  的 memo 代理与键校验已按 C 形状补齐。

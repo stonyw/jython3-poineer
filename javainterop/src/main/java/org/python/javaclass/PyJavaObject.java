@@ -89,6 +89,14 @@ public final class PyJavaObject extends PyObject {
             if (getter != null) {
                 return JavaConvert.toPython(invokeOn(owner, target, getter));
             }
+            Field readable = Exposed.readableField(reflected, attribute);
+            if (readable != null) {
+                try {
+                    return JavaConvert.toPython(readable.get(target));
+                } catch (IllegalAccessException hidden) {
+                    return Slots.DECLINED;
+                }
+            }
             List<Method> exposed = Exposed.methodsNamed(reflected, attribute);
             if (!exposed.isEmpty()) {
                 return JavaMethods.instance(owner, attribute, exposed, target);
@@ -116,15 +124,26 @@ public final class PyJavaObject extends PyObject {
         Class<?> reflected = reflected();
         if (Exposed.annotated(reflected)) {
             Method setter = Exposed.setterNamed(reflected, attribute);
-            if (setter == null) {
-                return super.setAttr(attribute, value);
+            if (setter != null) {
+                invokeOn(
+                        this,
+                        target,
+                        setter,
+                        JavaConvert.toJava(value, setter.getParameterTypes()[0]));
+                return PyNone.INSTANCE;
             }
-            invokeOn(
-                    this,
-                    target,
-                    setter,
-                    JavaConvert.toJava(value, setter.getParameterTypes()[0]));
-            return PyNone.INSTANCE;
+            Field writable = Exposed.writableField(reflected, attribute);
+            if (writable != null) {
+                try {
+                    writable.set(target, JavaConvert.toJava(value, writable.getType()));
+                } catch (IllegalAccessException | IllegalArgumentException hidden) {
+                    throw Slots.attributeError(
+                            "'%s' object attribute '%s' is not writable",
+                            getType().name(), attribute);
+                }
+                return PyNone.INSTANCE;
+            }
+            return super.setAttr(attribute, value);
         }
         Field field = instanceField(reflected, attribute);
         if (field != null) {
@@ -146,6 +165,26 @@ public final class PyJavaObject extends PyObject {
             return PyNone.INSTANCE;
         }
         return super.setAttr(attribute, value);
+    }
+
+    /**
+     * {@code del widget.token} calls the annotated deleter.
+     *
+     * <p>Python's {@code del} is the third accessor of a property, and an annotated class names it with
+     * {@link ExposedDelete}. Without one, the deletion falls through to the ordinary attribute rules,
+     * which is the same road a plain Java object takes.
+     */
+    @Override
+    public PyObject delAttr(String attribute) {
+        Class<?> reflected = reflected();
+        if (Exposed.annotated(reflected)) {
+            Method deleter = Exposed.deleterNamed(reflected, attribute);
+            if (deleter != null) {
+                invokeOn(this, target, deleter);
+                return PyNone.INSTANCE;
+            }
+        }
+        return super.delAttr(attribute);
     }
 
     private static Field instanceField(Class<?> reflected, String name) {

@@ -2,6 +2,7 @@ package org.python.core;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -1556,6 +1557,7 @@ final class Classes {
      * initialize it.
      */
     static PyObject construct(PyClass kind, PyObject[] args, PyTuple kwNames) {
+        refuseAbstract(kind);
         PyObject self = allocate(kind, args, kwNames);
         PyType made = self.getType();
         if (!made.matches(kind)) {
@@ -1581,6 +1583,40 @@ final class Classes {
             throw Slots.typeError("__init__() should return None, not '%s'", answer.getType().name());
         }
         return self;
+    }
+
+    /**
+     * {@code object_new}'s refusal to build a class that still has abstract methods.
+     *
+     * <p>{@code abc.ABCMeta} files the unresolved names as {@code __abstractmethods__}; the reference
+     * reads that set in {@code object_new}, so a class with one is a class whose instances cannot be
+     * made, however concrete its base looks. The names are sorted and joined the way
+     * {@code typeobject.c} does it, because the text is what {@code assertRaisesRegex} reads: one name
+     * is singular and several are quoted into one list.
+     *
+     * <p>The check runs before {@code allocate} rather than at the {@code object} creator alone: a
+     * class may sit over a built-in base whose creator this runtime provides, and CPython still refuses
+     * it from {@code object_new} when that base's {@code tp_new} is the inherited one. A class that
+     * declares its own {@code __new__} would be let past by the reference; that is a corner this keeps
+     * closed on purpose, since the abstract set is a statement about the class, not about its creator.
+     */
+    private static void refuseAbstract(PyClass kind) {
+        PyObject abstracts = Specials.lookUp(kind, "__abstractmethods__");
+        if (abstracts == null) {
+            return;
+        }
+        List<String> names = new ArrayList<>();
+        PyIterator each = Slots.iterator(abstracts);
+        for (PyObject name = each.nextOrNull(); name != null; name = each.nextOrNull()) {
+            names.add(Numbers.asText(name));
+        }
+        if (names.isEmpty()) {
+            return;
+        }
+        Collections.sort(names);
+        throw Slots.typeError(
+                "Can't instantiate abstract class %s without an implementation for abstract method%s '%s'",
+                kind.name(), names.size() > 1 ? "s" : "", String.join("', '", names));
     }
 
     /**
@@ -1660,17 +1696,20 @@ final class Classes {
         if (wrapper != null) {
             return wrapper;
         }
-        // A class written over `StringIO` inherits its creator along with its rows: the arguments are
-        // the same two the buffer takes, and the buffer itself is what the subclass's methods reach
-        // through. `doctest._SpoofOut` is the class that needs this.
+        // A class written over `StringIO` inherits its creator along with its rows, but the creator is
+        // `tp_new` and `tp_new` reads nothing: `StringIO_new` builds an empty buffer and leaves the two
+        // arguments to `StringIO.__init__`, which `construct` reaches through the subclass's order. A
+        // subclass that writes its own `__init__` therefore gets to read the arguments, which is what
+        // `doctest._SpoofOut` and every test double subclassing `io.StringIO` rely on.
         if (kind.matches(PyType.STRING_IO)) {
-            return PyStringIO.create(kind, args, names);
+            return PyStringIO.create(kind, new PyObject[0], null);
         }
         // The concrete `_io` types keep `Py_TPFLAGS_BASETYPE` in the reference, and the concrete branch
         // has to come before the ABC one below: every stream is also an `IOBase`, but only these five
         // have a value the runtime can build for a subclass.
         if (kind.matches(PyType.BYTES_IO)) {
-            return PyBytesIO.create(kind, args, names);
+            // `bytesio_new` is the same split: an empty buffer here, the one argument in `__init__`.
+            return PyBytesIO.create(kind, new PyObject[0], null);
         }
         if (kind.matches(PyType.FILE_IO)) {
             return Open.fileIo(kind, args, names);

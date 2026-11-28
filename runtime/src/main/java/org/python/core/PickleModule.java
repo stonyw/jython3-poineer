@@ -10,13 +10,14 @@ package org.python.core;
  * on the wire, the memo, the framing and the reducers are the reference's rather than an imitation.
  *
  * <p>What is <em>not</em> here is the C lay-out, and the tests that ask for it are the price of that:
- * the memo is a dict rather than a proxy object, the {@code bin}/{@code fast} fields are absent, and an
- * out-of-band buffer read back is the raw buffer rather than a {@code PickleBuffer}. The unpickling
- * half of the error contract is restated by a small subclass (see {@link #FACADE}), so a truncated
- * stream raises {@code UnpicklingError} here as it does in C. Those that remain are named in
- * {@code PLAN-progress.md} with the counts they cost; {@code PickleBuffer} itself is the one piece
- * written in Java, because this runtime's buffer protocol reads Java classes rather than a Python-level
- * {@code __buffer__}.
+ * {@code Pickler} stays the engine's own class, so the C-only pickler contract tests skip themselves the
+ * way they do for any Python engine; the unpickling half is restated by the subclass in {@link #FACADE},
+ * which also reads the memo through a proxy, so a truncated stream raises {@code UnpicklingError} and
+ * {@code unpickler.memo} has the C shape. The bytes, framing and reducers remain the reference's, and an
+ * out-of-band buffer read back is still the raw buffer rather than a {@code PickleBuffer}. What remains
+ * is named in {@code PLAN-progress.md} with the counts it costs; {@code PickleBuffer} itself is the one
+ * piece written in Java, because this runtime's buffer protocol reads Java classes rather than a
+ * Python-level {@code __buffer__}.
  *
  * <p>Built on first import: {@code pickle} imports it from module scope, and the delegation below can
  * only answer once {@code pickle} is far enough through its own body to have defined the names.
@@ -65,6 +66,24 @@ final class PickleModule {
             "import io as _io",
             "import struct as _struct",
             "",
+            "# The memo is a dict in the Python engine and an opaque proxy in C. The proxy forwards the",
+            "# handful of operations the engine and callers use, so the engine can keep its own storage",
+            "# while `unpickler.memo.copy()` answers a real dict as the C test expects.",
+            "class _MemoProxy:",
+            "    __slots__ = ('memo',)",
+            "    def __init__(self, memo):",
+            "        object.__setattr__(self, 'memo', memo)",
+            "    def copy(self): return self.memo.copy()",
+            "    def __len__(self): return len(self.memo)",
+            "    def __iter__(self): return iter(self.memo)",
+            "    def __contains__(self, key): return key in self.memo",
+            "    def __getitem__(self, key): return self.memo[key]",
+            "    def __setitem__(self, key, value): self.memo[key] = value",
+            "    def __delitem__(self, key): del self.memo[key]",
+            "    def get(self, key, default=None): return self.memo.get(key, default)",
+            "    def clear(self): self.memo.clear()",
+            "    def __repr__(self): return repr(self.memo)",
+            "",
             "class Unpickler(_EngineUnpickler):",
             "    def __init__(self, file, *, fix_imports=True, encoding='ASCII',",
             "                 errors='strict', buffers=None):",
@@ -95,6 +114,24 @@ final class PickleModule {
             "",
             "        self._file_read = tracking_read",
             "        self._file_readline = tracking_readline",
+            "",
+            "    @property",
+            "    def memo(self): return _MemoProxy(self.__dict__['_memo'])",
+            "    @memo.setter",
+            "    def memo(self, value):",
+            "        if isinstance(value, _MemoProxy):",
+            "            self.__dict__['_memo'] = value.memo",
+            "        elif isinstance(value, dict):",
+            "            for key in value:",
+            "                if not isinstance(key, int):",
+            "                    raise ValueError(\"memo key must be integers\")",
+            "                if key < 0:",
+            "                    raise ValueError(\"memo key must be positive integers.\")",
+            "            self.__dict__['_memo'] = value",
+            "        else:",
+            "            raise TypeError(\"must be an UnpicklerMemoProxy\")",
+            "    @memo.deleter",
+            "    def memo(self): raise TypeError(\"attribute deletion is not supported\")",
             "",
             "    def load_global(self):",
             "        # C reports an empty module or name on the GLOBAL opcode as a cut",

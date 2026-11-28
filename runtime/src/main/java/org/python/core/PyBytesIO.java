@@ -338,18 +338,22 @@ final class PyBytesIO extends PyIOStream {
         stream.checkOpen();
         long pos = Numbers.size(args[0]);
         long whence = args.length < 2 ? 0 : Numbers.size(args[1]);
+        if (pos < 0 && whence == 0) {
+            // The reference refuses a negative absolute start and clamps the two relative forms: a
+            // seek past the beginning from `current` or `end` lands at 0 rather than raising, which is
+            // what `zipfile._EndRecData` asks of a short buffer.
+            throw Slots.valueError("negative seek value %d", pos);
+        }
         long base;
         switch ((int) whence) {
             case 0 -> base = 0;
             case 1 -> base = stream.position;
             case 2 -> base = stream.length;
-            default -> throw Slots.valueError("whence must be 0, 1 or 2");
+            default -> throw Slots.valueError(
+                    "invalid whence (%d, should be 0, 1 or 2)", whence);
         }
         long target = base + pos;
-        if (target < 0) {
-            throw Slots.valueError("negative seek position %d", target);
-        }
-        stream.position = (int) target;
+        stream.position = target < 0 ? 0 : (int) target;
         return PyInt.of(stream.position);
     }
 
