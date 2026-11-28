@@ -192,10 +192,10 @@ public final class Tokenizer {
      * replacement, and prepends an {@code ENCODING} token.
      */
     public static List<Token> tokenize(byte[] source) {
-        SourceEncoding.Detection detection = SourceEncoding.detect(source);
+        SourceEncoding.Detection detection = SourceEncoding.detectForTokenize(source);
         Tokenizer tokenizer =
                 new Tokenizer(
-                        SourceEncoding.decode(detection.data(), detection.encoding()), true, null);
+                        SourceEncoding.decodeForTokenize(detection), true, null);
         tokenizer.out.add(new Token(Tokens.ENCODING, detection.encoding(), 0, 0, 0, 0, ""));
         tokenizer.run();
         return tokenizer.out;
@@ -736,6 +736,7 @@ public final class Tokenizer {
                         c = nextc();
                     } while (isHexDigit(c));
                 } while (c == '_');
+                verifyEndOfNumber(c, "hexadecimal");
             } else if (c == 'o' || c == 'O') {
                 c = nextc();
                 do {
@@ -756,6 +757,7 @@ public final class Tokenizer {
                 if (isDigit(c)) {
                     throw syntaxError(String.format("invalid digit '%c' in octal literal", c));
                 }
+                verifyEndOfNumber(c, "octal");
             } else if (c == 'b' || c == 'B') {
                 c = nextc();
                 do {
@@ -776,6 +778,7 @@ public final class Tokenizer {
                 if (isDigit(c)) {
                     throw syntaxError(String.format("invalid digit '%c' in binary literal", c));
                 }
+                verifyEndOfNumber(c, "binary");
             } else {
                 // Maybe old-style octal; extra-token mode accepts leading zeros without a warning.
                 for (;;) {
@@ -869,6 +872,64 @@ public final class Tokenizer {
         pStart = start;
         pEnd = cur;
         return makeToken(Tokens.NUMBER);
+    }
+
+    /**
+     * {@code verify_end_of_number}: a literal immediately followed by a keyword that can follow a
+     * number is still valid code ({@code 0b1and 2}), so it only warns; any other adjacent
+     * identifier is the better-worded refusal. Extra-token mode is deliberately liberal.
+     */
+    private void verifyEndOfNumber(int c, String kind) {
+        if (!verifyIdentifiers) {
+            return;
+        }
+        int keyword = 0;
+        if (c == 'a') {
+            keyword = lookahead("nd");
+        } else if (c == 'e') {
+            keyword = lookahead("lse");
+        } else if (c == 'f') {
+            keyword = lookahead("or");
+        } else if (c == 'i') {
+            int c2 = nextc();
+            if (c2 == 'f' || c2 == 'n' || c2 == 's') {
+                keyword = 1;
+            }
+            backup(c2);
+        } else if (c == 'o') {
+            keyword = lookahead("r");
+        } else if (c == 'n') {
+            keyword = lookahead("ot");
+        }
+        if (keyword != 0) {
+            warnings.accept("invalid " + kind + " literal", lineno);
+            return;
+        }
+        if (c < 128 && isPotentialIdentifierChar(c)) {
+            backup(c);
+            throw syntaxError("invalid " + kind + " literal");
+        }
+    }
+
+    /** {@code lookahead}: whether the text follows and is not continued by an identifier char. */
+    private int lookahead(String test) {
+        int index = 0;
+        int result = 0;
+        for (;;) {
+            int c = nextc();
+            if (index == test.length()) {
+                result = isPotentialIdentifierChar(c) ? 0 : 1;
+            } else if (c == test.charAt(index)) {
+                index++;
+                continue;
+            }
+            backup(c);
+            while (index != 0) {
+                index--;
+                backup(test.charAt(index));
+            }
+            return result;
+        }
     }
 
     /* ############################ strings ############################ */

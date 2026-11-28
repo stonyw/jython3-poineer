@@ -189,24 +189,27 @@ public final class PySourceFileLoader extends PyObject {
     /**
      * {@code source_to_code(data, path, *, _optimize=-1)}.
      *
-     * <p>{@code data} may be text or bytes, as {@code compile} allows; bytes go through the same
-     * UTF-8 decoding {@code importlib._bootstrap_external.decode_source} uses. {@code _optimize} is
-     * accepted and ignored: this runtime compiles at the one level {@code sys.flags.optimize} reports,
-     * and {@link PyRuntime#compileSource} has no other.
+     * <p>{@code data} may be text or bytes, as {@code compile} allows; bytes keep their PEP 263
+     * declaration because the reference passes them to {@code compile()} undecoded. {@code _optimize}
+     * is accepted and ignored: this runtime compiles at the one level {@code sys.flags.optimize}
+     * reports, and {@link PyRuntime#compileSource} has no other.
      */
     private static PyObject sourceToCode(PyObject self, PyObject[] args, String[] kwNames) {
         PyObject[] values = Arguments.unpackKeywords(
                 "SourceLoader.source_to_code", args, kwNames,
                 new String[] {"data", "path", "_optimize"}, 2, 2);
-        String source;
+        String path = ImportlibExternal.pathString(values[1]);
         if (values[0] instanceof PyStr text) {
-            source = text.getValue();
-        } else if (values[0] instanceof PyBytes || values[0] instanceof PyByteArray) {
-            source = ImportlibExternal.decodeSourceText(values[0]);
-        } else {
-            throw Slots.typeError("compile() arg 1 must be a string, bytes or AST object");
+            return (PyObject) PyRuntime.compileSource(text.getValue(), path);
         }
-        return (PyObject) PyRuntime.compileSource(source, ImportlibExternal.pathString(values[1]));
+        if (values[0] instanceof PyBytes || values[0] instanceof PyByteArray
+                || values[0] instanceof PyMemoryView) {
+            // `source_to_code` hands bytes straight to compile(), so a PEP 263 declaration and a
+            // BOM are still visible to the lexer.
+            return (PyObject) PyRuntime.compileBytesUnit(
+                    PyMemoryView.bufferOctets(values[0]), path, "exec", 0, -1, -1);
+        }
+        throw Slots.typeError("compile() arg 1 must be a string, bytes or AST object");
     }
 
     /** {@code path_stats(path)}: the two fields timestamp invalidation compares. */
@@ -262,13 +265,14 @@ public final class PySourceFileLoader extends PyObject {
         if (cached != null && cached.modified() == modified && cached.size() == size) {
             return cached.code();
         }
-        String source;
+        byte[] source;
         try {
-            source = Files.readString(file, StandardCharsets.UTF_8);
+            source = Files.readAllBytes(file);
         } catch (IOException missing) {
             throw Slots.importError("cannot read %s", path);
         }
-        PyCode code = PyRuntime.compileSource(source, path);
+        // The file's own declaration picks the codec; reading it as UTF-8 here would lose it.
+        PyCode code = PyRuntime.compileBytesUnit(source, path, "exec", 0, -1, -1);
         COMPILED.put(path, new Compiled(modified, size, code));
         return code;
     }

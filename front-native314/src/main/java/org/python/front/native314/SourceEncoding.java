@@ -2,7 +2,6 @@ package org.python.front.native314;
 
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
-import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
 import java.nio.charset.CharsetDecoder;
 import java.nio.charset.CoderResult;
@@ -40,44 +39,43 @@ public final class SourceEncoding {
     /**
      * Mirrors {@code detect_encoding}: returns the normalized encoding name (never
      * {@code "utf-8-sig"}) and the input with a leading UTF-8 BOM removed.
+     *
+     * <p>A NUL byte is refused here, before any declaration is read: the reference lexer stops on
+     * the buffer rather than on a line, and the message names no position.
      */
     public static Detection detect(byte[] source) {
-        boolean bomFound = false;
-        int offset = 0;
-        String defaultEncoding = "utf-8";
-        if (startsWithBom(source)) {
-            bomFound = true;
-            offset = 3;
-            defaultEncoding = "utf-8";
+        for (byte b : source) {
+            if (b == 0) {
+                throw encodingError("source code cannot contain null bytes");
+            }
         }
-        byte[] data = offset == 0 ? source : java.util.Arrays.copyOfRange(source, offset, source.length);
+        boolean bomFound = startsWithBom(source);
+        byte[] data = bomFound
+                ? java.util.Arrays.copyOfRange(source, 3, source.length)
+                : source;
+        String defaultEncoding = "utf-8";
 
         byte[] first = readLine(data, 0);
         if (first.length == 0) {
             return new Detection(defaultEncoding, data);
         }
 
-        String cookieEncoding = findCookie(first, bomFound);
+        String cookieEncoding = findCookie(first, bomFound, 1);
         if (cookieEncoding != null) {
-            check(first, cookieEncoding);
             return new Detection(canonicalOutputName(cookieEncoding), data);
         }
         if (!BLANK.matcher(latin1(first)).lookingAt()) {
-            check(first, defaultEncoding);
             return new Detection(defaultEncoding, data);
         }
 
         byte[] second = readLine(data, first.length);
         if (second.length == 0) {
-            check(first, defaultEncoding);
             return new Detection(defaultEncoding, data);
         }
-        String secondCookie = findCookie(second, bomFound);
+        String secondCookie = findCookie(second, bomFound, 2);
         if (secondCookie != null) {
-            check(concat(first, second), secondCookie);
             return new Detection(canonicalOutputName(secondCookie), data);
         }
-        check(concat(first, second), defaultEncoding);
         return new Detection(defaultEncoding, data);
     }
 
@@ -88,13 +86,47 @@ public final class SourceEncoding {
      * a single token is made, which is what the reference does — {@code _PyPegen_run_parser_from_file_pointer}
      * refuses the file rather than replacing the byte. (The {@code tokenize} module's byte input is
      * a different reader and does replace; that lives in the runtime.)
+     *
+     * <p>When no cookie declared an encoding, an unreadable byte is reported by the lexer's own
+     * UTF-8 validator ({@code _PyTokenizer_ensure_utf8}) rather than by the codec, which is why it
+     * names the byte and its line instead of the decoder's position.
      */
-    public static String decode(byte[] data, String encoding) {
+    public static String decode(Detection detection) {
+        byte[] data = detection.data();
+        String encoding = detection.encoding();
         Charset charset = charsetFor(encoding);
         if (charset == null) {
             // detect() has already validated the name, so this is unreachable for detected encodings.
             charset = StandardCharsets.UTF_8;
         }
+        try {
+            return decodeStrict(data, charset);
+        } catch (DecodeFailure failure) {
+            // A source that is UTF-8 by declaration or default goes through the lexer's own
+            // validator, so the message names the byte and its line. A cookie naming another
+            // spelling (e.g. `utf8`) is a real codec lookup and reports the decoder's position.
+            if ("utf-8".equals(encoding)) {
+                throw nonUtf8Error(data, failure.position());
+            }
+            throw codecError(encoding, data, failure.position());
+        }
+    }
+
+    /** A strict decode that stopped on the byte at {@code position}. */
+    private static final class DecodeFailure extends RuntimeException {
+        private final int position;
+
+        DecodeFailure(int position) {
+            super(null, null, false, false);
+            this.position = position;
+        }
+
+        int position() {
+            return position;
+        }
+    }
+
+    private static String decodeStrict(byte[] data, Charset charset) {
         CharsetDecoder decoder = charset.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT);
@@ -103,36 +135,189 @@ public final class SourceEncoding {
                 (int) Math.ceil(data.length * (double) decoder.maxCharsPerByte()) + 1);
         CoderResult decoded = decoder.decode(input, chars, true);
         if (decoded.isError()) {
-            throw refuseDecoding(data, encoding, input.position());
+            throw new DecodeFailure(input.position());
         }
         CoderResult flushed = decoder.flush(chars);
         if (flushed.isError()) {
-            throw refuseDecoding(data, encoding, data.length);
+            throw new DecodeFailure(data.length);
         }
         chars.flip();
         return chars.toString();
     }
 
-    /** The SyntaxError a byte no codec can read earns, pointing at its line. */
-    private static TokenizerException refuseDecoding(byte[] data, String encoding, int badAt) {
-        int at = Math.min(Math.max(badAt, 0), Math.max(data.length - 1, 0));
+    /** How a byte offset lands on a physical line: 1-based line, 0-based code-point column. */
+    private record LinePosition(int line, int column, int start, int end) {
+    }
+
+    private static LinePosition locate(byte[] data, int at) {
+        int index = Math.min(Math.max(at, 0), Math.max(data.length - 1, 0));
         int line = 1;
-        for (int index = 0; index < at; index++) {
-            if (data[index] == '\n') {
+        int start = 0;
+        for (int i = 0; i < index; i++) {
+            if (data[i] == '\n') {
                 line++;
+                start = i + 1;
             }
         }
-        String hex = String.format("%02X", data.length == 0 ? 0 : data[at] & 0xFF);
-        return encodingError(
-                "'"
-                        + encoding
-                        + "' codec can't decode byte 0x"
-                        + hex
-                        + " in position "
-                        + at
-                        + " (line "
-                        + line
-                        + ")");
+        int end = start;
+        while (end < data.length && data[end] != '\n') {
+            end++;
+        }
+        int column = new String(data, start, index - start, StandardCharsets.UTF_8).codePointCount(
+                0, index - start);
+        return new LinePosition(line, column, start, end);
+    }
+
+    /** {@code _PyTokenizer_ensure_utf8}: a byte no undeclared source may contain. */
+    private static TokenizerException nonUtf8Error(byte[] data, int position) {
+        LinePosition where = locate(data, position);
+        int bad = data[position] & 0xFF;
+        String line = new String(data, where.start(), where.end() - where.start(),
+                StandardCharsets.UTF_8);
+        return new TokenizerException(
+                TokenizerException.Kind.SYNTAX_ERROR,
+                String.format(
+                        "Non-UTF-8 code starting with '\\x%02x' on line %d, "
+                                + "but no encoding declared; "
+                                + "see https://peps.python.org/pep-0263/ for details",
+                        bad, where.line()),
+                where.line(),
+                where.column() + 1,
+                line,
+                java.util.List.of(),
+                new TokenizerException.ParseShape(
+                        "SyntaxError",
+                        String.format(
+                                "Non-UTF-8 code starting with '\\x%02x' on line %d, "
+                                        + "but no encoding declared; "
+                                        + "see https://peps.python.org/pep-0263/ for details",
+                                bad, where.line()),
+                        where.line(),
+                        where.column() + 1,
+                        where.line(),
+                        where.column() + 1,
+                        line));
+    }
+
+    /** A byte the declared codec cannot read; the codec's own sentence, at no source position. */
+    private static TokenizerException codecError(String encoding, byte[] data, int position) {
+        int bad = data[Math.min(position, Math.max(data.length - 1, 0))] & 0xFF;
+        String reason;
+        Charset charset = charsetFor(encoding);
+        if (StandardCharsets.US_ASCII.equals(charset)) {
+            reason = "ordinal not in range(128)";
+        } else if (StandardCharsets.UTF_8.equals(charset)) {
+            reason = bad >= 0x80 && bad <= 0xBF ? "invalid start byte" : "invalid continuation byte";
+        } else {
+            reason = "illegal multibyte sequence";
+        }
+        String message = String.format("'%s' codec can't decode byte 0x%02x in position %d: %s",
+                pythonCodecName(encoding), bad, position, reason);
+        return new TokenizerException(
+                TokenizerException.Kind.SYNTAX_ERROR,
+                message,
+                0,
+                -1,
+                null,
+                java.util.List.of(),
+                new TokenizerException.ParseShape("SyntaxError", message, 0, -1, -1, -1, null));
+    }
+
+    /** The name a Python codec answers for itself, which is what its error message quotes. */
+    private static String pythonCodecName(String encoding) {
+        String n = encoding.toLowerCase(java.util.Locale.ROOT).replace('_', '-');
+        switch (n) {
+            case "utf-8":
+            case "utf-8-sig":
+            case "utf8":
+            case "u8":
+            case "utf":
+                return "utf-8";
+            case "ascii":
+            case "us-ascii":
+            case "646":
+                return "ascii";
+            default:
+                return encoding.toLowerCase(java.util.Locale.ROOT).replace('-', '_');
+        }
+    }
+
+    /**
+     * {@code tokenize.detect_encoding} for the public reader, whose messages name no file.
+     *
+     * <p>The reader and the compiler ask the same question but answer it differently: this one
+     * reports {@code encoding problem: utf-8} where the compiler names the cookie, and it reads
+     * every line through UTF-8 before looking for a cookie, so a line that is not UTF-8 is refused
+     * as a missing declaration rather than as a stray byte.
+     */
+    public static Detection detectForTokenize(byte[] source) {
+        boolean bomFound = startsWithBom(source);
+        byte[] data = bomFound
+                ? java.util.Arrays.copyOfRange(source, 3, source.length)
+                : source;
+        byte[] first = readLine(data, 0);
+        if (first.length == 0) {
+            return new Detection("utf-8", data);
+        }
+        String firstText = tokenizeLine(first);
+        String cookie = findTokenizeCookie(firstText, bomFound);
+        if (cookie != null) {
+            return new Detection(cookie.equals("utf-8-sig") ? "utf-8" : cookie, data);
+        }
+        if (!BLANK.matcher(firstText).lookingAt()) {
+            return new Detection("utf-8", data);
+        }
+        byte[] second = readLine(data, first.length);
+        if (second.length == 0) {
+            return new Detection("utf-8", data);
+        }
+        String secondCookie = findTokenizeCookie(tokenizeLine(second), bomFound);
+        String name = secondCookie == null ? "utf-8" : secondCookie;
+        return new Detection(name.equals("utf-8-sig") ? "utf-8" : name, data);
+    }
+
+    /** Decodes bytes the way the tokenize iterator does: unreadable bytes become U+FFFD. */
+    public static String decodeForTokenize(Detection detection) {
+        Charset charset = charsetFor(detection.encoding());
+        if (charset == null) {
+            charset = StandardCharsets.UTF_8;
+        }
+        return new String(detection.data(), charset);
+    }
+
+    /** {@code tokenize.detect_encoding}'s line decode: text, or the missing-declaration refusal. */
+    private static String tokenizeLine(byte[] line) {
+        for (byte b : line) {
+            if (b == 0) {
+                throw encodingError("source code cannot contain null bytes");
+            }
+        }
+        try {
+            return StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(line)).toString();
+        } catch (java.nio.charset.CharacterCodingException e) {
+            throw encodingError("invalid or missing encoding declaration");
+        }
+    }
+
+    private static String findTokenizeCookie(String line, boolean bomFound) {
+        Matcher m = COOKIE.matcher(line);
+        if (!m.find()) {
+            return null;
+        }
+        String encoding = normalize(m.group(1));
+        if (charsetFor(encoding) == null) {
+            throw encodingError("unknown encoding: " + encoding);
+        }
+        if (bomFound) {
+            if (!encoding.equals("utf-8")) {
+                throw encodingError("encoding problem: utf-8");
+            }
+            encoding = "utf-8-sig";
+        }
+        return encoding;
     }
 
     /**
@@ -158,42 +343,76 @@ public final class SourceEncoding {
         return encoding.equals("utf-8-sig") ? "utf-8" : encoding;
     }
 
-    private static String findCookie(byte[] line, boolean bomFound) {
+    private static String findCookie(byte[] line, boolean bomFound, int lineNumber) {
         Matcher m = COOKIE.matcher(latin1(line));
         if (!m.find()) {
             return null;
         }
         String encoding = normalize(m.group(1));
-        if (charsetFor(encoding) == null) {
-            throw encodingError("unknown encoding: " + encoding);
-        }
         if (bomFound) {
+            // A BOM fixes the encoding; a cookie naming another one is refused before its lookup.
             if (!encoding.equals("utf-8")) {
-                throw encodingError("encoding problem: utf-8");
+                throw encodingProblem(encoding, line, lineNumber);
             }
-            encoding += "-sig";
+            return "utf-8-sig";
+        }
+        if (encoding.toLowerCase(java.util.Locale.ROOT).endsWith("_codec")) {
+            throw notTextEncoding(encoding);
+        }
+        if (charsetFor(encoding) == null) {
+            throw unknownEncoding(encoding);
         }
         return encoding;
     }
 
-    private static void check(byte[] line, String encoding) {
-        for (byte b : line) {
-            if (b == 0) {
-                throw encodingError("source code cannot contain null bytes");
-            }
+    /** {@code encoding problem: %s with BOM}, spanning the cookie line. */
+    private static TokenizerException encodingProblem(
+            String encoding, byte[] line, int lineNumber) {
+        String text = latin1(line);
+        if (text.endsWith("\n")) {
+            text = text.substring(0, text.length() - 1);
         }
-        Charset charset = charsetFor(encoding);
-        if (charset == null) {
-            throw encodingError("unknown encoding: " + encoding);
+        if (text.endsWith("\r")) {
+            text = text.substring(0, text.length() - 1);
         }
-        CharsetDecoder decoder = charset.newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT);
-        try {
-            decoder.decode(ByteBuffer.wrap(line));
-        } catch (CharacterCodingException e) {
-            throw encodingError("invalid or missing encoding declaration");
-        }
+        String message = "encoding problem: " + encoding + " with BOM";
+        return new TokenizerException(
+                TokenizerException.Kind.SYNTAX_ERROR,
+                message,
+                lineNumber,
+                0,
+                text,
+                java.util.List.of(),
+                new TokenizerException.ParseShape(
+                        "SyntaxError", message, lineNumber, 0, lineNumber,
+                        text.codePointCount(0, text.length()), text));
+    }
+
+    /** A codec name CPython refuses because it does not decode to text. */
+    private static TokenizerException notTextEncoding(String encoding) {
+        String message = "'" + encoding + "' is not a text encoding; "
+                + "use codecs.decode() to handle arbitrary codecs";
+        return new TokenizerException(
+                TokenizerException.Kind.SYNTAX_ERROR,
+                message,
+                0,
+                -1,
+                null,
+                java.util.List.of(),
+                new TokenizerException.ParseShape("SyntaxError", message, 0, -1, -1, -1, null));
+    }
+
+    /** A cookie naming no codec; the reference reports it at line 0 with no text. */
+    private static TokenizerException unknownEncoding(String encoding) {
+        String message = "unknown encoding: " + encoding;
+        return new TokenizerException(
+                TokenizerException.Kind.SYNTAX_ERROR,
+                message,
+                0,
+                -1,
+                null,
+                java.util.List.of(),
+                new TokenizerException.ParseShape("SyntaxError", message, 0, -1, -1, -1, null));
     }
 
     private static TokenizerException encodingError(String message) {
@@ -219,12 +438,6 @@ public final class SourceEncoding {
             end++;
         }
         return java.util.Arrays.copyOfRange(data, from, end);
-    }
-
-    private static byte[] concat(byte[] a, byte[] b) {
-        byte[] out = java.util.Arrays.copyOf(a, a.length + b.length);
-        System.arraycopy(b, 0, out, a.length, b.length);
-        return out;
     }
 
     private static String latin1(byte[] bytes) {

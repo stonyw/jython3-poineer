@@ -197,7 +197,7 @@ public final class Native314SourceCompiler implements SourceCompiler {
     private static String decode(byte[] source, String fileName) {
         try {
             SourceEncoding.Detection detection = SourceEncoding.detect(source);
-            return SourceEncoding.decode(detection.data(), detection.encoding());
+            return SourceEncoding.decode(detection);
         } catch (TokenizerException error) {
             throw Native314AstParser.refuse(ParseError.fromTokenizer(error, null, fileName));
         }

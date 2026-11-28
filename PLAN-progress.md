@@ -6804,3 +6804,31 @@ OP）。分词器改回参考行为：`_PyToken_TwoChars('<','>')` 在未开 `ba
 
 **门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
 
+## M6-n 切片 15：bytes 源的编码声明与编解码诊断（2026-11-29）
+
+**bytes 源不再先解码**：`exec`/`eval` 收到 bytes-like 源时走 `PyRuntime.compileBytesUnit`，让
+PEP 263 声明与 BOM 留给编译器；`SourceLoader.source_to_code` 和 `PySourceFileLoader` 的文件加载
+同样读原始字节，`# coding: latin1` 的模块不再因 UTF-8 读取失败而报 `ImportError: cannot read`。
+NUL 的措辞分为两种：源对象在 `_Py_SourceAsString` 处拒绝（`source code string cannot contain
+null bytes`，无位置），文件/字节词法器拒绝（`source code cannot contain null bytes`）。
+
+**编码诊断按参考重写**：`SourceEncoding.detect` 只找 BOM 与 cookie，解码在 `decode` 里做；未声明
+且非 UTF-8 的字节报 `Non-UTF-8 code starting with '\xNN' on line N, but no encoding declared;
+see https://peps.python.org/pep-0263/ for details`（指向坏字节，文本为含替换字符的行）；BOM 与
+cookie 冲突报 `encoding problem: <cookie> with BOM`（跨度覆盖该行，`end_offset` 为行长）；未知编码
+与 `*_codec` 非文本编解码器在 line 0 报告、end 为 `None`；声明编码的解码失败报
+`'<codec>' codec can't decode byte 0xNN in position N: <reason>`（ascii 用
+`ordinal not in range(128)`）。`tokenize` 的字节入口保留 `detect_encoding` 语义（无文件名、
+`invalid or missing encoding declaration`），差分基线的三条错误记录不变。`SourceRefused` 只对
+line 0 的编码错误把 end 映射为 `None`，其余错误保持参考的 `-1`。
+
+**词法器数字尾校验**：补 `verify_end_of_number`，`0b1and`、`0x1for` 这类紧邻关键字只发
+`SyntaxWarning: invalid binary/hexadecimal literal`，其它相邻标识符报
+`invalid <kind> literal`；额外 token 模式（`tokenize`）保持宽松。
+
+**验收**：`test_source_encoding` 34F/12E→**全绿（94 tests, skipped=1）**，`test_utf8source`
+1E→**全绿**；`test_compile` 63F/3E→**62F/2E**；`test_eof` 3→1（余文件输入的空行续行位置）。
+`TokenizerDifferentialTest` 与 `Jy3LauncherTest` 全绿。
+
+**门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
+

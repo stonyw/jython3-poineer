@@ -170,7 +170,7 @@ public final class Native314AstParser implements AstParser {
         String text;
         try {
             SourceEncoding.Detection detection = SourceEncoding.detect(source);
-            text = SourceEncoding.decode(detection.data(), detection.encoding());
+            text = SourceEncoding.decode(detection);
         } catch (TokenizerException error) {
             throw refuse(ParseError.fromTokenizer(error, null, fileName));
         }
@@ -190,16 +190,19 @@ public final class Native314AstParser implements AstParser {
     }
 
     static SourceRefused refuse(ParseError error) {
+        // An encoding refusal is reported at line 0 and leaves the end fields None; every other
+        // refusal keeps the reference's -1, which its exception answers for an unnamed end.
+        boolean encoding = error.lineno() == 0;
         return new SourceRefused(
                 report(error),
                 error.typeName(),
                 error.msg(),
                 error.filename(),
-                error.lineno(),
+                error.lineno() < 0 ? SourceRefused.ABSENT : error.lineno(),
                 error.offset(),
                 error.text(),
-                error.endLineno(),
-                error.endOffset());
+                encoding ? SourceRefused.ABSENT : error.endLineno(),
+                encoding ? SourceRefused.ABSENT : error.endOffset());
     }
 
     private static SourceRefused refused(String type, String message, String fileName) {
@@ -227,18 +230,23 @@ public final class Native314AstParser implements AstParser {
             String line = text.stripTrailing();
             sb.append("    ").append(line).append('\n');
             int column = Math.max(error.offset(), 1);
-            int width = error.endLineno() == error.lineno() && error.endOffset() > error.offset()
-                    ? error.endOffset() - error.offset()
-                    : 1;
-            sb.append("    ");
-            for (int i = 1; i < column; i++) {
-                sb.append(' ');
+            // The reference prints the caret only when the 1-based column falls inside the line's
+            // bytes: an end-of-input refusal one past the last character still shows it, but a
+            // single-character line whose offset is one past its bytes does not.
+            if (column - 1 < line.getBytes(java.nio.charset.StandardCharsets.UTF_8).length) {
+                int width = error.endLineno() == error.lineno() && error.endOffset() > error.offset()
+                        ? error.endOffset() - error.offset()
+                        : 1;
+                sb.append("    ");
+                for (int i = 1; i < column; i++) {
+                    sb.append(' ');
+                }
+                sb.append('^');
+                for (int i = 1; i < width; i++) {
+                    sb.append('~');
+                }
+                sb.append('\n');
             }
-            sb.append('^');
-            for (int i = 1; i < width; i++) {
-                sb.append('~');
-            }
-            sb.append('\n');
         }
         sb.append(error.typeName()).append(": ").append(error.msg());
         return sb.toString();

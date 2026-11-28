@@ -1797,10 +1797,7 @@ final class Builtins {
         // flag asked for the parse; the message names no position, so it is a one-argument
         // SyntaxError rather than the six-field one a parser refusal carries.
         if (containsNull(source)) {
-            String sentence = "source code string cannot contain null bytes";
-            PyRaise failure = PyRaise.raise(ExceptionTypes.SYNTAX_ERROR, sentence);
-            failure.value().asSyntaxMessage(sentence);
-            throw failure;
+            throw nullBytes();
         }
         // An answer that is a tree rather than a code object: PyCF_ONLY_AST asks for the parse, and
         // PyCF_OPTIMIZED_AST carries that bit too, so it lands here with the optimizer's folding.
@@ -1852,6 +1849,18 @@ final class Builtins {
         return false;
     }
 
+    /**
+     * The refusal {@code _Py_SourceAsString} makes for a source object with a NUL: a one-argument
+     * SyntaxError that names no position, and the wording includes "string" because the object
+     * never reached the file lexer.
+     */
+    private static PyRaise nullBytes() {
+        String sentence = "source code string cannot contain null bytes";
+        PyRaise failure = PyRaise.raise(ExceptionTypes.SYNTAX_ERROR, sentence);
+        failure.value().asSyntaxMessage(sentence);
+        return failure;
+    }
+
     /** The {@code __future__} bits the calling frame's code object carries, if there is a frame. */
     private static int inheritedFutureFlags() {
         Frame frame = Interpreter.currentFrame();
@@ -1888,6 +1897,16 @@ final class Builtins {
         if (source instanceof PyCode code) {
             return code;
         }
+        if (isSourceBuffer(source)) {
+            // Bytes keep their PEP 263 declaration and BOM: `_Py_SourceAsString` hands the raw
+            // pointer to the compiler instead of decoding it here.
+            if (containsNull(source)) {
+                throw nullBytes();
+            }
+            return PyRuntime.compileBytesUnit(
+                    PyMemoryView.bufferOctets(source), fileName,
+                    expression ? "eval" : "exec", 0, -1, -1);
+        }
         String text = sourceText(name, source);
         return expression
                 ? PyRuntime.compileExpression(text, fileName)
@@ -1907,6 +1926,20 @@ final class Builtins {
         if (source instanceof PyCode code) {
             return code;
         }
+        if (isSourceBuffer(source)) {
+            if (containsNull(source)) {
+                throw nullBytes();
+            }
+            byte[] octets = PyMemoryView.bufferOctets(source);
+            int start = 0;
+            while (start < octets.length && (octets[start] == ' ' || octets[start] == '\t')) {
+                start++;
+            }
+            if (start != 0) {
+                octets = java.util.Arrays.copyOfRange(octets, start, octets.length);
+            }
+            return PyRuntime.compileBytesUnit(octets, "<string>", "eval", 0, -1, -1);
+        }
         String text = sourceText("eval", source);
         int start = 0;
         while (start < text.length() && (text.charAt(start) == ' ' || text.charAt(start) == '\t')) {
@@ -1915,13 +1948,17 @@ final class Builtins {
         return PyRuntime.compileExpression(start == 0 ? text : text.substring(start), "<string>");
     }
 
-    /** The text of a source argument: a string as it is, or bytes read as UTF-8. */
+    /** Whether a source argument is a bytes-like object the compiler can read a declaration from. */
+    private static boolean isSourceBuffer(PyObject source) {
+        return source instanceof PyBytes
+                || source instanceof PyByteArray
+                || source instanceof PyMemoryView;
+    }
+
+    /** The text of a string source argument; bytes-like objects take the compiler's bytes path. */
     private static String sourceText(String name, PyObject source) {
         if (source instanceof PyStr string) {
             return string.getValue();
-        }
-        if (source instanceof PyBytes bytes) {
-            return new String(bytes.getValue(), StandardCharsets.UTF_8);
         }
         throw Slots.typeError(
                 "%s() arg 1 must be a string, bytes or code object", name);
