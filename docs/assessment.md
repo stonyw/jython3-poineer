@@ -1,4 +1,4 @@
-# Jython 3 整体评估（2026-11-26）
+# Jython 3 整体评估（2026-11-28）
 
 > 本文只做核实与结论：给出当前可用面、待安排的工作、以及**分口径**的完成度估计。
 > 所有数字都来自本机实测；未复测的项标注来源。
@@ -8,19 +8,18 @@
 
 | 口径 | 含义 | 估计完成度 |
 |---|---|---|
-| **A. 对标 CPython 3.14 全功能** | 含 CPython C 扩展 ABI 生态（numpy/ctypes/tkinter…） | **约 72%**（±5） |
-| **B. Jython 3 自定目标** | py3.14 语言语义 + 纯 Python 标准库 + Java 互操作与嵌入；不含 CPython C-ABI | **约 87%**（±5） |
+| **A. 对标 CPython 3.14 全功能** | 含 CPython C 扩展 ABI 生态（numpy/ctypes/tkinter…） | **约 73%**（±5） |
+| **B. Jython 3 自定目标** | py3.14 语言语义 + 纯 Python 标准库 + Java 互操作与嵌入；不含 CPython C-ABI | **约 89%**（±5） |
 | **C. MVP 验收判据** | PLAN §0 的四条能力 + M5 §3.1 的七条判据 | **100%**（已全部实测兑现） |
 
 口径 A 被「C 扩展 ABI 兼容」这一整块拖低：它被明确列为不做（PLAN §8），但确实属于
 「CPython 完整功能」的一部分，所以给出两个数字而不是一个。若只看「在 JVM 上跑 Python 3.14 代码」
 这个项目目标，应读口径 B。
 
-**与 2026-11-25 那次评估相比**：仓库新增 16 个提交（M6-e 切片 4–13g）。关键变化：
-`_bz2`/`_lzma` 由纯 Java 库承载、`_pickle` 加速面落地、`sys.settrace`/`sys.setprofile`/
-`sys.monitoring` 事件源落地并带 `_lsprof`/`cProfile`、`frame.f_lineno` 跳转面与 trace
-`exception`/`opcode` 事件、`zxJDBC` 的 `-cp` 驱动路线打通。可导入模块 **252 → 259**，
-口径 B 由约 85% 升到约 87%。
+**与 2026-11-26 那次评估相比**：仓库推进到 M6-m 切片 3（`M6-f` 执行级普查、`M6-m` AST 与
+f-string 语义面）。可导入模块 **259 → 260**（260/297）；363 套执行级普查 **OK 111 → 120**，
+`test_ast` 由 400F/312E 收敛到 1F/3E，`test_tokenize`、`test_fstring`、`test_zipfile` 全绿。
+口径 B 由约 87% 升到约 89%。
 
 ## 2. 完成度的构成（权重与打分）
 
@@ -28,23 +27,25 @@
 
 | 分项 | 权重（A） | 打分 | 判据 |
 |---|---|---|---|
-| 语言前端 + 运行时语义 | 35% | 93 | M5 §3.1 七条全部通过；17 套回归逐测试名对拍；`test_json`/`test_importlib`/`test_types` 全绿；trace 事件源落地（`test_sys_settrace` 448 例 432 ok，余 6 全是确定性终结硬墙）；余量集中在该文件 §6 的 12 条硬墙 |
-| 标准库可用面 | 30% | 86 | 297 名中 **259 可导入**（87.2%）；`bz2`/`lzma`/`cProfile`/`_pickle` 新落地；仍有 `sqlite3`（改走 zxJDBC）、`tkinter`、`readline`、`curses`、`ctypes`、`dbm` 的原生加速面、`tracemalloc`、`zstd` 等缺口 |
+| 语言前端 + 运行时语义 | 35% | 95 | M5 §3.1 七条全部通过；17 套回归逐测试名对拍；`test_json`/`test_importlib`/`test_types` 全绿；`test_ast` 217 例仅余 1F/3E，`test_fstring` 95 与 `test_tokenize` 132 全绿；trace 事件源落地（`test_sys_settrace` 448 例 432 ok，余 6 全是确定性终结硬墙）；余量集中在该文件 §6 的 12 条硬墙 |
+| 标准库可用面 | 30% | 87 | 297 名中 **260 可导入**（87.5%）；`bz2`/`lzma`/`cProfile`/`_pickle` 已落地；仍有 `sqlite3`（改走 zxJDBC）、`tkinter`、`readline`、`curses`、`ctypes`、`_dbm`/`_gdbm`、`tracemalloc`、`zstd` 等缺口 |
 | C 扩展 / C-API 兼容 | 20% | 8 | 明确不做；已用 Java 重写的部分（`_elementtree`、`_queue`、`_hashlib`、`_bz2`、`_lzma`、`_asyncio` 等）按「Java 实现」计分，不具备 CPython ABI |
 | Java 互操作 | 10% | 82 | MVP 四条达成；缺口：Java 类子类化、泛型签名；数组切片、`@Exposed` 声明面（含 `@ExposedNew`/`@ExposedClassMethod`/字段与删除器）、`__tojava__` 另一侧（含原始参数与有界链式）已由 M6-j～M6-l 补齐（余项见 hard-walls §3.17） |
 | 工具链 / 分发 / 嵌入 | 5% | 75 | `installDist`/`distZip`、`-cp`、`PythonInterpreter`、Maven 本地发布与 pip 安装本地 wheel 可用；缺：`.class` 导出与 JIT（D3 后置）、Windows 平台后端 |
 
-加权（口径 A）：`0.35×0.93 + 0.30×0.86 + 0.20×0.08 + 0.10×0.78 + 0.05×0.75 = 0.715 ≈ 72%`。
+加权（口径 A）：`0.35×0.95 + 0.30×0.87 + 0.20×0.08 + 0.10×0.82 + 0.05×0.75 = 0.729 ≈ 73%`。
 
 口径 B 剔除「C 扩展 ABI」的 20% 权重后按剩余 80% 归一：
-`(0.3255 + 0.258 + 0.078 + 0.0375) / 0.80 ≈ 87.4% ≈ 87%`。
+`(0.3325 + 0.261 + 0.082 + 0.0375) / 0.80 ≈ 89.1% ≈ 89%`。
 
 ### 2.2 为什么不是更高
 
-- 标准库仍有 36 个模块不可导入：`sqlite3`/`_sqlite3`（改走 zxJDBC）、`tkinter`/`_tkinter`、
-  `readline`、`curses`、`ctypes`、`tracemalloc`、`faulthandler`、`_multiprocessing`
-  （`multiprocessing` 可导入、上下文对象可用，但真正创建进程时报缺 `_multiprocessing`）、
-  子解释器三件套、`zstd`，以及 Windows 专属一批。
+- 标准库仍有 35 个模块不可导入：`sqlite3`/`_sqlite3`（改走 zxJDBC）、`tkinter`/`_tkinter`、
+  `readline`、`_curses`/`_curses_panel`/`curses`、`_ctypes`/`ctypes`、`_tracemalloc`/`tracemalloc`、
+  `faulthandler`、`_multiprocessing`（`multiprocessing` 可导入、上下文对象可用，但真正创建进程时
+  报缺 `_multiprocessing`）、子解释器三件套（`_interpreters`/`_interpchannels`/`_interpqueues`）、
+  `_dbm`/`_gdbm`、`_decimal`（`decimal` 走纯 Python 回退）、`_zoneinfo`（`zoneinfo` 走纯 Python）、
+  `fcntl`/`grp`/`pwd`/`syslog` 等 Unix 专属，以及 Windows 专属一批。
   `dbm` 本身可用（纯 Python `dbm.dumb` 回退），缺的是 `_dbm`/`_gdbm` 加速面。
 - `pip` 已可用（`jy3 -m ensurepip`／`-m pip`）；`venv` 与 PEP 563 的 future 注解面仍未做，见 §3.13。
 - Java 互操作是「够用」而非「完备」：不能继承 Java 类，数组支持是
@@ -63,15 +64,18 @@
 - 嵌入 API、`-cp` 加载第三方 jar（含 JDBC 驱动）、Python↔Java 双向调用都有可运行 demo
   与 JUnit 门禁。
 
-## 3. 实测证据（2026-11-26，本机）
+## 3. 实测证据（2026-11-28，本机）
 
-环境：macOS arm64，JDK 21.0.12.1，默认原生前端，安装产物 `embedding/build/install/jy3`。
-基线提交 `19a3bee`（M6-e 13g）。
+环境：macOS arm64，JDK 25，默认原生前端，安装产物 `embedding/build/install/jy3`。
+基线：M6-m 切片 3 之后的工作树（`M6-m 3` 提交 + 本次普查）。
 
 | 项 | 命令 | 实测结果 |
 |---|---|---|
-| 完整门禁 | `env -u PYTHONPATH ./gradlew check --no-watch-fs -Dorg.gradle.vfs.watch=false` | BUILD SUCCESSFUL；JUnit **1960** 例 0F/0E（runtime 759 / embedding 627 / front-native314 574）；harness 12 套 PASS，`surprises: 0` |
-| 297 名普查 | `jy3 census.py`（遍历 `sys.stdlib_module_names`，跳过 `this`/`antigravity`） | **259 OK / 36 ModuleNotFoundError / 2 skip** |
+| 完整门禁 | `env -u PYTHONPATH ./gradlew :runtime:test :front-native314:test :embedding:test` | 全绿，JUnit **1966** 例 0F/0E（M6-m 切片 3 提交前实测） |
+| 363 套执行级普查 | 见 [exec-census.md](plan/exec-census.md) | **OK 120 / FAILED 222 / timeout 12 / crash 9** |
+| 297 名普查 | 遍历 `sys.stdlib_module_names`，跳过 `this`/`antigravity` | **260 OK / 35 ModuleNotFoundError / 0 skip** |
+| `test_fstring` | `jy3 -m test.test_fstring` | **95 例全绿**（0F/0E） |
+| `test_tokenize` | `jy3 -m test.test_tokenize` | **132 例全绿**（0F/0E） |
 | `test_json` | `jy3 -m test.test_json` | **225 例：224 pass / 1 skip / 0F / 0E**（115 s） |
 | `test_importlib` | `jy3 -m test.test_importlib` | **335 例：297 pass / 38 skip / 0F / 0E** |
 | `test_types` | `jy3 --harness test_types` | **128 例：126 pass / 2 skip / 0F / 0E** |
@@ -79,8 +83,8 @@
 | `test_pickle` | `jy3 --harness test_pickle` | **1014 例：926 pass / 35 fail / 2 error / 51 skip**（`Unpickler.memo` 代理与 `_MemoProxy` 已补；余 `Pickler` C 布局、`__sizeof__`、并发/引用环终结） |
 | `test_abc` | `jy3 -m test.test_abc` | **32 例全绿**（`refuseAbstract` 按 CPython 文案拒绝实例化抽象类） |
 | `test_urllib2` | `jy3 -m test.test_urllib2` | **OK（skipped=1）**（`socket.gethostbyname_ex` 落地后消解全部 26 个 error） |
-| `test_zipfile` | `jy3 -m test.test_zipfile` | **1 fail**（`test_write_filtered_python_package`：`test_fstring.py` 三层嵌套 f-string，parser 缺口） |
-| `test_ast` | `jy3 -m test.test_ast.test_ast` | **99 fail / 43 error**（`__replace__`/默认值/`repr` 三层截断已对齐；余折叠 `match_case`、PEP 758、optimize/feature_version、标识符驻留） |
+| `test_zipfile` | `jy3 -m test.test_zipfile` | **388 例全绿（3 skip）** |
+| `test_ast` | `jy3 -m test.test_ast.test_ast` | **217 例：1F / 3E / 1S**（余 `test_ast_recursion_limit`、`test_stdlib_validates` 两例与 `test_issue31592`，均属 C 内部/环境偏差） |
 | `test_hashlib` | `jy3 --harness test_hashlib` | **90 例：78 pass / 1 fail / 5 error / 6 skip**（余项见硬墙文档 §3.4：`_scproxy` 缺失、blake2 >4GB 等） |
 | `test_sys_settrace` | `jy3 --harness test_sys_settrace` | **448 例：432 pass / 6 fail / 10 skip**，6 例全为确定性终结（`test_13_genexp`×5、`test_reentrancy`） |
 | `test_profile` | `jy3 --harness test_profile` | **7 例：6 pass / 1 fail** |
@@ -121,7 +125,7 @@
 
 ### 4.2 标准库
 
-- **259/297 可导入**。常用面实测可用：`json`、`pathlib`、`re`、`csv`、`hashlib`、`decimal`、
+- **260/297 可导入**。常用面实测可用：`json`、`pathlib`、`re`、`csv`、`hashlib`、`decimal`、
   `fractions`、`datetime`、`collections`、`itertools`、`functools`、`enum`、`abc`、`typing`、
   `dataclasses`、`logging`、`unittest`、`argparse`、`configparser`、`pickle`、`weakref`、
   `zipfile`、`tarfile`、`gzip`、`bz2`、`lzma`、`dbm`（`dumb` 后端）、`socket`、`selectors`、
@@ -139,7 +143,7 @@
 
 ### 4.4 工程质量
 
-- 1960 例 JUnit 全绿；harness 双向意外检测（预期失败与意外通过都报）；12 套 smoke 对拍。
+- 1966 例 JUnit 全绿；harness 双向意外检测（预期失败与意外通过都报）；12 套 smoke 对拍。
 - 计划文档体系完整：硬墙、具名偏差、每切片度量都有出处。
 
 ## 5. 还需要安排计划的功能
