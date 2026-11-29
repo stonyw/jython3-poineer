@@ -463,6 +463,13 @@ final class Fds {
                 }
                 pipe.start = (pipe.start + count) % pipe.buffer.length;
                 pipe.length -= count;
+                // A blocking writer that filled the pipe is waiting on this monitor for room. Consuming
+                // octets is what gives it that room, so the wake-up belongs here as much as the one the
+                // writer sends to a waiting reader; without it a write larger than the buffer — the
+                // 3 MiB pickle `test_xpickle` sends its worker — waits forever.
+                if (count > 0) {
+                    pipe.notifyAll();
+                }
                 return bytes;
             }
         } finally {

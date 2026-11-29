@@ -31,12 +31,20 @@ public class PyStr extends PyObject {
     private final String value;
     private final boolean interned;
     private final int codePoints;
+    /**
+     * Whether a UTF-16 offset and a Python code-point index are the same number, which holds when the
+     * value has no surrogate pair. Turning an index into an offset costs a scan from the start, so an
+     * all-BMP value — every ASCII header line, every identifier — answers without one; without this the
+     * per-call scan makes {@code email.message._parseparam} quadratic on its 100k-parameter test.
+     */
+    private final boolean unitsAreCodePoints;
 
     private PyStr(String value, boolean interned) {
         super(PyType.STR);
         this.value = value;
         this.interned = interned;
         this.codePoints = value.codePointCount(0, value.length());
+        this.unitsAreCodePoints = codePoints == value.length();
     }
 
     /**
@@ -48,6 +56,7 @@ public class PyStr extends PyObject {
         this.value = value;
         this.interned = false;
         this.codePoints = value.codePointCount(0, value.length());
+        this.unitsAreCodePoints = codePoints == value.length();
     }
 
     public static PyStr of(String value) {
@@ -316,7 +325,7 @@ public class PyStr extends PyObject {
 
     /** The UTF-16 offset of the {@code at}-th code point. */
     private int charIndex(int at) {
-        return value.offsetByCodePoints(0, at);
+        return unitsAreCodePoints ? at : value.offsetByCodePoints(0, at);
     }
 
     /** The code point at Python index {@code at}. */
@@ -328,6 +337,9 @@ public class PyStr extends PyObject {
     private String between(int from, int to) {
         if (from >= to) {
             return "";
+        }
+        if (unitsAreCodePoints) {
+            return value.substring(from, to >= codePoints ? value.length() : to);
         }
         return value.substring(charIndex(from), to >= codePoints ? value.length() : charIndex(to));
     }

@@ -7024,3 +7024,22 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
 与切片 21 前一致（无回归）。
 
 **门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
+
+## M6-n 切片 23：`str` 索引快路与管道写唤醒（两处真挂起，2026-11-29）
+
+**`test_email` 挂起**：挂在 `test_get_param_linear_complexity`（10 万参数）。`PyStr.charIndex`
+每次用 `String.offsetByCodePoints(0, at)` 从串首扫描，`_parseparam` 的 `str.find`/`str.count`/切片
+因此是 O(n²)。`PyStr` 构造时记下 `unitsAreCodePoints`（`codePoints == value.length()`，即无代理对），
+`charIndex` 与 `between` 走 O(1) 快路；`_parseparam` 由 16k 参数约 1.7s 降到 0.18s，10 万参数约 1s。
+`test_email` 1809 例 **14.5s 跑完**（原 >900s 挂起），684F/153E 为 email 簇本身余量。
+
+**`test_xpickle` 挂起**：挂在 `test_framing_large_objects`。父进程向 worker 的 stdin 一次写 ~3 MiB，
+`Fds.write` 在管道缓冲满后 `pipe.wait()`，而 `Fds.read` 消费数据后从不 `notifyAll`，写者永远不被
+唤醒（`Fds.Pipe` 在进程内模拟内核管道）。在读侧消费后补 `if (count > 0) pipe.notifyAll();`；
+小写入（< 64 KiB）不触发，所以只在跨版本大 pickle 上暴露。`test_xpickle` 928 例 **88s 跑完**
+（176 errors、58 skipped，均为 xpickle 簇余量），不再挂起。
+
+**文档**：新增 `docs/plan/m6-n-summary.md`，汇总 M6-n 全批 23 片、三个单点的实际收敛数与两个簇的
+收尾状态。
+
+**门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
