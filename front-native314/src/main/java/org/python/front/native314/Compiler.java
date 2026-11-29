@@ -455,6 +455,8 @@ public final class Compiler {
         final CodeBuilder.Label continueLabel;
         final boolean forLoop;
         final int cleanupDepth;
+        /** Nesting order shared with {@link Cleanup}, so a {@code return} can unwind both together. */
+        final int level;
         /** The line of the last {@code break} that leaves this loop, or -1 while none was seen. */
         int breakLine = -1;
 
@@ -462,23 +464,35 @@ public final class Compiler {
                 CodeBuilder.Label breakLabel,
                 CodeBuilder.Label continueLabel,
                 boolean forLoop,
-                int cleanupDepth) {
+                int cleanupDepth,
+                int level) {
             this.breakLabel = breakLabel;
             this.continueLabel = continueLabel;
             this.forLoop = forLoop;
             this.cleanupDepth = cleanupDepth;
+            this.level = level;
         }
     }
 
     /** A deferred piece of stack cleanup that a {@code return}/{@code break}/{@code continue} runs. */
-    private interface Cleanup {}
+    private interface Cleanup {
+        /** Nesting order, larger for the more deeply nested entry. */
+        int level();
+    }
 
     /** Ends an {@code except ... as name} clause: restore the exception state, drop the name. */
     private static final class HandlerCleanup implements Cleanup {
         final String name;
+        final int level;
 
-        HandlerCleanup(String name) {
+        HandlerCleanup(String name, int level) {
             this.name = name;
+            this.level = level;
+        }
+
+        @Override
+        public int level() {
+            return level;
         }
     }
 
@@ -494,20 +508,49 @@ public final class Compiler {
      * exception that led into the finally stays visible to {@code sys.exc_info()} after the function
      * has answered.
      */
-    private static final class FinallyStateCleanup implements Cleanup {}
+    private static final class FinallyStateCleanup implements Cleanup {
+        final int level;
+
+        FinallyStateCleanup(int level) {
+            this.level = level;
+        }
+
+        @Override
+        public int level() {
+            return level;
+        }
+    }
 
     /** A {@code with} level whose {@code __exit__} has to be called before leaving. */
     private static final class WithCleanup implements Cleanup {
         /** The {@code with} statement, whose line the reference gives the {@code __exit__} call. */
         final Ast node;
+        final int level;
 
-        WithCleanup(Ast node) {
+        WithCleanup(Ast node, int level) {
             this.node = node;
+            this.level = level;
+        }
+
+        @Override
+        public int level() {
+            return level;
         }
     }
 
     /** A {@code with} level whose {@code __aexit__} has to be awaited before leaving. */
-    private static final class AsyncWithCleanup implements Cleanup {}
+    private static final class AsyncWithCleanup implements Cleanup {
+        final int level;
+
+        AsyncWithCleanup(int level) {
+            this.level = level;
+        }
+
+        @Override
+        public int level() {
+            return level;
+        }
+    }
 
     /** A {@code finally} body copied to an exit site together with its enclosing context. */
     private static final class FinallyCleanup implements Cleanup {
@@ -515,13 +558,21 @@ public final class Compiler {
         final int outerBase;
         final List<Loop> outerLoops;
         final List<Cleanup> outerCleanups;
+        final int level;
 
         FinallyCleanup(
-                List<Object> body, int outerBase, List<Loop> outerLoops, List<Cleanup> outerCleanups) {
+                List<Object> body, int outerBase, List<Loop> outerLoops, List<Cleanup> outerCleanups,
+                int level) {
             this.body = body;
             this.outerBase = outerBase;
             this.outerLoops = outerLoops;
             this.outerCleanups = outerCleanups;
+            this.level = level;
+        }
+
+        @Override
+        public int level() {
+            return level;
         }
     }
 
@@ -566,6 +617,9 @@ public final class Compiler {
 
     /** Cleanups that a structured exit inside the current region must run, innermost last. */
     private final List<Cleanup> cleanups = new ArrayList<>();
+
+    /** Allocation counter shared by loops and cleanups, so a {@code return} can order the unwind. */
+    private int nestLevel;
 
     /** How many values the enclosing statement-level constructs keep on the stack. */
     private int stackBase;
@@ -1365,7 +1419,7 @@ public final class Compiler {
         expression(ast(node.field("test")));
         builder.at(node);
         builder.emitJump(Opcodes.POP_JUMP_IF_FALSE, otherwise);
-        Loop state = new Loop(end, loop, false, cleanups.size());
+        Loop state = new Loop(end, loop, false, cleanups.size(), ++nestLevel);
         loops.push(state);
         pushBlock(node);
         block(node.field("body"));
@@ -1497,7 +1551,7 @@ public final class Compiler {
         int savedBase = stackBase;
         stackBase = savedBase + 1;
         storeTarget(ast(node.field("target")));
-        Loop state = new Loop(end, loop, true, cleanups.size());
+        Loop state = new Loop(end, loop, true, cleanups.size(), ++nestLevel);
         loops.push(state);
         pushBlock(node);
         block(node.field("body"));
@@ -1573,7 +1627,7 @@ public final class Compiler {
         builder.emit(Opcodes.END_SEND);
         stackBase = savedBase + 1;
         storeTarget(ast(node.field("target")));
-        loops.push(new Loop(end, loop, true, cleanups.size()));
+        loops.push(new Loop(end, loop, true, cleanups.size(), ++nestLevel));
         pushBlock(node);
         block(node.field("body"));
         popBlock();
@@ -1611,13 +1665,17 @@ public final class Compiler {
             builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyNone.INSTANCE));
         }
         builder.at(node);
-        if (cleanups.isEmpty()) {
+        boolean hasForLoop = false;
+        for (Loop loop : loops) {
+            hasForLoop |= loop.forLoop;
+        }
+        if (cleanups.isEmpty() && !hasForLoop) {
             builder.emit(Opcodes.RETURN_VALUE);
             return;
         }
         int slot = scope.slot(RETURN_TEMP);
         builder.emit(Opcodes.STORE_FAST, slot);
-        emitCleanups(0, node);
+        emitReturnUnwind(node);
         // The value comes back after the `finally` body, so the reference puts the final
         // `RETURN_VALUE` on that body's last line, not on the `return` statement's line.
         int afterCleanups = builder.line();
@@ -1658,27 +1716,62 @@ public final class Compiler {
      */
     private void emitCleanups(int depth, Ast site) {
         for (int i = cleanups.size() - 1; i >= depth; i--) {
-            Cleanup cleanup = cleanups.get(i);
-            if (cleanup instanceof WithCleanup with) {
-                emitWithExit(with.node);
-            } else if (cleanup instanceof AsyncWithCleanup) {
-                emitAsyncWithExit(site);
-            } else if (cleanup instanceof HandlerCleanup handler) {
-                builder.at(site);
-                builder.emit(Opcodes.POP_EXCEPT);
-                if (handler.name != null) {
-                    clearExceptName(site, handler.name);
-                }
-            } else if (cleanup instanceof FinallyStateCleanup) {
-                // The handler copy runs with the entered exception and the saved state above the
-                // base, so both go: the value first (CPython's POP_TOP), then the state.
-                builder.at(site);
-                builder.emit(Opcodes.POP_TOP);
-                builder.emit(Opcodes.POP_EXCEPT);
-            } else if (cleanup instanceof FinallyCleanup fin) {
-                compileFinallyBody(fin, fin.outerBase);
+            emitCleanup(cleanups.get(i), site);
+        }
+    }
+
+    /** Runs one deferred cleanup. */
+    private void emitCleanup(Cleanup cleanup, Ast site) {
+        if (cleanup instanceof WithCleanup with) {
+            emitWithExit(with.node);
+        } else if (cleanup instanceof AsyncWithCleanup) {
+            emitAsyncWithExit(site);
+        } else if (cleanup instanceof HandlerCleanup handler) {
+            builder.at(site);
+            builder.emit(Opcodes.POP_EXCEPT);
+            if (handler.name != null) {
+                clearExceptName(site, handler.name);
+            }
+        } else if (cleanup instanceof FinallyStateCleanup) {
+            // The handler copy runs with the entered exception and the saved state above the
+            // base, so both go: the value first (CPython's POP_TOP), then the state.
+            builder.at(site);
+            builder.emit(Opcodes.POP_TOP);
+            builder.emit(Opcodes.POP_EXCEPT);
+        } else if (cleanup instanceof FinallyCleanup fin) {
+            compileFinallyBody(fin, fin.outerBase);
+        }
+    }
+
+    /**
+     * Unwinds every loop and cleanup a {@code return} leaves, innermost first.
+     *
+     * <p>A {@code for} keeps its iterator on the value stack for as long as its body runs, so a
+     * {@code return} from inside one has to drop the iterator before an enclosing {@code with} can
+     * call {@code __exit__} on the pair that sits under it. CPython's
+     * {@code codegen_unwind_fblock_stack} walks the block stack in exactly that order; here the two
+     * stacks are merged by the shared {@link Loop#level}/{@link Cleanup#level()} counter.
+     */
+    private void emitReturnUnwind(Ast site) {
+        List<Object> order = new ArrayList<>(cleanups);
+        for (Loop loop : loops) {
+            if (loop.forLoop) {
+                order.add(loop);
             }
         }
+        order.sort((left, right) -> Integer.compare(unwindLevel(right), unwindLevel(left)));
+        for (Object action : order) {
+            if (action instanceof Loop) {
+                builder.at(site);
+                builder.emit(Opcodes.POP_TOP);
+            } else {
+                emitCleanup((Cleanup) action, site);
+            }
+        }
+    }
+
+    private static int unwindLevel(Object action) {
+        return action instanceof Loop loop ? loop.level : ((Cleanup) action).level();
     }
 
     /** Runs a {@code finally} body with the loop/cleanup context that surrounded the try. */
@@ -1702,7 +1795,7 @@ public final class Compiler {
         cleanups.clear();
         cleanups.addAll(fin.outerCleanups);
         if (handlerCopy) {
-            cleanups.add(new FinallyStateCleanup());
+            cleanups.add(new FinallyStateCleanup(++nestLevel));
         }
         stackBase = base;
         block(fin.body);
@@ -1735,7 +1828,8 @@ public final class Compiler {
                             finalBody,
                             base,
                             new ArrayList<>(loops),
-                            new ArrayList<>(cleanups));
+                            new ArrayList<>(cleanups),
+                            ++nestLevel);
             cleanups.add(fin);
         }
 
@@ -1871,7 +1965,8 @@ public final class Compiler {
                             finalBody,
                             base,
                             new ArrayList<>(loops),
-                            new ArrayList<>(cleanups));
+                            new ArrayList<>(cleanups),
+                            ++nestLevel);
             cleanups.add(fin);
         }
 
@@ -2147,7 +2242,7 @@ public final class Compiler {
                 storeName(handler, name);
             }
 
-            cleanups.add(new HandlerCleanup(name));
+            cleanups.add(new HandlerCleanup(name, ++nestLevel));
             CodeBuilder.Label cleanup = null;
             CodeBuilder.Handler clauseRange = null;
             if (name != null) {
@@ -3148,7 +3243,7 @@ public final class Compiler {
         // The guard starts at the `as` target assignment: a failed unpack still has to reach
         // __exit__ with the exception.
         CodeBuilder.Handler bodyRange = builder.startHandler(handler, stackBase, true);
-        cleanups.add(new WithCleanup(node));
+        cleanups.add(new WithCleanup(node, ++nestLevel));
         pushBlock(item);
         Ast target = ast(item.field("optional_vars"));
         if (target != null) {
@@ -3242,7 +3337,7 @@ public final class Compiler {
         CodeBuilder.Label handler = builder.newLabel();
         CodeBuilder.Label end = builder.newLabel();
         CodeBuilder.Handler bodyRange = builder.startHandler(handler, stackBase, true);
-        cleanups.add(new AsyncWithCleanup());
+        cleanups.add(new AsyncWithCleanup(++nestLevel));
         pushBlock(item);
         Ast target = ast(item.field("optional_vars"));
         if (target != null) {

@@ -11,6 +11,7 @@ import org.python.core.PyCode;
 import org.python.core.PyInt;
 import org.python.core.PyNone;
 import org.python.core.PyObject;
+import org.python.core.PyStr;
 import org.python.core.PyTuple;
 import org.python.core.PyType;
 import org.python.core.Slots;
@@ -309,6 +310,13 @@ public final class NativeCode extends PyObject implements PyCode {
         if (fields.nLocals() != fields.varNames().size()) {
             throw Slots.valueError("code: co_nlocals != len(co_varnames)");
         }
+        // `replace()` reads every default back through `co_varnames`, which leaves out the front end's
+        // hidden fast locals (`.native_*`). The bytecode still addresses those slots, so a copy made
+        // that way has to keep the raw array whenever the caller did not really change the names.
+        PyTuple varNames = fields.varNames();
+        if (sameNames(varNames, visibleVarNames(this.varNames))) {
+            varNames = this.varNames;
+        }
         return new NativeCode(
                 fields.argCount(),
                 fields.posOnlyArgCount(),
@@ -321,12 +329,37 @@ public final class NativeCode extends PyObject implements PyCode {
                 fields.firstLine(),
                 fields.constants(),
                 fields.names(),
-                fields.varNames(),
+                varNames,
                 fields.cellVars(),
                 fields.freeVars(),
                 fields.code().getValue(),
                 fields.lineTable().getValue(),
                 fields.exceptionTable().getValue());
+    }
+
+    /** Whether two name tuples hold the same names in the same order. */
+    private static boolean sameNames(PyTuple left, PyTuple right) {
+        if (left.size() != right.size()) {
+            return false;
+        }
+        for (int i = 0; i < left.size(); i++) {
+            if (!left.at(i).equals(right.at(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** The names {@code co_varnames} hands out, which leaves the hidden fast locals out. */
+    private static PyTuple visibleVarNames(PyTuple names) {
+        java.util.List<PyObject> kept = new ArrayList<>(names.size());
+        for (int i = 0; i < names.size(); i++) {
+            PyObject name = names.at(i);
+            if (!(name instanceof PyStr text) || !text.getValue().startsWith(".native_")) {
+                kept.add(name);
+            }
+        }
+        return PyTuple.of(kept.toArray(new PyObject[0]));
     }
 
     @Override

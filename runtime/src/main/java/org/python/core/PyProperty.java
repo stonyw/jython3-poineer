@@ -49,6 +49,27 @@ public final class PyProperty extends PyObject implements Descriptors.Protocol {
     /** {@code getter_doc}: whether the sentence came off the getter rather than from a caller. */
     private boolean getterDoc;
 
+    /** The attributes a Python subclass instance keeps, i.e. the managed dict a subclass files. */
+    private PyDict attributes;
+
+    /** {@code subtype_dict}'s read half: {@code property} itself has no storage, a subclass does. */
+    @Override
+    PyDict attributeStore() {
+        if (!getType().hasValueDict()) {
+            return null;
+        }
+        if (attributes == null) {
+            attributes = PyDict.empty();
+        }
+        return attributes;
+    }
+
+    /** {@code subtype_setdict}'s write half for the same subclass instance. */
+    @Override
+    void replaceAttributeStore(PyDict store) {
+        attributes = store;
+    }
+
     /** {@code PyType_GenericNew}: the struct {@code property.__new__(property)} hands back empty. */
     PyProperty() {
         super(PyType.PROPERTY);

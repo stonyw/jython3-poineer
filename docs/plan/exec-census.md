@@ -9,7 +9,7 @@
 > `Exception in thread ...: java.*`/`org.python.*`、`OutOfMemoryError`）——测试线程自己的 Python
 > traceback（`Exception in thread Thread-N:`）不算；`timeout` 记 240s 内未打印汇总的进程。
 >
-> **363 套：OK 122 / FAILED 230 / no-summary 0 / crash 6 / timeout 5。**
+> **363 套：OK 123 / FAILED 231 / no-summary 0 / crash 4 / timeout 5。**
 >
 > 较切片 8 复核：OK +9。`test_ast` 400F/312E → 1F/3E，`test_tokenize` 50F/6E → 全绿，
 > `test_zipfile`、`test_urllib*`、`test_abc`、`test_collections`（24F→2F）等转绿或大幅收敛；
@@ -42,6 +42,20 @@
 > 本运行时 `displayed()` 只认 Python 函数而漏掉该赋值，`str(e)` 成了空串，`assertRaisesRegex` 失败
 > 后连接未关、tearDown 等 keep-alive 连接而挂起。`PyBaseException.str()` 按 `object.__str__` 的
 > 同一性识别该重绑定。故 OK 121→122、timeout 6→5。
+>
+> 2026-11-30 M6-p 切片 4：crash 簇 3 套逐套定位并修掉两处运行时根因。
+> `test_resource` crash→**OK**（13 例，3 skip）：`setrlimit` 用 `longValueExact()` 直接抛
+> `ArithmeticException`，`getrlimit(2**1000)` 也被 `asIndex().intValue()` 截断；改为 CPython
+> `py2rlim_t`/`cInteger` 语义（负数 ValueError、超 64 位 OverflowError、按无符号比较）。
+> `test_unittest` crash→FAILED（952 例 19F/224E/4S，18.6s）：NPE 来自 `property` 子类实例的
+> `__dict__` 返回 null，`PyProperty` 补上按 `hasValueDict()` 惰性创建的属性存储；越过这一点后
+> 又暴露 `return` 位于 `for` 套 `with` 时未先弹出循环迭代器、`__exit__` 取到错位的调用目标
+> （`with C(): for x in [1]: return x` 直接 NPE）——`emitReturnUnwind` 按共享嵌套序号把
+> 循环弹栈与 `with`/`finally` 清理按内层优先合并（对齐 CPython `codegen_unwind_fblock_stack`）。
+> `test_coroutines` 仍记 crash，但已从 `@types.coroutine` 关闭时崩溃推进到
+> `test_nested_comp`：`NativeCode.newCode` 走 `code.replace()` 时用可见 `co_varnames` 重建而丢掉
+> `.native_*` 隐藏槽（`LOAD_DEREF` 越界）；已在该处保留原始槽表。余下停在内联 async 推导式的
+> `MAP_ADD` 取到空栈值，待下一片。故 OK 122→123、FAILED 230→231、crash 6→4。
 
 | # | 套件 | 状态 | ran | F | E | S |
 |---|---|---|---|---|---|---|
@@ -286,7 +300,7 @@
 | 239 | `test.test_re` | FAILED | 166 | 21 | 12 | 4 |
 | 240 | `test.test_repl` | FAILED | 18 | 15 | 1 | 1 |
 | 241 | `test.test_reprlib` | FAILED | 33 | 5 | 0 | 2 |
-| 242 | `test.test_resource` | crash | 0 | 0 | 0 | 0 |
+| 242 | `test.test_resource` | OK | 13 | 0 | 0 | 3 |
 | 243 | `test.test_richcmp` | FAILED | 11 | 0 | 1 | 0 |
 | 244 | `test.test_rlcompleter` | FAILED | 11 | 0 | 1 | 0 |
 | 245 | `test.test_robotparser` | OK | 110 | 0 | 0 | 0 |
@@ -368,7 +382,7 @@
 | 321 | `test.test_unicode_file_functions` | OK | 30 | 0 | 0 | 10 |
 | 322 | `test.test_unicode_identifiers` | OK | 3 | 0 | 0 | 0 |
 | 323 | `test.test_unicodedata` | FAILED | 61 | 4 | 18 | 0 |
-| 324 | `test.test_unittest` | crash | 0 | 0 | 0 | 0 |
+| 324 | `test.test_unittest` | FAILED | 952 | 19 | 224 | 4 |
 | 325 | `test.test_univnewlines` | FAILED | 34 | 1 | 0 | 0 |
 | 326 | `test.test_unpack` | OK | 2 | 0 | 0 | 0 |
 | 327 | `test.test_unpack_ex` | FAILED | 1 | 1 | 0 | 0 |

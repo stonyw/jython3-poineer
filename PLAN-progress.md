@@ -7102,3 +7102,21 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     ——丢弃的 `HTTPResponse` 无引用计数、连接不关，属 §2 排名 7 的硬墙；`test_asyncio` 停在
     `test_subprocess_close_client_stream`；`test_ssl` 停在 `test_nonblocking_send`。
 - 台账：timeout 6→5、OK 121→122。
+- 切片 4（crash 簇，2 套转出 crash）：
+  - `test_resource`：`setrlimit` 直接 `longValueExact()`，`-2**1000`/`2**1000` 抛
+    `ArithmeticException` 而不是参考的 `ValueError`/`OverflowError`；`getrlimit` 的 resource
+    参数用 `asIndex().intValue()` 截断。改为 `py2rlim_t`（负数 `ValueError`、>2**64-1
+    `OverflowError`、软硬限按无符号比较）与 `cInteger`。13 例全绿（3 skip）。
+  - `test_unittest`：两个根因——① `property` 子类实例的 `__dict__` 取到 null（`PyProperty`
+    未提供属性存储，`getattr(spec, '__dict__', {})` 返回 null 后 `in` 触发 NPE）；② `return`
+    位于 `for` 套 `with` 时先执行 `__exit__` 再弹循环迭代器，调用目标错位成 null（
+    `with C(): for x in [1]: return x` 直接 NPE）。`PyProperty` 按 `hasValueDict()` 惰性建
+    属性表；新增 `emitReturnUnwind` 用共享嵌套序号把循环弹栈与 `with`/`finally` 清理合并
+    （对齐 `codegen_unwind_fblock_stack`，`break`/`continue` 的既有口径不变）。
+    952 例 19F/224E/4S，18.6s。
+  - `test_coroutines`：`@types.coroutine` 会做 `code.replace(co_flags=...)`，
+    `NativeCode.newCode` 从可见 `co_varnames` 重建槽表，丢掉 `.native_*` 隐藏槽，
+    `LOAD_DEREF` 越界（`Frame.cell` 索引 2/长度 2）。改为名字未真正改动时保留原始槽表，
+    关闭路径不再崩溃；余下停在 `test_nested_comp` 内联 async 推导式的 `MAP_ADD` 空映射
+    （待下一片）。
+- 台账：OK 122→123、FAILED 230→231、crash 6→4；`test_unittest` 由 crash 转 FAILED。

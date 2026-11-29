@@ -117,7 +117,14 @@ final class ResourceModule {
         Arguments.exactlyOne("resource.getrlimit()", args, null);
         int resource = resource(args[0]);
         long[] pair = limits[resource];
-        return PyTuple.of(PyInt.of(pair[0]), PyInt.of(pair[1]));
+        return PyTuple.of(rlimValue(pair[0]), rlimValue(pair[1]));
+    }
+
+    /** One recorded {@code rlim_t} as Python reads it back, unsigned like the reference's {@code rlim2py}. */
+    private static PyObject rlimValue(long value) {
+        return value >= 0
+                ? PyInt.of(value)
+                : PyInt.of(new BigInteger(Long.toUnsignedString(value)));
     }
 
     /**
@@ -133,15 +140,32 @@ final class ResourceModule {
         if (pair.size() != 2) {
             throw Slots.valueError("expected a tuple of 2 integers");
         }
-        long soft = Numbers.asIndex(pair.get(0)).longValueExact();
-        long hard = Numbers.asIndex(pair.get(1)).longValueExact();
-        if (soft > hard) {
+        long soft = rlim(Numbers.asIndex(pair.get(0)));
+        long hard = rlim(Numbers.asIndex(pair.get(1)));
+        if (Long.compareUnsigned(soft, hard) > 0) {
             // The kernel's own refusal for a soft limit above the hard one, worded as `errno` words it.
             throw Slots.valueError("current limit exceeds maximum limit");
         }
         limits[resource][0] = soft;
         limits[resource][1] = hard;
         return PyNone.INSTANCE;
+    }
+
+    /**
+     * CPython's {@code py2rlim}: an index as one {@code rlim_t}, which is unsigned.
+     *
+     * <p>The reference converts through an unsigned buffer, so a negative value is a {@code ValueError}
+     * and anything above {@code 2**64 - 1} an {@code OverflowError} — before the pair is ever compared,
+     * which is why {@code -2**1000} complains about the sign rather than the size.
+     */
+    private static long rlim(BigInteger value) {
+        if (value.signum() < 0) {
+            throw Slots.valueError("Cannot convert negative int");
+        }
+        if (value.bitLength() > 64) {
+            throw Slots.overflowError("Python int too large to convert to C rlim_t");
+        }
+        return value.longValue();
     }
 
     /** {@code getrusage(who)}: the sample the JVM can speak to, and zeros for the rest. */
@@ -160,7 +184,7 @@ final class ResourceModule {
 
     /** The resource number of a call's first argument, or the reference's complaint. */
     private static int resource(PyObject value) {
-        int resource = Numbers.asIndex(value).intValue();
+        int resource = Numbers.cInteger(value);
         if (resource < 0 || resource >= RESOURCES) {
             throw Slots.valueError("invalid resource specified");
         }
