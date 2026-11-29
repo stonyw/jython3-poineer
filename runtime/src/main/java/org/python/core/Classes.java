@@ -401,6 +401,11 @@ final class Classes {
                 // `deque` keeps its element list in the same subclass the class dictionary sits beside;
                 // `test_deque` writes `class X(deque)` with `__init__`, `__iter__` and `__slots__`.
                 || base == PyType.DEQUE
+                // The twelve cursors whose whole state is Java fields and whose type dictionary names a
+                // creator: `test_itertools` derives a class from every one of them, first to check that
+                // `type(u)` is the class, then to check that an `__init__` or a `__new__` of the class
+                // owns the keyword arguments the base's constructor would refuse.
+                || isCursorType(base)
                 // `enumerate` and `functools.partial` are the two callables a class Python writes under
                 // directly: `test_enumerate` is `class MyEnum(enumerate)` and `test_functools` is
                 // `class CPartialSubclass(c_functools.partial)`. Both keep their native fields in the
@@ -1846,6 +1851,12 @@ final class Classes {
         if (kind.matches(PyType.PARTIAL)) {
             return FunctoolsModule.newPartial(kind, args, names);
         }
+        // A class written under one of the twelve cursors inherits the base's creator: the arguments
+        // build the cursor and the value's type is the class, which is what makes `type(u)` the class a
+        // program wrote. The keyword tail is the initializer's when the class writes one.
+        if (isCursorType(kind)) {
+            return cursorOf(kind, args, names);
+        }
         // `frozenset.__new__` reads its one argument into the value it makes — there is no initialiser to
         // fill it afterwards — so the argument is consumed here, in the receiver's own name.
         if (kind.matches(PyType.FROZENSET)) {
@@ -1912,6 +1923,93 @@ final class Classes {
             return AsyncioModule.newFutureSubclass(kind);
         }
         return new PyInstance(kind);
+    }
+
+    /**
+     * The twelve cursor types whose constructor is also their {@code tp_new}.
+     *
+     * <p>{@code itertools} declares sixteen, but four of them — {@code count}, {@code accumulate},
+     * {@code zip_longest} and the rest of the long tail — take keyword arguments of their own and are not
+     * in {@code test_itertools}'s subclassing loop. These twelve are: the four builtins hand out
+     * ({@code zip}, {@code map}, {@code filter}) and the nine {@code itertools} cursors whose arguments
+     * are all positional.
+     */
+    static boolean isCursorType(PyType base) {
+        return base.matches(PyType.REPEAT)
+                || base.matches(PyType.ZIP)
+                || base.matches(PyType.FILTER)
+                || base.matches(PyType.FILTERFALSE)
+                || base.matches(PyType.CHAIN)
+                || base.matches(PyType.MAP)
+                || base.matches(PyType.STAR_MAP)
+                || base.matches(PyType.ISLICE)
+                || base.matches(PyType.TAKE_WHILE)
+                || base.matches(PyType.DROPWHILE)
+                || base.matches(PyType.CYCLE)
+                || base.matches(PyType.COMPRESS);
+    }
+
+    /**
+     * A class written under one of the twelve cursors: the base's own creator, with the class as the
+     * value's type.
+     *
+     * <p>The positional-only family drops the keyword arguments here when the class writes an
+     * {@code __init__} of its own, because CPython's creator parses positionals first and lets the
+     * initializer receive the names — which is why {@code class S(cycle): def __init__(self, *a,
+     * newarg=None)} accepts {@code newarg}. {@code repeat}, {@code zip}, {@code map} and
+     * {@code compress} read keywords themselves, so theirs are never dropped.
+     */
+    static PyObject cursorOf(PyType kind, PyObject[] args, String[] kwNames) {
+        PyObject[] given = args;
+        String[] passed = kwNames;
+        boolean positionalOnly = kind.matches(PyType.FILTER)
+                || kind.matches(PyType.FILTERFALSE)
+                || kind.matches(PyType.CHAIN)
+                || kind.matches(PyType.STAR_MAP)
+                || kind.matches(PyType.ISLICE)
+                || kind.matches(PyType.TAKE_WHILE)
+                || kind.matches(PyType.DROPWHILE)
+                || kind.matches(PyType.CYCLE);
+        if (positionalOnly
+                && kind instanceof PyClass written
+                && !inheritsOnlyObjectInit(written)) {
+            given = Arguments.positionals(args, kwNames);
+            passed = null;
+        }
+        if (kind.matches(PyType.REPEAT)) {
+            return Itertools.repeating(kind, given, passed);
+        }
+        if (kind.matches(PyType.ZIP)) {
+            return BuiltinCursors.zipping(kind, given, passed);
+        }
+        if (kind.matches(PyType.FILTER)) {
+            return BuiltinCursors.filtering(kind, given, passed);
+        }
+        if (kind.matches(PyType.FILTERFALSE)) {
+            return Itertools.filteringFalse(kind, given, passed);
+        }
+        if (kind.matches(PyType.CHAIN)) {
+            return Itertools.chaining(kind, given, passed);
+        }
+        if (kind.matches(PyType.MAP)) {
+            return BuiltinCursors.mapping(kind, given, passed);
+        }
+        if (kind.matches(PyType.STAR_MAP)) {
+            return Itertools.starMapping(kind, given, passed);
+        }
+        if (kind.matches(PyType.ISLICE)) {
+            return Itertools.slicing(kind, given, passed);
+        }
+        if (kind.matches(PyType.TAKE_WHILE)) {
+            return Itertools.taking(kind, given, passed);
+        }
+        if (kind.matches(PyType.DROPWHILE)) {
+            return Itertools.dropping(kind, given, passed);
+        }
+        if (kind.matches(PyType.CYCLE)) {
+            return Itertools.cycling(kind, given, passed);
+        }
+        return Itertools.compressing(kind, given, passed);
     }
 
     /**

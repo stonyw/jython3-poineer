@@ -1071,6 +1071,10 @@ final class TypeDict {
             // builtins hand out file the same pair from their own tables; these sixteen had none.
             fromTable(owner, into);
             Table table = new Table(owner, into);
+            // `type(u)` for a class a program wrote under one of these is the class, so the creator the
+            // type files has to build the cursor as the class it was handed — the same row
+            // `super().__new__(cls, ...)` reaches inside a Python subclass's own `__new__`.
+            table.raw("__new__", NEW_DOC, new CursorNew(owner));
             table.wrapper("__iter__", ITER_DOC, args -> args[0].iterator());
             table.wrapper("__next__", NEXT_DOC, args -> ((PyIterator) args[0]).stepped());
             if (owner == PyType.REPEAT) {
@@ -1103,6 +1107,21 @@ final class TypeDict {
                 || owner == PyType.ZIP_LONGEST
                 || owner == PyType.PERMUTATIONS
                 || owner == PyType.PRODUCT;
+    }
+
+    /**
+     * {@code tp_new} for the itertools cursors: the class gates, then the cursor built as that class.
+     *
+     * <p>{@code repeat.__new__(sub, ...)} is the row a Python subclass reaches as
+     * {@code super().__new__(cls, *args)}, and it is also the row a program reaches by hand. The class it
+     * was handed decides the value's type, which is what makes {@code type(u)} the subclass.
+     */
+    private record CursorNew(PyType owner) implements Method {
+        @Override
+        public PyObject apply(PyObject[] args, String[] kwNames, String qualified) {
+            PyType kind = declaredClass(owner, args, kwNames);
+            return Classes.cursorOf(kind, tail(args, kwNames), kwNames);
+        }
     }
 
     /**
@@ -4179,14 +4198,14 @@ final class TypeDict {
 
     /** {@code zip_new}: the class gates, then the same {@code *} over the sources and the flag. */
     private static PyObject zipsNew(PyObject[] args, String[] kwNames, String qualified) {
-        declaredClass(PyType.ZIP, args, kwNames);
-        return BuiltinCursors.zipping(tail(args, kwNames), kwNames);
+        PyType kind = declaredClass(PyType.ZIP, args, kwNames);
+        return BuiltinCursors.zipping(kind, tail(args, kwNames), kwNames);
     }
 
     /** {@code map_new}: the class gates, then the same {@code function} and one source at least. */
     private static PyObject mapsNew(PyObject[] args, String[] kwNames, String qualified) {
-        declaredClass(PyType.MAP, args, kwNames);
-        return BuiltinCursors.mapping(tail(args, kwNames), kwNames);
+        PyType kind = declaredClass(PyType.MAP, args, kwNames);
+        return BuiltinCursors.mapping(kind, tail(args, kwNames), kwNames);
     }
 
     /**
@@ -4212,8 +4231,8 @@ final class TypeDict {
 
     /** {@code filter_new}: the class gates, then {@code PyArg_UnpackTuple} over exactly two. */
     private static PyObject filtersNew(PyObject[] args, String[] kwNames, String qualified) {
-        declaredClass(PyType.FILTER, args, kwNames);
-        return BuiltinCursors.filtering(tail(args, kwNames), kwNames);
+        PyType kind = declaredClass(PyType.FILTER, args, kwNames);
+        return BuiltinCursors.filtering(kind, tail(args, kwNames), kwNames);
     }
 
     /**
@@ -6562,7 +6581,11 @@ final class TypeDict {
                     // `object.__init__` is reached, so a class under either takes extras and throws
                     // them away: `class MyEnum(enumerate): pass; MyEnum('ab')` is fine.
                     || owner == PyType.ENUMERATE
-                    || owner == PyType.PARTIAL) {
+                    || owner == PyType.PARTIAL
+                    // The twelve cursors build their value in their creator, which has already consumed
+                    // the arguments by the time `object.__init__` is reached — so `class S(cycle): pass;
+                    // S([1, 2])` is fine and `S()` reaches the cursor's own complaint instead.
+                    || Classes.isCursorType(owner)) {
                 return true;
             }
         }

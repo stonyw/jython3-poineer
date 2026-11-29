@@ -91,8 +91,57 @@ final class Itertools {
      */
     abstract static class Cursor extends PyIterator {
 
+        private PyDict dictionary;
+
         Cursor(PyType type) {
             super(type);
+        }
+
+        /** What a read answers for a value whose type is the built-in itself. */
+        PyObject nativeRead(String name) {
+            return Slots.DECLINED;
+        }
+
+        @Override
+        public PyObject getAttr(String name) {
+            if (getType() instanceof PyClass) {
+                return SubclassValue.getAttr(this, dictionary, name);
+            }
+            return nativeRead(name);
+        }
+
+        @Override
+        public PyObject setAttr(String name, PyObject value) {
+            if (getType() instanceof PyClass) {
+                return SubclassValue.setAttr(this, name, value);
+            }
+            return super.setAttr(name, value);
+        }
+
+        @Override
+        public PyObject delAttr(String name) {
+            if (getType() instanceof PyClass) {
+                return SubclassValue.delAttr(this, name);
+            }
+            return super.delAttr(name);
+        }
+
+        @Override
+        PyDict attributeStore() {
+            if (dictionary == null) {
+                dictionary = PyDict.empty();
+            }
+            return dictionary;
+        }
+
+        @Override
+        void replaceAttributeStore(PyDict store) {
+            dictionary = store;
+        }
+
+        @Override
+        boolean filedByItsClass(String name) {
+            return getType() instanceof PyClass && SubclassValue.filedByItsClass(getType(), name);
         }
 
         @Override
@@ -100,6 +149,14 @@ final class Itertools {
             return "<" + getType().filedName() + " object at 0x"
                     + Long.toHexString(System.identityHashCode(this)) + ">";
         }
+    }
+
+    /** The cursor as the class being instantiated, which is how a Python subclass of one is made. */
+    static PyObject typed(Cursor made, PyType kind) {
+        if (kind != made.getType()) {
+            made.reassignedTo(kind);
+        }
+        return made;
     }
 
     /** {@code chain(...)}: an outer cursor of iterables, and whichever iterable it is walking now. */
@@ -137,9 +194,9 @@ final class Itertools {
      * <p>The whole argument list is one tuple walked by the same cursor {@code chain.from_iterable} walks
      * one iterable with, so {@code chain()} is a chain over nothing and ends immediately.
      */
-    static PyObject chaining(PyObject[] args, String[] kwNames) {
+    static PyObject chaining(PyType kind, PyObject[] args, String[] kwNames) {
         Arguments.noKeywords("chain()", kwNames);
-        return new Chain(PyTuple.of(args));
+        return typed(new Chain(PyTuple.of(args)), kind);
     }
 
     /** {@code chain.from_iterable(iterable)}: the outer cursor is the argument itself. */
@@ -372,7 +429,7 @@ final class Itertools {
     }
 
     /** {@code repeat(object, times=None)}: both parameter names are usable as keywords. */
-    static PyObject repeating(PyObject[] args, String[] kwNames) {
+    static PyObject repeating(PyType kind, PyObject[] args, String[] kwNames) {
         Arguments.atMostQualified("repeat", args, kwNames, 2);
         PyObject[] values = Arguments.fill(
                 "repeat",
@@ -381,7 +438,8 @@ final class Itertools {
                 new String[] {"object", "times"},
                 new PyObject[] {null, PyNone.INSTANCE});
         Arguments.required("repeat", new String[] {"object", "times"}, values, 0);
-        return new Repeat(values[0], values[1] == PyNone.INSTANCE ? null : values[1]);
+        return typed(
+                new Repeat(values[0], values[1] == PyNone.INSTANCE ? null : values[1]), kind);
     }
 
     /** {@code cycle(iterable)}: the source saved as it is read, then replayed from the start forever. */
@@ -417,10 +475,10 @@ final class Itertools {
     }
 
     /** {@code cycle(iterable, /)}: one positional argument, and no keyword. */
-    static PyObject cycling(PyObject[] args, String[] kwNames) {
+    static PyObject cycling(PyType kind, PyObject[] args, String[] kwNames) {
         Arguments.noKeywords("cycle()", kwNames);
         Arguments.exactly("cycle", args, kwNames, 1);
-        return new Cycle(args[0]);
+        return typed(new Cycle(args[0]), kind);
     }
 
     /** {@code islice(iterable, stop[, step])}: the indices already validated, walked as a slice does. */
@@ -475,7 +533,7 @@ final class Itertools {
      * about the value but a {@code ValueError} about the argument, in the four sentences the reference
      * writes, because that is what {@code islice} itself says after its own conversion fails.
      */
-    static PyObject slicing(PyObject[] args, String[] kwNames) {
+    static PyObject slicing(PyType kind, PyObject[] args, String[] kwNames) {
         Arguments.noKeywords("islice()", kwNames);
         Arguments.between("islice", args, kwNames, 2, 4);
         BigInteger start;
@@ -502,7 +560,8 @@ final class Itertools {
                 }
             }
         }
-        return new Islice(args[0], start == null ? BigInteger.ZERO : start, stop, step);
+        return typed(
+                new Islice(args[0], start == null ? BigInteger.ZERO : start, stop, step), kind);
     }
 
     /** One of islice's three counts: {@code None}, a non-negative integer, or the sentence naming it. */
@@ -752,7 +811,7 @@ final class Itertools {
     }
 
     /** {@code compress(data, selectors, /)}: two positional arguments. */
-    static PyObject compressing(PyObject[] args, String[] kwNames) {
+    static PyObject compressing(PyType kind, PyObject[] args, String[] kwNames) {
         Arguments.atMostQualified("compress", args, kwNames, 2);
         PyObject[] values = Arguments.fill(
                 "compress",
@@ -766,7 +825,7 @@ final class Itertools {
         if (values[1] == null) {
             throw Slots.typeError("compress() missing required argument 'selectors' (pos 2)");
         }
-        return new Compress(values[0], values[1]);
+        return typed(new Compress(values[0], values[1]), kind);
     }
 
     /** {@code dropwhile(predicate, iterable)}: the head the predicate takes, then everything. */
@@ -800,10 +859,10 @@ final class Itertools {
     }
 
     /** {@code dropwhile(predicate, iterable, /)}: two positional arguments. */
-    static PyObject dropping(PyObject[] args, String[] kwNames) {
+    static PyObject dropping(PyType kind, PyObject[] args, String[] kwNames) {
         Arguments.noKeywords("dropwhile()", kwNames);
         Arguments.exactly("dropwhile", args, kwNames, 2);
-        return new DropWhile(args[0], args[1]);
+        return typed(new DropWhile(args[0], args[1]), kind);
     }
 
     /** {@code filterfalse(function, iterable)}: the items the predicate rejects, or the false ones. */
@@ -835,10 +894,10 @@ final class Itertools {
     }
 
     /** {@code filterfalse(function, iterable, /)}: two positional arguments. */
-    static PyObject filteringFalse(PyObject[] args, String[] kwNames) {
+    static PyObject filteringFalse(PyType kind, PyObject[] args, String[] kwNames) {
         Arguments.noKeywords("filterfalse()", kwNames);
         Arguments.exactly("filterfalse", args, kwNames, 2);
-        return new FilterFalse(args[0], args[1]);
+        return typed(new FilterFalse(args[0], args[1]), kind);
     }
 
     /** {@code takewhile(predicate, iterable)}: the head the predicate takes, then nothing. */
@@ -872,10 +931,10 @@ final class Itertools {
     }
 
     /** {@code takewhile(predicate, iterable, /)}: two positional arguments. */
-    static PyObject taking(PyObject[] args, String[] kwNames) {
+    static PyObject taking(PyType kind, PyObject[] args, String[] kwNames) {
         Arguments.noKeywords("takewhile()", kwNames);
         Arguments.exactly("takewhile", args, kwNames, 2);
-        return new TakeWhile(args[0], args[1]);
+        return typed(new TakeWhile(args[0], args[1]), kind);
     }
 
     /** {@code starmap(function, iterable)}: the function called with each item unpacked. */
@@ -906,10 +965,10 @@ final class Itertools {
     }
 
     /** {@code starmap(function, iterable, /)}: two positional arguments. */
-    static PyObject starMapping(PyObject[] args, String[] kwNames) {
+    static PyObject starMapping(PyType kind, PyObject[] args, String[] kwNames) {
         Arguments.noKeywords("starmap()", kwNames);
         Arguments.exactly("starmap", args, kwNames, 2);
-        return new StarMap(args[0], args[1]);
+        return typed(new StarMap(args[0], args[1]), kind);
     }
 
     /** {@code zip_longest(*iterables, fillvalue=None)}: the sources kept beside the fill value. */

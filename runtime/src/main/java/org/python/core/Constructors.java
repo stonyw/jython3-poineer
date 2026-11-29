@@ -166,25 +166,25 @@ final class Constructors {
             return Enumerate.calling(args, keywordNames);
         }
         if (type == PyType.ZIP) {
-            return BuiltinCursors.zipping(args, keywordNames);
+            return BuiltinCursors.zipping(type, args, keywordNames);
         }
         if (type == PyType.MAP) {
-            return BuiltinCursors.mapping(args, keywordNames);
+            return BuiltinCursors.mapping(type, args, keywordNames);
         }
         if (type == PyType.FILTER) {
-            return BuiltinCursors.filtering(args, keywordNames);
+            return BuiltinCursors.filtering(type, args, keywordNames);
         }
         if (type == PyType.COUNT) {
             return Itertools.counting(args, keywordNames);
         }
         if (type == PyType.REPEAT) {
-            return Itertools.repeating(args, keywordNames);
+            return Itertools.repeating(type, args, keywordNames);
         }
         if (type == PyType.CYCLE) {
-            return Itertools.cycling(args, keywordNames);
+            return Itertools.cycling(type, args, keywordNames);
         }
         if (type == PyType.CHAIN) {
-            return Itertools.chaining(args, keywordNames);
+            return Itertools.chaining(type, args, keywordNames);
         }
         if (type == PyType.GROUPBY) {
             return Itertools.grouping(args, keywordNames);
@@ -193,7 +193,7 @@ final class Constructors {
             return Itertools.teeOne(args, keywordNames);
         }
         if (type == PyType.ISLICE) {
-            return Itertools.slicing(args, keywordNames);
+            return Itertools.slicing(type, args, keywordNames);
         }
         if (type == PyType.ACCUMULATE) {
             return Itertools.accumulating(args, keywordNames);
@@ -205,19 +205,19 @@ final class Constructors {
             return Itertools.batching(args, keywordNames);
         }
         if (type == PyType.COMPRESS) {
-            return Itertools.compressing(args, keywordNames);
+            return Itertools.compressing(type, args, keywordNames);
         }
         if (type == PyType.DROPWHILE) {
-            return Itertools.dropping(args, keywordNames);
+            return Itertools.dropping(type, args, keywordNames);
         }
         if (type == PyType.FILTERFALSE) {
-            return Itertools.filteringFalse(args, keywordNames);
+            return Itertools.filteringFalse(type, args, keywordNames);
         }
         if (type == PyType.TAKE_WHILE) {
-            return Itertools.taking(args, keywordNames);
+            return Itertools.taking(type, args, keywordNames);
         }
         if (type == PyType.STAR_MAP) {
-            return Itertools.starMapping(args, keywordNames);
+            return Itertools.starMapping(type, args, keywordNames);
         }
         if (type == PyType.ZIP_LONGEST) {
             return Itertools.zipLongest(args, keywordNames);

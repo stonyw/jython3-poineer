@@ -72,9 +72,9 @@ final class BuiltinCursors {
      * among the arguments it counts, which is why {@code zip(1, x=2)} complains about {@code x} and never
      * asks the integer to be walked.
      */
-    static PyObject zipping(PyObject[] args, String[] kwNames) {
+    static PyObject zipping(PyType kind, PyObject[] args, String[] kwNames) {
         boolean strict = strictFlag("zip", args, kwNames);
-        return new Zipped(walked(args, kwNames), strict);
+        return Itertools.typed(new Zipped(walked(args, kwNames), strict), kind);
     }
 
     /**
@@ -86,7 +86,7 @@ final class BuiltinCursors {
      * what makes {@code map(f, x=1)} about {@code x} while {@code map(strict=True)} is about the two
      * arguments that never arrived — and why one Java path serves both spellings.
      */
-    static PyObject mapping(PyObject[] args, String[] kwNames) {
+    static PyObject mapping(PyType kind, PyObject[] args, String[] kwNames) {
         boolean strict = strictFlag("map", args, kwNames);
         int sources = Arguments.positional(args, kwNames);
         if (sources < 2) {
@@ -97,7 +97,7 @@ final class BuiltinCursors {
         for (int i = 1; i < sources; i++) {
             walked[i - 1] = Slots.iterator(args[i]);
         }
-        return new Mapped(function, walked, strict);
+        return Itertools.typed(new Mapped(function, walked, strict), kind);
     }
 
     /**
@@ -108,10 +108,10 @@ final class BuiltinCursors {
      * on the second of the two — so nothing a filter holds is ever called, and {@code filter(1, 1)} is about
      * the {@code int} nobody asked to be walked rather than about the {@code int} nobody called.
      */
-    static PyObject filtering(PyObject[] args, String[] kwNames) {
+    static PyObject filtering(PyType kind, PyObject[] args, String[] kwNames) {
         Arguments.noKeywords("filter()", kwNames);
         Arguments.exactly("filter", args, kwNames, 2);
-        return new Filtered(args[0], Slots.iterator(args[1]));
+        return Itertools.typed(new Filtered(args[0], Slots.iterator(args[1])), kind);
     }
 
     /**
@@ -145,7 +145,7 @@ final class BuiltinCursors {
     }
 
     /** CPython's {@code lz->ittuple} and {@code lz->strict}, the second of them a row can rewrite. */
-    private static final class Zipped extends PyIterator {
+    private static final class Zipped extends Itertools.Cursor {
 
         private final PyIterator[] sources;
 
@@ -158,7 +158,7 @@ final class BuiltinCursors {
         }
 
         @Override
-        public PyObject getAttr(String name) {
+        PyObject nativeRead(String name) {
             return Members.find(this, name);
         }
 
@@ -229,7 +229,7 @@ final class BuiltinCursors {
     }
 
     /** CPython's {@code lz->iters}, {@code lz->func} and {@code lz->strict}. */
-    private static final class Mapped extends PyIterator {
+    private static final class Mapped extends Itertools.Cursor {
 
         private final PyObject function;
         private final PyIterator[] sources;
@@ -244,7 +244,7 @@ final class BuiltinCursors {
         }
 
         @Override
-        public PyObject getAttr(String name) {
+        PyObject nativeRead(String name) {
             return Members.find(this, name);
         }
 
@@ -308,7 +308,7 @@ final class BuiltinCursors {
     }
 
     /** CPython's {@code lz->func} and {@code lz->it}. */
-    private static final class Filtered extends PyIterator {
+    private static final class Filtered extends Itertools.Cursor {
 
         private final PyObject predicate;
 
@@ -325,7 +325,7 @@ final class BuiltinCursors {
         }
 
         @Override
-        public PyObject getAttr(String name) {
+        PyObject nativeRead(String name) {
             return Members.find(this, name);
         }
 

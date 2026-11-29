@@ -6966,3 +6966,37 @@ feature_version 用例由门槛覆盖；正常编译（`featureVersion = -1`）�
 子类 `__slots__` 状态的 pickle 修复留给 pickle 簇。
 
 **门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
+
+## M6-n 切片 21：`itertools`/内建游标类型可派生子类（2026-11-29）
+
+**起点**：切片 20 后 `test_itertools` 7F/36E，其中 32 个 error 全为
+`NotImplementedError: subclassing 'repeat' is not implemented`，覆盖 `repeat`/`zip`/`filter`/
+`filterfalse`/`chain`/`map`/`starmap`/`islice`/`takewhile`/`dropwhile`/`cycle`/`compress`
+的 `SubclassWithKwargsTest.test_keywords_in_subclass`。
+
+**派生白名单**：`Classes.canDeriveFrom` 增 `isCursorType` 的十二个类型；它们的状态全是 Java 字段，
+类语句只添一个字典与自有方法，和 `enumerate` 子类同一形状。
+
+**属性存储**：`Itertools.Cursor` 持有按需创建的 `PyDict`，`getAttr`/`setAttr`/`delAttr`/
+`attributeStore`/`replaceAttributeStore`/`filedByItsClass` 在 `getType() instanceof PyClass` 时
+走 `SubclassValue`（与 `PyEnumSubclass` 同一套读写），其余类型保持原路。`BuiltinCursors` 的
+`Zipped`/`Mapped`/`Filtered` 改为继承 `Itertools.Cursor`，用 `nativeRead` 保留各自
+`Members.find` 的读法。
+
+**构造**：九个 `itertools` 创建函数与三个内建游标创建函数都接一个 `PyType kind`，用
+`Itertools.typed(made, kind)` 把值改写成子类（`reassignedTo`）。`Classes.allocate` 增一条分支，
+把无 `__new__` 的子类导向 `cursorOf`。四个内建游标（`repeat`/`zip`/`map`/`compress`）自己读关键字；
+其余八个位置参数专用的创建函数在子类写了 `__init__` 时丢掉关键字，交给初始化器——这正是参考
+`tp_new` 与 `object_init` 的配合，`class S(cycle): def __init__(self, *a, newarg=None)` 因此接受
+`newarg`。
+
+**`__new__` 行**：九个 `itertools` 游标类型的 `TypeDict` 表新增 `__new__`（`CursorNew` 记录：
+`declaredClass` 校验后调 `cursorOf`），`zip`/`map`/`filter` 的既有行改为把子类传下去；
+`makesItsOwnValues` 增十二个类型，使 `object.__init__` 不再对已消费的参数报 `takes no arguments`。
+`super().__new__(cls, *args)` 由此可达，且 `repeat.__new__(sub, 1, 2)` 直接调用也返回子类值。
+
+**验收**：`test_itertools` 7F/36E→**7F/4E**——32 个派生 error 清零，余项为 4 个 `sys.getsizeof`
+error 与 7 个结果元组复用/弱引用释放失败（均为已具名偏差）。`test_itertools` 逐例与参考比对
+（plain 子类、`__init__` 子类、`__new__` 子类、显式 `__new__` 调用的关键字文案）一致。
+
+**门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
