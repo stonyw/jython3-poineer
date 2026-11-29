@@ -15,6 +15,9 @@
 > [hard-walls-and-deviations.md](hard-walls-and-deviations.md) §3.16 与 `PLAN-progress.md`
 > 「P1 第 4 项」。P1 第 6 项随后做实 PEP 646 星号下标，`test_annotationlib`／`test_typing`／
 > `test_type_params`／`test_genericalias` 四个模块转为可导入（执行级数字见「P1 第 6 项」）。
+> 执行级补充（2026-11-29，M6-n 收口）：`test_email` 1809 例 684F/153E/1S、`test_xpickle`
+> 928 例 176E/58S，两套均已不再挂起（此前在 [exec-census.md](exec-census.md) 记 timeout）；
+> 其剩余失败单独立批 **M6-o**，本轮不做。
 > 仍红的导入缺口按同节具名，其中结构性的是：嵌套格式说明里的二级嵌套字段（`test_fstring`）、
 > CPython 格式的 `co_linetable` 替换（`test_dis`）、`sys.getsizeof`（硬墙第 3 条，
 > `test_marshal`）、其余内建类型拒作基类（`list`／`str` 等，`test_enumerate`／

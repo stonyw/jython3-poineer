@@ -1,4 +1,4 @@
-# Jython 3 整体评估（2026-11-28）
+# Jython 3 整体评估（2026-11-29，M6-n 收口后）
 
 > 本文只做核实与结论：给出当前可用面、待安排的工作、以及**分口径**的完成度估计。
 > 所有数字都来自本机实测；未复测的项标注来源。
@@ -20,6 +20,15 @@
 f-string 语义面）。可导入模块 **259 → 260**（260/297）；363 套执行级普查 **OK 111 → 120**，
 `test_ast` 由 400F/312E 收敛到 1F/3E，`test_tokenize`、`test_fstring`、`test_zipfile` 全绿。
 口径 B 由约 87% 升到约 89%。
+
+**与 2026-11-28 那次评估相比（M6-n 收口，23 片）**：可导入模块维持 **260/297**，口径 B 维持
+**约 89%**——M6-n 收敛的是诊断与容器两簇的既有套件，没有新增模块面，也没有改变 C-ABI 缺口。
+实际变化：`test_patma` 328 例全绿，`test_syntax` 36→1（仅剩模块 doctest），`test_grammar`、
+`test_tstring`、`test_type_comments`、`test_source_encoding`、`test_utf8source`、`test_codeop`、
+`test_named_expressions` 全绿；`test_compile` 56F/2E→48F/2E；`test_itertools` 8F/39E→7F/4E
+（12 个游标类型开放派生）；`test_warnings` 6F→3F；`test_email` 与 `test_xpickle` 不再是挂起
+（分别 1809 例 684F/153E/1S、928 例 176E/58S），执行级 timeout 由 12 降到 10。两套的剩余失败
+已单独立批 **M6-o**，本轮不做。
 
 ## 2. 完成度的构成（权重与打分）
 
@@ -64,15 +73,18 @@ f-string 语义面）。可导入模块 **259 → 260**（260/297）；363 套�
 - 嵌入 API、`-cp` 加载第三方 jar（含 JDBC 驱动）、Python↔Java 双向调用都有可运行 demo
   与 JUnit 门禁。
 
-## 3. 实测证据（2026-11-28，本机）
+## 3. 实测证据（2026-11-28 普查，2026-11-29 M6-n 收口复核）
 
 环境：macOS arm64，JDK 25，默认原生前端，安装产物 `embedding/build/install/jy3`。
-基线：M6-m 切片 3 之后的工作树（`M6-m 3` 提交 + 本次普查）。
+基线：M6-n 切片 23 之后的工作树；标注"2026-11-29"的行是本轮复测，其余沿用 2026-11-28 普查。
 
 | 项 | 命令 | 实测结果 |
 |---|---|---|
-| 完整门禁 | `env -u PYTHONPATH ./gradlew :runtime:test :front-native314:test :embedding:test` | 全绿，JUnit **1966** 例 0F/0E（M6-m 切片 3 提交前实测） |
-| 363 套执行级普查 | 见 [exec-census.md](plan/exec-census.md) | **OK 120 / FAILED 222 / timeout 12 / crash 9** |
+| 完整门禁 | `env -u PYTHONPATH ./gradlew :runtime:test :front-native314:test :embedding:test` | 全绿，JUnit **1966** 例 0F/0E（M6-m 切片 3 提交前实测；M6-n 切片 23 提交前复核全绿） |
+| 363 套执行级普查 | 见 [exec-census.md](plan/exec-census.md) | **OK 120 / FAILED 224 / timeout 10 / crash 9**（2026-11-29 仅复核下列两套，其余沿用 11-28） |
+| M6-n 收口（23 片） | `PLAN-progress.md`「M6-n」各片 | `test_patma` 328 全绿；`test_syntax` 36→1；`test_compile` 56F/2E→48F/2E；`test_itertools` 8F/39E→7F/4E；`test_warnings` 6F→3F |
+| `test_email`（2026-11-29） | `jy3 -m unittest test.test_email` | **1809 例：684F / 153E / 1S**，14.5 s（原挂起：`_parseparam` 的 `str` 索引 O(n²)，PyStr 快路修复后跑完） |
+| `test_xpickle`（2026-11-29） | `jy3 -m unittest test.test_xpickle` | **928 例：176E / 58S**，88 s（原挂起：`Fds` 管道写唤醒缺失，修复后跑完） |
 | 297 名普查 | 遍历 `sys.stdlib_module_names`，跳过 `this`/`antigravity` | **260 OK / 35 ModuleNotFoundError / 0 skip** |
 | `test_fstring` | `jy3 -m test.test_fstring` | **95 例全绿**（0F/0E） |
 | `test_tokenize` | `jy3 -m test.test_tokenize` | **132 例全绿**（0F/0E） |
@@ -154,6 +166,7 @@ f-string 语义面）。可导入模块 **259 → 260**（260/297）；363 套�
 
 | 项 | 现状 | 建议做法 |
 |---|---|---|
+| **M6-o**（单独立批）：`test_email` 684F/153E/1S、`test_xpickle` 176E/58S | 两套已不再挂起（M6-n 切片 23 解掉 `str` 索引 O(n²) 与管道写死锁）；余量是 email 构造器/策略/头解析面与 xpickle 的跨版本协议面 | 本轮不做；下一轮先按失败类别归簇，再切分切片 |
 | `test_asyncio.test_tasks` 余项（25F/16E/2S） | 任务状态机、取消传播、`PyThreadState_Clear` 相关 | 按失败类别逐类归因；能对齐的对齐，JVM 结构性的登记硬墙 |
 | trace 最后 6 例 | `test_13_genexp`×5 依赖临时生成器引用计数归零即时 `close()`；`test_reentrancy` 依赖 `__del__` | 已全部落在硬墙 §1 第 2 条；不再尝试造假值，等 JVM 侧有可用的确定性回收机制再评估 |
 | `test_profile` 1F / `test_cprofile` 3F | 同源于 `marshal` 不能写 code object（stats 键含假帧的 cmd 对象）、缺 `_multiprocessing`、`__del__`/生成器 close 的同步终结 | 前两项可按需补；终结时点归硬墙 |
@@ -228,6 +241,8 @@ jy3 --harness test_sys_settrace | tail -3
 jy3 --harness test_bz2 | tail -3
 jy3 --harness test_lzma | tail -3
 jy3 --harness test_runpy | tail -3
+jy3 -m unittest test.test_email | tail -3
+jy3 -m unittest test.test_xpickle | tail -3
 ```
 
 教程中每个示例的命令与预期输出都在

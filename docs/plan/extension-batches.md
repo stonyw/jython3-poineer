@@ -662,3 +662,31 @@ clinic 的关键字规则没有照做。
 | 7 字典的合并顺序、单次哈希与位置化迭代器 | `PyDict.merge` 只对 exact `dict` 或未覆写 `__iter__` 的来源走快表，`OrderedDict`/自定义视图改按 `keys()` 读取；`setdefault` 走 `computeIfAbsent`（`boolean[]` 标记插入）只哈希一次；update 序列元素失败时给异常追加 `Cannot convert dictionary update sequence element #N to a sequence` 的 note。`PyDict` 新增 `slots`（`dk_nentries`：新键追加、删除留 null 墓碑、`clear` 重置）与身份索引的 `positions`；`HashIterators` 的六个 dict cursor 改读槽位（`at`=`di_pos`、`left`=`di->len`），大小守卫后按方向扫描墓碑，活槽而 `left==0` 抛 `dictionary keys changed during iteration`，越界则静默结束；集合 cursor 仍走快照 | `dict(OrderedDict(...))` 与覆写 `__iter__` 的子类按迭代顺序合并；`test_setdefault_atomic`/`test_setitem_atomic_at_resize` 的 `hash_count` 仍为 1；`for k in d: del d[k]; d[k]=0` 抛 `RuntimeError`；`reversed(d)` 在 `clear` 后停止为 `[]`，重建同尺寸表后抛含 “keys changed” 的 `RuntimeError`。`test_dict` 由 9F/6E 降到 2F/4E（余 `sys.getsizeof` 三例、C API 一例、引用计数/`__del__` 两例） |
 | 8 相等性恒等快路、长度提示与 itertools 语义 | `Slots.compareTrue`、`Sequences.compare`、`PyTuple.eq` 按 `PyObject_RichCompareBool` 先答引用恒等；`Slots.lengthHint` 把 `__length_hint__` 的 `NotImplemented` 当作无估计、吞掉它的 `TypeError` 回落默认值，`bytearray.extend` 先问长度提示；生成器类型补 `__iter__`；`deque` 迭代器变动后 hint 为 0；字典视图 `repr` 按 `Py_ReprEnter` 防递归；`range.__contains__/count/index` 只对 exact `int` 走算术。itertools：`count` 收 `start`/`step` 关键字并保留起始对象按数字协议相加，`repr` 显示下一项、仅整数 1 省略 step；`islice` 的 `None` step 当 1、先跳过再判 stop、越界夹回；`compress` 收关键字；`accumulate(initial=None)` 视为无初值；`repeat` 的 `repr` 显示剩余、负次数归零、无限时 `__length_hint__` 抛 `len() of unsized object` | `tuple`/`deque` 持有同一个 `NaN` 时相等；`list(BadLen())` 与 `b.extend(BadLen())` 都抛 `__len__` 的 `RuntimeError`，`NoneLengthHint` 按无估计处理；`C3(11) in range(10)` 由子类 `__eq__` 决定；`repr(d)` 含自身视图不递归；`count(10, 2.5)` 首项为 `10` 且 `repr` 显示下一项，`count(0,1.0)` 显示 step；`islice(it,3,3)` 消耗三个、`islice(count(),1,10,maxsize)` 只取一个。`test_range`/`test_dictviews`/`test_shelve`/`test_contains`/`test_iterlen`/`test_userlist` 转 OK，`test_itertools` 10F/46E→8F/39E |
 | 9 match 隐藏局部名、`__abc_tpflags__` 与弃用警告 | `Frame.localValues()` 与 `PyFrameLocals` 的 `bound()`/`snapshotKeys()` 跳过编译器隐藏的 `.native_*` 快局部；类创建读取类体 `__abc_tpflags__`，把 CPython 的 `1<<5`/`1<<6` 映射为本运行时的 `SEQUENCE`/`MAPPING`，`array.array` 与 `memoryview` 补 `SEQUENCE`；`~bool` 在运算符与 `bool.__invert__` 上发 `DeprecationWarning`，`Numbers.asIndex` 对 `__index__` 返回 `int` 严格子类发弃用警告 | `locals()` 不再出现 `.native_cap.x`；`class S(collections.abc.Sequence)` 与 `array.array`/`memoryview` 可被 `case [...]` 匹配；`with assertWarns(DeprecationWarning): ~True`；`operator.index(BadInt())` 返回 `1` 并警告。`test_patma` 58F/5E→46F/0E，`test_bool`/`test_index` 转 OK |
+
+### 13.3 M6-n 收口（2026-11-29，23 片）
+
+| 切片 | 内容 | 验收 |
+|---|---|---|
+| 20 `int.__hash__`、`defaultdict` 复制、`groupby`/`tee` | `int.__hash__` 改走 `PyHash.intHash`；`defaultdict` 补 `copy`/`__copy__`/`__or__`/`__ror__`；`GroupBy`/`Grouper` 按 `groupby_next`/`_grouper_next` 重写（初值 null、先算键再落字段、局部快照）；`_grouper`/`_tee`/`_tee_dataobject` 导出且 `_tee` 可调用、`__copy__` 走 `TEE_BOOK`、`_tee` 可弱引用 | `test_itertools` 8F/39E→7F/36E |
+| 21 12 个游标类型开放派生 | `canDeriveFrom` 放开 `repeat`/`zip`/`filter`/`filterfalse`/`chain`/`map`/`starmap`/`islice`/`takewhile`/`dropwhile`/`cycle`/`compress`；`Itertools.Cursor` 带按需字典并走 `SubclassValue`；创建函数接 `PyType kind` 并用 `typed`/`reassignedTo` 改写类型；九个 `itertools` 类型补 `__new__`（`CursorNew`），`zip`/`map`/`filter` 的 `__new__` 改传子类；位置专用创建函数在子类写 `__init__` 时把关键字交给初始化器，`object.__init__` 对这 12 类不再拒绝已消费参数 | `test_itertools` 7F/36E→**7F/4E**（32 个派生 error 清零，余为 `sys.getsizeof`、结果元组复用、弱引用释放等具名偏差） |
+| 22 `warn_explicit` 源行与 `__main__` 例外 | `sourceLine` 只吞 `get_source` 的 `ImportError`；`blessMyLoader` 补 `__spec__ is None and __name__ == '__main__'` 早退与非字典入参的 `None` | `test_warnings` 6F→3F |
+| 23 两处真挂起 | `PyStr` 构造时记 `unitsAreCodePoints`（无代理对），`charIndex`/`between` 走 O(1) 快路，`_parseparam` 不再 O(n²)；`Fds.read` 消费后 `notifyAll`，解除一次写 >64 KiB 时的管道死锁 | `test_email` 1809 例 14.5s（原 >900s 挂起）、`test_xpickle` 928 例 88s（原挂起） |
+
+**收口结论（2026-11-29）**：三个单点的收敛数为 `test_peepholer` 6554→221 blocks、
+datetime `ZoneInfoTest`+`IranTest` 1452→2 examples、`test_inspect` 491→101 blocks。
+编译期诊断/警告 20 套里 14 套全绿，余 5 套为具名墙（`test_compile` 的 bytecode/`co_linetable`、
+`test_syntax` 的 PEG 文案、`test_positional_only_arg` 的内联缓存、`test_eof` 的文件 tokenizer、
+`test_univnewlines` 的 io 定位）加 `test_warnings` 的 3 条终结/`tracemalloc`。容器 16 套里
+7 套全绿，其余余项均为具名偏差（`sys.getsizeof`、gc 跟踪、`__del__` 确定性、ZoneInfo 历史、
+`strftime` 等）。`test_email`／`test_xpickle` 的执行级余量单独立批为 **M6-o**，见 §14。
+
+## 14. M6-o：test_email / test_xpickle 余量（单独立批，2026-11-29）
+
+M6-n 切片 23 让这两套从"挂起"变为"可执行"，余量单独成批，本轮不做。
+
+| 套件 | 实测（2026-11-29） | 余量性质 |
+|---|---|---|
+| `test_email` | 1809 例：**684F / 153E / 1S**，14.5 s | email 包自身的构造器/策略/头解析细节（此前被 `_parseparam` 的 O(n²) 整体挡住，尚未按类别归簇） |
+| `test_xpickle` | 928 例：**176E / 58S**，88 s | xpickle worker 协议与跨版本 pickle 兼容面（此前被管道写死锁整体挡住，尚未按类别归簇） |
+
+下一步：先逐类归簇（先跑 `-v` 取每个 error 的 traceback 首行），再切分切片；未排期。

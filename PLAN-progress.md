@@ -7043,3 +7043,18 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
 收尾状态。
 
 **门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
+
+## M6-n 收口：台账与评分表刷新，M6-o 立批（2026-11-29，文档）
+
+- `docs/plan/exec-census.md`：`test_email` 行由 `timeout` 改为 `FAILED | 1809 | 684 | 153 | 1`，
+  `test_xpickle` 行改为 `FAILED | 928 | 0 | 176 | 58`；表头合计 **OK 120 / FAILED 224 /
+  timeout 10 / crash 9**，并注明本轮只复核这两套、其余沿用 2026-11-28 普查。
+- `docs/plan/regrtest-ledger.md`：导入级台账补执行级交叉注（两套已不挂起、余量入 M6-o）。
+- `docs/assessment.md`：标题与 §3 基线刷新到 M6-n 收口后，§3 增 `test_email`/`test_xpickle`
+  实测行与 M6-n 批量行，363 套口径改为 224/10；§1 增"与 2026-11-28 相比"段（口径 B 维持约 89%，
+  M6-n 只收敛诊断/容器面）；§5 P0 首行登记 **M6-o**；§7 补两条复现命令。
+- `docs/plan/extension-batches.md`：§13.3 记录切片 20–23 与收口结论；§14 立批 **M6-o**
+  （`test_email` 684F/153E/1S、`test_xpickle` 176E/58S，本轮不做，未排期）。
+- `PLAN.md`：M6-n 行补"收口"；新增 M6-o 里程碑行。
+
+**门禁**：本轮只改文档，代码未变，沿用切片 23 的全绿结果。

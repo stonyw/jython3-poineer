@@ -1,26 +1,31 @@
 # regrtest 执行级普查（M6-f 切片 1）
 
 > 2026-11-27 实测（基线），2026-11-27 切片 8 复核，2026-11-28 固化进度时按同一口径重跑
-> （含 M6-m 切片 2–3）。口径：上表 [regrtest-ledger.md](regrtest-ledger.md) 里 433 个模块中
+> （含 M6-m 切片 2–3）；2026-11-29 M6-n 切片 23 复核 `test_email`、`test_xpickle` 两套。
+> 口径：上表 [regrtest-ledger.md](regrtest-ledger.md) 里 433 个模块中
 > **导入 ok 的 363 个**，逐个在 `jy3` 下以 `-m unittest test.<name>` 执行（`JY3_OPTS=-Xmx1g`，
 > cwd 为独立临时目录，单个套件超时 240s）。`FAILED` 记 unittest 汇总的 failures/errors；
 > `no-summary` 表示进程在打印汇总前结束；`crash` 只计 Java 层终止（`jy3: internal error`、
 > `Exception in thread ...: java.*`/`org.python.*`、`OutOfMemoryError`）——测试线程自己的 Python
 > traceback（`Exception in thread Thread-N:`）不算；`timeout` 记 240s 内未打印汇总的进程。
 >
-> **363 套：OK 120 / FAILED 222 / no-summary 0 / crash 9 / timeout 12。**
+> **363 套：OK 120 / FAILED 224 / no-summary 0 / crash 9 / timeout 10。**
 >
 > 较切片 8 复核：OK +9。`test_ast` 400F/312E → 1F/3E，`test_tokenize` 50F/6E → 全绿，
 > `test_zipfile`、`test_urllib*`、`test_abc`、`test_collections`（24F→2F）等转绿或大幅收敛；
-> `test_tstring` 由 crash 转为 17 ran/14F。三个套件的超时由并行采样引起，已串行复核：
-> `test_unparse` 201s 内跑完（3F/3E）改记 FAILED，`test_email`、`test_xpickle` 串行亦挂起，
-> 保持 timeout。`test_compile` 的 `OutOfMemoryError` 发生在测试线程内且汇总仍打印
-> （66F/3E/33S），本表按 FAILED 记。
+> `test_tstring` 由 crash 转为 17 ran/14F。超时套件已串行复核：`test_unparse` 系并行采样引起，
+> 201s 内跑完（3F/3E）改记 FAILED；`test_email`、`test_xpickle` 则是真挂起，经 M6-n 切片 23
+> 修复后跑完（`test_email` 1809 例 684F/153E/1S、`test_xpickle` 928 例 176E/58S，均 240s 内），
+> 两套由 timeout 改记 FAILED（timeout 12→10、FAILED 222→224）。`test_compile` 的
+> `OutOfMemoryError` 发生在测试线程内且汇总仍打印（66F/3E/33S），本表按 FAILED 记。
 >
 > 本表只登记执行结果，不判断余项性质；逐类归因与切片划分见
 > [extension-batches.md](extension-batches.md) §5。非 OK 的 243 套已按共同根因归簇，
-> 见 [failure-clusters.md](failure-clusters.md)（222 FAILED → 25 簇 + 40 套残余；
-> 12 timeout、9 crash 各成一表）。
+> 见 [failure-clusters.md](failure-clusters.md)（224 FAILED → 25 簇 + 40 套残余；
+> 10 timeout、9 crash 各成一表）。
+>
+> 2026-11-29 复核注：本轮只重跑上述两套（M6-n 收口的真挂起），其余行沿用 2026-11-28 普查；
+> `test_email`／`test_xpickle` 的剩余失败已单独立批为 **M6-o**，本轮不做。
 
 | # | 套件 | 状态 | ran | F | E | S |
 |---|---|---|---|---|---|---|
@@ -120,7 +125,7 @@
 | 94 | `test.test_dynamic` | FAILED | 11 | 1 | 2 | 0 |
 | 95 | `test.test_dynamicclassattribute` | OK | 12 | 0 | 0 | 1 |
 | 96 | `test.test_eintr` | OK | 1 | 0 | 0 | 1 |
-| 97 | `test.test_email` | timeout | 0 | 0 | 0 | 0 |
+| 97 | `test.test_email` | FAILED | 1809 | 684 | 153 | 1 |
 | 98 | `test.test_ensurepip` | OK | 32 | 0 | 0 | 0 |
 | 99 | `test.test_enum` | FAILED | 1081 | 6 | 4 | 4 |
 | 100 | `test.test_enumerate` | FAILED | 105 | 7 | 1 | 0 |
@@ -378,7 +383,7 @@
 | 352 | `test.test_xml_etree` | OK | 233 | 0 | 0 | 7 |
 | 353 | `test.test_xml_etree_c` | FAILED | 250 | 0 | 3 | 7 |
 | 354 | `test.test_xmlrpc` | timeout | 0 | 0 | 0 | 0 |
-| 355 | `test.test_xpickle` | timeout | 0 | 0 | 0 | 0 |
+| 355 | `test.test_xpickle` | FAILED | 928 | 0 | 176 | 58 |
 | 356 | `test.test_yield_from` | FAILED | 43 | 0 | 1 | 0 |
 | 357 | `test.test_zipapp` | OK | 36 | 0 | 0 | 0 |
 | 358 | `test.test_zipfile` | OK | 388 | 0 | 0 | 3 |
