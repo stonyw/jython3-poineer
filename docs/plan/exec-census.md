@@ -9,7 +9,7 @@
 > `Exception in thread ...: java.*`/`org.python.*`、`OutOfMemoryError`）——测试线程自己的 Python
 > traceback（`Exception in thread Thread-N:`）不算；`timeout` 记 240s 内未打印汇总的进程。
 >
-> **363 套：OK 123 / FAILED 231 / no-summary 0 / crash 4 / timeout 5。**
+> **363 套：OK 123 / FAILED 233 / no-summary 0 / crash 2 / timeout 5。**
 >
 > 较切片 8 复核：OK +9。`test_ast` 400F/312E → 1F/3E，`test_tokenize` 50F/6E → 全绿，
 > `test_zipfile`、`test_urllib*`、`test_abc`、`test_collections`（24F→2F）等转绿或大幅收敛；
@@ -56,6 +56,14 @@
 > `test_nested_comp`：`NativeCode.newCode` 走 `code.replace()` 时用可见 `co_varnames` 重建而丢掉
 > `.native_*` 隐藏槽（`LOAD_DEREF` 越界）；已在该处保留原始槽表。余下停在内联 async 推导式的
 > `MAP_ADD` 取到空栈值，待下一片。故 OK 122→123、FAILED 230→231、crash 6→4。
+>
+> 2026-11-30 M6-p 切片 5：OOM 簇 3 套中的 `test_shutil`、`test_tarfile` 转 FAILED
+> （225 例 8E/81S；768 例 9F/1E/39S，108s）。根因是 `LzmaModule.Filters.aloneHeaderProblem`
+> 只校验 properties 字节：`tarfile.is_tarfile()` 把普通 tar 头当作 FORMAT_ALONE，文件名
+> `"././@PaxHeader"` 的第 1–4 字节被读成 ~1 GiB 字典，`LZMAInputStream` 直接分配后堆爆。
+> 现按 liblzma 的规则校验字典长度（0/2 的幂/`0xFFFFFFFF` 哨兵/1.5 GiB 上限），其余报
+> "Input format not supported by decoder"。`test_zipimport` 仍 crash：`testZip64LargeFile`
+> 在 1g 堆上造 >4 GiB ZIP，属大输入/流式压缩硬墙。故 FAILED 231→233、crash 4→2。
 
 | # | 套件 | 状态 | ran | F | E | S |
 |---|---|---|---|---|---|---|
@@ -316,7 +324,7 @@
 | 255 | `test.test_setcomps` | FAILED | 2 | 2 | 0 | 0 |
 | 256 | `test.test_shelve` | FAILED | 182 | 12 | 0 | 0 |
 | 257 | `test.test_shlex` | OK | 45 | 0 | 0 | 0 |
-| 258 | `test.test_shutil` | crash | 0 | 0 | 0 | 0 |
+| 258 | `test.test_shutil` | FAILED | 225 | 0 | 8 | 81 |
 | 259 | `test.test_signal` | FAILED | 57 | 9 | 3 | 38 |
 | 260 | `test.test_site` | FAILED | 43 | 7 | 0 | 4 |
 | 261 | `test.test_slice` | OK | 11 | 0 | 0 | 0 |
@@ -349,7 +357,7 @@
 | 288 | `test.test_sys_settrace` | FAILED | 448 | 6 | 0 | 10 |
 | 289 | `test.test_sysconfig` | FAILED | 39 | 5 | 1 | 5 |
 | 290 | `test.test_tabnanny` | OK | 20 | 0 | 0 | 0 |
-| 291 | `test.test_tarfile` | crash | 0 | 0 | 0 | 0 |
+| 291 | `test.test_tarfile` | FAILED | 768 | 9 | 1 | 39 |
 | 292 | `test.test_tempfile` | FAILED | 121 | 4 | 55 | 9 |
 | 293 | `test.test_termios` | OK | 21 | 0 | 0 | 18 |
 | 294 | `test.test_textwrap` | OK | 68 | 0 | 0 | 0 |

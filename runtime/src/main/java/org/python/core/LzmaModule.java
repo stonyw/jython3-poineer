@@ -940,7 +940,32 @@ final class LzmaModule {
 
         /** The 13-byte FORMAT_ALONE header starts with the LZMA1 properties byte. */
         static String aloneHeaderProblem(byte[] data) {
-            return data.length > 0 && badProperties(data[0] & 0xFF) ? FORMAT_ERROR : null;
+            if (data.length == 0) {
+                return null;
+            }
+            if (badProperties(data[0] & 0xFF)) {
+                return FORMAT_ERROR;
+            }
+            if (data.length < 5) {
+                // The properties byte alone is already enough to accept the stream.
+                return null;
+            }
+            // liblzma's alone decoder takes the 32-bit little-endian dictionary size and only
+            // accepts a power of two, the "unknown" sentinel, or 1.5 GiB (its maximum). Anything
+            // else is a format error — and rejecting it here keeps a tar header's filename bytes
+            // from being read as a ~1 GiB dictionary and allocated.
+            long dictSize = Integer.toUnsignedLong(
+                    (data[1] & 0xFF)
+                            | (data[2] & 0xFF) << 8
+                            | (data[3] & 0xFF) << 16
+                            | (data[4] & 0xFF) << 24);
+            boolean known =
+                    dictSize == 0
+                            || dictSize == 0xFFFFFFFFL
+                            || dictSize == 0x60000000L
+                            || (dictSize != 0 && (dictSize & (dictSize - 1)) == 0
+                                    && dictSize <= 0x40000000L);
+            return known ? null : FORMAT_ERROR;
         }
 
         /**

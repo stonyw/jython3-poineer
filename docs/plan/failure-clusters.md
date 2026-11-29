@@ -128,18 +128,20 @@
 > 口径同台账：240s 内未打印 unittest 汇总；§4 主表的分组依据是重跑后最后启动的用例名，
 > 未做 JVM 栈采样，因此「阻塞」与「超线性耗时」按用例语义区分。
 
-## 5. crash 失败簇（原 9 套，2026-11-30 M6-p 切片 4 后余 4 套）
+## 5. crash 失败簇（原 9 套，2026-11-30 M6-p 切片 5 后余 2 套）
 
 > M6-p 修复后 `test_code`（`co_linetable`/`CodeType` 断言转 ValueError）、`test_pydoc`
 > （zipimporter 对 surrogateescape 路径不再抛 `InvalidPathException`）、`test_symtable`
 > （`Symtable.build` 的 `ParseError` 转 `SyntaxError`）三套已能打印汇总；切片 4 又修掉
 > `test_resource`（`setrlimit/getrlimit` 改按 `py2rlim_t`/`cInteger` 语义，转 OK）与
 > `test_unittest`（`property` 子类实例 `__dict__` 的空值、`return` 从 `for` 套 `with`
-> 离开时未先弹迭代器；转 952 例 19F/224E/4S 的 FAILED）。余 4 套：
+> 离开时未先弹迭代器；转 952 例 19F/224E/4S 的 FAILED）。切片 5 修掉 OOM 簇两套：
+> `test_shutil`（225 例 8E/81S）、`test_tarfile`（768 例 9F/1E/39S）——`FORMAT_ALONE` 只校验
+> properties 字节，普通 tar 头的文件名被当成 ~1 GiB 字典并直接分配。余 2 套：
 
 | 簇 | 规模 | 套件 | Java 层错误 |
 |---|---|---|---|
-| OOM（1g 堆） | 3 | `test_shutil`、`test_tarfile`、`test_zipimport` | `java.lang.OutOfMemoryError: Java heap space` |
+| 大输入/流式压缩 | 1 | `test_zipimport` | `testZip64LargeFile` 在 1g 堆上造 >4 GiB ZIP，`ZlibModule.Compress` 全量缓冲后 `OutOfMemoryError` |
 | 内联 async 推导式栈错位 | 1 | `test_coroutines` | `NullPointerException`：`MAP_ADD` 的映射为 null（内联 async 推导式清理后少一层栈值） |
 
 ## 6. 每簇完整套件清单

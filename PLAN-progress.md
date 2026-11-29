@@ -7120,3 +7120,14 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     关闭路径不再崩溃；余下停在 `test_nested_comp` 内联 async 推导式的 `MAP_ADD` 空映射
     （待下一片）。
 - 台账：OK 122→123、FAILED 230→231、crash 6→4；`test_unittest` 由 crash 转 FAILED。
+- 切片 5（OOM 簇 2 套转 FAILED）：
+  - `test_shutil`：`tarfile.is_tarfile()` 打开普通 tar 时，`_lzma` 走 `FORMAT_ALONE`；
+    `Filters.aloneHeaderProblem` 只查 properties 字节，`"././@PaxHeader"` 的第 1–4 字节
+    被读成 ~1 GiB 字典，`LZMAInputStream` 初始化即分配后堆爆。按 liblzma 规则补字典
+    长度校验（0/2 的幂/`0xFFFFFFFF` 哨兵/1.5 GiB 上限），其余报
+    `"Input format not supported by decoder"`。225 例 8E/81S（symlink 与 macOS
+    zero-copy 用例）。
+  - `test_tarfile`：同一根因（大量 `is_tarfile` 调用）。768 例 9F/1E/39S，108s。
+  - `test_lzma` 回归：仍 2F/1S（`decompress` 的 bad-input 与 `needs_input`，既有残余）。
+- 台账：FAILED 231→233、crash 4→2（余 `test_zipimport` 的 >4 GiB ZIP 与 `test_coroutines`
+  的内联 async 推导式）。
