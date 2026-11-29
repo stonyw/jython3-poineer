@@ -37,6 +37,11 @@ final class Itertools {
                             FROM_ITERABLE_DOC,
                             (type, args, kwNames) -> fromIterable(args, kwNames));
 
+    /** {@code _tee}'s one method: {@code tee_copy}, which {@code copy.copy} reaches by name. */
+    private static final Members TEE_BOOK =
+            Members.of(PyType.TEE)
+                    .addNoArgument("__copy__", self -> ((Tee) self).copy());
+
     private static final BigInteger ONE = BigInteger.ONE;
 
     private Itertools() {
@@ -70,6 +75,11 @@ final class Itertools {
         module.set("product", PyType.PRODUCT);
         module.set("combinations", PyType.COMBINATIONS);
         module.set("combinations_with_replacement", PyType.COMBINATIONS_WITH_REPLACEMENT);
+        // The two internal names `test_itertools` imports: the group cursor `groupby` hands out, and
+        // the cache type behind `tee`. `_tee` itself is callable, as `type(tee(x)[0])(y)` expects.
+        module.set("_grouper", PyType.GROUPBY_GROUP);
+        module.set("_tee", PyType.TEE);
+        module.set("_tee_dataobject", PyType.TEE_DATA_OBJECT);
         return module;
     }
 
@@ -139,30 +149,22 @@ final class Itertools {
         return new Chain(args[0]);
     }
 
-    /** {@code groupby}'s "no group yet" marker: a key can never be this object. */
-    private static final PyObject NO_GROUP = new PyObject(PyType.OBJECT) {
-        @Override
-        public String repr() {
-            return "<no group>";
-        }
-    };
-
     /**
      * {@code groupby(iterable, key=None)}: consecutive runs of one key, with a sub-cursor per run.
      *
-     * <p>Both halves read one cursor, which is why a group stops when the parent has moved on: the
-     * reference marks each call to {@code __next__} with a fresh {@code id} object, and a group yields
-     * only while that marker is still the parent's and its key is still the run's. The marker is a Java
-     * identity here for the same reason — {@code is} is what the reference compares.
+     * <p>Both halves read one cursor, and the three fields mirror the reference's {@code currkey},
+     * {@code currvalue} and {@code tgtkey}: {@code null} for {@code currkey} means "nothing read yet",
+     * and {@code null} for {@code tgtkey} means "no group has been handed out". The first call therefore
+     * yields the first group without ever comparing two keys, which is what lets a key class call
+     * {@code next()} on its own group before the group has a name.
      */
     static final class GroupBy extends Cursor {
         private final PyObject keyfunc;
         private final PyIterator source;
-        private PyObject currKey = PyNone.INSTANCE;
-        private PyObject currValue = PyNone.INSTANCE;
-        private PyObject tgtKey = NO_GROUP;
-        private boolean primed;
-        private Object id = new Object();
+        private PyObject currKey;
+        private PyObject currValue;
+        private PyObject tgtKey;
+        private Grouper currGrouper;
 
         GroupBy(PyObject iterable, PyObject keyfunc) {
             super(PyType.GROUPBY);
@@ -171,36 +173,51 @@ final class Itertools {
         }
 
         private boolean sameKey(PyObject left, PyObject right) {
-            return Slots.truth(Slots.compare(CompareOp.EQ, left, right));
+            return Slots.compareTrue(CompareOp.EQ, left, right);
         }
 
         /** Read one item and its key; false when the source ran out. */
-        private boolean advance() {
+        private boolean step() {
             PyObject item = source.nextOrNull();
             if (item == null) {
-                primed = false;
                 return false;
             }
-            currValue = item;
-            currKey = keyfunc == null
+            // The key is computed before either field changes, as `groupby_step` does: a key function
+            // that reads its own group must see the parent still holding "no value" and pull the next
+            // item itself.
+            PyObject newKey = keyfunc == null
                     ? item
                     : Slots.call(keyfunc, new PyObject[] {item}, null);
-            primed = true;
+            currValue = item;
+            currKey = newKey;
             return true;
         }
 
         @Override
         public PyObject nextOrNull() {
-            id = new Object();
-            // The first call always advances: the reference starts with `currkey == tgtkey`, both the
-            // same sentinel, so the loop body runs once before any key has been seen.
-            while (!primed || sameKey(currKey, tgtKey)) {
-                if (!advance()) {
+            currGrouper = null;
+            for (;;) {
+                if (currKey == null) {
+                    // Nothing has been read: fall through to `step`.
+                } else if (tgtKey == null) {
+                    break;
+                } else {
+                    // A user-defined `__eq__` may re-enter this cursor and advance it, so the two keys
+                    // being compared are read into locals first, as the reference's snapshots do.
+                    PyObject tgtkey = tgtKey;
+                    PyObject currkey = currKey;
+                    if (!sameKey(tgtkey, currkey)) {
+                        break;
+                    }
+                }
+                if (!step()) {
                     return null;
                 }
             }
             tgtKey = currKey;
-            return PyTuple.of(currKey, new Grouper(this, tgtKey, id));
+            Grouper grouper = new Grouper(this, tgtKey);
+            currGrouper = grouper;
+            return PyTuple.of(currKey, grouper);
         }
     }
 
@@ -208,25 +225,30 @@ final class Itertools {
     static final class Grouper extends PyIterator {
         private final GroupBy parent;
         private final PyObject tgtKey;
-        private final Object id;
-        private boolean done;
 
-        Grouper(GroupBy parent, PyObject tgtKey, Object id) {
+        Grouper(GroupBy parent, PyObject tgtKey) {
             super(PyType.GROUPBY_GROUP);
             this.parent = parent;
             this.tgtKey = tgtKey;
-            this.id = id;
         }
 
         @Override
         public PyObject nextOrNull() {
-            if (done || parent.id != id || !parent.sameKey(parent.currKey, tgtKey)) {
+            if (parent.currGrouper != this) {
+                return null;
+            }
+            if (parent.currValue == null && !parent.step()) {
+                return null;
+            }
+            // Snapshots again: `__eq__` may advance the parent while the two keys are compared.
+            PyObject tgtkey = tgtKey;
+            PyObject currkey = parent.currKey;
+            if (!parent.sameKey(tgtkey, currkey)) {
                 return null;
             }
             PyObject value = parent.currValue;
-            if (!parent.advance()) {
-                done = true;
-            }
+            parent.currValue = null;
+            parent.currKey = null;
             return value;
         }
     }
@@ -1271,9 +1293,15 @@ final class Itertools {
         private final TeeSource source;
         private int index;
 
-        Tee(TeeSource source) {
+        Tee(TeeSource source, int index) {
             super(PyType.TEE);
             this.source = source;
+            this.index = index;
+        }
+
+        /** {@code tee_copy}: another cursor over the same cache, starting where this one stands. */
+        Tee copy() {
+            return new Tee(source, index);
         }
 
         @Override
@@ -1284,6 +1312,20 @@ final class Itertools {
             }
             return item;
         }
+    }
+
+    /**
+     * {@code tee_fromiterable}: a cursor sharing the cache when the argument already is a tee.
+     *
+     * <p>That sharing is what {@code tee(t1)} means: the new cursor starts at the same position over the
+     * same items, so reading either one does not consume what the other has left.
+     */
+    static Tee teeFromIterable(PyObject iterable) {
+        PyIterator it = Slots.iterator(iterable);
+        if (it instanceof Tee tee) {
+            return tee.copy();
+        }
+        return new Tee(new TeeSource(it), 0);
     }
 
     /**
@@ -1348,11 +1390,18 @@ final class Itertools {
             }
             wanted = count.intValue();
         }
-        TeeSource shared = new TeeSource(Slots.iterator(args[0]));
+        Tee first = teeFromIterable(args[0]);
         PyObject[] cursors = new PyObject[wanted];
         for (int i = 0; i < wanted; i++) {
-            cursors[i] = new Tee(shared);
+            cursors[i] = i == 0 ? first : first.copy();
         }
         return PyTuple.of(cursors);
+    }
+
+    /** {@code _tee(iterable)}: the class itself, over a fresh cache — what {@code type(tee(x)[0])(y)} asks. */
+    static PyObject teeOne(PyObject[] args, String[] kwNames) {
+        Arguments.noKeywords("_tee()", kwNames);
+        Arguments.exactly("_tee", args, kwNames, 1);
+        return teeFromIterable(args[0]);
     }
 }

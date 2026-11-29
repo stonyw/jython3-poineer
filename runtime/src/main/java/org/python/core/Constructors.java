@@ -189,6 +189,9 @@ final class Constructors {
         if (type == PyType.GROUPBY) {
             return Itertools.grouping(args, keywordNames);
         }
+        if (type == PyType.TEE) {
+            return Itertools.teeOne(args, keywordNames);
+        }
         if (type == PyType.ISLICE) {
             return Itertools.slicing(args, keywordNames);
         }

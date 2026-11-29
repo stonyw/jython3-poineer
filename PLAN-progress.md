@@ -6927,3 +6927,42 @@ feature_version 用例由门槛覆盖；正常编译（`featureVersion = -1`）�
 `test_nested` 两个 ERROR 因缺少 `_testinternalcapi.new_instruction_sequence` 而无法在本运行时运行。
 
 **门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
+
+## M6-n 切片 20：整数槽包装的原始哈希、`defaultdict` 的复制/并集与 `groupby`/`tee` 的游标语义（2026-11-29）
+
+**起点**：容器/迭代/序列协议 16 套的基线。`test_defaultdict` 1F/1E，`test_itertools` 8F/39E，
+`test_set` 4F/6E；失败块落在三处真实缺口：`int.__hash__` 未绑定调用递归、`defaultdict` 的
+`copy`/`|` 丢类型、`groupby`/`tee` 的游标语义。
+
+**整数哈希**：`int.__hash__` 的 `wrapper_descriptor` 改走 `long_hash` 的原始值哈希
+（`PyHash.intHash(Numbers.asInteger(self))`），不再调用会被 `PyIntSubclass.hash` 覆写的动态槽。
+于是 `class H(int)` 里 `int.__hash__(self)` 直接答数字的哈希，`dict.fromkeys(map(H, range(n)))`
+不再无限递归。
+
+**`defaultdict`**：按 `defdict_methods` 补 `copy`/`__copy__`/`__or__`/`__ror__`。三者都通过
+`type(self)(default_factory, items)` 构造，因此子类保持自己的类型；`__or__`/`__ror__` 在另一侧
+不是 dict 时回 `NotImplemented`，由 `Slots.binary` 的反射与最终报错接手。`copy` 与
+`dict | defaultdict` 两处都保持工厂，`test_defaultdict` 1F/1E→**OK**。
+
+**`groupby`**：`GroupBy`/`Grouper` 重写为参考 `groupby_next`/`_grouper_next` 的形状——三个字段
+`currKey`/`currValue`/`tgtKey` 以 `null` 表示“未读/未分组”，首个组不再与哨兵比较；`step()` 先算
+键再写字段（`groupby_step` 的次序），比较键之前取本地快照，相等判断走 `Slots.compareTrue` 的
+恒等快路。`_grouper` 只在 `parent.currGrouper == this` 时前进，交出值后把 `currValue`/`currKey`
+一起清空。`test_issue30347_1`/`_2` 与 `test_grouper_reentrant_eq_does_not_crash` 转绿。
+
+**`tee` 与内部名**：模块导出 `_grouper`/`_tee`/`_tee_dataobject` 三个内部名（`test_immutable_types`
+按名导入并检查不可写）；`_tee` 成为可调用类型（`type(tee(x)[0])(y)`），`PyIterator` 补恒等哈希
+（迭代器可进集合）；`tee(tee_obj)` 按 `tee_copy` 共享同一 `TeeSource` 与当前位置，`__copy__` 同样
+复制；`_tee` 实例可被 `weakref.proxy` 引用。
+
+**验收**：`test_itertools` 8F/39E→**7F/36E**，余项为 32 个 C 类型派生 error（`repeat`/`zip`/
+`filter`/`map`/`islice` 等尚无子类存储）、4 个 `sys.getsizeof` error、7 个“结果元组复用”失败；
+`test_set` 4F/6E→**8F/2E**——递归的 4 个 error 变成 `hash_count` 断言失败：`set(d)`/`s.difference(d)`
+未复用 dict 已缓存的长哈希（参考的 `set_update_internal` 有 dict 快路）。
+
+**本切片已知偏差**：结果元组复用（`combinations`/`permutations`/`product`/`cwr`/`zip`/
+`zip_longest`）依赖 `_PyObject_IsUniquelyReferenced`，与引用计数同源；`islice` 的弱引用释放断言
+同理；`set` 从 dict 取元素时二次哈希，是 `HashSet<PyObject>` 未存长哈希的代价；set/frozenset
+子类 `__slots__` 状态的 pickle 修复留给 pickle 簇。
+
+**门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。

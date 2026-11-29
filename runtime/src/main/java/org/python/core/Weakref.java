@@ -125,6 +125,9 @@ final class Weakref {
                 || value instanceof PyMemoryView
                 || value instanceof PyMmap
                 || value instanceof PyGenerator
+                // `_tee` carries a weak list in the reference, which is what `test_itertools` holds a
+                // proxy of before dropping the only strong reference.
+                || value instanceof Itertools.Tee
                 // `types.GenericAlias` carries a weak list in the reference, base and starred alike.
                 || value instanceof PyGenericAlias
                 // `functools.partial` carries a weak list in the reference, base and subclass alike.

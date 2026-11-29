@@ -1431,6 +1431,15 @@ public class PyType extends PyObject {
                     .filedUnder("itertools._tee")
                     .documented("Iterator wrapped to make it copyable.");
 
+    /**
+     * {@code itertools._tee_dataobject}: the shared cache a {@code tee} call builds.
+     *
+     * <p>Nothing here hands one out — the cursors point at a {@link Itertools.TeeSource} — but
+     * {@code test_itertools} imports the name and checks that no attribute can be set on it.
+     */
+    static final PyType TEE_DATA_OBJECT =
+            builtin("_tee_dataobject").filedUnder("itertools._tee_dataobject");
+
     static final PyType ISLICE =
             builtin("islice")
                     .filedUnder("itertools.islice")

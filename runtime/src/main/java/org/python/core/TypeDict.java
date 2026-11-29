@@ -3317,7 +3317,12 @@ final class TypeDict {
         Table table = new Table(owner, into);
         table.raw("__new__", NEW_DOC, TypeDict::intsNew);
         table.wrapper("__repr__", REPR_DOC, TypeDict::integerRepr);
-        table.wrapper("__hash__", HASH_DOC, args -> PyInt.of(args[0].hash()));
+        // `wrap_hashfunc` runs `long_hash` over the embedded value, so a class written under `int`
+        // that overrides `__hash__` still gets the number's hash from `int.__hash__` itself.
+        table.wrapper(
+                "__hash__",
+                HASH_DOC,
+                args -> PyInt.of(PyHash.intHash(Numbers.asInteger(args[0]))));
         table.wrapper("__lt__", LT_DOC, integerComparing(CompareOp.LT));
         table.wrapper("__le__", LE_DOC, integerComparing(CompareOp.LE));
         table.wrapper("__eq__", EQ_DOC, integerComparing(CompareOp.EQ));

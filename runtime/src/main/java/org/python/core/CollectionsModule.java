@@ -52,6 +52,20 @@ final class CollectionsModule {
         namespace.put(
                 PyStr.interned("__repr__"),
                 PyNativeFunction.method("__repr__", CollectionsModule::defaultDictRepr));
+        // `defdict_copy` calls the value's own class with the factory and the entries, which is why a
+        // subclass with the same constructor signature copies as its own type.
+        namespace.put(
+                PyStr.interned("copy"),
+                PyNativeFunction.method("copy", CollectionsModule::defaultDictCopy));
+        namespace.put(
+                PyStr.interned("__copy__"),
+                PyNativeFunction.method("__copy__", CollectionsModule::defaultDictCopy));
+        namespace.put(
+                PyStr.interned("__or__"),
+                PyNativeFunction.method("__or__", CollectionsModule::defaultDictOr));
+        namespace.put(
+                PyStr.interned("__ror__"),
+                PyNativeFunction.method("__ror__", CollectionsModule::defaultDictRor));
         PyClass kind = Classes.declare(
                 "defaultdict", PyTuple.of(PyType.DICT), namespace, PyType.TYPE, new PyObject[0], null);
         // CPython files `default_factory` as a member descriptor: deleting it sets `None` rather than
@@ -119,6 +133,54 @@ final class CollectionsModule {
         }
         PyDict.bodyOf(args[0]).setItem(args[1], value);
         return value;
+    }
+
+    /**
+     * {@code type(self)(self.default_factory, items)}: the copy {@code copy()} and {@code __copy__}
+     * answer with, and the empty start both unions build on.
+     *
+     * <p>The reference calls the value's own class rather than {@code defaultdict}, so a subclass that
+     * keeps the same constructor signature copies as itself.
+     */
+    private static PyObject newDefaultDict(PyObject self, PyObject items) {
+        PyObject factory = Slots.getAttr(self, "default_factory");
+        return Slots.call(
+                self.getType(), new PyObject[] {factory, items}, null);
+    }
+
+    /** {@code D.copy()}: a shallow copy of the same class, factory first. */
+    private static PyObject defaultDictCopy(PyObject[] args, String[] kwNames) {
+        return newDefaultDict(args[0], args[0]);
+    }
+
+    /**
+     * {@code d | other}: {@code other} must be a dict, and the answer is the left operand's class with
+     * its factory — the entries copied from the left, then updated from the right.
+     */
+    private static PyObject defaultDictOr(PyObject[] args, String[] kwNames) {
+        PyObject left = args[0];
+        PyObject right = args[1];
+        if (PyDict.bodyOf(right) == null) {
+            return PyNotImplemented.INSTANCE;
+        }
+        PyObject made = newDefaultDict(left, left);
+        PyDict.bodyOf(made).putAll(PyDict.bodyOf(right));
+        return made;
+    }
+
+    /**
+     * {@code other | d}: the same union with the operands swapped, which is the step
+     * {@code dict | defaultdict} reaches because the right operand is the subclass.
+     */
+    private static PyObject defaultDictRor(PyObject[] args, String[] kwNames) {
+        PyObject self = args[0];
+        PyObject other = args[1];
+        if (PyDict.bodyOf(other) == null) {
+            return PyNotImplemented.INSTANCE;
+        }
+        PyObject made = newDefaultDict(self, other);
+        PyDict.bodyOf(made).putAll(PyDict.bodyOf(self));
+        return made;
     }
 
     /** {@code repr(d)}: {@code defaultdict(<class 'int'>, {...})}, the factory before the entries. */

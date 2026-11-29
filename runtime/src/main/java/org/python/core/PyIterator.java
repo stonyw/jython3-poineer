@@ -52,6 +52,15 @@ public abstract class PyIterator extends PyObject {
     }
 
     /**
+     * Iterators hash by identity, as every C cursor does: {@code {tee(x)[0], ...}} is legal because the
+     * reference leaves {@code tp_hash} at {@code object}'s.
+     */
+    @Override
+    public long hash() {
+        return identityHash();
+    }
+
+    /**
      * {@code tp_iternext} read as an attribute: {@code it.__next__()}, which raises the end rather than
      * signalling it.
      *
