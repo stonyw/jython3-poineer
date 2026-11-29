@@ -24,7 +24,9 @@ public final class ParseError extends RuntimeException {
         /** The last token read was {@code ENDMARKER}, one row past the last physical line. */
         ENDMARKER,
         /** The last token read was the newline the tokenizer fabricated for an unterminated line. */
-        IMPLICIT_NEWLINE
+        IMPLICIT_NEWLINE,
+        /** A lexical refusal reached only because the input ended, e.g. an open string literal. */
+        AT_END_OF_INPUT
     }
 
     private final String typeName;
@@ -117,7 +119,8 @@ public final class ParseError extends RuntimeException {
             text = lineText(source, shape.lineno());
         }
         return new ParseError(shape.typeName(), shape.message(), shape.lineno(), shape.offset(),
-                shape.endLineno(), shape.endOffset(), text, filename);
+                shape.endLineno(), shape.endOffset(), text, filename,
+                e.endsAtInput() ? EndOfInput.AT_END_OF_INPUT : EndOfInput.NONE);
     }
 
     /** Physical line {@code lineno} (1-based) with a trailing newline, or {@code null}. */

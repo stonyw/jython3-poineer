@@ -6013,9 +6013,6 @@ public final class Compiler {
      * deliberately excluded, since identity is the intended test for them.
      */
     private void warnIdentityLiteral(Ast node) {
-        if (warnings == null) {
-            return;
-        }
         List<Object> ops = seq(node.field("ops"));
         List<Object> comparators = seq(node.field("comparators"));
         Ast left = ast(node.field("left"));

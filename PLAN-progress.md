@@ -6832,3 +6832,33 @@ line 0 的编码错误把 end 映射为 `None`，其余错误保持参考的 `-1
 
 **门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
 
+## M6-n 切片 16：交互式未闭合输入、推导式目标提示与 `is` 字面量警告（2026-11-29）
+
+**`PyCF_DONT_IMPLY_DEDENT`**：`Native314AstParser` 新增 0x200 常量。`single` 模式解析成功后，若
+源不以换行结尾且顶层恰为一条复合语句，参考不会隐式补出关闭该块的 DEDENT，因此这条语句始终未
+终止：带 `PyCF_ALLOW_INCOMPLETE_INPUT` 时抛 `_IncompleteInputError`（位置在最后一物理行，offset
+为字符数，`end_offset` 为 -1），否则抛该行行首的 `invalid syntax`。`codeop.compile_command` 的
+首次编译由此报错、补换行后成功，于是返回 `None`。
+
+**未闭合字符串的 EOF 语义**：字符串在换行处结束是硬错误，只有缓冲区耗尽才算未完成。分词器在
+`c == EOF` 时给失败打 `TokenizerException.atEndOfInput()` 标记，映射为
+`ParseError.EndOfInput.AT_END_OF_INPUT`；带 `ALLOW_INCOMPLETE_INPUT` 时转成
+`_IncompleteInputError`。普通/三引号与 f-string（`a = f"""`）都覆盖；`exec` 仍补换行，故
+`'abc\n` 与 `exec` 下的未闭合字符串保持 `unterminated string literal`。
+
+**推导式目标提示**：`listAtom`/`setRest` 统一按 `star_named_expression (',' ...)` 收集元素，逗号
+后直接遇到 `for` 即停，按参考给出三组 `invalid_comprehension` 文案：多元素或尾逗号报
+`did you forget parentheses around the comprehension target?`（跨度从首元素到末元素，尾逗号时到
+逗号为），单个星号元素报 `iterable unpacking cannot be used in comprehension`，字典的 `**` 报
+`dict unpacking cannot be used in dict comprehension`（定位在 `**` token）。
+
+**其它**：`warnIdentityLiteral` 去掉「未收集警告就返回」的提前分支，`is` 字面量警告改为经
+`PyRuntime.issueCompileWarning` 当场发出；`jy3` 交互累积 `from __future__ import ...` 的 future
+标志（含 `barry_as_FLUFL`），后续编译不再丢标志。
+
+**验收**：`test_named_expressions` 1F→**74 例全绿**（`invalid_17`）；`test_codeop`
+1F/2E→**13 例全绿**；`test_future_stmt`、`test_flufl`、`test_index`、`test_keywordonlyarg` 全绿；
+`test_positional_only_arg` 仅余 `test_annotations_constant_fold`（`dis` 依赖字节码内联缓存，
+前端的 `co_code` 目前不写缓存槽）；`test_univnewlines` 仅余 `test_seek`（io 定位，非编译面）。
+
+**门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。

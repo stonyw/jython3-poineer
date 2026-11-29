@@ -52,15 +52,21 @@ public final class TokenizerException extends RuntimeException {
     private final String text;
     private final List<Token> tokens;
     private final ParseShape parseShape;
+    private final boolean atEndOfInput;
 
     public TokenizerException(Kind kind, String message, int row, int offset, String text,
                               List<Token> tokens) {
         this(kind, message, row, offset, text, tokens,
-                defaultShape(kind, message, row, offset, text));
+                defaultShape(kind, message, row, offset, text), false);
     }
 
     public TokenizerException(Kind kind, String message, int row, int offset, String text,
                               List<Token> tokens, ParseShape parseShape) {
+        this(kind, message, row, offset, text, tokens, parseShape, false);
+    }
+
+    private TokenizerException(Kind kind, String message, int row, int offset, String text,
+                              List<Token> tokens, ParseShape parseShape, boolean atEndOfInput) {
         super(message);
         this.kind = kind;
         this.row = row;
@@ -68,6 +74,23 @@ public final class TokenizerException extends RuntimeException {
         this.text = text;
         this.tokens = List.copyOf(tokens);
         this.parseShape = parseShape;
+        this.atEndOfInput = atEndOfInput;
+    }
+
+    /**
+     * The same failure, marked as having been reached only because the input ended.
+     *
+     * <p>An unterminated string is a hard error when a newline ends it but a sign of incomplete
+     * input when the buffer runs out, so the two cases must stay distinguishable.
+     */
+    public TokenizerException atEndOfInput() {
+        return new TokenizerException(kind, getMessage(), row, offset, text, tokens, parseShape,
+                true);
+    }
+
+    /** Whether the failure was reached at end of input rather than at a concrete character. */
+    public boolean endsAtInput() {
+        return atEndOfInput;
     }
 
     /**

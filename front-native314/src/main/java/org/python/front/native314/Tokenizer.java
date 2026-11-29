@@ -982,29 +982,25 @@ public final class Tokenizer {
         while (endQuoteSize != quoteSize) {
             c = nextc();
             if (c == EOF || (quoteSize == 1 && c == '\n')) {
+                boolean endOfInput = c == EOF;
                 cur = start + 1;
                 lineStart = multiLineStart;
                 int detectedLine = lineno;
                 lineno = firstLineno;
 
+                TokenizerException failure;
                 if (modeIndex != 0) {
                     Mode inner = modes[modeIndex];
                     if (inner.quote == quote && inner.quoteSize == quoteSize) {
-                        throw syntaxError(String.format("%c-string: expecting '}'",
+                        failure = syntaxError(String.format("%c-string: expecting '}'",
                                 stringPrefix(inner)));
+                    } else {
+                        failure = unterminatedString(quoteSize, hasEscapedQuote, detectedLine);
                     }
-                }
-
-                if (quoteSize == 3) {
-                    throw syntaxError("unterminated triple-quoted string literal (detected at line "
-                            + detectedLine + ")");
-                } else if (hasEscapedQuote) {
-                    throw syntaxError("unterminated string literal (detected at line "
-                            + detectedLine + "); perhaps you escaped the end quote?");
                 } else {
-                    throw syntaxError("unterminated string literal (detected at line "
-                            + detectedLine + ")");
+                    failure = unterminatedString(quoteSize, hasEscapedQuote, detectedLine);
                 }
+                throw endOfInput ? failure.atEndOfInput() : failure;
             }
             if (c == quote) {
                 endQuoteSize++;
@@ -1196,14 +1192,17 @@ public final class Tokenizer {
                 int detectedLine = lineno;
                 lineno = current.firstLine;
 
+                TokenizerException failure;
                 if (current.quoteSize == 3) {
-                    throw syntaxError(String.format(
+                    failure = syntaxError(String.format(
                             "unterminated triple-quoted %c-string literal (detected at line %d)",
                             stringPrefix(current), detectedLine));
+                } else {
+                    failure = syntaxError(String.format(
+                            "unterminated %c-string literal (detected at line %d)",
+                            stringPrefix(current), detectedLine));
                 }
-                throw syntaxError(String.format(
-                        "unterminated %c-string literal (detected at line %d)",
-                        stringPrefix(current), detectedLine));
+                throw c == EOF ? failure.atEndOfInput() : failure;
             }
 
             if (c == current.quote) {
@@ -1425,6 +1424,21 @@ public final class Tokenizer {
         return (opening == '(' && closing == ')')
                 || (opening == '[' && closing == ']')
                 || (opening == '{' && closing == '}');
+    }
+
+    /** The refusal the reference makes for a string literal that is still open at end of input. */
+    private TokenizerException unterminatedString(int quoteSize, boolean hasEscapedQuote,
+                                                 int detectedLine) {
+        if (quoteSize == 3) {
+            return syntaxError("unterminated triple-quoted string literal (detected at line "
+                    + detectedLine + ")");
+        }
+        if (hasEscapedQuote) {
+            return syntaxError("unterminated string literal (detected at line "
+                    + detectedLine + "); perhaps you escaped the end quote?");
+        }
+        return syntaxError("unterminated string literal (detected at line "
+                + detectedLine + ")");
     }
 
     private TokenizerException syntaxError(String message) {

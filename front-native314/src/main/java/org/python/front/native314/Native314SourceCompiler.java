@@ -62,7 +62,8 @@ public final class Native314SourceCompiler implements SourceCompiler {
         checkFeatureVersion(featureVersion, fileName);
         Ast root;
         try {
-            root = Native314AstParser.parseTree(source, fileName, mode);
+            root = Native314AstParser.parseTree(
+                    source, fileName, mode, flags, Math.max(optimize, 0), featureVersion);
         } catch (ParseError error) {
             throw Native314AstParser.refuse(error);
         }

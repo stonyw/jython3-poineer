@@ -33,9 +33,16 @@ public final class Parser extends ParserExpr {
 
     /** Parses a module against the requested minor version ({@code -1} means this interpreter). */
     public static Ast parse(String source, String filename, int featureVersion) {
+        return parse(source, filename, featureVersion, false);
+    }
+
+    /** Parses a module, letting a {@code CO_FUTURE_BARRY_AS_BDFL} compile flag switch {@code <>} on. */
+    public static Ast parse(
+            String source, String filename, int featureVersion, boolean barryAsFlufl) {
         Loaded loaded = load(source, filename, featureVersion, true);
         loaded.throwLexicalFailure();
         Parser parser = loaded.parser();
+        parser.barryAsFlufl |= barryAsFlufl;
         try {
             return parser.module();
         } catch (Fail fail) {
@@ -51,9 +58,15 @@ public final class Parser extends ParserExpr {
     }
 
     public static Ast parseExpression(String source, String filename, int featureVersion) {
+        return parseExpression(source, filename, featureVersion, false);
+    }
+
+    public static Ast parseExpression(
+            String source, String filename, int featureVersion, boolean barryAsFlufl) {
         Loaded loaded = load(source, filename, featureVersion, false);
         loaded.throwLexicalFailure();
         Parser parser = loaded.parser();
+        parser.barryAsFlufl |= barryAsFlufl;
         try {
             Ast body = parser.expressions();
             parser.expectEndOfInput();
@@ -77,9 +90,15 @@ public final class Parser extends ParserExpr {
     }
 
     public static Ast parseInteractive(String source, String filename, int featureVersion) {
+        return parseInteractive(source, filename, featureVersion, false);
+    }
+
+    public static Ast parseInteractive(
+            String source, String filename, int featureVersion, boolean barryAsFlufl) {
         Loaded loaded = load(source, filename, featureVersion, true);
         loaded.throwLexicalFailure();
         Parser parser = loaded.parser();
+        parser.barryAsFlufl |= barryAsFlufl;
         try {
             List<Object> body = parser.interactive();
             return Ast.node("Interactive", "body", body);
@@ -244,8 +263,7 @@ public final class Parser extends ParserExpr {
             }
         }
 
-        ParseError choose(ParseError parserError) {
-            if (!"SyntaxError".equals(parserError.typeName())) {
+        ParseError choose(ParseError parserError) {            if (!"SyntaxError".equals(parserError.typeName())) {
                 // A non-syntax refusal from the front end (the parser-stack overflow MemoryError)
                 // is decided already; only the two generic syntax sources compete below.
                 return parserError;
@@ -1906,6 +1924,10 @@ public final class Parser extends ParserExpr {
                         offset--;
                     }
                 }
+            }
+            case AT_END_OF_INPUT -> {
+                // A lexical refusal already names the character that opened the construct; the
+                // cursor adjustments above only apply to a generic refusal.
             }
         }
         return new ParseError(error.typeName(), error.msg(), lineno, offset, endLineno, endOffset,

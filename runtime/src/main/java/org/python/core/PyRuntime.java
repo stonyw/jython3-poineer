@@ -1919,6 +1919,12 @@ public final class PyRuntime {
         return compileUnit(source, fileName, mode, 0, optimize, -1);
     }
 
+    /** The same, with the {@code __future__} bits a prompt session has already seen. */
+    public static PyCode compileLauncherUnit(
+            String source, String fileName, String mode, int flags, int optimize) {
+        return compileUnit(source, fileName, mode, flags, optimize, -1);
+    }
+
     /** The same for bytes, so that a script's encoding declaration decodes itself. */
     public static PyCode compileLauncherBytes(
             byte[] source, String fileName, String mode, int optimize) {

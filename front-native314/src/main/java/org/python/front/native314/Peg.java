@@ -210,6 +210,15 @@ public abstract class Peg {
 
     // ------------------------------------------------------------- errors
 
+    /** Builds a refusal located at an AST node, converting its byte columns to character columns. */
+    protected ParseError errorAt(Ast node, String typeName, String message) {
+        int row = node.lineno();
+        int endRow = node.endLineno();
+        return new ParseError(typeName, message, row,
+                charCol(row, node.colOffset()) + 1, endRow, charCol(endRow, node.endColOffset()),
+                ParseError.lineText(source, row), filename);
+    }
+
     /**
      * Builds a refusal located at {@code token}, with 1-based character columns and a closing
      * position. Mirrors {@code RAISE_SYNTAX_ERROR}.
@@ -240,6 +249,18 @@ public abstract class Peg {
     protected ParseError errorWithoutEnd(String typeName, String message, Token token) {
         return new ParseError(typeName, message, token.startRow(), token.startCol() + 1,
                 token.startRow(), -1, ParseError.lineText(source, token.startRow()), filename);
+    }
+
+    /**
+     * Builds a refusal spanning {@code first}'s start through a byte column, which is
+     * {@code RAISE_SYNTAX_ERROR_KNOWN_RANGE} when the right side is a node or token end.
+     */
+    protected ParseError errorRange(String typeName, String message, Ast first,
+                                    int endRow, int endColByte) {
+        int row = first.lineno();
+        return new ParseError(typeName, message, row, charCol(row, first.colOffset()) + 1,
+                endRow, charCol(endRow, endColByte) + 1,
+                ParseError.lineText(source, row), filename);
     }
 
     /**

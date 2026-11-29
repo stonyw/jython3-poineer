@@ -180,10 +180,82 @@ abstract class ParserExpr extends Peg {
             }
             Ast value = expression();
             if (isOp(":=")) {
-                throw Fail.INSTANCE;
+                // invalid_named_expression: an expression other than a NAME cannot be the target.
+                throw errorAt(value, "SyntaxError",
+                        "cannot use assignment expressions with " + exprName(value));
             }
             return value;
         });
+    }
+
+    /** {@code _PyPegen_get_expr_name}, the noun the walrus refusal names its left side with. */
+    private static String exprName(Ast expression) {
+        switch (expression.kind()) {
+            case "Attribute":
+                return "attribute";
+            case "Subscript":
+                return "subscript";
+            case "Starred":
+                return "starred";
+            case "Name":
+                return "name";
+            case "List":
+                return "list";
+            case "Tuple":
+                return "tuple";
+            case "Lambda":
+                return "lambda";
+            case "Call":
+                return "function call";
+            case "BoolOp":
+            case "BinOp":
+            case "UnaryOp":
+                return "expression";
+            case "GeneratorExp":
+                return "generator expression";
+            case "Yield":
+            case "YieldFrom":
+                return "yield expression";
+            case "Await":
+                return "await expression";
+            case "ListComp":
+                return "list comprehension";
+            case "SetComp":
+                return "set comprehension";
+            case "DictComp":
+                return "dict comprehension";
+            case "Dict":
+                return "dict literal";
+            case "Set":
+                return "set display";
+            case "JoinedStr":
+            case "FormattedValue":
+                return "f-string expression";
+            case "Constant": {
+                Object value = expression.field("value");
+                if (value == null) {
+                    return "None";
+                }
+                if (Boolean.TRUE.equals(value)) {
+                    return "True";
+                }
+                if (Boolean.FALSE.equals(value)) {
+                    return "False";
+                }
+                if (value == Ast.ELLIPSIS) {
+                    return "ellipsis";
+                }
+                return "literal";
+            }
+            case "Compare":
+                return "comparison";
+            case "IfExp":
+                return "conditional expression";
+            case "NamedExpr":
+                return "named expression";
+            default:
+                return "expression";
+        }
     }
 
     /** {@code assignment_expression}: only the walrus form, used inside comprehensions. */
@@ -776,34 +848,48 @@ abstract class ParserExpr extends Peg {
         if (eatOp("]")) {
             return at(Ast.node("List", "elts", List.of(), "ctx", Ast.node("Load")), start);
         }
-        if (isOp("*")) {
-            List<Object> elts = new ArrayList<>();
-            elts.add(starNamedExpression());
-            while (eatOp(",")) {
-                if (isOp("]")) {
-                    break;
-                }
-                elts.add(starNamedExpression());
-            }
-            expectOp("]");
-            return at(Ast.node("List", "elts", elts, "ctx", Ast.node("Load")), start);
-        }
-        Ast first = namedExpression();
-        if (startsCompFor()) {
-            List<Object> generators = forIfClauses();
-            expectOp("]");
-            return at(Ast.node("ListComp", "elt", first, "generators", generators), start);
-        }
         List<Object> elts = new ArrayList<>();
-        elts.add(first);
+        elts.add(starNamedExpression());
+        boolean sawComma = false;
+        int lastComma = -1;
         while (eatOp(",")) {
-            if (isOp("]")) {
+            sawComma = true;
+            lastComma = pos - 1;
+            if (isOp("]") || startsCompFor()) {
                 break;
             }
             elts.add(starNamedExpression());
         }
+        if (startsCompFor()) {
+            if (elts.size() == 1 && !sawComma) {
+                Ast elt = (Ast) elts.get(0);
+                if ("Starred".equals(elt.kind())) {
+                    throw errorRange("SyntaxError",
+                            "iterable unpacking cannot be used in comprehension", elt,
+                            elt.endLineno(), elt.endColOffset());
+                }
+                List<Object> generators = forIfClauses();
+                expectOp("]");
+                return at(Ast.node("ListComp", "elt", elt, "generators", generators), start);
+            }
+            throw comprehensionTargetHint(elts, lastComma, sawComma);
+        }
         expectOp("]");
         return at(Ast.node("List", "elts", elts, "ctx", Ast.node("Load")), start);
+    }
+
+    /** The hint the reference gives a display whose elements are mistaken for a comprehension. */
+    private ParseError comprehensionTargetHint(List<Object> elts, int lastComma, boolean sawComma) {
+        Ast first = (Ast) elts.get(0);
+        if (elts.size() == 1 && sawComma) {
+            return errorRange("SyntaxError",
+                    "did you forget parentheses around the comprehension target?", first,
+                    endRow(lastComma), endCol(lastComma));
+        }
+        Ast last = (Ast) elts.get(elts.size() - 1);
+        return errorRange("SyntaxError",
+                "did you forget parentheses around the comprehension target?", first,
+                last.endLineno(), last.endColOffset());
     }
 
     private Ast braceAtom() {
@@ -813,18 +899,33 @@ abstract class ParserExpr extends Peg {
             return at(Ast.node("Dict", "keys", List.of(), "values", List.of()), start);
         }
         if (isOp("**")) {
+            int marker = mark();
             advance();
             List<Object> keys = new ArrayList<>();
             List<Object> values = new ArrayList<>();
             keys.add(null);
             values.add(bitwiseOr());
+            if (startsCompFor()) {
+                throw error("SyntaxError",
+                        "dict unpacking cannot be used in dict comprehension", toks[marker]);
+            }
             return dictRest(start, keys, values);
         }
         if (isOp("*")) {
             return setRest(start, List.of(starNamedExpression()));
         }
+        int elementMark = mark();
         Ast first = expression();
+        boolean bareWalrus = isOp(":=");
+        if (bareWalrus) {
+            // A dict key is `expression`, but a set element may be a walrus.
+            reset(elementMark);
+            first = namedExpression();
+        }
         if (eatOp(":")) {
+            if (bareWalrus) {
+                throw errorAt(first, "SyntaxError", "invalid syntax");
+            }
             Ast value = expression();
             if (startsCompFor()) {
                 List<Object> generators = forIfClauses();
@@ -868,11 +969,29 @@ abstract class ParserExpr extends Peg {
 
     private Ast setRest(int start, List<Object> first) {
         List<Object> elts = new ArrayList<>(first);
+        boolean sawComma = false;
+        int lastComma = -1;
         while (eatOp(",")) {
-            if (isOp("}")) {
+            sawComma = true;
+            lastComma = pos - 1;
+            if (isOp("}") || startsCompFor()) {
                 break;
             }
             elts.add(starNamedExpression());
+        }
+        if (startsCompFor()) {
+            if (elts.size() == 1 && !sawComma) {
+                Ast elt = (Ast) elts.get(0);
+                if ("Starred".equals(elt.kind())) {
+                    throw errorRange("SyntaxError",
+                            "iterable unpacking cannot be used in comprehension", elt,
+                            elt.endLineno(), elt.endColOffset());
+                }
+                List<Object> generators = forIfClauses();
+                expectOp("}");
+                return at(Ast.node("SetComp", "elt", elt, "generators", generators), start);
+            }
+            throw comprehensionTargetHint(elts, lastComma, sawComma);
         }
         expectOp("}");
         return at(Ast.node("Set", "elts", elts), start);
@@ -2304,13 +2423,61 @@ abstract class ParserExpr extends Peg {
         for (int alternative = 0; alternative < 5; alternative++) {
             reset(start);
             try {
-                return parametersAlternative(alternative, lambda);
+                Ast parameters = parametersAlternative(alternative, lambda);
+                // A parameter list ends at ')' or, for lambda/def annotations, ':' or '->'.
+                // Anything else means this shape stopped early and another may still fit.
+                if (isOp(")") || isOp(":") || isOp("->")) {
+                    return parameters;
+                }
             } catch (Fail fail) {
                 // try the next shape
             }
         }
         reset(start);
+        diagnoseParameterOrder(lambda);
         throw Fail.INSTANCE;
+    }
+
+    /**
+     * {@code invalid_parameters}: a positional parameter without a default after one with a
+     * default. The five shapes above already refuse the input; this names the reason, scanning
+     * only the positional region (a bare {@code *} starts a keyword-only section where the
+     * ordering is free).
+     */
+    private void diagnoseParameterOrder(boolean lambda) {
+        int start = mark();
+        boolean sawDefault = false;
+        try {
+            for (;;) {
+                int saved = mark();
+                Token name = tok();
+                try {
+                    param(lambda, ParamKind.WITH_DEFAULT, new ArrayList<>());
+                    sawDefault = true;
+                } catch (Fail withDefault) {
+                    reset(saved);
+                    try {
+                        param(lambda, ParamKind.NO_DEFAULT, new ArrayList<>());
+                        if (sawDefault) {
+                            throw errorSpan("SyntaxError",
+                                    "parameter without a default follows parameter with a default",
+                                    name, name);
+                        }
+                    } catch (Fail withoutDefault) {
+                        // A slash ends the positional-only section and is not a parameter.
+                        if (eatOp("/")) {
+                            if (!eatOp(",")) {
+                                break;
+                            }
+                            continue;
+                        }
+                        break;
+                    }
+                }
+            }
+        } finally {
+            reset(start);
+        }
     }
 
     private Ast parametersAlternative(int alternative, boolean lambda) {

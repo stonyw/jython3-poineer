@@ -115,6 +115,14 @@ public final class jy3 {
      */
     private static final String COMPILER_PROPERTY = FrontEnd.COMPILER_PROPERTY;
 
+    /** {@code CO_FUTURE_BARRY_AS_BDFL}: the one future bit whose effect is in the grammar. */
+    private static final int CO_FUTURE_BARRY_AS_BDFL = 0x400000;
+
+    /** The future bits a prompt session carries from one line to the next. */
+    private static final int FUTURE_FLAGS_MASK =
+            16 | 131072 | 262144 | 524288 | 1048576 | 2097152 | CO_FUTURE_BARRY_AS_BDFL
+                    | 8388608 | 16777216;
+
     /** The compiler this process installed, and the cache form that pairs with it. */
     private static SourceCompiler sourceCompiler;
 
@@ -620,6 +628,7 @@ public final class jy3 {
         BufferedReader reader =
                 new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
         StringBuilder pending = new StringBuilder();
+        int futureFlags = 0;
         while (true) {
             String line;
             try {
@@ -631,7 +640,7 @@ public final class jy3 {
                 // End of input: whatever is pending is the last statement, flushed the way a blank
                 // line would have ended it.
                 if (pending.length() > 0) {
-                    runPrompt(pending + "\n", optimize);
+                    runPrompt(pending + "\n", optimize, futureFlags);
                 }
                 return status;
             }
@@ -645,10 +654,15 @@ public final class jy3 {
             }
             String source = pending.toString();
             try {
-                PyCode code = PyRuntime.compileLauncherUnit(source, "<stdin>", "single", optimize);
+                PyCode code = PyRuntime.compileLauncherUnit(
+                        source, "<stdin>", "single", futureFlags, optimize);
                 if (waitsForBlankLine(source) && !line.isBlank()) {
                     continue;
                 }
+                // The reference keeps a PyCompilerFlags struct across prompt lines: a future
+                // import typed at the prompt governs the lines after it.
+                futureFlags |= code.flags() & FUTURE_FLAGS_MASK;
+                futureFlags |= futureFlagsOf(source);
                 PyRuntime.execMain(code, "<stdin>");
                 pending.setLength(0);
             } catch (PyRaise raised) {
@@ -663,10 +677,29 @@ public final class jy3 {
         }
     }
 
+    /** The future bits a prompt line's own text declares; the code object carries the rest. */
+    private static int futureFlagsOf(String source) {
+        int flags = 0;
+        for (String line : source.split("\n", -1)) {
+            String text = line.strip();
+            String prefix = "from __future__ import ";
+            if (!text.startsWith(prefix)) {
+                continue;
+            }
+            for (String name : text.substring(prefix.length()).split(",")) {
+                if (name.strip().startsWith("barry_as_FLUFL")) {
+                    flags |= CO_FUTURE_BARRY_AS_BDFL;
+                }
+            }
+        }
+        return flags;
+    }
+
     /** Compile and run one completed unit, reporting an error the way the prompt does. */
-    private static void runPrompt(String source, int optimize) {
+    private static void runPrompt(String source, int optimize, int futureFlags) {
         try {
-            PyCode code = PyRuntime.compileLauncherUnit(source, "<stdin>", "single", optimize);
+            PyCode code = PyRuntime.compileLauncherUnit(
+                    source, "<stdin>", "single", futureFlags, optimize);
             PyRuntime.execMain(code, "<stdin>");
         } catch (PyRaise raised) {
             reportPromptError(raised);
