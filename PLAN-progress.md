@@ -7000,3 +7000,27 @@ error 与 7 个结果元组复用/弱引用释放失败（均为已具名偏差�
 （plain 子类、`__init__` 子类、`__new__` 子类、显式 `__new__` 调用的关键字文案）一致。
 
 **门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
+
+## M6-n 切片 22：`warnings.warn_explicit` 的源行回退与 `__main__` 例外（2026-11-29）
+
+**起点**：切片 21 后 `test_warnings` 6F，其中 `CWarnExplicitMainTests.test_command`/
+`test_module`/`test_script` 三条都在 `warn_explicit(..., module_globals=globals())` 上失败：
+`-c`/脚本的 `__main__` 既没有 `__spec__` 也没有可读源码，参考实现安静地省掉源行，这里却把
+`BuiltinImporter.get_source('__main__')` 的 `ImportError` 抛了出来（`test_module`），或把
+"Module globals is missing a __spec__.loader" 的 `DeprecationWarning` 显示出来（`test_command`/
+`test_script`）。
+
+**源行**：`WarningsModule.sourceLine` 调 `loader.get_source` 后捕获 `PyRaise`，仅当它是
+`ImportError` 时清掉并返回 `null` 源行——`_warnings.c` 的 `get_source_line` 只清这一种，其余异常
+照常冒泡（`RuntimeError` 在参考里确实穿透）。
+
+**bless_my_loader**：`WarningsModule.blessMyLoader` 补参考 `importlib._bootstrap_external.
+bless_my_loader` 的两处早退：(a) `module_globals` 不是字典时返回 `None`（"an empty dictionary ...
+cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接返回 `__loader__`，
+脚本/REPL 的 `__main__` 因此不再为它从未有过的 `__spec__` 发 `DeprecationWarning`。
+
+**验收**：`test_warnings` 6F→**3F**（余 `test_finalization`/`test_late_resource_warning` 的引用计数
+终结、`test_tracemalloc` 的 `tracemalloc` 记账，均为已具名偏差）。`test_builtin`/`test_enumerate`
+与切片 21 前一致（无回归）。
+
+**门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。

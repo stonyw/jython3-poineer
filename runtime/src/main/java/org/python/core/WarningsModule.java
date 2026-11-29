@@ -446,7 +446,17 @@ final class WarningsModule {
         if (getSource == null) {
             return null;
         }
-        PyObject source = Slots.call(getSource, new PyObject[] {moduleName}, null);
+        PyObject source;
+        try {
+            source = Slots.call(getSource, new PyObject[] {moduleName}, null);
+        } catch (PyRaise failure) {
+            // `get_source_line` clears an `ImportError` and nothing else: a loader that does not know
+            // the module says so that way, while any other failure is the caller's to see.
+            if (!failure.value().matches(ExceptionTypes.IMPORT_ERROR)) {
+                throw failure;
+            }
+            return null;
+        }
         if (source == PyNone.INSTANCE) {
             return null;
         }
@@ -473,8 +483,22 @@ final class WarningsModule {
      */
     private static PyObject blessMyLoader(PyObject moduleGlobals) {
         PyDict globals = PyDict.bodyOf(moduleGlobals);
+        if (globals == null) {
+            // "an empty dictionary ... cannot raise", and neither can a non-dictionary: both answer
+            // "no loader" rather than refusing a warning that has nothing to do with them.
+            return PyNone.INSTANCE;
+        }
         PyObject loader = globals.get(PyStr.interned("__loader__"));
         PyObject spec = globals.get(PyStr.interned("__spec__"));
+        // The `__main__` module of a script or the REPL has `__spec__` set to None, and the reference
+        // returns its loader before the disagreement below is even considered — which is why running a
+        // script does not warn about the `__spec__` its own `__main__` never had.
+        PyObject name = globals.get(PyStr.interned("__name__"));
+        if (spec == PyNone.INSTANCE
+                && name instanceof PyStr text
+                && "__main__".equals(text.getValue())) {
+            return loader == null ? PyNone.INSTANCE : loader;
+        }
         if (loader == null || loader == PyNone.INSTANCE) {
             if (spec == null) {
                 return PyNone.INSTANCE;
