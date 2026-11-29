@@ -147,7 +147,12 @@ public final class Parser extends ParserExpr {
             return args;
         }
         boolean starred = false;
+        boolean keywords = false;
         while (true) {
+            if (keywords) {
+                // Nothing may follow a `**` marker.
+                throw Fail.INSTANCE;
+            }
             int marker = 0;
             if (isOp("**")) {
                 advance();
@@ -156,11 +161,15 @@ public final class Parser extends ParserExpr {
                 advance();
                 marker = 1;
             }
-            if (starred && marker == 0) {
+            if (starred && marker == 1) {
+                // A `*` marker already made the rest starred; a second one is malformed.
                 throw Fail.INSTANCE;
             }
             if (marker > 0) {
                 starred = true;
+            }
+            if (marker == 2) {
+                keywords = true;
             }
             args.add(expression());
             if (!eatOp(",")) {
@@ -448,6 +457,7 @@ public final class Parser extends ParserExpr {
         if (isName("async")) {
             int start = mark();
             advance();
+            requireFeature(5, "Async functions and statements are");
             if (isName("def")) {
                 return functionDef(true, List.of(), start);
             }
@@ -494,6 +504,7 @@ public final class Parser extends ParserExpr {
         if (isName("async")) {
             int start = mark();
             advance();
+            requireFeature(5, "Async functions and statements are");
             if (!isName("def")) {
                 throw Fail.INSTANCE;
             }

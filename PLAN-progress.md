@@ -6892,3 +6892,22 @@ missed a comma?`；`check_subscripter`：集合、生成器、lambda、模板串
 字节码内联缓存，均不在编译诊断簇内。
 
 **门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
+## M6-n 切片 18：类型注释与 feature_version 语法门槛（2026-11-29）
+
+**类型注释**：`ast.parse(..., type_comments=True)`（`PyCF_TYPE_COMMENTS`）在解析成功后重读分词器
+保留的注释 token，按物理行挂到节点上。函数取头部行（`#` 之前已出现 `)` 才算，避免抢走参数的
+注释）或紧随其后的整行 `# type:` 注释，二者同时出现报 `Cannot have two type comments on def
+<name>`；`for`/`async for`/`with`/`async with`/`assign` 取本行注释；参数（posonly/普通/kwonly/
+vararg/kwarg）取本行注释。无人认领的 `# type:`（如 `pass  # type: int`、`# type: ignoreé`、
+`# type: ignorewhatever`）报 `SyntaxError`；真正的 `# type: ignore`/`ignore[...]`/`ignore=...`/
+`ignore ...` 仍归 `TypeIgnore`。带类型注释的参数在 `feature_version < 8` 下报错。
+
+**feature_version 门槛**：`async def/for/with` 需 3.5，异步推导式需 3.6，`@` 矩阵乘需 3.5，
+数字下划线需 3.6（扫描 NUMBER token），参数类型注释需 3.8。`func_type` 模式修正星号规则：
+`(int, *str, *Any)`（重复 `*`）与 `(int, **str, Any)`（`**` 之后还有参数）都拒绝，
+`(*int, **str)` 保留。
+
+**验收**：`test_type_comments` 14F→**18 例全绿**（skipped=1）。`test_async*`/`test_matmul` 等
+feature_version 用例由门槛覆盖；正常编译（`featureVersion = -1`）不受影响。
+
+**门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。

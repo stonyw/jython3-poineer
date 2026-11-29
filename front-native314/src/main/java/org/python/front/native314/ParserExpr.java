@@ -475,6 +475,7 @@ abstract class ParserExpr extends Peg {
                 if (isOp("*")) {
                     op = "Mult";
                 } else if (isOp("@")) {
+                    requireFeature(5, "The '@' operator is");
                     op = "MatMult";
                 } else if (isOp("/")) {
                     op = "Div";
@@ -1006,6 +1007,7 @@ abstract class ParserExpr extends Peg {
         while (true) {
             boolean async = false;
             if (isName("async") && isNameAt(1, "for")) {
+                requireFeature(6, "Asynchronous comprehensions are");
                 advance();
                 async = true;
             }

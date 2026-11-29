@@ -1,7 +1,11 @@
 package org.python.front.native314;
 
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import org.python.core.AstParser;
 import org.python.core.SourceRefused;
 
@@ -159,6 +163,13 @@ public final class Native314AstParser implements AstParser {
             throw incompleteInteractive(
                     source, fileName, (flags & ALLOW_INCOMPLETE_INPUT) != 0);
         }
+        if (featureVersion >= 0 && featureVersion < 6 && hasUnderscoredNumber(source)) {
+            throw new ParseError("SyntaxError", "invalid decimal literal", 1, 1, 1, 1, null,
+                    fileName);
+        }
+        if ((flags & TYPE_COMMENTS) != 0 && "exec".equals(mode)) {
+            attachTypeComments(source, tree, fileName, featureVersion);
+        }
         if ((flags & OPTIMIZED_AST) != 0) {
             AstOptimizer.fold(tree, Math.max(optimize, 0), false);
         }
@@ -259,6 +270,200 @@ public final class Native314AstParser implements AstParser {
             }
         }
         return comment.substring(i);
+    }
+
+    // ================================================================ type comments
+
+    /** Whether any numeric token carries an underscore, which needs Python 3.6. */
+    private static boolean hasUnderscoredNumber(String source) {
+        try {
+            for (Token token : Tokenizer.tokenize(source)) {
+                if (token.type() == Tokens.NUMBER && token.string().indexOf('_') >= 0) {
+                    return true;
+                }
+            }
+        } catch (TokenizerException ignored) {
+            // The parse already succeeded, so a tokenizer refusal here is not the answer.
+        }
+        return false;
+    }
+
+    /**
+     * Attaches {@code # type:} comments to the nodes the reference allows, when asked.
+     *
+     * <p>The tokenizer keeps comment tokens even though the parser skips them, so this re-reads them
+     * after the parse and matches each by physical line: a function takes the comment after its
+     * header (or the standalone comment on the next line), statement kinds take the one on their own
+     * line, and each parameter takes the one on its line. A comment nothing claims is a misplaced
+     * type comment, which is an error rather than a silent no-op.
+     */
+    private static void attachTypeComments(String source, Ast tree, String fileName,
+                                           int featureVersion) {
+        List<Token> tokens;
+        try {
+            tokens = Tokenizer.tokenize(source);
+        } catch (TokenizerException error) {
+            return;
+        }
+        Map<Integer, String> comments = new LinkedHashMap<>();
+        for (Token token : tokens) {
+            if (token.type() != Tokens.COMMENT) {
+                continue;
+            }
+            String tag = typeCommentTag(token.string());
+            if (tag != null) {
+                comments.putIfAbsent(token.startRow(), tag);
+            }
+        }
+        if (comments.isEmpty()) {
+            return;
+        }
+        List<String> lines = List.of(source.split("\n", -1));
+        Set<Integer> used = new HashSet<>();
+        walkTypeComments(tree, comments, used, lines, fileName);
+        for (Integer line : comments.keySet()) {
+            if (!used.contains(line)) {
+                String text = line <= lines.size() ? lines.get(line - 1) : null;
+                throw new ParseError("SyntaxError", "invalid syntax", line, 0, line, 0, text,
+                        fileName);
+            }
+        }
+        if (featureVersion >= 0 && featureVersion < 8 && hasArgumentTypeComment(tree)) {
+            throw new ParseError("SyntaxError",
+                    "Type comments on function arguments are only supported in Python 3.8 "
+                            + "and greater", 1, 0, 1, 0, null, fileName);
+        }
+    }
+
+    private static void walkTypeComments(Ast node, Map<Integer, String> comments,
+                                         Set<Integer> used, List<String> lines, String fileName) {
+        switch (node.kind()) {
+            case "FunctionDef", "AsyncFunctionDef" -> {
+                int line = node.lineno();
+                String inline = comments.get(line);
+                boolean inlineOk = inline != null && !used.contains(line)
+                        && headerEndsBeforeComment(lines, line);
+                String following = comments.get(line + 1);
+                boolean nextOk = following != null && !used.contains(line + 1)
+                        && isCommentOnlyLine(lines, line + 1);
+                if (inlineOk && nextOk) {
+                    String text = line + 1 <= lines.size() ? lines.get(line) : null;
+                    throw new ParseError("SyntaxError",
+                            "Cannot have two type comments on def " + node.field("name"),
+                            line + 1, 1, line + 1, 1, text, fileName);
+                }
+                if (inlineOk) {
+                    node.set("type_comment", inline);
+                    used.add(line);
+                } else if (nextOk) {
+                    node.set("type_comment", following);
+                    used.add(line + 1);
+                }
+                attachArgumentTypeComments(node, comments, used);
+            }
+            case "For", "AsyncFor", "With", "AsyncWith", "Assign" -> {
+                int line = node.lineno();
+                String tag = comments.get(line);
+                if (tag != null && !used.contains(line)) {
+                    node.set("type_comment", tag);
+                    used.add(line);
+                }
+            }
+            default -> {
+            }
+        }
+        for (int i = 0; i < node.fieldCount(); i++) {
+            Object value = node.fieldValue(i);
+            if (value instanceof Ast child) {
+                walkTypeComments(child, comments, used, lines, fileName);
+            } else if (value instanceof List<?> list) {
+                for (Object element : list) {
+                    if (element instanceof Ast child) {
+                        walkTypeComments(child, comments, used, lines, fileName);
+                    }
+                }
+            }
+        }
+    }
+
+    private static void attachArgumentTypeComments(Ast functionNode, Map<Integer, String> comments,
+                                                   Set<Integer> used) {
+        if (!(functionNode.field("args") instanceof Ast arguments)) {
+            return;
+        }
+        for (String field : List.of("posonlyargs", "args", "kwonlyargs")) {
+            if (arguments.field(field) instanceof List<?> parameters) {
+                for (Object value : parameters) {
+                    attachArgumentTypeComment(value, comments, used);
+                }
+            }
+        }
+        attachArgumentTypeComment(arguments.field("vararg"), comments, used);
+        attachArgumentTypeComment(arguments.field("kwarg"), comments, used);
+    }
+
+    private static void attachArgumentTypeComment(Object value, Map<Integer, String> comments,
+                                                  Set<Integer> used) {
+        if (!(value instanceof Ast argument) || !"arg".equals(argument.kind())) {
+            return;
+        }
+        int line = argument.lineno();
+        String tag = comments.get(line);
+        if (tag != null && !used.contains(line)) {
+            argument.set("type_comment", tag);
+            used.add(line);
+        }
+    }
+
+    private static boolean hasArgumentTypeComment(Ast node) {
+        if ("arg".equals(node.kind()) && node.field("type_comment") != null) {
+            return true;
+        }
+        for (int i = 0; i < node.fieldCount(); i++) {
+            Object value = node.fieldValue(i);
+            if (value instanceof Ast child && hasArgumentTypeComment(child)) {
+                return true;
+            }
+            if (value instanceof List<?> list) {
+                for (Object element : list) {
+                    if (element instanceof Ast child && hasArgumentTypeComment(child)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /** The tag of a regular {@code # type:} comment, or {@code null} for anything else. */
+    private static String typeCommentTag(String comment) {
+        int i = skipSpace(comment, 1);
+        if (!comment.startsWith("type:", i)) {
+            return null;
+        }
+        i = skipSpace(comment, i + 5);
+        if (comment.startsWith("ignore", i)) {
+            int next = i + 6;
+            // A letter or digit makes it a malformed ignore, which the reference still reports as a
+            // misplaced type comment rather than a TypeIgnore.
+            if (next >= comment.length() || !Character.isLetterOrDigit(comment.charAt(next))) {
+                return null;
+            }
+        }
+        return comment.substring(i).strip();
+    }
+
+    private static boolean headerEndsBeforeComment(List<String> lines, int line) {
+        String text = line <= lines.size() ? lines.get(line - 1) : "";
+        int hash = text.indexOf('#');
+        return hash >= 0 && text.substring(0, hash).indexOf(')') >= 0;
+    }
+
+    private static boolean isCommentOnlyLine(List<String> lines, int line) {
+        if (line > lines.size()) {
+            return false;
+        }
+        return lines.get(line - 1).strip().startsWith("#");
     }
 
     private static int skipSpace(String text, int from) {
