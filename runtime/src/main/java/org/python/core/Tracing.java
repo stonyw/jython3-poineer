@@ -45,6 +45,9 @@ final class Tracing {
     /** The function {@code _setprofileallthreads} writes, which a thread without its own inherits. */
     private static volatile PyObject allThreadsProfile = PyNone.INSTANCE;
 
+    /** The function {@code _settraceallthreads} writes, which a thread without its own inherits. */
+    private static volatile PyObject allThreadsTrace = PyNone.INSTANCE;
+
     /** Whether any thread has a trace function, read once per instruction so nothing else pays. */
     static volatile boolean traceHooks;
 
@@ -67,9 +70,9 @@ final class Tracing {
         return traceHooks || profileHooks || Monitoring.listening();
     }
 
-    /** Whether line events are wanted, which only {@code sys.settrace} asks for. */
+    /** Whether line events are wanted, by either {@code sys.settrace} or {@code sys.monitoring}. */
     static boolean lineEvents() {
-        return traceHooks;
+        return traceHooks || Monitoring.lineWanted();
     }
 
     /** Whether {@code 'opcode'} events may be wanted, which is also only {@code sys.settrace}. */
@@ -125,19 +128,37 @@ final class Tracing {
     // ---- the legacy hooks -----------------------------------------------------------------
 
     static PyObject gettrace() {
-        PyObject trace = STATE.get().trace;
+        PyObject trace = effectiveTrace(STATE.get());
         return trace == null ? PyNone.INSTANCE : trace;
+    }
+
+    /**
+     * The trace hook this thread runs, from its own {@code settrace} or else the one
+     * {@code _settraceallthreads} gave every thread.
+     *
+     * <p>{@code PyNone} in the per-thread slot is an explicit {@code settrace(None)}, which keeps the
+     * all-threads hook from coming back for this thread; a {@code null} slot means the thread never set
+     * one, so it inherits.
+     */
+    private static PyObject effectiveTrace(State state) {
+        if (state.trace == PyNone.INSTANCE) {
+            return null;
+        }
+        if (state.trace != null) {
+            return state.trace;
+        }
+        return allThreadsTrace == PyNone.INSTANCE ? null : allThreadsTrace;
     }
 
     /** Install {@code function} as this thread's trace hook and answer the one it replaced. */
     static PyObject settrace(PyObject function) {
         State state = STATE.get();
-        PyObject previous = state.trace;
+        PyObject previous = gettrace();
         if (function == PyNone.INSTANCE) {
-            if (state.trace != null) {
-                state.trace = null;
+            if (state.trace != null && state.trace != PyNone.INSTANCE) {
                 traceCount--;
             }
+            state.trace = PyNone.INSTANCE;
         } else if (Slots.isCallable(function)) {
             if (state.trace == null) {
                 traceCount++;
@@ -147,8 +168,20 @@ final class Tracing {
             throw Slots.typeError(
                     "settrace() argument must be callable, not %s", function.getType().name());
         }
-        traceHooks = traceCount > 0;
-        return previous == null ? PyNone.INSTANCE : previous;
+        refreshTrace();
+        return previous;
+    }
+
+    /** {@code _settraceallthreads}: every thread without one of its own sees this, the caller too. */
+    static void setTraceAllThreads(PyObject function) {
+        allThreadsTrace = function;
+        STATE.get().trace = null;
+        refreshTrace();
+    }
+
+    /** Recompute whether the dispatch loop has any trace hook to call. */
+    private static void refreshTrace() {
+        traceHooks = traceCount > 0 || allThreadsTrace != PyNone.INSTANCE;
     }
 
     static PyObject getprofile() {
@@ -263,11 +296,11 @@ final class Tracing {
 
     private static void clearTrace() {
         State state = STATE.get();
-        if (state.trace != null) {
-            state.trace = null;
+        if (state.trace != null && state.trace != PyNone.INSTANCE) {
             traceCount--;
-            traceHooks = traceCount > 0;
         }
+        state.trace = PyNone.INSTANCE;
+        refreshTrace();
     }
 
     private static void clearProfile() {
@@ -291,7 +324,7 @@ final class Tracing {
         if (state.depth > 0) {
             return;
         }
-        PyObject trace = state.trace;
+        PyObject trace = effectiveTrace(state);
         PyObject profile = profile();
         if (trace != null || profile != null) {
             PyFrame pyFrame = frame.frameObject();
@@ -348,7 +381,7 @@ final class Tracing {
         if (state.depth > 0) {
             return;
         }
-        PyObject trace = state.trace;
+        PyObject trace = effectiveTrace(state);
         PyObject profile = profile();
         if (trace != null || profile != null) {
             PyFrame pyFrame = frame.frameObject();
@@ -393,21 +426,32 @@ final class Tracing {
      * @return whether the trace function moved the frame, so this instruction must not run
      */
     static boolean line(Frame frame, int index, int previous) {
-        if (!traceHooks) {
+        boolean monitoring = Monitoring.lineWanted();
+        if (!traceHooks && !monitoring) {
             return false;
         }
         State state = STATE.get();
-        if (state.trace == null || state.depth > 0) {
+        if (state.depth > 0) {
             return false;
         }
         PyFrame pyFrame = frame.frameObject();
         PyObject local = pyFrame.traceFunction();
-        if (local == null) {
+        if (!monitoring && (local == null || !pyFrame.traceLines())) {
             return false;
         }
         CodeInstructions code = frame.instructions();
-        int line = code.lineAtLasti(code.lastiAt(index));
-        if (line <= 0 || !startsTrace(code, index)) {
+        int at = code.lastiAt(index);
+        int line = code.lineAtLasti(at);
+        if (line <= 0) {
+            // A blank module has only its prologue on the line table (line 0). The reference still
+            // reports that first instruction as a `LINE` event, which is how a monitoring-backed
+            // debugger stops at `main.py(0)<module>()` instead of running the file to completion.
+            if (monitoring && index == 0) {
+                Monitoring.fire(Monitoring.LINE, codeOf(frame), PyInt.of(at));
+            }
+            return false;
+        }
+        if (!startsTrace(code, index)) {
             return false;
         }
         // A backward jump whose landing instruction is still on the jump's own line reports the
@@ -428,7 +472,13 @@ final class Tracing {
                 return false;
             }
         }
-        if (!pyFrame.traceLines()) {
+        if (monitoring) {
+            // A debugger that filed its callbacks through `sys.monitoring` sees the same instruction
+            // that starts the line; it never installs a legacy trace function, so this is the only
+            // place the event can come from.
+            Monitoring.fire(Monitoring.LINE, codeOf(frame), PyInt.of(at));
+        }
+        if (!traceHooks || local == null || !pyFrame.traceLines()) {
             return false;
         }
         invokeTrace(EVENT_LINE, local, new PyObject[] {pyFrame, LINE_EVENT, PyNone.INSTANCE});
@@ -447,7 +497,7 @@ final class Tracing {
             return;
         }
         State state = STATE.get();
-        if (state.trace == null || state.depth > 0) {
+        if (effectiveTrace(state) == null || state.depth > 0) {
             return;
         }
         PyFrame pyFrame = frame.frameObject();
@@ -523,7 +573,7 @@ final class Tracing {
             return;
         }
         State state = STATE.get();
-        if (state.trace == null || state.depth > 0) {
+        if (effectiveTrace(state) == null || state.depth > 0) {
             return;
         }
         PyFrame pyFrame = frame.frameObject();

@@ -162,12 +162,16 @@ public final class PyRuntime {
     }
 
     /**
-     * What {@code sys.getrecursionlimit} answers, which is a number this runtime stores and does not act
-     * on: frames live on the JVM's stack, so depth is bounded by the thread's own size rather than by
-     * this value. The reference's default is 1000, and it is what a program reads here until it sets
-     * another.
+     * What {@code sys.getrecursionlimit} answers and what {@link Interpreter} enforces: the number of
+     * Python frames a thread may stack before a call raises {@code RecursionError}. The reference's
+     * default is 1000, and it is what a program reads here until it sets another.
      */
     private static int recursionLimit = 1000;
+
+    /** The limit a call compares its frame count against. */
+    static int recursionLimit() {
+        return recursionLimit;
+    }
 
     /**
      * The pair {@code sys.get_asyncgen_hooks} answers and {@code sys.set_asyncgen_hooks} replaces.
@@ -2638,6 +2642,18 @@ public final class PyRuntime {
                                 throw Slots.valueError(
                                         "recursion limit must be greater or equal than 1");
                             }
+                            // The reference refuses a limit below the frames the caller already has:
+                            // `sys.setrecursionlimit(1)` from inside a deep call is not a reset.
+                            int depth = Interpreter.recursionDepth();
+                            if (asked.intValue() < depth) {
+                                throw PyRaise.raise(
+                                        ExceptionTypes.RECURSION_ERROR,
+                                        "cannot set the recursion limit to "
+                                                + asked
+                                                + " at the recursion depth "
+                                                + depth
+                                                + ": the limit is too low");
+                            }
                             recursionLimit = asked.intValue();
                             return PyNone.INSTANCE;
                         })
@@ -2790,10 +2806,9 @@ public final class PyRuntime {
                         + "--\n"
                         + "\n"
                         + "Return True if Python is exiting."));
-        // doctest saves and restores the trace function around every example it runs, so both names have
-        // to exist even where nothing can be traced. Nothing is: there is no tracing hook in this runtime,
-        // so `gettrace()` answers None, `settrace(None)` clears what is already clear, and a real function
-        // is refused by name rather than filed away and never called.
+        // `doctest` saves and restores the trace function around every example it runs, so both
+        // names exist and answer what `Tracing` holds: the per-thread hook, or the one the
+        // all-threads form installed for a thread without its own.
         sys.set("gettrace", noArguments(
                 "gettrace",
                 Tracing::gettrace,
@@ -2838,6 +2853,24 @@ public final class PyRuntime {
                         + "\n"
                         + "Set the profiling function.  It will be called on each function call\n"
                         + "and return."));
+        sys.set("_settraceallthreads", new PyNativeFunction(
+                        "_settraceallthreads",
+                        (args, kwNames) -> {
+                            Arguments.exactlyOne("_settraceallthreads", args, kwNames);
+                            PyObject function = args[0];
+                            if (function != PyNone.INSTANCE && !Slots.isCallable(function)) {
+                                throw Slots.typeError(
+                                        "_settraceallthreads() argument must be callable or None");
+                            }
+                            // Every thread without a hook of its own inherits this one, and the caller
+                            // drops its own so that the all-threads form applies to it too.
+                            Tracing.setTraceAllThreads(function);
+                            return PyNone.INSTANCE;
+                        })
+                .documented("_settraceallthreads($module, func, /)\n"
+                        + "--\n"
+                        + "\n"
+                        + "Set the tracing function for all currently running threads."));
         sys.set("_setprofileallthreads", new PyNativeFunction(
                         "_setprofileallthreads",
                         (args, kwNames) -> {

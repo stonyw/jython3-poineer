@@ -140,7 +140,14 @@ public final class Native314SourceCompiler implements SourceCompiler {
         } catch (ParseError error) {
             throw Native314AstParser.refuse(error);
         }
-        return Symtable.build(root, fileName).text();
+        try {
+            // Building the table is where the reference's second wave of syntax errors comes from
+            // (`name 'x' is parameter and global`), so its refusal has to be translated like the
+            // parser's.
+            return Symtable.build(root, fileName).text();
+        } catch (ParseError error) {
+            throw Native314AstParser.refuse(error);
+        }
     }
 
     @Override

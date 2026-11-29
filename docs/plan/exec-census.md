@@ -9,7 +9,7 @@
 > `Exception in thread ...: java.*`/`org.python.*`、`OutOfMemoryError`）——测试线程自己的 Python
 > traceback（`Exception in thread Thread-N:`）不算；`timeout` 记 240s 内未打印汇总的进程。
 >
-> **363 套：OK 120 / FAILED 224 / no-summary 0 / crash 9 / timeout 10。**
+> **363 套：OK 121 / FAILED 230 / no-summary 0 / crash 6 / timeout 6。**
 >
 > 较切片 8 复核：OK +9。`test_ast` 400F/312E → 1F/3E，`test_tokenize` 50F/6E → 全绿，
 > `test_zipfile`、`test_urllib*`、`test_abc`、`test_collections`（24F→2F）等转绿或大幅收敛；
@@ -24,8 +24,18 @@
 > 见 [failure-clusters.md](failure-clusters.md)（224 FAILED → 25 簇 + 40 套残余；
 > 10 timeout、9 crash 各成一表）。
 >
-> 2026-11-29 复核注：本轮只重跑上述两套（M6-n 收口的真挂起），其余行沿用 2026-11-28 普查；
-> `test_email`／`test_xpickle` 的剩余失败已单独立批为 **M6-o**，本轮不做。
+> 2026-11-29 复核注（M6-n 收口）：重跑 `test_email`、`test_xpickle` 两套真挂起，先把
+> 它们由 timeout 改记 FAILED；两套的剩余失败已单独立批为 **M6-o**。
+>
+> 2026-11-29 M6-p 复核注：timeout 6 套、crash 3 套按 [failure-clusters.md](failure-clusters.md)
+> §4/§5 逐套重跑并修复后转 FAILED/OK —— `test_pdb`（215 例 133F/6E/1S，112s）、
+> `test_exceptions`（113 例 33F/1E/13S，13s）、`test_cmd_line_script`（49 例 27F，38s）、
+> `test_threading`（230 例 15F/11E/26S，47s）四套 timeout→FAILED；`test_code`（37 例
+> 10F/143E/5S）、`test_pydoc`（121 例 23F/11E/8S）两套 crash→FAILED；`test_symtable`
+> crash→OK（36 例全绿）。故 timeout 10→6、crash 9→6、FAILED 224→230、OK 120→121。
+> `test_logging` 仍记 timeout：修复后 332s 内跑完（5F/3E），超 240s 的主因是
+> `SMTPHandlerTest` 在 email 折叠缺陷上等 `LONG_TIMEOUT`，归 M6-o 面；
+> `test_zipfile64` 仍超 240s，但已推进到 `testStored`（`MoreThan64kFiles` 已过）。
 
 | # | 套件 | 状态 | ran | F | E | S |
 |---|---|---|---|---|---|---|
@@ -70,8 +80,8 @@
 | 39 | `test.test_cmath` | OK | 33 | 0 | 0 | 1 |
 | 40 | `test.test_cmd` | OK | 5 | 0 | 0 | 1 |
 | 41 | `test.test_cmd_line` | FAILED | 1 | 0 | 1 | 0 |
-| 42 | `test.test_cmd_line_script` | timeout | 0 | 0 | 0 | 0 |
-| 43 | `test.test_code` | crash | 0 | 0 | 0 | 0 |
+| 42 | `test.test_cmd_line_script` | FAILED | 49 | 27 | 0 | 0 |
+| 43 | `test.test_code` | FAILED | 37 | 10 | 143 | 5 |
 | 44 | `test.test_code_module` | FAILED | 18 | 4 | 0 | 0 |
 | 45 | `test.test_codeccallbacks` | FAILED | 44 | 15 | 77 | 0 |
 | 46 | `test.test_codecencodings_cn` | FAILED | 76 | 5 | 16 | 2 |
@@ -135,7 +145,7 @@
 | 104 | `test.test_exception_group` | OK | 53 | 0 | 0 | 0 |
 | 105 | `test.test_exception_hierarchy` | OK | 16 | 0 | 0 | 1 |
 | 106 | `test.test_exception_variations` | OK | 30 | 0 | 0 | 0 |
-| 107 | `test.test_exceptions` | timeout | 0 | 0 | 0 | 0 |
+| 107 | `test.test_exceptions` | FAILED | 113 | 33 | 1 | 13 |
 | 108 | `test.test_extcall` | FAILED | 1 | 1 | 0 | 0 |
 | 109 | `test.test_file` | FAILED | 36 | 1 | 1 | 2 |
 | 110 | `test.test_file_eintr` | FAILED | 18 | 3 | 15 | 0 |
@@ -235,7 +245,7 @@
 | 204 | `test.test_osx_env` | FAILED | 1 | 1 | 0 | 0 |
 | 205 | `test.test_pathlib` | FAILED | 1369 | 5 | 22 | 412 |
 | 206 | `test.test_patma` | FAILED | 328 | 58 | 8 | 0 |
-| 207 | `test.test_pdb` | timeout | 0 | 0 | 0 | 0 |
+| 207 | `test.test_pdb` | FAILED | 215 | 133 | 6 | 1 |
 | 208 | `test.test_peepholer` | FAILED | 142 | 97 | 6460 | 0 |
 | 209 | `test.test_peg_generator` | OK | 4 | 0 | 0 | 4 |
 | 210 | `test.test_pep646_syntax` | FAILED | 1 | 1 | 0 | 0 |
@@ -259,7 +269,7 @@
 | 228 | `test.test_pty` | FAILED | 6 | 0 | 4 | 1 |
 | 229 | `test.test_pulldom` | FAILED | 11 | 3 | 4 | 0 |
 | 230 | `test.test_py_compile` | FAILED | 34 | 4 | 6 | 0 |
-| 231 | `test.test_pydoc` | crash | 0 | 0 | 0 | 0 |
+| 231 | `test.test_pydoc` | FAILED | 121 | 23 | 11 | 8 |
 | 232 | `test.test_pyexpat` | FAILED | 86 | 15 | 5 | 17 |
 | 233 | `test.test_pyrepl` | FAILED | 62 | 0 | 6 | 15 |
 | 234 | `test.test_queue` | OK | 164 | 0 | 0 | 6 |
@@ -312,7 +322,7 @@
 | 281 | `test.test_sundry` | OK | 1 | 0 | 0 | 0 |
 | 282 | `test.test_super` | FAILED | 40 | 1 | 5 | 0 |
 | 283 | `test.test_support` | FAILED | 72 | 41 | 0 | 4 |
-| 284 | `test.test_symtable` | crash | 0 | 0 | 0 | 0 |
+| 284 | `test.test_symtable` | OK | 36 | 0 | 0 | 0 |
 | 285 | `test.test_syntax` | FAILED | 48 | 32 | 4 | 0 |
 | 286 | `test.test_sys` | FAILED | 103 | 13 | 23 | 35 |
 | 287 | `test.test_sys_setprofile` | FAILED | 29 | 2 | 0 | 0 |
@@ -326,7 +336,7 @@
 | 295 | `test.test_thread` | FAILED | 35 | 0 | 3 | 2 |
 | 296 | `test.test_thread_local_bytecode` | OK | 6 | 0 | 0 | 6 |
 | 297 | `test.test_threadedtempfile` | OK | 1 | 0 | 0 | 1 |
-| 298 | `test.test_threading` | timeout | 0 | 0 | 0 | 0 |
+| 298 | `test.test_threading` | FAILED | 230 | 15 | 11 | 26 |
 | 299 | `test.test_threading_local` | FAILED | 22 | 1 | 1 | 2 |
 | 300 | `test.test_time` | FAILED | 64 | 3 | 0 | 17 |
 | 301 | `test.test_timeit` | OK | 41 | 0 | 0 | 0 |

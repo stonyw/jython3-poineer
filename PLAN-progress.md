@@ -7058,3 +7058,38 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
 - `PLAN.md`：M6-n 行补"收口"；新增 M6-o 里程碑行。
 
 **门禁**：本轮只改文档，代码未变，沿用切片 23 的全绿结果。
+
+## M6-p：执行级 timeout/crash 簇推进（2026-11-29）
+
+- 切片 1（timeout 簇 4 套，均已打印汇总）：
+  - `test_pdb`：`bdb` 的 monitoring 后端靠 `sys.monitoring` 的 LINE 事件停下，运行时的
+    `Tracing.line` 只在有 `sys.settrace` 钩子时工作，且空模块（line 0）从不报事件；回调里抛的
+    `BdbQuit` 也被当成 unraisable 吞掉。补 `Monitoring.lineWanted()`、line 0 的入口事件、
+    回调异常上抛。修后 215 例 133F/6E/1S，112s。
+  - `test_exceptions`：`sys.setrecursionlimit` 只存不执法，`def f(): try: f() except: f()`
+    每展开一层就立即再下潜；`code.replace(co_linetable=...)` 塞入参考紧凑表时内部断言崩溃。
+    改为按线程帧计数在调用点抛 `RecursionError`（`setrecursionlimit` 低于当前深度也拒绝），
+    并实现紧凑 location 表解码。修后 113 例 33F/1E/13S，13s。
+  - `test_cmd_line_script`：交互式 REPL 不写参考的 `>>> `/`... `（写 stderr），
+    `interactive_python` 等提示符而挂起；语句后也不 flush。补提示符与逐次 flush。修后 49 例 27F，38s。
+  - `test_threading`：① GIL 为非公平锁，`gc.collect()` 自旋的守护线程让主线程永不获锁，
+    退出时 `threading._shutdown` 卡住；改公平锁。② 帧短于 64 指令时永不触发切换点，
+    `interrupt_main` 送不到；在帧边界补 `Gil.switchThreads()` + `deliverPending()`。
+    ③ 缺 `sys._settraceallthreads`，`test_gettrace_all_threads` 留下阻塞的非守护线程；补该函数
+    与全线程 trace 回退。修后 230 例 15F/11E/26S，47s。
+- 切片 2（crash 簇 3 套）：
+  - `test_code`：`CodeType(...)` 的参数一致性由 `IllegalArgumentException` 改为 `ValueError`
+    （文案同参考），紧凑 linetable 走 §切片 1 的解码后不再内部断言。37 例 10F/143E/5S。
+  - `test_pydoc`：`sys.path` 里 surrogateescape 解码出的不可映射路径交给 `Path.of` 抛
+    `InvalidPathException`；zipimporter 改为报 `ZipImportError`（其它 path hook 继续）。121 例
+    23F/11E/8S。
+  - `test_symtable`：`Symtable.build` 的 `ParseError`（`name 'x' is parameter and global`）
+    未转 `SyntaxError`；与解析期错误同路转换。36 例全绿。
+- 仍未消解：网络簇 4 套（`test_asyncio`/`test_httpservers`/`test_ssl`/`test_xmlrpc`，
+  `httpservers` 停在 `test_large_content_length_truncated` 的 CGI 短读早返回）、`test_zipfile64`
+  （过 `MoreThan64kFiles`，停在 `testStored`）、`test_logging`（332s 跑完，SMTP 等 `LONG_TIMEOUT`）、
+  crash 余 6 套（OOM 3、NPE 2、`test_resource` 的 BigInteger 越界）。
+- 文档：`docs/plan/exec-census.md` 表头改 **OK 121 / FAILED 230 / crash 6 / timeout 6** 并逐行刷新
+  7 套；`docs/plan/failure-clusters.md` §4/§5 增"已消解"小节与现状表。
+
+**门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。

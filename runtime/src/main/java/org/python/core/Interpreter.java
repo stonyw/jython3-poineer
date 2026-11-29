@@ -28,6 +28,21 @@ public final class Interpreter {
     private static final ThreadLocal<Frame> EXECUTING = new ThreadLocal<>();
 
     /**
+     * Python frames this thread has on its stack, the number calls compare against the limit.
+     *
+     * <p>CPython counts the frames a call pushes and refuses the call that would reach the limit; the
+     * JVM's own stack overflow is only the last resort for recursion that bypasses {@link #enter}
+     * (a slot wrapper calling itself). Without the count, `def f(): try: f() except: f()` unwinds one
+     * frame per overflow and immediately descends again, so the pattern never escapes.
+     */
+    private static final ThreadLocal<int[]> DEPTH = ThreadLocal.withInitial(() -> new int[1]);
+
+    /** How many Python frames this thread is currently running. */
+    static int recursionDepth() {
+        return DEPTH.get()[0];
+    }
+
+    /**
      * The names {@code LOAD_SPECIAL} can be asked for, in the order CPython's {@code
      * _Py_SpecialMethods} table gives them and so by the argument the instruction carries.
      *
@@ -152,10 +167,6 @@ public final class Interpreter {
     static PyObject enter(Frame frame, PyRaise thrown) {
         CodeInstructions code = frame.instructions();
         int limit = code.length();
-        Frame caller = EXECUTING.get();
-        frame.setBack(caller);
-        EXECUTING.set(frame);
-        Gil.enter();
         // Calling a generator function enters its frame only to hand the generator back: `RETURN_GENERATOR`
         // is the first instruction of the body and nothing of it runs. CPython reports no call/return for
         // that creation — the `call` event a generator gets is the first step, whose `f_lineno` is the
@@ -166,12 +177,36 @@ public final class Interpreter {
                 !frame.entered()
                         && frame.ip() == 0
                         && beginsWithReturnGenerator(code);
-        boolean resumed = frame.entered();
+        int[] depth = null;
         if (!creation) {
-            frame.markEntered();
-            Tracing.frameEnter(frame, thrown, resumed);
+            // The reference refuses the call that would reach the limit, so the caller's own `try` sees
+            // the `RecursionError` at the call instruction.
+            depth = DEPTH.get();
+            if (depth[0] >= PyRuntime.recursionLimit()) {
+                throw PyRaise.raise(
+                        ExceptionTypes.RECURSION_ERROR, "maximum recursion depth exceeded");
+            }
+            depth[0]++;
         }
+        Frame caller = EXECUTING.get();
+        frame.setBack(caller);
+        EXECUTING.set(frame);
+        Gil.enter();
+        boolean resumed = frame.entered();
         try {
+            if (!creation) {
+                frame.markEntered();
+                Tracing.frameEnter(frame, thrown, resumed);
+                if (Gil.shared()) {
+                    // A frame that runs fewer than a switch slice of instructions never reaches the
+                    // loop's switch point, so a storm of short frames would keep every other thread
+                    // waiting forever. The frame boundary is the second place a turn is offered;
+                    // `interrupt_main` is delivered here for the same reason, so a signal aimed at a
+                    // thread that is only pushing and popping frames still lands.
+                    Gil.switchThreads();
+                    ThreadModule.deliverPending();
+                }
+            }
             if (thrown != null) {
                 frame.lookUpFromPreviousUnit();
                 PyTraceback.logFrame(frame, thrown.value());
@@ -213,6 +248,9 @@ public final class Interpreter {
             }
             EXECUTING.set(caller);
             Gil.exit();
+            if (depth != null) {
+                depth[0]--;
+            }
         }
     }
 

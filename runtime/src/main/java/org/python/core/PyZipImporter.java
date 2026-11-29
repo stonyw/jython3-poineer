@@ -111,20 +111,27 @@ final class PyZipImporter extends PyObject {
         }
 
         List<String> walked = new java.util.ArrayList<>();
-        while (true) {
-            Path candidate = Path.of(path);
-            if (Files.exists(candidate)) {
-                if (!Files.isRegularFile(candidate)) {
+        try {
+            while (true) {
+                Path candidate = Path.of(path);
+                if (Files.exists(candidate)) {
+                    if (!Files.isRegularFile(candidate)) {
+                        throw zipError("not a Zip file");
+                    }
+                    break;
+                }
+                int slash = path.lastIndexOf('/');
+                if (slash <= 0) {
                     throw zipError("not a Zip file");
                 }
-                break;
+                walked.add(0, path.substring(slash + 1));
+                path = path.substring(0, slash);
             }
-            int slash = path.lastIndexOf('/');
-            if (slash <= 0) {
-                throw zipError("not a Zip file");
-            }
-            walked.add(0, path.substring(slash + 1));
-            path = path.substring(0, slash);
+        } catch (java.nio.file.InvalidPathException unencodable) {
+            // A `sys.path` entry decoded with surrogateescape cannot be handed to the JVM's path API.
+            // The reference simply finds nothing there; for a zip hook that is the same answer as a
+            // path that is not an archive, and it lets the other path hooks keep looking.
+            throw zipError("not a Zip file");
         }
         try (ZipFile opened = new ZipFile(path)) {
             // The constructor only proves the archive can be read; the listing is built on demand.

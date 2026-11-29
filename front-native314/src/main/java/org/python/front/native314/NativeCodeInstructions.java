@@ -38,7 +38,7 @@ final class NativeCodeInstructions implements CodeInstructions {
             throw new IllegalArgumentException("native code: co_code has an odd number of bytes");
         }
         int units = code.length / UNIT_BYTES;
-        this.lineByUnit = decodeLines(lineTable, units);
+        this.lineByUnit = decodeLines(lineTable, units, firstLine);
 
         int[] op = new int[units];
         int[] arg = new int[units];
@@ -87,34 +87,117 @@ final class NativeCodeInstructions implements CodeInstructions {
         }
     }
 
-    private static int[] decodeLines(byte[] lineTable, int units) {
+    private static int[] decodeLines(byte[] lineTable, int units, int firstLine) {
+        int[] lines = new int[units];
         if (lineTable.length == 0) {
-            int[] lines = new int[units];
             Arrays.fill(lines, -1);
             return lines;
         }
-        if (lineTable.length != (long) units * LOCATION_BYTES) {
-            throw new IllegalArgumentException(
-                    "native code: co_linetable is "
-                            + lineTable.length
-                            + " bytes for "
-                            + units
-                            + " units, not the native 16 bytes per unit");
+        if (lineTable.length == (long) units * LOCATION_BYTES) {
+            ByteBuffer buffer = ByteBuffer.wrap(lineTable);
+            for (int i = 0; i < units; i++) {
+                lines[i] = buffer.getInt();
+                buffer.getInt(); // end line
+                buffer.getInt(); // column
+                buffer.getInt(); // end column
+            }
+            return lines;
         }
-        ByteBuffer buffer = ByteBuffer.wrap(lineTable);
-        int[] lines = new int[units];
-        for (int i = 0; i < units; i++) {
-            lines[i] = buffer.getInt();
-            buffer.getInt(); // end line
-            buffer.getInt(); // column
-            buffer.getInt(); // end column
-        }
+        // `code.replace(co_linetable=...)` accepts the reference's compact table, so a length that
+        // is not the native one row per unit is that table rather than an error. A unit the table
+        // does not reach keeps -1, which is what `f_lineno is None` reads as.
+        decodeCompactLines(lineTable, lines, firstLine);
         return lines;
+    }
+
+    /** The reference's compact location table: one entry per run of code units. */
+    private static void decodeCompactLines(byte[] table, int[] lines, int firstLine) {
+        Arrays.fill(lines, -1);
+        int cursor = 0;
+        int unit = 0;
+        int computed = firstLine;
+        while (cursor < table.length && unit < lines.length) {
+            int first = table[cursor] & 0xFF;
+            if ((first & 0x80) == 0) {
+                // Not an entry start; the remainder cannot be read.
+                return;
+            }
+            int code = (first >> 3) & 15;
+            int length = (first & 7) + 1;
+            int line;
+            cursor++;
+            switch (code) {
+                case 15 -> line = -1;
+                case 14 -> {
+                    int[] read = readVarint(table, cursor);
+                    if (read == null) {
+                        return;
+                    }
+                    computed += signed(read[0]);
+                    line = computed;
+                    cursor = read[1];
+                    // End line, column and end column follow; only the line is kept here.
+                    for (int skip = 0; skip < 3; skip++) {
+                        int[] next = readVarint(table, cursor);
+                        if (next == null) {
+                            return;
+                        }
+                        cursor = next[1];
+                    }
+                }
+                case 13 -> {
+                    int[] read = readVarint(table, cursor);
+                    if (read == null) {
+                        return;
+                    }
+                    computed += signed(read[0]);
+                    line = computed;
+                    cursor = read[1];
+                }
+                case 10, 11, 12 -> {
+                    computed += code - 10;
+                    line = computed;
+                }
+                default -> line = computed;
+            }
+            for (int i = 0; i < length && unit < lines.length; i++, unit++) {
+                lines[unit] = line;
+            }
+        }
+    }
+
+    /** Reads one 6-bit varint, answering {value, next cursor}, or null at the table's end. */
+    private static int[] readVarint(byte[] table, int cursor) {
+        if (cursor >= table.length) {
+            return null;
+        }
+        int read = table[cursor++] & 0xFF;
+        int value = read & 63;
+        int shift = 0;
+        while ((read & 64) != 0) {
+            if (cursor >= table.length) {
+                return null;
+            }
+            read = table[cursor++] & 0xFF;
+            shift += 6;
+            value |= (read & 63) << shift;
+        }
+        return new int[] {value, cursor};
+    }
+
+    /** The reference's zig-zag encoding for a line delta. */
+    private static int signed(int value) {
+        return (value & 1) != 0 ? -(value >> 1) : value >> 1;
     }
 
     /** A code unit's location row, as written by {@link CodeBuilder}. */
     static int[] locations(byte[] lineTable, int units) {
         int[] all = new int[units * 4];
+        if (lineTable.length != (long) units * LOCATION_BYTES) {
+            // A compact table from `code.replace` has no four-integer rows to hand out.
+            Arrays.fill(all, -1);
+            return all;
+        }
         ByteBuffer buffer = ByteBuffer.wrap(lineTable);
         for (int i = 0; i < all.length; i++) {
             all[i] = buffer.getInt();

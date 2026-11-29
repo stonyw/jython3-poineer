@@ -13,6 +13,7 @@ import org.python.core.PyNone;
 import org.python.core.PyObject;
 import org.python.core.PyTuple;
 import org.python.core.PyType;
+import org.python.core.Slots;
 
 /**
  * A code object produced by the native front end.
@@ -297,18 +298,16 @@ public final class NativeCode extends PyObject implements PyCode {
     @Override
     public PyCode newCode(Fields fields) {
         if (fields.argCount() < fields.posOnlyArgCount()) {
-            throw new IllegalArgumentException(
-                    "native code: co_argcount is smaller than co_posonlyargcount");
+            throw Slots.valueError("code: co_argcount is smaller than co_posonlyargcount");
         }
         if (fields.stackSize() < 0) {
-            throw new IllegalArgumentException("native code: co_stacksize is negative");
+            throw Slots.valueError("code: co_stacksize is negative");
         }
         if (fields.flags() < 0) {
-            throw new IllegalArgumentException("native code: co_flags is negative");
+            throw Slots.valueError("code: co_flags is negative");
         }
         if (fields.nLocals() != fields.varNames().size()) {
-            throw new IllegalArgumentException(
-                    "native code: co_nlocals != len(co_varnames)");
+            throw Slots.valueError("code: co_nlocals != len(co_varnames)");
         }
         return new NativeCode(
                 fields.argCount(),

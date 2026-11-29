@@ -29,8 +29,15 @@ import java.util.function.Supplier;
  */
 final class Gil {
 
-    /** The lock itself. Fairness is not promised to Python, which does not promise it either. */
-    private static final ReentrantLock LOCK = new ReentrantLock();
+    /**
+     * The lock itself, fair so that a thread waiting for it is not starved by a spinner.
+     *
+     * <p>A switch point unlocks every hold and takes it again at once; a non-fair lock lets the
+     * yielding thread barge in ahead of the queue every time, which starves a frame that is waiting to
+     * start — a program whose daemon threads loop on {@code gc.collect()} never lets the main thread
+     * reach shutdown. The reference hands the GIL to the longest waiter instead.
+     */
+    private static final ReentrantLock LOCK = new ReentrantLock(true);
 
     /** How many instructions one thread runs before the next one gets its turn. */
     private static final int SWITCH_TICKS = 64;
@@ -156,7 +163,7 @@ final class Gil {
         // it. The second is what keeps a tight loop that never blocks from starving a starter that is
         // waiting to run — the reference's own interval would let the spinner keep the GIL for its
         // whole slice, and here a queued thread means the slice is over.
-        if (!shared || (!dueForSwitch() && !LOCK.hasQueuedThreads())) {
+        if (!shared || (!LOCK.hasQueuedThreads() && !dueForSwitch())) {
             return;
         }
         int holds = LOCK.getHoldCount();

@@ -1,8 +1,7 @@
 """M5 slice 4: the `sys.monitoring` bookkeeping `bdb` drives.
 
-The runtime has no execution events to report, so nothing here waits for a callback. What is pinned
-is every answer the registration surface gives from outside: the ids, the masks, what a second
-registration replaces, and the words each refusal uses.
+Nothing here waits for a callback. What is pinned is every answer the registration surface gives from
+outside: the ids, the masks, what a second registration replaces, and the words each refusal uses.
 """
 
 import sys

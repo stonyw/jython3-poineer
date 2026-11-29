@@ -163,8 +163,8 @@ public final class SourceEncoding {
         while (end < data.length && data[end] != '\n') {
             end++;
         }
-        int column = new String(data, start, index - start, StandardCharsets.UTF_8).codePointCount(
-                0, index - start);
+        String prefix = new String(data, start, index - start, StandardCharsets.UTF_8);
+        int column = prefix.codePointCount(0, prefix.length());
         return new LinePosition(line, column, start, end);
     }
 

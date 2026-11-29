@@ -286,13 +286,25 @@ final class Monitoring {
     }
 
     /**
+     * Whether any tool wants a {@code LINE} event, globally or for a code object it filed a local
+     * mask on.
+     *
+     * <p>The evaluator asks this before it does the line instrumentation at all: a debugger that
+     * registers its callbacks through {@code sys.monitoring} (as {@code bdb.py} does) never calls
+     * {@code sys.settrace}, so the legacy trace hook alone cannot be the gate.
+     */
+    static boolean lineWanted() {
+        return (anyEvents & LINE) != 0 || anyLocalEvents;
+    }
+
+    /**
      * Report {@code event} for {@code code} to every tool that registered it, with {@code arguments}.
      *
      * <p>A callback runs with its tool marked busy, which is CPython's rule that a tool is not told
      * about events its own callback causes — the reason {@code _lsprof}'s timer may call back into the
-     * profiler without recursing. An exception the callback raises is reported through
-     * {@code sys.unraisablehook} rather than thrown, because the event is already past the point that
-     * could handle it.
+     * profiler without recursing. An exception the callback raises is propagated, as the reference
+     * does: a debugger's {@code BdbQuit} has to leave the traced code the same way it does when it
+     * comes from a {@code sys.settrace} hook.
      */
     static void fire(int event, PyObject code, PyObject... arguments) {
         for (int tool = 0; tool < TOOLS; tool++) {
@@ -314,7 +326,6 @@ final class Monitoring {
             if (callback == null || callback == PyNone.INSTANCE || busy[tool]) {
                 continue;
             }
-            boolean disabled = false;
             busy[tool] = true;
             try {
                 // Every monitoring callback is handed the code object first, then the event's own
@@ -322,16 +333,13 @@ final class Monitoring {
                 PyObject[] passed = new PyObject[arguments.length + 1];
                 passed[0] = code;
                 System.arraycopy(arguments, 0, passed, 1, arguments.length);
-                disabled = Slots.call(callback, passed, null) == DISABLE;
-            } catch (PyRaise raised) {
-                Unraisable.report(
-                        callback, "Exception ignored in monitoring callback", raised.value());
+                // A `DISABLE` answer silences the event at one instruction until `restart_events()`;
+                // it does not change the mask the tool set, which is what `get_events` reports. The
+                // loop has no per-instruction instrumentation to silence, so the callback simply
+                // keeps seeing the event.
+                Slots.call(callback, passed, null);
             } finally {
                 busy[tool] = false;
-            }
-            if (disabled) {
-                events[tool] &= ~event;
-                refresh();
             }
         }
     }

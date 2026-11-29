@@ -620,9 +620,9 @@ public final class jy3 {
      * running a program and being in one. {@code SystemExit} is the exception: it ends the process
      * with the status its argument named, exactly as it would outside the loop.
      *
-     * <p>No prompt is written. The reference's {@code >>> } goes to stderr and is redrawn by its
-     * line editor, neither of which this runtime has; a program that compares what a session
-     * produced sees only the values it asked for. That omission is named in the milestone notes.
+     * <p>The prompts go to stderr, as the reference writes them: {@code >>> } for a fresh statement
+     * and {@code ... } while a block or a bracket is open. There is no line editor behind them, so
+     * they are written directly rather than redrawn.
      */
     private static int interact(int optimize, int status) {
         BufferedReader reader =
@@ -630,6 +630,11 @@ public final class jy3 {
         StringBuilder pending = new StringBuilder();
         int futureFlags = 0;
         while (true) {
+            // The reference writes its prompts to stderr, not stdout, and only in this loop: a
+            // caller that gives `-i` a pipe reads `>>> ` before each statement and `... ` on a
+            // continuation line, which is how `test_cmd_line_script` finds the session.
+            PyRuntime.stderr().writeText(pending.length() == 0 ? ">>> " : "... ");
+            PyRuntime.flushStreams();
             String line;
             try {
                 line = reader.readLine();
@@ -665,6 +670,9 @@ public final class jy3 {
                 futureFlags |= futureFlagsOf(source);
                 PyRuntime.execMain(code, "<stdin>");
                 pending.setLength(0);
+                // The reference flushes both files after each prompt statement, which is what lets a
+                // program reading a piped session see one answer per line instead of at exit.
+                PyRuntime.flushStreams();
             } catch (PyRaise raised) {
                 if (unfinished(raised)) {
                     // A blank line inside brackets or a string is content, not the end of the
@@ -673,6 +681,7 @@ public final class jy3 {
                 }
                 reportPromptError(raised);
                 pending.setLength(0);
+                PyRuntime.flushStreams();
             }
         }
     }
