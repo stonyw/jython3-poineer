@@ -794,7 +794,12 @@ public final class Tokenizer {
                     }
                     c = nextc();
                 }
+                boolean nonzero = false;
+                int zerosEndCol = -1;
                 if (isDigit(c)) {
+                    nonzero = true;
+                    // `zeros_end` sits on the first nonzero digit, which is where the range ends.
+                    zerosEndCol = cur - 1 - lineStart;
                     c = decimalTail();
                 }
                 if (c == '.') {
@@ -807,6 +812,13 @@ public final class Tokenizer {
                 if (c == 'j' || c == 'J') {
                     return imaginary(c);
                 }
+                if (nonzero && verifyIdentifiers) {
+                    // Old-style octal: now disallowed. The range covers the leading zeros.
+                    throw knownRangeSyntaxError(start - lineStart + 1, zerosEndCol + 1,
+                            "leading zeros in decimal integer literals are not permitted; "
+                                    + "use an 0o prefix for octal integers");
+                }
+                verifyEndOfNumber(c, "decimal");
             }
             backup(c);
             pStart = start;
@@ -825,6 +837,7 @@ public final class Tokenizer {
         if (c == 'j' || c == 'J') {
             return imaginary(c);
         }
+        verifyEndOfNumber(c, "decimal");
         backup(c);
         pStart = start;
         pEnd = cur;
@@ -854,6 +867,7 @@ public final class Tokenizer {
             }
         } else if (!isDigit(c)) {
             backup(c);
+            verifyEndOfNumber(e, "decimal");
             backup(e);
             pStart = start;
             pEnd = cur;
@@ -867,6 +881,9 @@ public final class Tokenizer {
     private int imaginary(int c) {
         if (c == 'j' || c == 'J') {
             c = nextc();
+            verifyEndOfNumber(c, "imaginary");
+        } else {
+            verifyEndOfNumber(c, "decimal");
         }
         backup(c);
         pStart = start;

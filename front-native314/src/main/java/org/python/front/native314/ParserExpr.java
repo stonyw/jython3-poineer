@@ -1497,8 +1497,16 @@ abstract class ParserExpr extends Peg {
                 anyTemplate = true;
             }
         }
-        if (anyJoined && anyTemplate) {
-            throw Fail.INSTANCE;
+        if (anyTemplate && parts.size() > 1) {
+            // A template string is its own literal kind: it cannot be joined with plain, byte or
+            // f-string literals, only with other template strings.
+            for (Ast part : parts) {
+                if (!part.kind().equals("TemplateStr")) {
+                    throw errorSpan("SyntaxError",
+                            "cannot mix t-string literals with string or bytes literals",
+                            tokenAt(start), tokenAt(lastNonWhite(pos - 1)));
+                }
+            }
         }
         if (parts.size() == 1 && !anyJoined && !anyTemplate) {
             // A lone plain string keeps its own kind and token span, as

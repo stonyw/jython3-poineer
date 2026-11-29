@@ -6862,3 +6862,33 @@ line 0 的编码错误把 end 映射为 `None`，其余错误保持参考的 `-1
 前端的 `co_code` 目前不写缓存槽）；`test_univnewlines` 仅余 `test_seek`（io 定位，非编译面）。
 
 **门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
+## M6-n 切片 17：数字字面量尾校验、缺失逗号警告与 t-string 拼接（2026-11-29）
+
+**数字字面量**：分词器对十进制与虚数调用 `verify_end_of_number`（此前只覆盖十六/八/二进制）。
+`9and`、`9or`、`9in`、`9not in`、`9if`、`9else`、`9for` 等相邻关键字发 `invalid decimal literal`
+的 `SyntaxWarning`，`9spam`/`9as` 等其它相邻标识符直接报错；指数缺数字时按参考校验被回退的 `e`
+（`1else` 仍告警），虚数后缀后校验 `j` 之后的字符（`1j2` 报错）。老式八进制补
+`leading zeros in decimal integer literals are not permitted; use an 0o prefix for octal integers`，
+跨度为起首零到首个非零位，`0012`/`0_12` 的 end 与参考一致。
+
+**缺失逗号警告**：编译器补 `codegen.c` 的三组 `SyntaxWarning`。`check_caller`：展示式（tuple/list/
+dict/set/生成器/拼接串/模板串）或常量被调用时报 `'<type>' object is not callable; perhaps you
+missed a comma?`；`check_subscripter`：集合、生成器、lambda、模板串与 None/Ellipsis/数字常量被下标时
+报 `'<type>' object is not subscriptable; ...`；`check_index`：值可为 str/bytes/tuple/list/拼接串而
+下标类型不是整数或切片时报 `<value> indices must be integers or slices, not <index>; ...`。模板串的
+类型名是 `string.templatelib.Template`。另修正 `is` 字面量警告在链式比较里取错操作数的问题
+（`x == 3 is y` 现在报 `int`）。
+
+**解析与符号表**：`def f: int` 缺括号报 `expected '('`（定位在 `:`）。符号表把内层 lambda 当作模块
+的兄弟条目，使外层 lambda 的默认值 lambda 与外层条目错配，参数 `x` 落到内层；`takeEntry` 在多个同名
+未用条目中按起止位置挑选，嵌套 lambda 默认值恢复正常。`t"..."` 与普通/字节/f-string 字面量拼接报
+`cannot mix t-string literals with string or bytes literals`，t-string 之间的拼接仍合法。
+
+**内省**：`co_varnames`/`co_nlocals` 过滤编译器隐藏的 `.native_*` 临时槽（返回临时、match 暂存），
+`test_grammar` 的 `f2.__code__.co_varnames` 不再多出 `.native_return`。
+
+**验收**：`test_grammar` 15F/2E→**75 例全绿**；`test_tstring` 14F→**17 例全绿**。`test_warnings` 的
+6 项失败属 `__main__` 规格、终结器与 tracemalloc 等运行时面，`test_positional_only_arg` 余 1 项属
+字节码内联缓存，均不在编译诊断簇内。
+
+**门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。

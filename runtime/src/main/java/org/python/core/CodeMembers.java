@@ -166,14 +166,38 @@ public final class CodeMembers {
             case "co_names" -> code.names();
             // co_nlocals is the count of names that are plain locals, which is len(co_varnames); cells
             // and free variables are counted separately, as CPython's get_localsplus_counts does.
-            case "co_nlocals" -> PyInt.of(code.varNames().size());
-            case "co_varnames" -> code.varNames();
+            case "co_nlocals" -> PyInt.of(visibleVarNames(code).size());
+            case "co_varnames" -> visibleVarNames(code);
             case "co_cellvars" -> code.cellVars();
             case "co_freevars" -> code.freeVars();
             case "co_lnotab" -> legacyTable(code);
             // The methods, reached through a value and therefore bound to it.
             default -> Members.find((PyObject) code, name);
         };
+    }
+
+    /**
+     * {@code co_varnames} without the compiler's hidden temporaries.
+     *
+     * <p>The front end parks a few values in fast locals whose names begin with {@code .native_}
+     * (the return temp, match scratch space). They occupy slots but are not Python names, so
+     * {@code co_varnames}, {@code co_nlocals} and everything built on them leave them out, exactly
+     * as {@code locals()} already does.
+     */
+    private static PyTuple visibleVarNames(PyCode code) {
+        PyTuple names = code.varNames();
+        PyObject[] kept = new PyObject[names.size()];
+        int count = 0;
+        for (int i = 0; i < names.size(); i++) {
+            PyObject name = names.at(i);
+            if (!(name instanceof PyStr text) || !text.getValue().startsWith(".native_")) {
+                kept[count++] = name;
+            }
+        }
+        if (count == names.size()) {
+            return names;
+        }
+        return PyTuple.of(java.util.Arrays.copyOf(kept, count));
     }
 
     /**

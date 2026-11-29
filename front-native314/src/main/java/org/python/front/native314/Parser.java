@@ -851,12 +851,12 @@ public final class Parser extends ParserExpr {
         expectWord("def");
         String name = expectIdentifier();
         List<Object> typeParams = isOp("[") ? typeParams() : List.of();
-        Ast args = emptyArguments();
-        if (isOp("(")) {
-            advance();
-            args = parameters(false);
-            expectOp(")");
+        if (!isOp("(")) {
+            throw error("SyntaxError", "expected '('", tok());
         }
+        advance();
+        Ast args = parameters(false);
+        expectOp(")");
         Ast returns = null;
         if (isOp("->")) {
             advance();

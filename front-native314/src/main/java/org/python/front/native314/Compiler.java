@@ -381,14 +381,31 @@ public final class Compiler {
             if (bound != null) {
                 return bound;
             }
+            // Several definitions may share a name in one block. The one whose start position matches
+            // the node is the one it owns: a lambda in another lambda's default is visited before the
+            // enclosing lambda gets its block, so both end up as siblings named "lambda" and only the
+            // position tells them apart.
+            Symtable.Entry only = null;
+            Symtable.Entry byPosition = null;
+            int candidates = 0;
             for (Symtable.Entry child : entry.children) {
                 if (child.type == type
                         && child.name.equals(name)
                         && !usedFunctions.contains(child)) {
-                    usedFunctions.add(child);
-                    entryByNode.put(node, child);
-                    return child;
+                    candidates++;
+                    if (only == null) {
+                        only = child;
+                    }
+                    if (child.lineno == node.lineno() && child.loc.col() == node.colOffset()) {
+                        byPosition = child;
+                    }
                 }
+            }
+            Symtable.Entry chosen = candidates > 1 && byPosition != null ? byPosition : only;
+            if (chosen != null) {
+                usedFunctions.add(chosen);
+                entryByNode.put(node, chosen);
+                return chosen;
             }
             throw new IllegalStateException(
                     "no symbol table entry for " + label + " '" + name + "' defined at line "
@@ -5227,9 +5244,15 @@ public final class Compiler {
             }
             case "Subscript" -> {
                 int base = exprDepth;
-                expression(ast(node.field("value")));
+                Ast value = ast(node.field("value"));
+                Ast slice = ast(node.field("slice"));
+                checkSubscripter(value);
+                if (!"Slice".equals(slice.kind())) {
+                    checkIndex(value, slice);
+                }
+                expression(value);
                 exprDepth = base + 1;
-                subscriptKey(ast(node.field("slice")));
+                subscriptKey(slice);
                 exprDepth = base;
                 builder.at(node);
                 builder.emit(Opcodes.BINARY_OP, BinaryOp.SUBSCR_ARG);
@@ -6016,13 +6039,14 @@ public final class Compiler {
         List<Object> ops = seq(node.field("ops"));
         List<Object> comparators = seq(node.field("comparators"));
         Ast left = ast(node.field("left"));
+        Ast leftNode = left;
         boolean leftConstant = isConstantLiteral(left);
         for (int i = 0; i < ops.size(); i++) {
             Ast right = ast(comparators.get(i));
             boolean rightConstant = isConstantLiteral(right);
             String op = ast(ops.get(i)).kind();
             if (("Is".equals(op) || "IsNot".equals(op)) && (leftConstant || rightConstant)) {
-                Ast literal = leftConstant ? left : right;
+                Ast literal = leftConstant ? leftNode : right;
                 String compare = "Is".equals(op) ? "\"is\"" : "\"is not\"";
                 String suggestion = "Is".equals(op) ? "\"==\"" : "\"!=\"";
                 warning(
@@ -6036,6 +6060,7 @@ public final class Compiler {
                 return;
             }
             leftConstant = rightConstant;
+            leftNode = right;
         }
     }
 
@@ -6063,6 +6088,122 @@ public final class Compiler {
             return "tuple";
         }
         Object value = node.field("value");
+        if (value instanceof Boolean) {
+            return "bool";
+        }
+        if (value instanceof BigInteger) {
+            return "int";
+        }
+        if (value instanceof Double) {
+            return "float";
+        }
+        if (value instanceof String) {
+            return "str";
+        }
+        if (value instanceof byte[]) {
+            return "bytes";
+        }
+        if (value instanceof Ast.Complex) {
+            return "complex";
+        }
+        return "NoneType";
+    }
+
+    /**
+     * Warns when a call's callee is a display, which is almost always a missing comma.
+     *
+     * <p>{@code codegen.c}'s {@code check_caller}: the callee's inferred type names the warning, and
+     * a lambda or name callee is not reported even though it could still be wrong.
+     */
+    private void checkCaller(Ast func) {
+        String type = switch (func.kind()) {
+            case "Tuple" -> "tuple";
+            case "List", "ListComp" -> "list";
+            case "Dict", "DictComp" -> "dict";
+            case "Set", "SetComp" -> "set";
+            case "GeneratorExp" -> "generator";
+            case "JoinedStr", "FormattedValue" -> "str";
+            case "TemplateStr", "Interpolation" -> "string.templatelib.Template";
+            case "Constant" -> literalTypeName(func);
+            default -> null;
+        };
+        if (type != null) {
+            warning(func, "'" + type + "' object is not callable; perhaps you missed a comma?");
+        }
+    }
+
+    /**
+     * Warns when a subscript's value can never be subscripted, which is almost always a missing
+     * comma. {@code codegen.c}'s {@code check_subscripter}.
+     */
+    private void checkSubscripter(Ast value) {
+        boolean warn;
+        switch (value.kind()) {
+            case "Set", "SetComp", "GeneratorExp", "TemplateStr", "Interpolation", "Lambda" ->
+                    warn = true;
+            case "Constant" -> {
+                Object constant = value.field("value");
+                warn = constant == null || constant == Ast.ELLIPSIS
+                        || constant instanceof Boolean || constant instanceof BigInteger
+                        || constant instanceof Double || constant instanceof Ast.Complex;
+            }
+            default -> warn = false;
+        }
+        if (warn) {
+            warning(value, "'" + inferredTypeName(value)
+                    + "' object is not subscriptable; perhaps you missed a comma?");
+        }
+    }
+
+    /**
+     * Warns when an index has the wrong kind for the value, which a missing comma explains.
+     * {@code codegen.c}'s {@code check_index}.
+     */
+    private void checkIndex(Ast value, Ast slice) {
+        String indexType = inferredTypeName(slice);
+        if (indexType == null || indexType.equals("int") || indexType.equals("bool")) {
+            return;
+        }
+        boolean warn;
+        switch (value.kind()) {
+            case "Tuple", "List", "ListComp", "JoinedStr", "FormattedValue" -> warn = true;
+            case "Constant" -> {
+                Object constant = value.field("value");
+                warn = constant instanceof String || constant instanceof byte[];
+            }
+            default -> warn = false;
+        }
+        if (warn) {
+            warning(value, inferredTypeName(value) + " indices must be integers or slices, not "
+                    + indexType + "; perhaps you missed a comma?");
+        }
+    }
+
+    /** The {@code tp_name} {@code infer_type} gives an expression, or {@code null} when unknown. */
+    private static String inferredTypeName(Ast node) {
+        return switch (node.kind()) {
+            case "Tuple" -> "tuple";
+            case "List", "ListComp" -> "list";
+            case "Set", "SetComp" -> "set";
+            case "Dict", "DictComp" -> "dict";
+            case "GeneratorExp" -> "generator";
+            case "Lambda" -> "function";
+            case "JoinedStr", "FormattedValue" -> "str";
+            case "TemplateStr", "Interpolation" -> "string.templatelib.Template";
+            case "Constant" -> constantTypeName(node);
+            default -> null;
+        };
+    }
+
+    /** The type name of a constant value, matching {@code Py_TYPE(value)->tp_name}. */
+    private static String constantTypeName(Ast node) {
+        Object value = node.field("value");
+        if (value == null) {
+            return "NoneType";
+        }
+        if (value == Ast.ELLIPSIS) {
+            return "ellipsis";
+        }
         if (value instanceof Boolean) {
             return "bool";
         }
@@ -6184,6 +6325,7 @@ public final class Compiler {
     private void call(Ast node) {
         int base = exprDepth;
         Ast func = ast(node.field("func"));
+        checkCaller(func);
         List<Object> args = seq(node.field("args"));
         List<Object> keywords = seq(node.field("keywords"));
         checkKeywordNames(keywords);
