@@ -550,6 +550,23 @@ public class PyBaseException extends PyObject {
         if (declared != null) {
             return display(declared, "__str__");
         }
+        // A class may write `__str__ = object.__str__` (xmlrpc.client.Error does). That is not a Python
+        // function, so `displayed` skips it, but the reference's `tp_str` really is object's now, and
+        // object's reads the repr slot. Recognising the assignment by identity keeps every built-in
+        // exception type on the field-reading rules below.
+        PyObject objectStr = Specials.declared(PyType.OBJECT, "__str__");
+        if (objectStr != null) {
+            for (PyType owner : exceptionType.mro()) {
+                PyObject entry = Specials.declared(owner, "__str__");
+                if (entry == null) {
+                    continue;
+                }
+                if (entry == objectStr) {
+                    return repr();
+                }
+                break;
+            }
+        }
         if (exceptionType.matches(ExceptionTypes.KEY_ERROR)) {
             return keyErrorText();
         }

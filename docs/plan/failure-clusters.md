@@ -10,8 +10,8 @@
 >
 > 规模合计：**222 + 12 + 9 = 243**，与台账的 `FAILED + timeout + crash` 对齐。
 >
-> 2026-11-29 M6-p 注：本文是 2026-11-28 的归簇快照。本轮已让 timeout 4 套与 crash 3 套在
-> 240s 内打印汇总（§4.1、§5），台账随之变为 **OK 121 / FAILED 230 / crash 6 / timeout 6**；
+> 2026-11-29 M6-p 注：本文是 2026-11-28 的归簇快照。本轮已让 timeout 5 套与 crash 3 套在
+> 240s 内打印汇总（§4.1、§5），台账随之变为 **OK 122 / FAILED 230 / crash 6 / timeout 5**；
 > 下文各簇的规模数字保留归簇时的口径，未逐簇重算。
 
 ## 1. 总览
@@ -102,16 +102,16 @@
 | `test_yield_from` | 1 | `yield from` 的异常传播（`ZeroDivisionError`） |
 | `test_http_cookies` | 未解析 | 大 cookie 解析触发正则递归 |
 
-## 4. timeout 失败簇（原 12 套，2026-11-29 M6-p 后余 6 套）
+## 4. timeout 失败簇（原 12 套，2026-11-29 M6-p 后余 5 套）
 
 > 2026-11-29 M6-p 逐套重跑并修复：`test_pdb`、`test_exceptions`、`test_cmd_line_script`、
-> `test_threading` 四套已在 240s 内打印汇总（转 FAILED，见 §4.1）；`test_email`、`test_xpickle`
-> 在 M6-n 切片 23 已消解。余 6 套如下；`test_logging` 修复后 332s 内跑完，但主因是
-> `SMTPHandlerTest` 等 `LONG_TIMEOUT`（email 面，M6-o），仍按 240s 口径记 timeout。
+> `test_threading` 四套已在 240s 内打印汇总（转 FAILED，见 §4.1），`test_xmlrpc` 转 OK（切片 3）；
+> `test_email`、`test_xpickle` 在 M6-n 切片 23 已消解。余 5 套如下；`test_logging` 修复后 332s
+> 内跑完，但主因是 `SMTPHandlerTest` 等 `LONG_TIMEOUT`（email 面，M6-o），仍按 240s 口径记 timeout。
 
 | 簇 | 规模 | 套件（当前最后用例） | 现象 |
 |---|---|---|---|
-| 网络/服务器阻塞 | 4 | `test_asyncio`、`test_httpservers`、`test_ssl`、`test_xmlrpc` | `test_httpservers` 停在 `test_large_content_length_truncated`（CGI 短读早返回未实现，逐请求等超时）；`test_xmlrpc` 停在 `test_bad_gzip_request`；`test_asyncio`/`test_ssl` 未复核 |
+| 网络/服务器阻塞 | 3 | `test_asyncio`、`test_httpservers`、`test_ssl` | `test_asyncio` 停在 `SelectEventLoopTests.test_subprocess_close_client_stream`；`test_httpservers` 过了 CGI 用例后停在 `RequestHandlerLoggingTestCase.test_get`（丢弃的 `HTTPResponse` 无引用计数，keep-alive 连接不关，`shutdown()` 等不到 EOF——§2 排名 7 的硬墙）；`test_ssl` 停在 `test_nonblocking_send` |
 | 大输入/超线性算法 | 1 | `test_zipfile64` | 已推进过 `MoreThan64kFiles`，停在 `testStored`（写大归档超 240s） |
 | 线程与退出挂钩 | 1 | `test_logging` | 332s 跑完；`SMTPHandlerTest.test_basic` 因 email 折叠缺陷等 `LONG_TIMEOUT` |
 
@@ -123,6 +123,7 @@
 | `test_exceptions` | `setrecursionlimit` 只存不执法；`recurse_in_body_and_except` 每层展开又立即下潜，永不返回。`co_linetable` 被 `replace` 成参考紧凑表时内部断言崩溃 | 113 例 33F/1E/13S，13s |
 | `test_cmd_line_script` | 交互式 REPL 不写 `>>>`/`... ` 提示符（参考写 stderr），`interactive_python` 等提示符；语句后也不 flush | 49 例 27F，38s |
 | `test_threading` | ① GIL 用非公平锁，`gc.collect()` 自旋的守护线程让主线程饿死，退出挂起；② 帧太短（<64 指令）永不触发切换，`interrupt_main` 送不到；③ 缺 `sys._settraceallthreads`，`test_gettrace_all_threads` 留下阻塞线程 | 230 例 15F/11E/26S，47s |
+| `test_xmlrpc` | `xmlrpc.client.Error` 写 `__str__ = object.__str__`；`displayed()` 只认 Python 函数，漏掉该重绑定，`ProtocolError` 的 `str` 成空串，`assertRaisesRegex(r"\b400\b")` 失败后连接未关、tearDown 挂起 | 94 例全绿，27.8s |
 
 > 口径同台账：240s 内未打印 unittest 汇总；§4 主表的分组依据是重跑后最后启动的用例名，
 > 未做 JVM 栈采样，因此「阻塞」与「超线性耗时」按用例语义区分。

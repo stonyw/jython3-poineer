@@ -9,7 +9,7 @@
 > `Exception in thread ...: java.*`/`org.python.*`、`OutOfMemoryError`）——测试线程自己的 Python
 > traceback（`Exception in thread Thread-N:`）不算；`timeout` 记 240s 内未打印汇总的进程。
 >
-> **363 套：OK 121 / FAILED 230 / no-summary 0 / crash 6 / timeout 6。**
+> **363 套：OK 122 / FAILED 230 / no-summary 0 / crash 6 / timeout 5。**
 >
 > 较切片 8 复核：OK +9。`test_ast` 400F/312E → 1F/3E，`test_tokenize` 50F/6E → 全绿，
 > `test_zipfile`、`test_urllib*`、`test_abc`、`test_collections`（24F→2F）等转绿或大幅收敛；
@@ -36,6 +36,12 @@
 > `test_logging` 仍记 timeout：修复后 332s 内跑完（5F/3E），超 240s 的主因是
 > `SMTPHandlerTest` 在 email 折叠缺陷上等 `LONG_TIMEOUT`，归 M6-o 面；
 > `test_zipfile64` 仍超 240s，但已推进到 `testStored`（`MoreThan64kFiles` 已过）。
+>
+> M6-p 切片 3：`test_xmlrpc` 由 timeout 转 **OK**（94 例 27.8s）。根因是 `ProtocolError` 的
+> `__str__`：类里写 `__str__ = object.__str__` 时，参考的 `tp_str` 改为 object 的（读 repr 槽），
+> 本运行时 `displayed()` 只认 Python 函数而漏掉该赋值，`str(e)` 成了空串，`assertRaisesRegex` 失败
+> 后连接未关、tearDown 等 keep-alive 连接而挂起。`PyBaseException.str()` 按 `object.__str__` 的
+> 同一性识别该重绑定。故 OK 121→122、timeout 6→5。
 
 | # | 套件 | 状态 | ran | F | E | S |
 |---|---|---|---|---|---|---|
@@ -392,7 +398,7 @@
 | 351 | `test.test_xml_dom_xmlbuilder` | FAILED | 4 | 0 | 2 | 0 |
 | 352 | `test.test_xml_etree` | OK | 233 | 0 | 0 | 7 |
 | 353 | `test.test_xml_etree_c` | FAILED | 250 | 0 | 3 | 7 |
-| 354 | `test.test_xmlrpc` | timeout | 0 | 0 | 0 | 0 |
+| 354 | `test.test_xmlrpc` | OK | 94 | 0 | 0 | 0 |
 | 355 | `test.test_xpickle` | FAILED | 928 | 0 | 176 | 58 |
 | 356 | `test.test_yield_from` | FAILED | 43 | 0 | 1 | 0 |
 | 357 | `test.test_zipapp` | OK | 36 | 0 | 0 | 0 |

@@ -7093,3 +7093,12 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   7 套；`docs/plan/failure-clusters.md` §4/§5 增"已消解"小节与现状表。
 
 **门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
+- 切片 3（network 簇，1 套转绿）：
+  - `test_xmlrpc`：`xmlrpc.client.Error` 写 `__str__ = object.__str__`；`PyBaseException.str()`
+    的 `displayed()` 只认 Python 函数，漏掉该重绑定，`ProtocolError` 的 `str` 成空串，
+    `assertRaisesRegex(r"\b400\b")` 失败后 `p("close")()` 未执行、tearDown 等 keep-alive 连接而挂起。
+    改为在 MRO 中按 `object.__str__` 的同一性识别并回退 `repr()`。94 例全绿，27.8s。
+  - 复核：`test_httpservers` 已过 CGI 用例，现停在 `RequestHandlerLoggingTestCase.test_get`
+    ——丢弃的 `HTTPResponse` 无引用计数、连接不关，属 §2 排名 7 的硬墙；`test_asyncio` 停在
+    `test_subprocess_close_client_stream`；`test_ssl` 停在 `test_nonblocking_send`。
+- 台账：timeout 6→5、OK 121→122。
