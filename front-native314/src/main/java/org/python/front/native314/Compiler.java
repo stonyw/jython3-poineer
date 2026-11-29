@@ -640,6 +640,9 @@ public final class Compiler {
     /** The caller's {@code compile()} flags, of which only the future flags are read here. */
     private int compileFlags;
 
+    /** The optimization level; at 2 a docstring is not stored, as {@code -OO} requires. */
+    private int optimize;
+
     /** The innermost control-flow context, mirroring CPython's AST pre-processing stack. */
     private final Deque<ControlContext> controlContexts = new ArrayDeque<>();
 
@@ -683,9 +686,16 @@ public final class Compiler {
      */
     public static NativeCode compile(
             Ast root, String fileName, List<CompileWarning> warnings, int flags) {
+        return compile(root, fileName, warnings, flags, 0);
+    }
+
+    /** Compiles one parsed root with the caller's flags and optimization level. */
+    public static NativeCode compile(
+            Ast root, String fileName, List<CompileWarning> warnings, int flags, int optimize) {
         Compiler compiler = new Compiler(fileName);
         compiler.warnings = warnings;
         compiler.compileFlags = flags;
+        compiler.optimize = optimize;
         // The reference always runs the pass that warns about control flow in a `finally`; the
         // warning filters, not this flag, decide whether anything is shown.
         compiler.warnControlFlowInFinally(root);
@@ -832,7 +842,8 @@ public final class Compiler {
                                 null,
                                 annotations);
 
-        String docstring = docString(body);
+        boolean docstringStatement = docString(body) != null;
+        String docstring = docstringStatement && optimize < 2 ? docString(body) : null;
         builder.at(module);
         builder.emit(Opcodes.RESUME, 0);
         AnnotationStore annotation = emitAnnotationPrologue(module, annotate);
@@ -845,12 +856,11 @@ public final class Compiler {
             builder.at(module);
             builder.emit(Opcodes.SETUP_ANNOTATIONS);
         }
-        int start = 0;
+        int start = docstringStatement ? 1 : 0;
         if (docstring != null) {
             builder.at(module);
             builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyStr.of(cleanDoc(docstring))));
             builder.emit(Opcodes.STORE_NAME, builder.addName("__doc__"));
-            start = 1;
         }
         boolean outerDead = deadCode;
         deadCode = false;
@@ -1016,8 +1026,7 @@ public final class Compiler {
             case "AnnAssign" -> annAssign(node);
             case "Delete" -> delete(node);
             case "Pass" -> {
-                builder.at(node);
-                builder.emit(Opcodes.NOP);
+                // `pass` is a no-op in the reference too: it produces no instruction.
             }
             case "If" -> {
                 return ifStatement(node, tail);
@@ -4234,7 +4243,8 @@ public final class Compiler {
         conditionalAnnotations = Collections.newSetFromMap(new IdentityHashMap<>());
         List<Ast> annotations = futureAnnotations ? List.of() : scanAnnotations(body);
 
-        String docstring = docString(body);
+        boolean docstringStatement = docString(body) != null;
+        String docstring = docstringStatement && optimize < 2 ? docString(body) : null;
         builder.atLine(firstLine);
         if (!inner.freeVars.isEmpty()) {
             builder.emit(Opcodes.COPY_FREE_VARS, inner.freeVars.size());
@@ -4267,13 +4277,12 @@ public final class Compiler {
         if (futureAnnotations && entry.annotationsUsed) {
             builder.emit(Opcodes.SETUP_ANNOTATIONS);
         }
-        int start = 0;
+        int start = docstringStatement ? 1 : 0;
         if (docstring != null) {
             // The docstring store carries the docstring's own line, not the `class` line.
             builder.at(ast(body.get(0)));
             builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyStr.of(cleanDoc(docstring))));
             builder.emit(Opcodes.STORE_NAME, builder.addName("__doc__"));
-            start = 1;
         }
         boolean outerDead = deadCode;
         deadCode = false;
@@ -4694,7 +4703,8 @@ public final class Compiler {
         annotationIndex = new IdentityHashMap<>();
         conditionalAnnotations = Collections.newSetFromMap(new IdentityHashMap<>());
 
-        String docstring = expressionBody == null ? docString(body) : null;
+        boolean docstringStatement = expressionBody == null && docString(body) != null;
+        String docstring = docstringStatement && optimize < 2 ? docString(body) : null;
         if (docstring != null) {
             builder.addConst(PyStr.of(cleanDoc(docstring)));
         }
@@ -4757,7 +4767,7 @@ public final class Compiler {
             deadCode = false;
             // The body is in tail position: its last statement, if compound, places the implicit
             // `return None` on each path itself; otherwise it lands here on the last statement's line.
-            statements(body, docstring != null ? 1 : 0, true);
+            statements(body, docstringStatement ? 1 : 0, true);
             deadCode = outerDead;
         }
         if (guard != null) {

@@ -6911,3 +6911,19 @@ vararg/kwarg）取本行注释。无人认领的 `# type:`（如 `pass  # type: 
 feature_version 用例由门槛覆盖；正常编译（`featureVersion = -1`）不受影响。
 
 **门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
+## M6-n 切片 19：`pass` 不生成指令与 `-OO` 文档字符串省略（2026-11-29）
+
+**`pass`**：参考 3.14 里 `pass` 在函数体、类体或普通块内都不产生指令（`if 1: pass` 的 `NOP`
+来自常量条件的跳转，而不是 `pass`）。编译器的 `Pass` 分支改为不发射任何指令，`dis` 输出中不再
+出现仅由 `pass` 产生的 `NOP`。
+
+**`-OO` 文档字符串**：`Compiler` 新增 `optimize` 字段，由 `codeOf` 从 `compile(optimize=...)`
+传入。`optimize >= 2` 时模块、函数、类都不把首条字符串存为 `__doc__`，也不把该字符串加入常量表，
+但仍在语句列表里跳过这一条（对应 `-OO` 的 AST 预处理），`CO_HAS_DOCSTRING` 相应不置位。
+
+**验收**：`test_compile` 56F/2E→**48F/2E**。`test_docstring_omitted` 的 8 个 opt/mode 子用例与
+`test_docstring`、`test_docstring_interactive_mode` 的 opt=2 子用例转绿。余下 48F 为字节码与
+`co_linetable` 长尾（布尔短路、行号、常量表裁剪、切片指令、import 布局等），`test_basics`/
+`test_nested` 两个 ERROR 因缺少 `_testinternalcapi.new_instruction_sequence` 而无法在本运行时运行。
+
+**门禁**：`:runtime:test :front-native314:test :embedding:test` 全绿。
