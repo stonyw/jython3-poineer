@@ -126,7 +126,7 @@
 > 口径同台账：240s 内未打印 unittest 汇总；§4 主表的分组依据是重跑后最后启动的用例名，
 > 未做 JVM 栈采样，因此「阻塞」与「超线性耗时」按用例语义区分。
 
-## 5. crash 失败簇（原 9 套，2026-11-30 M6-p 切片 5 后余 2 套）
+## 5. crash 失败簇（原 9 套，2026-11-30 M6-p 切片 7 后余 1 套）
 
 > M6-p 修复后 `test_code`（`co_linetable`/`CodeType` 断言转 ValueError）、`test_pydoc`
 > （zipimporter 对 surrogateescape 路径不再抛 `InvalidPathException`）、`test_symtable`
@@ -135,12 +135,17 @@
 > `test_unittest`（`property` 子类实例 `__dict__` 的空值、`return` 从 `for` 套 `with`
 > 离开时未先弹迭代器；转 952 例 19F/224E/4S 的 FAILED）。切片 5 修掉 OOM 簇两套：
 > `test_shutil`（225 例 8E/81S）、`test_tarfile`（768 例 9F/1E/39S）——`FORMAT_ALONE` 只校验
-> properties 字节，普通 tar 头的文件名被当成 ~1 GiB 字典并直接分配。余 2 套：
+> properties 字节，普通 tar 头的文件名被当成 ~1 GiB 字典并直接分配。切片 7 消解
+> `test_coroutines`。余 1 套：
 
 | 簇 | 规模 | 套件 | Java 层错误 |
 |---|---|---|---|
 | 大输入/流式压缩 | 1 | `test_zipimport` | `testZip64LargeFile` 在 1g 堆上造 >4 GiB ZIP，`ZlibModule.Compress` 全量缓冲后 `OutOfMemoryError` |
-| 内联 async 推导式栈错位 | 1 | `test_coroutines` | `NullPointerException`：`MAP_ADD` 的映射为 null（内联 async 推导式清理后少一层栈值） |
+
+> 切片 7 消解：`test_coroutines` 的 `MAP_ADD` NPE 根因在编译期深度记账——dict 推导式先求
+> key 再求 value，key 留在栈上；value 为内联推导式时 `entryDepth` 少计这一层，内层
+> `async for` 的异常表深度随之少一，`StopAsyncIteration` 触发 `END_ASYNC_FOR` 后留下 null
+> 槽，外层 `MAP_ADD` 读 null 即 NPE。修后 100 例 8F/16E/3S，4s，转 FAILED。
 
 ## 6. 每簇完整套件清单
 

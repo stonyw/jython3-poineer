@@ -7131,3 +7131,22 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - `test_lzma` 回归：仍 2F/1S（`decompress` 的 bad-input 与 `needs_input`，既有残余）。
 - 台账：FAILED 231→233、crash 4→2（余 `test_zipimport` 的 >4 GiB ZIP 与 `test_coroutines`
   的内联 async 推导式）。
+- 切片 6（残余套件 2 套转 OK）：
+  - `_hashlib.compare_digest` 与 `_operator._compare_digest` 一样拒绝 str/bytes 混用；
+    `_hashlib.hmac_new` 只认自有 `openssl_*` 构造器，其余 digestmod 抛
+    `UnsupportedDigestmodError`（`hmac` 据此回退纯 Python 路径）；各 hash 模块补
+    `_GIL_MINSIZE = 2048`。`test_hmac` 146 例 3S、`test_secrets` 11 例均转 OK。
+  - 默认 `object.__repr__` 补 3.14 的 `module.QualName` 与 `0x` 地址（内建类型仍省略模块）；
+    `test_reprlib` 3F、`test_pprint` 3E、`test_pickle` 29F（引用计数/`sizeof` 硬墙）。
+  - 台账：OK 123→125、FAILED 233→231。
+- 切片 7（crash 余 2→1，`test_coroutines` 转 FAILED）：
+  - 根因不在运行时栈清理，而在编译期深度记账：dict 推导式先求 key 再求 value，key 留在栈上；
+    value 若本身是内联推导式，`comprehension()` 用 `stackBase + exprDepth` 定它的
+    `entryDepth`，而 `exprDepth` 没有把 pending 的 key 计进去，于是内层 async `for` 的
+    异常表深度少一（实测 6 应为 7）。迭代正常时无碍，一旦 `__anext__` 抛
+    `StopAsyncIteration`，`END_ASYNC_FOR` 从少一层的栈上弹出后留下 null 槽，外层 `MAP_ADD`
+    读到 null 即 NPE。`comprehensionLoop` 的 dict 分支在 key 与 value 之间把 `exprDepth`
+    加一并在求值后复原。
+  - 修后 `test_coroutines` 100 例 8F/16E/3S，4s；余项为顶层 await（`PyCF_ALLOW_TOP_LEVEL_AWAIT`
+    未实现，6 例）、warning 捕获与 `test_func_*`/`test_for_*` 的 async 语义，非崩溃。
+  - 台账：crash 2→1、FAILED 231→232。

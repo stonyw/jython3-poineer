@@ -9,7 +9,7 @@
 > `Exception in thread ...: java.*`/`org.python.*`、`OutOfMemoryError`）——测试线程自己的 Python
 > traceback（`Exception in thread Thread-N:`）不算；`timeout` 记 240s 内未打印汇总的进程。
 >
-> **363 套：OK 125 / FAILED 231 / no-summary 0 / crash 2 / timeout 5。**
+> **363 套：OK 125 / FAILED 232 / no-summary 0 / crash 1 / timeout 5。**
 >
 > 较切片 8 复核：OK +9。`test_ast` 400F/312E → 1F/3E，`test_tokenize` 50F/6E → 全绿，
 > `test_zipfile`、`test_urllib*`、`test_abc`、`test_collections`（24F→2F）等转绿或大幅收敛；
@@ -73,6 +73,12 @@
 > `object.__repr__` 补上 3.14 的 `module.QualName` 与 `0x` 地址（内建类型仍省略模块），
 > `test_reprlib` 5F→3F、`test_pprint` 4E→3E；`test_pickle` 28F→29F（余项仍为引用计数/`sizeof`
 > 硬墙）。故 OK 123→125、FAILED 233→231。
+>
+> 2026-11-30 M6-p 切片 7：`test_coroutines` crash→FAILED（100 例 8F/16E/3S，4s）。根因是
+> dict 推导式先求 key 再求 value 时，`exprDepth` 未计入仍留在栈上的 key；value 为内联推导式时
+> 其 `entryDepth` 少一，内层 `async for` 的异常表深度随之少一，`END_ASYNC_FOR` 弹栈后留下
+> null 槽，外层 `MAP_ADD` 读到 null 即 NPE。`comprehensionLoop` 的 dict 分支在 key/value
+> 之间补记这一层深度。故 crash 2→1、FAILED 231→232。
 
 | # | 套件 | 状态 | ran | F | E | S |
 |---|---|---|---|---|---|---|
@@ -149,7 +155,7 @@
 | 71 | `test.test_contextlib_async` | FAILED | 58 | 1 | 0 | 0 |
 | 72 | `test.test_copy` | OK | 81 | 0 | 0 | 0 |
 | 73 | `test.test_copyreg` | OK | 6 | 0 | 0 | 0 |
-| 74 | `test.test_coroutines` | crash | 0 | 0 | 0 | 0 |
+| 74 | `test.test_coroutines` | FAILED | 100 | 8 | 16 | 3 |
 | 75 | `test.test_cprofile` | FAILED | 27 | 2 | 0 | 0 |
 | 76 | `test.test_csv` | OK | 134 | 0 | 0 | 4 |
 | 77 | `test.test_dataclasses` | FAILED | 280 | 33 | 3 | 1 |

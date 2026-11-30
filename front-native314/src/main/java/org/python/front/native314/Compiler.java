@@ -5666,8 +5666,14 @@ public final class Compiler {
                     builder.emit(Opcodes.SET_ADD, appendDepth);
                 }
                 default -> {
+                    int base = exprDepth;
                     expression(ast(node.field("key")));
+                    // The key is still on the stack while the value is compiled; a value that is
+                    // itself an inlined comprehension reads that pending depth to place its own
+                    // iterator, so the one slot has to be counted here.
+                    exprDepth = base + 1;
                     expression(ast(node.field("value")));
+                    exprDepth = base;
                     builder.at(node);
                     builder.emit(Opcodes.MAP_ADD, appendDepth);
                 }
