@@ -111,11 +111,17 @@ final class PyZipImporter extends PyObject {
         }
 
         List<String> walked = new java.util.ArrayList<>();
+        Path archivePath = null;
         try {
             while (true) {
-                Path candidate = Path.of(path);
-                if (Files.exists(candidate)) {
-                    if (!Files.isRegularFile(candidate)) {
+                // `Path.of` resolves against the JVM's own directory, which `os.chdir` never moves;
+                // the runtime's working directory is the one the reference would use.
+                archivePath = Path.of(path);
+                if (!archivePath.isAbsolute()) {
+                    archivePath = Path.of(PosixModule.workingDirectory(), path);
+                }
+                if (Files.exists(archivePath)) {
+                    if (!Files.isRegularFile(archivePath)) {
                         throw zipError("not a Zip file");
                     }
                     break;
@@ -133,7 +139,7 @@ final class PyZipImporter extends PyObject {
             // path that is not an archive, and it lets the other path hooks keep looking.
             throw zipError("not a Zip file");
         }
-        try (ZipFile opened = new ZipFile(path)) {
+        try (ZipFile opened = new ZipFile(archivePath.toFile())) {
             // The constructor only proves the archive can be read; the listing is built on demand.
         } catch (IOException notZip) {
             throw zipError("not a Zip file: '" + path + "'");
@@ -341,6 +347,19 @@ final class PyZipImporter extends PyObject {
         return PyRuntime.compileSource(source, origin);
     }
 
+    /**
+     * The archive as a file this JVM can open. {@code archive} stays exactly as the user wrote it —
+     * that is what {@code __file__} and {@code zipimporter.archive} report — but opening a relative
+     * one has to go through the runtime's working directory, not the JVM's.
+     */
+    private java.io.File archiveFile() {
+        Path path = Path.of(archive);
+        if (!path.isAbsolute()) {
+            path = Path.of(PosixModule.workingDirectory(), archive);
+        }
+        return path.toFile();
+    }
+
     /** The archive's listing, shared with {@code zipimport._zip_directory_cache}. */
     private PyDict files() {
         PyDict cache = ZipImport.directoryCache();
@@ -349,7 +368,7 @@ final class PyZipImporter extends PyObject {
             return listing;
         }
         PyDict listing = PyDict.empty();
-        try (ZipFile opened = new ZipFile(archive)) {
+        try (ZipFile opened = new ZipFile(archiveFile())) {
             Enumeration<? extends ZipEntry> entries = opened.entries();
             while (entries.hasMoreElements()) {
                 listing.put(PyStr.of(entries.nextElement().getName()), PyNone.INSTANCE);
@@ -382,7 +401,7 @@ final class PyZipImporter extends PyObject {
     }
 
     private byte[] entryBytes(String name) {
-        try (ZipFile opened = new ZipFile(archive)) {
+        try (ZipFile opened = new ZipFile(archiveFile())) {
             ZipEntry entry = opened.getEntry(name);
             if (entry == null) {
                 throw zipError("can't find module '" + name + "'");

@@ -9,7 +9,7 @@
 > `Exception in thread ...: java.*`/`org.python.*`、`OutOfMemoryError`）——测试线程自己的 Python
 > traceback（`Exception in thread Thread-N:`）不算；`timeout` 记 240s 内未打印汇总的进程。
 >
-> **363 套：OK 131 / FAILED 226 / no-summary 0 / crash 1 / timeout 5。**
+> **363 套：OK 136 / FAILED 222 / no-summary 0 / crash 1 / timeout 4。**
 >
 > 较切片 8 复核：OK +9。`test_ast` 400F/312E → 1F/3E，`test_tokenize` 50F/6E → 全绿，
 > `test_zipfile`、`test_urllib*`、`test_abc`、`test_collections`（24F→2F）等转绿或大幅收敛；
@@ -33,9 +33,9 @@
 > `test_threading`（230 例 15F/11E/26S，47s）四套 timeout→FAILED；`test_code`（37 例
 > 10F/143E/5S）、`test_pydoc`（121 例 23F/11E/8S）两套 crash→FAILED；`test_symtable`
 > crash→OK（36 例全绿）。故 timeout 10→6、crash 9→6、FAILED 224→230、OK 120→121。
-> `test_logging` 仍记 timeout：修复后 332s 内跑完（5F/3E），超 240s 的主因是
-> `SMTPHandlerTest` 在 email 折叠缺陷上等 `LONG_TIMEOUT`，归 M6-o 面；
-> `test_zipfile64` 仍超 240s，但已推进到 `testStored`（`MoreThan64kFiles` 已过）。
+> `test_logging` 的 332s 来自 `SMTPHandlerTest` 在 email 折叠缺陷上等 `LONG_TIMEOUT`；切片 9
+> 修好折叠后，切片 10 复跑 34s 完成（279 例 4F/3E/10S），已改记 FAILED，余项见 failure-clusters
+> §2/§3。`test_zipfile64` 现 278s 内 **OK**（4 例），但仍超 240s 口径，继续记 timeout。
 >
 > M6-p 切片 3：`test_xmlrpc` 由 timeout 转 **OK**（94 例 27.8s）。根因是 `ProtocolError` 的
 > `__str__`：类里写 `__str__ = object.__str__` 时，参考的 `tp_str` 改为 object 的（读 repr 槽），
@@ -95,6 +95,17 @@
 > 仍是 `PyInstance`、没有 str 布局，`PyStr.text` 改为抛 `TypeError` 而非 JVM
 > `ClassCastException`（`test_email` 从无汇总崩溃回到 FAILED，`test_contentmanager` 仍是
 > FAIL）。台账：OK 128→131、FAILED 229→226。
+>
+> 2026-11-30 M6-p 切片 10：`test_plistlib`（pyexpat 补 `EntityDeclHandler`）、`test_bigmem`
+> （`str.lstrip`/`rstrip` 未删字符时返回原对象）、`test_quopri`（CLI 接受 `-mquopri`、
+> `-cprint(1)` 粘连写法）、`test_linecache`（`decode_source` 按 PEP 263 读编码 cookie；
+> zipimporter 用运行时 cwd 解析相对归档且 `__file__` 保持相对）、`test_source_encoding`
+> （同一 cookie 修复，94 例转 OK）五套转 OK。`test_reprlib` 3F→1F、`test_gzip` 2F→1F。
+> timeout 复核：`test_logging`
+> 34s 跑完转 FAILED，`test_zipfile64` 278s 内 OK 但仍超 240s，`test_asyncio`/`test_httpservers`/
+> `test_ssl` 仍 timeout。另修 `sys._framework`：macOS 上报 `"Python"` 而非空串，`site`/`sysconfig`
+> 的用户包目录随之与参考一致（`~/Library/Python/3.14` 而非 `.local`），`test_sys` 少 1 个
+> failure；`test_site`/`test_sysconfig` 计数不变。台账：OK 131→136、FAILED 226→222、timeout 5→4。
 
 | # | 套件 | 状态 | ran | F | E | S |
 |---|---|---|---|---|---|---|
@@ -119,7 +130,7 @@
 | 19 | `test.test_baseexception` | OK | 11 | 0 | 0 | 0 |
 | 20 | `test.test_bdb` | FAILED | 37 | 17 | 3 | 0 |
 | 21 | `test.test_bigaddrspace` | OK | 6 | 0 | 0 | 6 |
-| 22 | `test.test_bigmem` | FAILED | 166 | 2 | 0 | 1 |
+| 22 | `test.test_bigmem` | OK | 166 | 0 | 0 | 1 |
 | 23 | `test.test_binascii` | FAILED | 93 | 16 | 8 | 17 |
 | 24 | `test.test_binop` | OK | 12 | 0 | 0 | 0 |
 | 25 | `test.test_bisect` | OK | 46 | 0 | 0 | 0 |
@@ -174,7 +185,7 @@
 | 74 | `test.test_coroutines` | FAILED | 100 | 8 | 16 | 3 |
 | 75 | `test.test_cprofile` | FAILED | 27 | 2 | 0 | 0 |
 | 76 | `test.test_csv` | OK | 134 | 0 | 0 | 4 |
-| 77 | `test.test_dataclasses` | FAILED | 280 | 33 | 3 | 1 |
+| 77 | `test.test_dataclasses` | FAILED | 280 | 30 | 3 | 1 |
 | 78 | `test.test_datetime` | FAILED | 3614 | 811 | 1500 | 54 |
 | 79 | `test.test_dbm` | OK | 18 | 0 | 0 | 3 |
 | 80 | `test.test_dbm_dumb` | OK | 27 | 0 | 0 | 0 |
@@ -238,7 +249,7 @@
 | 138 | `test.test_global` | OK | 20 | 0 | 0 | 0 |
 | 139 | `test.test_grammar` | FAILED | 75 | 17 | 2 | 0 |
 | 140 | `test.test_graphlib` | OK | 17 | 0 | 0 | 0 |
-| 141 | `test.test_gzip` | FAILED | 76 | 2 | 0 | 0 |
+| 141 | `test.test_gzip` | FAILED | 76 | 1 | 0 | 0 |
 | 142 | `test.test_hash` | FAILED | 30 | 10 | 4 | 10 |
 | 143 | `test.test_hashlib` | OK | 90 | 0 | 0 | 6 |
 | 144 | `test.test_heapq` | OK | 69 | 0 | 0 | 0 |
@@ -266,12 +277,12 @@
 | 166 | `test.test_keyword` | OK | 11 | 0 | 0 | 0 |
 | 167 | `test.test_keywordonlyarg` | FAILED | 11 | 1 | 0 | 0 |
 | 168 | `test.test_largefile` | OK | 16 | 0 | 0 | 6 |
-| 169 | `test.test_linecache` | FAILED | 36 | 2 | 0 | 0 |
+| 169 | `test.test_linecache` | OK | 36 | 0 | 0 | 0 |
 | 170 | `test.test_list` | FAILED | 68 | 1 | 2 | 1 |
 | 171 | `test.test_listcomps` | FAILED | 66 | 3 | 7 | 0 |
 | 172 | `test.test_lltrace` | OK | 3 | 0 | 0 | 3 |
 | 173 | `test.test_locale` | OK | 66 | 0 | 0 | 1 |
-| 174 | `test.test_logging` | timeout | 0 | 0 | 0 | 0 |
+| 174 | `test.test_logging` | FAILED | 279 | 4 | 3 | 10 |
 | 175 | `test.test_longexp` | OK | 1 | 0 | 0 | 0 |
 | 176 | `test.test_lzma` | FAILED | 121 | 2 | 0 | 1 |
 | 177 | `test.test_mailbox` | FAILED | 378 | 4 | 0 | 5 |
@@ -313,7 +324,7 @@
 | 213 | `test.test_pickletools` | OK | 190 | 0 | 0 | 13 |
 | 214 | `test.test_pkg` | OK | 8 | 0 | 0 | 0 |
 | 215 | `test.test_platform` | FAILED | 39 | 0 | 33 | 3 |
-| 216 | `test.test_plistlib` | FAILED | 71 | 3 | 0 | 0 |
+| 216 | `test.test_plistlib` | OK | 71 | 0 | 0 | 0 |
 | 217 | `test.test_popen` | OK | 5 | 0 | 0 | 0 |
 | 218 | `test.test_poplib` | FAILED | 71 | 0 | 2 | 0 |
 | 219 | `test.test_positional_only_arg` | FAILED | 28 | 4 | 0 | 0 |
@@ -332,13 +343,13 @@
 | 232 | `test.test_pyexpat` | FAILED | 86 | 15 | 5 | 17 |
 | 233 | `test.test_pyrepl` | FAILED | 62 | 0 | 6 | 15 |
 | 234 | `test.test_queue` | OK | 164 | 0 | 0 | 6 |
-| 235 | `test.test_quopri` | FAILED | 11 | 2 | 0 | 0 |
+| 235 | `test.test_quopri` | OK | 11 | 0 | 0 | 0 |
 | 236 | `test.test_raise` | FAILED | 37 | 1 | 2 | 0 |
 | 237 | `test.test_random` | FAILED | 116 | 2 | 4 | 3 |
 | 238 | `test.test_range` | FAILED | 29 | 1 | 0 | 0 |
 | 239 | `test.test_re` | FAILED | 166 | 21 | 12 | 4 |
 | 240 | `test.test_repl` | FAILED | 18 | 15 | 1 | 1 |
-| 241 | `test.test_reprlib` | FAILED | 33 | 3 | 0 | 2 |
+| 241 | `test.test_reprlib` | FAILED | 33 | 1 | 0 | 2 |
 | 242 | `test.test_resource` | OK | 13 | 0 | 0 | 3 |
 | 243 | `test.test_richcmp` | FAILED | 11 | 0 | 1 | 0 |
 | 244 | `test.test_rlcompleter` | FAILED | 11 | 0 | 1 | 0 |
@@ -364,11 +375,11 @@
 | 264 | `test.test_socket` | FAILED | 749 | 8 | 23 | 505 |
 | 265 | `test.test_socketserver` | FAILED | 27 | 0 | 2 | 7 |
 | 266 | `test.test_sort` | FAILED | 21 | 1 | 0 | 0 |
-| 267 | `test.test_source_encoding` | FAILED | 94 | 34 | 12 | 1 |
+| 267 | `test.test_source_encoding` | OK | 94 | 0 | 0 | 1 |
 | 268 | `test.test_ssl` | timeout | 0 | 0 | 0 | 0 |
 | 269 | `test.test_stat` | OK | 22 | 0 | 0 | 2 |
 | 270 | `test.test_statistics` | OK | 400 | 0 | 0 | 0 |
-| 271 | `test.test_str` | FAILED | 139 | 2 | 7 | 7 |
+| 271 | `test.test_str` | FAILED | 139 | 3 | 6 | 7 |
 | 272 | `test.test_strftime` | FAILED | 4 | 1 | 0 | 0 |
 | 273 | `test.test_string` | FAILED | 55 | 0 | 2 | 0 |
 | 274 | `test.test_string_literals` | FAILED | 20 | 5 | 0 | 0 |
@@ -383,7 +394,7 @@
 | 283 | `test.test_support` | FAILED | 72 | 41 | 0 | 4 |
 | 284 | `test.test_symtable` | OK | 36 | 0 | 0 | 0 |
 | 285 | `test.test_syntax` | FAILED | 48 | 32 | 4 | 0 |
-| 286 | `test.test_sys` | FAILED | 103 | 13 | 23 | 35 |
+| 286 | `test.test_sys` | FAILED | 103 | 12 | 23 | 35 |
 | 287 | `test.test_sys_setprofile` | FAILED | 29 | 2 | 0 | 0 |
 | 288 | `test.test_sys_settrace` | FAILED | 448 | 6 | 0 | 10 |
 | 289 | `test.test_sysconfig` | FAILED | 39 | 5 | 1 | 5 |

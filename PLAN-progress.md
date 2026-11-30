@@ -7174,5 +7174,26 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 发现 `class C(B)`（`B` 本身是 Python 写的 `str` 子类）的实例仍是 `PyInstance`，没有 str
     布局；`PyStr.text` 遇到这种对象改抛描述符 `TypeError`，避免 JVM 崩溃（`test_email`
     回到 FAILED 而非无汇总退出）。根因待后续切片：类型构造需沿用基类的内建布局。
-  - 台账：OK 128→131、FAILED 229→226；残余 37→34 套。
+  - 台账：OK 128→131、FAILED 229→226；残余 35→32 套（切片 8 原文「38→37」应为 38→35，
+    计数订正见切片 10）。
+- 切片 10（残余套件 4 套 + timeout 1 套转 OK，另修编码/CLI 面；口径订正）：
+  - `pyexpat` 补 `EntityDeclHandler`：DOCTYPE 内部子集的每个实体声明都回调（参数实体带
+    `is_parameter_entity=1`，外部实体带 systemId/publicId）。`plistlib` 据此拒绝 XML 实体声明，
+    `test_plistlib` 71 例转 OK。
+  - `str.lstrip`/`rstrip` 未删字符时返回原对象（参考的身份优化），`test_bigmem` 166 例转 OK。
+  - CLI 接受粘连参数 `-mquopri`、`-cprint(1)`（`-cp` 除外），`test_quopri` 的子进程往返恢复，
+    11 例转 OK。
+  - `ImportlibExternal.decode_source` 按 PEP 263 读前两行编码 cookie（BOM 优先、第二行仅在首行
+    为注释/空行时生效），`test_source_encoding` 94 例转 OK；`test_linecache` 的 latin-1 模块
+    26 例也恢复。`PyZipImporter` 打开归档时用运行时 cwd 解析相对路径，但 `archive`/`__file__`
+    保持用户写法，`test_linecache` 36 例转 OK。
+  - `sys._framework` 在 macOS 上报 `"Python"`（参考就是 framework 构建）：`site`/`sysconfig`
+    的用户包目录回到 `~/Library/Python/3.14/...`，与参考一致；`test_sys` 少 1 个 failure。
+    `embedding` 的四个 `StdlibDistributionTest` 用例由红转绿。
+  - 复核 timeout：`test_logging` 34s 跑完（279 例 4F/3E/10S）转 FAILED——切片 9 的 email 折叠
+    修复消掉了 `SMTPHandlerTest` 等 `LONG_TIMEOUT` 的主因；`test_zipfile64` 278s 内 OK（4 例）
+    但仍超 240s 口径；`test_asyncio`/`test_httpservers`/`test_ssl` 仍 timeout。
+  - 口径订正：切片 8 的「残余 38→37」应为 38→35，切片 9 收尾实为 32 套而非 34；另 12 套
+    由 timeout/crash 转 FAILED 的套件一直未归簇，已在 `failure-clusters.md` §3 注明。
+  - 台账：OK 131→136、FAILED 226→222、timeout 5→4；残余 32→29（消解 4、并入 logging 1）。
 

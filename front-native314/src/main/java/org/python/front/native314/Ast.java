@@ -483,7 +483,9 @@ public final class Ast {
             return "nan";
         }
         if (Double.isInfinite(value)) {
-            return value > 0 ? "inf" : "-inf";
+            // Source text, not `repr`: `inf` is a name and would not read back as a literal, while
+            // the reference unparser spells an overflowing literal as `1e309`.
+            return value > 0 ? "1e309" : "-1e309";
         }
         if (value == 0.0) {
             return (1.0 / value < 0) ? "-0.0" : "0.0";

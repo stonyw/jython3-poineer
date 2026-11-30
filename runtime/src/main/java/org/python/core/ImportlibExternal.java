@@ -753,8 +753,8 @@ final class ImportlibExternal {
     /**
      * {@code decode_source(source_bytes)}: bytes to text, with the newlines universalised.
      *
-     * <p>Only UTF-8 is detected here, with a leading BOM dropped; an encoding cookie naming another
-     * codec is not honoured yet.
+     * <p>The PEP 263 coding cookie on the first two lines selects the codec; without one the bytes
+     * are UTF-8, and a leading BOM is dropped.
      */
     private static PyObject decodeSource(PyObject[] args) {
         Arguments.exactlyOne("decode_source", args, null);
@@ -765,13 +765,61 @@ final class ImportlibExternal {
     static String decodeSourceText(PyObject value) {
         byte[] data = octets("decode_source", value);
         int start = 0;
+        boolean bom = false;
         if (data.length >= 3 && data[0] == (byte) 0xEF && data[1] == (byte) 0xBB
                 && data[2] == (byte) 0xBF) {
             start = 3;
+            bom = true;
         }
-        String text = new String(data, start, data.length - start, StandardCharsets.UTF_8);
+        java.nio.charset.Charset charset = bom ? StandardCharsets.UTF_8 : sourceCharset(data);
+        String text = new String(data, start, data.length - start, charset);
         return text.replace("\r\n", "\n").replace('\r', '\n');
     }
+
+    /** The first two lines' {@code coding:} cookie, as {@code tokenize.detect_encoding} reads it. */
+    private static java.nio.charset.Charset sourceCharset(byte[] data) {
+        java.util.regex.Matcher m = SOURCE_CODING.matcher(new String(data, StandardCharsets.ISO_8859_1));
+        String name = null;
+        if (m.find()) {
+            name = m.group(1);
+        } else {
+            // A cookie is only honoured on line 2 when line 1 is a comment or blank.
+            int first = 0;
+            while (first < data.length && data[first] != '\n') {
+                first++;
+            }
+            String firstLine = new String(data, 0, first, StandardCharsets.ISO_8859_1).trim();
+            if (first < data.length && (firstLine.isEmpty() || firstLine.startsWith("#"))) {
+                String rest = new String(data, first + 1, data.length - first - 1,
+                        StandardCharsets.ISO_8859_1);
+                java.util.regex.Matcher second = SOURCE_CODING.matcher(rest);
+                if (second.find()) {
+                    name = second.group(1);
+                }
+            }
+        }
+        if (name == null) {
+            return StandardCharsets.UTF_8;
+        }
+        String lower = name.toLowerCase(java.util.Locale.ROOT).replace('_', '-');
+        switch (lower) {
+            case "latin-1", "latin1", "iso-8859-1", "iso8859-1", "iso-latin-1":
+                return StandardCharsets.ISO_8859_1;
+            case "utf-8", "utf8", "utf-8-sig":
+                return StandardCharsets.UTF_8;
+            case "ascii", "us-ascii":
+                return StandardCharsets.US_ASCII;
+            default:
+                try {
+                    return java.nio.charset.Charset.forName(name);
+                } catch (RuntimeException unsupported) {
+                    return StandardCharsets.UTF_8;
+                }
+        }
+    }
+
+    private static final java.util.regex.Pattern SOURCE_CODING =
+            java.util.regex.Pattern.compile("^[ \\t\\f]*#.*?coding[:=][ \\t]*([-\\w.]+)");
 
     /** {@code _get_sourcefile(bytecode_path)}: the shape {@code test.test_import} imports. */
     private static PyObject getSourceFile(PyObject[] args) {

@@ -277,19 +277,27 @@ public final class jy3 {
             }
             // `-W` and `-X` take their argument either as the next word or glued on, and the standard
             // library's own harness writes the glued form (`-Wd`, `-Xutf8`). Split it here so the switch
-            // below sees one spelling of each option.
+            // below sees one spelling of each option. `-c` and `-m` are glued too (`-cprint(1)`,
+            // `-mquopri`), and the reference reads the rest of the word as their argument.
             String glued = null;
-            if (option.length() > 2 && (option.startsWith("-W") || option.startsWith("-X"))) {
+            if (option.length() > 2 && !option.equals("-cp")
+                    && (option.startsWith("-W") || option.startsWith("-X")
+                            || option.startsWith("-c") || option.startsWith("-m"))) {
                 glued = option.substring(2);
                 option = option.substring(0, 2);
             }
             switch (option) {
                 case "-c" -> {
-                    if (!argumentExpected(option, args, at)) {
-                        return USAGE_ERROR;
+                    if (glued != null) {
+                        command = glued;
+                        at++;
+                    } else {
+                        if (!argumentExpected(option, args, at)) {
+                            return USAGE_ERROR;
+                        }
+                        command = args[at + 1];
+                        at += 2;
                     }
-                    command = args[at + 1];
-                    at += 2;
                     break options;
                 }
                 case "-h", "--help" -> {
@@ -301,11 +309,16 @@ public final class jy3 {
                     return PASSED;
                 }
                 case "-m" -> {
-                    if (!argumentExpected(option, args, at)) {
-                        return USAGE_ERROR;
+                    if (glued != null) {
+                        module = glued;
+                        at++;
+                    } else {
+                        if (!argumentExpected(option, args, at)) {
+                            return USAGE_ERROR;
+                        }
+                        module = args[at + 1];
+                        at += 2;
                     }
-                    module = args[at + 1];
-                    at += 2;
                     break options;
                 }
                 case "-cp", "--class-path" -> {

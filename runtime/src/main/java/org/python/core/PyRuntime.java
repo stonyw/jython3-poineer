@@ -2382,10 +2382,11 @@ public final class PyRuntime {
         sys.set("__stderr__", stderr);
         sys.set("platform", PyStr.of(platform()));
         if (platform().equals("darwin")) {
-            // A macOS framework build records its framework's name here. This runtime is not one, and
-            // `sysconfig` only reads the name to decide whether it is truthy before choosing where the
-            // per-user packages live, so the empty string is the honest answer and the `.local` road.
-            sys.set("_framework", PyStr.of(""));
+            // `sysconfig` and `site` read this name before choosing where per-user packages live: a
+            // truthy value selects the framework layout (`~/Library/Python/3.x`), the empty string the
+            // `.local` road. The reference this runtime is measured against is a framework build, so
+            // report the name it reports; a value of `""` would put a different directory on `sys.path`.
+            sys.set("_framework", PyStr.of("Python"));
         }
         sys.set("maxsize", PyInt.of(Long.MAX_VALUE));
         sys.set("maxunicode", PyInt.of(0x10FFFF));

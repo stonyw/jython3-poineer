@@ -1385,7 +1385,13 @@ public class PyStr extends PyObject {
                 throw Slots.typeError("%s arg must be None or str", name);
             }
         }
-        return PyStr.of(((PyStr) self).stripped(characters, left, right));
+        String result = ((PyStr) self).stripped(characters, left, right);
+        if (self.getClass() == PyStr.class && result.equals(((PyStr) self).value)) {
+            // Nothing was removed: the reference answers the same object, which `test_bigmem`
+            // observes on multi-gigabyte strings.
+            return self;
+        }
+        return PyStr.of(result);
     }
 
     /** A list of Java strings, as {@code split} and {@code splitlines} hand them back. */

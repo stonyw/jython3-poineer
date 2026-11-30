@@ -55,9 +55,20 @@
 | 23 | `unicodedata` API 缺口 | 3 | 1% | `test_unicodedata`（22）、`test_ucn`（9）、`test_urlparse`（1） | `bidirectional`/`combining`/`decimal`/`digit`/`name`/`lookup`/`decomposition` 未实现（UCD 表未装配） |
 | 24 | 字符串格式化 | 2 | 1% | `test_peepholer`（6554）、`test_format`（6） | `%`-format 拒绝整数精度（`'%.d' % 1234` 抛 `ValueError`），complex `__format__` 的精度/宽度未支持 |
 | 25 | `inspect` 签名面 | 1 | 0% | `test_inspect`（488） | `inspect.signature` 依赖的 `__text_signature__` 未装配：Java 内置类型的 method/类型无签名文本 |
-| — | 残余（非共同根因） | 34 | 15% | `argparse`、`re`、`dataclasses`、`doctest` | 各库 repr/参数面/错误文案/协议细节不同，彼此无共同机制；逐套原因见 §3 |
+| — | 残余（非共同根因） | 29 | 13% | `argparse`、`re`、`dataclasses`、`doctest` | 各库 repr/参数面/错误文案/协议细节不同，彼此无共同机制；逐套原因见 §3 |
 
-## 3. 残余：单套件级偏差（原 40 套，2026-11-30 M6-p 切片 9 后余 34 套）
+## 3. 残余：单套件级偏差（原 40 套，2026-11-30 M6-p 切片 10 后余 29 套）
+
+> **口径订正（2026-11-30 切片 10）**：此前写的「切片 8 后残余 38→37、切片 9 后 37→34」算术有误。
+> 切片 6 的 `test_hmac`、`test_secrets` 已使残余 40→38；切片 8 消解 3 套应为 38→35（原文误写
+> 38→37）；切片 9 消解 3 套应为 35→32（原文误写 37→34）。因此切片 9 收尾时残余是 **32 套**，
+> 与下表行数一致。切片 10 再消解 `test_plistlib`、`test_bigmem`、`test_quopri`、`test_linecache`
+> 四套，并把 34s 内跑完的 `test_logging` 从 timeout 并入，余 **29 套**。
+>
+> 另有 **12 套**在 M6-p 切片 1–7 由 timeout/crash 转为 FAILED（`test_pdb`、`test_exceptions`、
+> `test_cmd_line_script`、`test_threading`、`test_code`、`test_pydoc`、`test_email`、`test_xpickle`、
+> `test_shutil`、`test_tarfile`、`test_unittest`、`test_coroutines`），尚未按共同根因重新归簇，
+> 也不在下表；它们计入 `FAILED` 总数，但不计入「25 簇 + 残余」的分解。
 
 | 套件 | 失败块 | 原因 |
 |---|---|---|
@@ -74,21 +85,18 @@
 | `test_property` | 7 | `property` 属性错误与 `__set_name__` |
 | `test_generators` | 6 | 生成器 doctest 与 `close()` 文案 |
 | `test_pprint` | 5 | 递归对象/`defaultdict` 打印 |
-| `test_quopri` | 2 | `binascii`/`quopri` 的子进程脚本往返 |
 | `test_random` | 6 | 大区间/子类参数导致 `MemoryError` |
 | `test_unparse` | 6 | `ast.unparse` 输出与名字解析 |
-| `test_reprlib` | 3 | 长模块名/内建方法 repr 截断 |
+| `test_reprlib` | 1 | `annotationlib` 的 FORWARDREF 注解求值未实现 |
 | `test_zlib` | 5 | `zlib` 往返与错误文案 |
 | `test_apple` | 4 | `sys._apple_support` 平台钩子未实现，回调期望值不符 |
 | `test_mailbox` | 4 | `KeyError` 未按预期抛出 |
-| `test_plistlib` | 3 | 解析错误类型与正则文案 |
-| `test_bigmem` | 2 | 大内存压力用例的 `support.requires` 断言（无具体 API 缺口） |
-| `test_gzip` | 2 | `ResourceWarning` 未触发与属性差异 |
-| `test_linecache` | 2 | 行缓存内容/顺序 |
+| `test_gzip` | 1 | GC 时 `ResourceWarning` 未触发（确定性终结硬墙） |
 | `test_lzma` | 2 | `LZMAError` 未按预期抛出（xz-java 整块解码） |
 | `test_threading_local` | 2 | `threading.local` 属性名/清理 |
+| `test_logging` | 7 | 多进程队列、cyrillic 编码、syslog 重连、退出钩子、本地时区滚动 |
 | `test_genexps` | 1 | 生成器表达式 doctest 输出 |
-| `test_htmlparser` | 1 | 深度嵌套输入触发 `RecursionError` |
+| `test_htmlparser` | 1 | 深度嵌套输入触发 `RecursionError`（Java 正则递归） |
 | `test_pep646_syntax` | 1 | `*` 解包 doctest 输出 |
 | `test_unpack_ex` | 1 | `*` 解包 doctest 输出 |
 | `test_yield_from` | 1 | `yield from` 的异常传播（`ZeroDivisionError`） |
@@ -102,20 +110,27 @@
 > 恢复正常）、`test_ipaddress`（序列比较的元素相等改用 `PyObject_RichCompareBool`，右端子类
 > 的 `__eq__` 优先）、`test_code_module`（`compile()` 对含孤立代理项的 str 源码抛
 > `UnicodeEncodeError`）。另补：多重星号赋值与非法增强赋值的 `SyntaxError` 文案。
+>
+> 切片 10 消解：`test_plistlib`（pyexpat 补 `EntityDeclHandler`，plistlib 据此拒绝 XML 实体
+> 声明）、`test_bigmem`（`str.lstrip`/`rstrip` 未删字符时返回原对象）、`test_quopri`（CLI 接受
+> `-mquopri`/`-cprint(1)` 的粘连写法）、`test_linecache`（`decode_source` 读 PEP 263 编码 cookie，
+> zipimporter 用运行时 cwd 解析相对归档、`__file__` 仍为相对）。`test_source_encoding` 因同一
+> cookie 修复转 OK（不属残余簇）。`test_reprlib` 3F→1F、`test_gzip` 2F→1F。
 
 
-## 4. timeout 失败簇（原 12 套，2026-11-29 M6-p 后余 5 套）
+## 4. timeout 失败簇（原 12 套，2026-11-30 切片 10 后余 4 套）
 
 > 2026-11-29 M6-p 逐套重跑并修复：`test_pdb`、`test_exceptions`、`test_cmd_line_script`、
 > `test_threading` 四套已在 240s 内打印汇总（转 FAILED，见 §4.1），`test_xmlrpc` 转 OK（切片 3）；
-> `test_email`、`test_xpickle` 在 M6-n 切片 23 已消解。余 5 套如下；`test_logging` 修复后 332s
-> 内跑完，但主因是 `SMTPHandlerTest` 等 `LONG_TIMEOUT`（email 面，M6-o），仍按 240s 口径记 timeout。
+> `test_email`、`test_xpickle` 在 M6-n 切片 23 已消解。
+> 2026-11-30 切片 10 复核：`test_logging` 在 email 折叠修复后 34s 跑完（279 例 4F/3E/10S），
+> 转 FAILED 并计入残余；`test_zipfile64` 278s 内 **OK**（4 例），仍超 240s 口径，继续记 timeout。
+> 余 4 套如下。
 
 | 簇 | 规模 | 套件（当前最后用例） | 现象 |
 |---|---|---|---|
 | 网络/服务器阻塞 | 3 | `test_asyncio`、`test_httpservers`、`test_ssl` | `test_asyncio` 停在 `SelectEventLoopTests.test_subprocess_close_client_stream`；`test_httpservers` 过了 CGI 用例后停在 `RequestHandlerLoggingTestCase.test_get`（丢弃的 `HTTPResponse` 无引用计数，keep-alive 连接不关，`shutdown()` 等不到 EOF——§2 排名 7 的硬墙）；`test_ssl` 停在 `test_nonblocking_send` |
-| 大输入/超线性算法 | 1 | `test_zipfile64` | 已推进过 `MoreThan64kFiles`，停在 `testStored`（写大归档超 240s） |
-| 线程与退出挂钩 | 1 | `test_logging` | 332s 跑完；`SMTPHandlerTest.test_basic` 因 email 折叠缺陷等 `LONG_TIMEOUT` |
+| 大输入/超线性算法 | 1 | `test_zipfile64` | 278s 内跑完 4 例且 **OK**，但写大归档仍超 240s 口径 |
 
 ### 4.1 已消解的四套（M6-p）
 
@@ -180,7 +195,11 @@
 24. **字符串格式化（2）**：`test_peepholer`(6554)、`test_format`(6)
 25. **`inspect` 签名面（1）**：`test_inspect`(488)
 
-26. **残余（34）**：`test_argparse`(145)、`test_dataclasses`(36)、`test_functools`(36)、`test_re`(33)、`test_binascii`(24)、`test_funcattrs`(16)、`test_isinstance`(14)、`test_enum`(10)、`test_call`(9)、`test_doctest`(9)、`test_property`(7)、`test_generators`(6)、`test_random`(6)、`test_pprint`(5)、`test_unparse`(6)、`test_reprlib`(3)、`test_zlib`(5)、`test_apple`(4)、`test_mailbox`(4)、`test_plistlib`(3)、`test_quopri`(2)、`test_bigmem`(2)、`test_gzip`(2)、`test_linecache`(2)、`test_lzma`(2)、`test_threading_local`(2)、`test_genexps`(1)、`test_htmlparser`(1)、`test_pep646_syntax`(1)、`test_unpack_ex`(1)、`test_yield_from`(1)、`test_http_cookies`(未解析)
+26. **残余（29）**：`test_argparse`(145)、`test_dataclasses`(36)、`test_functools`(36)、`test_re`(33)、`test_binascii`(24)、`test_funcattrs`(16)、`test_isinstance`(14)、`test_enum`(10)、`test_call`(9)、`test_doctest`(9)、`test_property`(7)、`test_generators`(6)、`test_random`(6)、`test_pprint`(5)、`test_unparse`(6)、`test_reprlib`(1)、`test_zlib`(5)、`test_apple`(4)、`test_mailbox`(4)、`test_logging`(7)、`test_gzip`(1)、`test_lzma`(2)、`test_threading_local`(2)、`test_genexps`(1)、`test_htmlparser`(1)、`test_pep646_syntax`(1)、`test_unpack_ex`(1)、`test_yield_from`(1)、`test_http_cookies`(未解析)
+
+> 此外 12 套由 timeout/crash 转来的 FAILED 尚未归簇（清单见 §3 开头），合计 181 个簇内套件 +
+> 29 残余 + 12 未归簇 = 222 FAILED（切片 10 后）。
+
 
 ## 7. 采集与复核说明
 

@@ -38,6 +38,16 @@ public final class PyCell extends PyObject {
 
     @Override
     public String repr() {
-        return "<cell: " + (value == null ? "<empty>" : value.repr()) + ">";
+        // `<cell at 0x…: int object at 0x…>`: both the box and its content name their address.
+        StringBuilder sb = new StringBuilder("<cell at 0x");
+        sb.append(Integer.toHexString(System.identityHashCode(this))).append(": ");
+        if (value == null) {
+            sb.append("empty");
+        } else {
+            sb.append(value.getType().name())
+                    .append(" object at 0x")
+                    .append(Integer.toHexString(System.identityHashCode(value)));
+        }
+        return sb.append('>').toString();
     }
 }

@@ -1445,7 +1445,7 @@ final class PyexpatModule {
                 return false;
             }
             String declaration = state.buf.substring(state.pos, end + 1);
-            readSubset(state, declaration);
+            readSubset(state, parser, declaration);
             advance(state, declaration.length());
             return true;
         }
@@ -1667,7 +1667,7 @@ final class PyexpatModule {
         if (hasInternalSubset) {
             int close = token.lastIndexOf(']');
             String subset = token.substring(bracket + 1, close < 0 ? token.length() : close);
-            readSubset(state, subset);
+            readSubset(state, parser, subset);
         }
         if (systemId != null) {
             state.unreadSubset = true;
@@ -1686,7 +1686,7 @@ final class PyexpatModule {
     }
 
     /** The internal declarations this reader understands: general entities, internal and external. */
-    private static void readSubset(State state, String subset) {
+    private static void readSubset(State state, PyObject parser, String subset) {
         int at = 0;
         while (true) {
             int start = subset.indexOf("<!ENTITY", at);
@@ -1709,29 +1709,40 @@ final class PyexpatModule {
             }
             String name = declaration.substring(0, space);
             String rest = declaration.substring(space).trim();
-            if (parameter) {
-                if (rest.startsWith("SYSTEM") || rest.startsWith("PUBLIC")) {
-                    state.unreadSubset = true;
-                }
-                continue;
-            }
+            String value = null;
+            String system = null;
+            String publicId = null;
             if (rest.startsWith("SYSTEM")) {
-                String system = quoted(rest, 6);
-                state.externalEntities.put(name, system == null ? "" : system);
-                continue;
-            }
-            if (rest.startsWith("PUBLIC")) {
-                String system = quoted(rest, skipQuoted(rest, 6));
-                state.externalEntities.put(name, system == null ? "" : system);
-                continue;
-            }
-            if (rest.startsWith("\"") || rest.startsWith("'")) {
+                system = quoted(rest, 6);
+            } else if (rest.startsWith("PUBLIC")) {
+                publicId = quoted(rest, 6);
+                system = quoted(rest, skipQuoted(rest, 6));
+            } else if (rest.startsWith("\"") || rest.startsWith("'")) {
                 char quote = rest.charAt(0);
                 int endQuote = rest.indexOf(quote, 1);
                 if (endQuote > 0) {
-                    state.entities.put(name, rest.substring(1, endQuote));
+                    value = rest.substring(1, endQuote);
                 }
             }
+            if (parameter) {
+                if (system != null) {
+                    state.unreadSubset = true;
+                }
+            } else if (system != null) {
+                state.externalEntities.put(name, system);
+            } else if (value != null) {
+                state.entities.put(name, value);
+            }
+            // Expat reports every declaration, parameter or general; `plistlib` rejects any entity
+            // declaration through this callback.
+            call(state, parser, "EntityDeclHandler",
+                    PyStr.interned(name),
+                    PyInt.of(parameter ? 1 : 0),
+                    value == null ? PyNone.INSTANCE : PyStr.of(value),
+                    PyNone.INSTANCE,
+                    system == null ? PyNone.INSTANCE : PyStr.of(system),
+                    publicId == null ? PyNone.INSTANCE : PyStr.of(publicId),
+                    PyNone.INSTANCE);
         }
         int percent = 0;
         while (true) {

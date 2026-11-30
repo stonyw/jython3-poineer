@@ -189,8 +189,10 @@ final class Open {
                         new PyObject[] {PyInt.of(9), PyStr.of("Bad file descriptor")}));
             }
             if (Fds.isFile(fd)) {
-                return PyFileIO.forDescriptor(kind, Integer.toString(fd), fd, closefd,
+                PyFileIO raw = PyFileIO.forDescriptor(kind, Integer.toString(fd), fd, closefd,
                         parsed.readable(), parsed.writable(), parsed.appending, ioMode(parsed));
+                raw.displayName(PyInt.of(fd));
+                return raw;
             }
             // A pipe has no file to position, so the raw layer is the stream itself — which is what makes
             // `seekable()` False and `seek` the descriptor's own `ESPIPE` rather than a null read.
@@ -198,9 +200,11 @@ final class Open {
                 throw Slots.notImplemented(
                         "FileIO() on a file descriptor for reading and writing at once");
             }
-            return parsed.writable()
+            PyFileIO raw = parsed.writable()
                     ? new PyFileIO(kind, Integer.toString(fd), Fds.outputStream(fd), fd, closefd)
                     : new PyFileIO(kind, Integer.toString(fd), Fds.inputStream(fd), fd, closefd);
+            raw.displayName(PyInt.of(fd));
+            return raw;
         }
         if (!closefd) {
             throw Slots.valueError("Cannot use closefd=False with file name");
@@ -242,6 +246,9 @@ final class Open {
             }
             PyFileIO raw = PyFileIO.forDescriptor(Integer.toString(fd), fd, closefd,
                     parsed.readable(), parsed.writable(), false, ioMode(parsed));
+            // `FileIO(3).name` is the descriptor itself, not its spelling; `gzip` and friends rely on
+            // telling an integer name from a path.
+            raw.displayName(PyInt.of(fd));
             try {
                 return text(raw, Integer.toString(fd), buffering, encoding, errors, newline,
                         mode, parsed);
@@ -253,8 +260,10 @@ final class Open {
         if (parsed.readable() && parsed.writable()) {
             if (Fds.isFile(fd)) {
                 // A real file answers both halves of the traffic; the handle stays the descriptor's.
-                return PyFileIO.forDescriptor(
+                PyFileIO both = PyFileIO.forDescriptor(
                         Integer.toString(fd), fd, closefd, true, true, false, "rb+");
+                both.displayName(PyInt.of(fd));
+                return both;
             }
             throw Slots.notImplemented(
                     "open() on a file descriptor for reading and writing at once");
@@ -270,6 +279,7 @@ final class Open {
                     ? new PyFileIO(Integer.toString(fd), Fds.outputStream(fd), fd, closefd)
                     : new PyFileIO(Integer.toString(fd), Fds.inputStream(fd), fd, closefd);
         }
+        raw.displayName(PyInt.of(fd));
         return buffering == 0
                 ? raw
                 : new PyBufferedReader(

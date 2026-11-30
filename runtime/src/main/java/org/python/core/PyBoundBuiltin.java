@@ -128,6 +128,7 @@ final class PyBoundBuiltin extends PyObject implements FunctionFields {
     public String repr() {
         // CPython words this `<built-in method join of str object at 0x…>`, the address being the
         // receiver's; see the plan's standing note on addresses.
-        return "<built-in method " + name + " of " + receiver.getType().name() + " object>";
+        return "<built-in method " + name + " of " + receiver.getType().name() + " object at 0x"
+                + Integer.toHexString(System.identityHashCode(receiver)) + ">";
     }
 }
