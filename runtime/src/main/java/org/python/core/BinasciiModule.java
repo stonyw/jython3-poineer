@@ -70,6 +70,9 @@ final class BinasciiModule {
 
     private static final char[] HEX = "0123456789abcdef".toCharArray();
 
+    /** Quoted-printable spells its escapes in upper case, unlike hexlify. */
+    private static final char[] UPPER_HEX = "0123456789ABCDEF".toCharArray();
+
     private static final int[] CRC32_TABLE = new int[256];
 
     private static final int[] CRC_HQX_TABLE = new int[256];
@@ -547,25 +550,39 @@ final class BinasciiModule {
         for (int i = 0; i < data.length; ) {
             int c = data[i] & 0xff;
             if (c == '=') {
-                if (i + 1 < data.length && data[i + 1] == '\n') {
-                    i += 2;
+                i++;
+                if (i >= data.length) {
+                    break;
+                }
+                int next = data[i] & 0xff;
+                // A soft line break: `=` followed by a line ending, or by `\r` up to the `\n`.
+                if (next == '\n' || next == '\r') {
+                    if (next != '\n') {
+                        while (i < data.length && data[i] != '\n') {
+                            i++;
+                        }
+                    }
+                    if (i < data.length) {
+                        i++;
+                    }
                     continue;
                 }
-                if (i + 2 < data.length && data[i + 1] == '\r' && data[i + 2] == '\n') {
-                    i += 3;
+                // A broken encoder's `==` stands for one literal `=`.
+                if (next == '=') {
+                    out.write('=');
+                    i++;
                     continue;
                 }
-                if (i + 2 < data.length) {
-                    int high = hexDigit(data[i + 1]);
-                    int low = hexDigit(data[i + 2]);
+                if (i + 1 < data.length) {
+                    int high = hexDigit(data[i]);
+                    int low = hexDigit(data[i + 1]);
                     if (high >= 0 && low >= 0) {
                         out.write((high << 4) | low);
-                        i += 3;
+                        i += 2;
                         continue;
                     }
                 }
                 out.write('=');
-                i++;
                 continue;
             }
             if (header && c == '_') {
@@ -618,7 +635,8 @@ final class BinasciiModule {
                 col++;
                 continue;
             }
-            boolean literal = c >= 33 && c <= 126 && c != '=';
+            // In header mode `_` stands for a space, so a real underscore has to be spelled out.
+            boolean literal = c >= 33 && c <= 126 && c != '=' && !(header && c == '_');
             if ((c == ' ' || c == '\t') && !quoteTabs && !atEnd) {
                 literal = true;
             }
@@ -635,8 +653,8 @@ final class BinasciiModule {
                     col = 0;
                 }
                 out.write('=');
-                out.write(HEX[(c >> 4) & 0xf]);
-                out.write(HEX[c & 0xf]);
+                out.write(UPPER_HEX[(c >> 4) & 0xf]);
+                out.write(UPPER_HEX[c & 0xf]);
                 col += 3;
             }
         }

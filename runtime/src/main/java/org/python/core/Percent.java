@@ -129,6 +129,12 @@ final class Percent {
         if (!field.keyed) {
             field.value = next();
         }
+        // CPython ignores one printf length modifier here, after the precision; flags() must not
+        // take it, because "%3ld" reaches it only once the width has been read.
+        int modifier = peek();
+        if (modifier == 'h' || modifier == 'l' || modifier == 'L') {
+            skip();
+        }
         int code = peek();
         if (code < 0) {
             throw Slots.valueError("incomplete format");
@@ -162,8 +168,6 @@ final class Percent {
                 case ' ' -> field.space = true;
                 case '#' -> field.alt = true;
                 case '0' -> field.zero = true;
-                // CPython accepts the printf length modifiers and ignores them.
-                case 'h', 'l', 'L' -> { }
                 default -> known = false;
             }
             if (!known) {
@@ -182,12 +186,23 @@ final class Percent {
         if (mapping == null) {
             throw Slots.typeError("format requires a mapping");
         }
-        int close = text.indexOf(')', cursor);
-        if (close < 0) {
+        // Parentheses balance, so `%((foo))s` reads the key `(foo)`.
+        int depth = 1;
+        int index = cursor;
+        while (index < text.length() && depth > 0) {
+            int ch = text.codePointAt(index);
+            if (ch == ')') {
+                depth--;
+            } else if (ch == '(') {
+                depth++;
+            }
+            index += Character.charCount(ch);
+        }
+        if (depth > 0) {
             throw Slots.valueError("incomplete format key");
         }
-        String name = text.substring(cursor, close);
-        cursor = close + 1;
+        String name = text.substring(cursor, index - 1);
+        cursor = index;
         column += name.codePointCount(0, name.length()) + 1;
         PyStr key = PyStr.of(name);
         PyObject value = mapping.get(key);

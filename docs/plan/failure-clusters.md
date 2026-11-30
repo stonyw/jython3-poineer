@@ -31,7 +31,7 @@
 | 排名 | 簇 | 规模 | 占 FAILED | 代表套件（失败块数） | 根因 |
 |---|---|---|---|---|---|
 | 1 | 编译期诊断/警告面 | 20 | 9% | `test_compile`（69）、`test_patma`（66）、`test_source_encoding`（46） | `SyntaxWarning`/`DeprecationWarning` 不触发、`SyntaxError` 缺失或文案不符（t-string 混用、位置参数、pattern matching、`type_comments`、源码编码） |
-| 2 | 容器/迭代/序列协议 | 16 | 7% | `test_datetime`（2311）、`test_itertools`（24）、`test_dict`（15） | `array.array` 缺 C 序列槽（`bisect` 报 “not a sequence”）、迭代器缺 `__iter__`、容器变更检测与 `__contains__`/`sort` 语义；`test_datetime` 的其余块是 `ZoneInfoTest` 历史时区偏移与 `strftime` 差异（与 time-locale 簇同源） |
+| 2 | 容器/迭代/序列协议 | 16 | 7% | `test_datetime`（2311）、`test_itertools`（24）、`test_dict`（6） | `array.array` 缺 C 序列槽（`bisect` 报 “not a sequence”）、迭代器缺 `__iter__`、容器变更检测与 `__contains__`/`sort` 语义；`test_datetime` 的其余块是 `ZoneInfoTest` 历史时区偏移与 `strftime` 差异（与 time-locale 簇同源） |
 | 3 | codec 注册表与编码表 | 13 | 6% | `test_codecs`（311）、`test_codeccallbacks`（92）、`test_sax`（89） | `CodecInfo.streamreader/streamwriter` 为 `None`，`codecs.open/getreader/getwriter` 全挂；CJK 多字节表与自定义 error handler 也有缺口 |
 | 4 | CPython 私有/内部 API 不可见 | 11 | 5% | `test_traceback`（144）、`test_monitoring`（87）、`test_opcache`（71） | `_testcapi`/`_testinternalcapi`/`_testbuffer` 未提供，`_opcode.stack_effect`、`sys.monitoring` 事件表、子解释器 `_interpreters` 无对应实现 |
 | 5 | 数值/比较/哈希语义 | 10 | 5% | `test_complex`（24）、`test_hash`（14）、`test_int`（12） | int/float/complex/fractions/math 的边界与类型转换（`int(memoryview)`）、`hash` 已知值表、rich comparison 递归 |
@@ -55,9 +55,9 @@
 | 23 | `unicodedata` API 缺口 | 3 | 1% | `test_unicodedata`（22）、`test_ucn`（9）、`test_urlparse`（1） | `bidirectional`/`combining`/`decimal`/`digit`/`name`/`lookup`/`decomposition` 未实现（UCD 表未装配） |
 | 24 | 字符串格式化 | 2 | 1% | `test_peepholer`（6554）、`test_format`（6） | `%`-format 拒绝整数精度（`'%.d' % 1234` 抛 `ValueError`），complex `__format__` 的精度/宽度未支持 |
 | 25 | `inspect` 签名面 | 1 | 0% | `test_inspect`（488） | `inspect.signature` 依赖的 `__text_signature__` 未装配：Java 内置类型的 method/类型无签名文本 |
-| — | 残余（非共同根因） | 40 | 18% | `argparse`、`re`、`dataclasses`、`doctest` | 各库 repr/参数面/错误文案/协议细节不同，彼此无共同机制；逐套原因见 §3 |
+| — | 残余（非共同根因） | 37 | 17% | `argparse`、`re`、`dataclasses`、`doctest` | 各库 repr/参数面/错误文案/协议细节不同，彼此无共同机制；逐套原因见 §3 |
 
-## 3. 残余：单套件级偏差（40 套）
+## 3. 残余：单套件级偏差（原 40 套，2026-11-30 M6-p 切片 8 后余 37 套）
 
 | 套件 | 失败块 | 原因 |
 |---|---|---|
@@ -74,7 +74,7 @@
 | `test_property` | 7 | `property` 属性错误与 `__set_name__` |
 | `test_generators` | 6 | 生成器 doctest 与 `close()` 文案 |
 | `test_pprint` | 5 | 递归对象/`defaultdict` 打印 |
-| `test_quopri` | 6 | `binascii`/`quopri` 的字节结果差异 |
+| `test_quopri` | 2 | `binascii`/`quopri` 的子进程脚本往返 |
 | `test_random` | 6 | 大区间/子类参数导致 `MemoryError` |
 | `test_unparse` | 6 | `ast.unparse` 输出与名字解析 |
 | `test_reprlib` | 3 | 长模块名/内建方法 repr 截断 |
@@ -90,15 +90,18 @@
 | `test_linecache` | 2 | 行缓存内容/顺序 |
 | `test_lzma` | 2 | `LZMAError` 未按预期抛出（xz-java 整块解码） |
 | `test_threading_local` | 2 | `threading.local` 属性名/清理 |
-| `test_extcall` | 1 | `extcall` doctest 的参数错误文案 |
 | `test_genexps` | 1 | 生成器表达式 doctest 输出 |
 | `test_htmlparser` | 1 | 深度嵌套输入触发 `RecursionError` |
 | `test_ipaddress` | 1 | `__slots__`/`repr` 的列表差异 |
-| `test_metaclass` | 1 | metaclass doctest 输出 |
 | `test_pep646_syntax` | 1 | `*` 解包 doctest 输出 |
 | `test_unpack_ex` | 1 | `*` 解包 doctest 输出 |
 | `test_yield_from` | 1 | `yield from` 的异常传播（`ZeroDivisionError`） |
 | `test_http_cookies` | 未解析 | 大 cookie 解析触发正则递归 |
+
+> 切片 8 消解：`test_metaclass`（类关键字重复的 `SyntaxError`）、`test_extcall`（`*`/`**`
+> 实参错误文案与重复关键字检测）、`test_userstring`（`%((foo))s` 括号配对的映射键）。
+> 同时 `test_quopri` 6→2、`test_dict` 15→6（`b2a_qp` 大写转义与 header 模式、`**` 合并）。
+
 
 ## 4. timeout 失败簇（原 12 套，2026-11-29 M6-p 后余 5 套）
 
@@ -152,7 +155,7 @@
 按上表顺序；括号内为该套件的失败块数（unittest 汇总的 `FAIL:` + `ERROR:` 条数，与台账的 F/E 列口径不同：同一方法的多条 `subTest` 会分别计数）。
 
 1. **编译期诊断/警告面（20）**：`test_compile`(69)、`test_patma`(66)、`test_source_encoding`(46)、`test_syntax`(26)、`test_grammar`(19)、`test_type_comments`(14)、`test_codeop`(13)、`test_named_expressions`(8)、`test_warnings`(6)、`test_string_literals`(5)、`test_flufl`(4)、`test_positional_only_arg`(4)、`test_eof`(3)、`test_bool`(1)、`test_future_stmt`(1)、`test_index`(1)、`test_keywordonlyarg`(1)、`test_univnewlines`(1)、`test_utf8source`(1)、`test_tstring`(未解析)
-2. **容器/迭代/序列协议（16）**：`test_datetime`(2311)、`test_itertools`(24)、`test_dict`(15)、`test_shelve`(12)、`test_defaultdict`(10)、`test_set`(10)、`test_tuple`(7)、`test_iterlen`(5)、`test_list`(3)、`test_dictviews`(2)、`test_contains`(1)、`test_deque`(1)、`test_range`(1)、`test_sort`(1)、`test_userdict`(1)、`test_userlist`(1)
+2. **容器/迭代/序列协议（16）**：`test_datetime`(2311)、`test_itertools`(24)、`test_dict`(6)、`test_shelve`(12)、`test_defaultdict`(10)、`test_set`(10)、`test_tuple`(7)、`test_iterlen`(5)、`test_list`(3)、`test_dictviews`(2)、`test_contains`(1)、`test_deque`(1)、`test_range`(1)、`test_sort`(1)、`test_userdict`(1)、`test_userlist`(1)
 3. **codec 注册表与编码表（13）**：`test_codecs`(311)、`test_codeccallbacks`(92)、`test_sax`(89)、`test_codecencodings_iso2022`(56)、`test_codecencodings_jp`(43)、`test_codecencodings_cn`(21)、`test_multibytecodec`(19)、`test_codecencodings_kr`(17)、`test_codecencodings_hk`(6)、`test_codecmaps_jp`(6)、`test_codecencodings_tw`(5)、`test_codecmaps_cn`(2)、`test_codecmaps_tw`(1)
 4. **CPython 私有/内部 API 不可见（11）**：`test_traceback`(144)、`test_monitoring`(87)、`test_opcache`(71)、`test_concurrent_futures`(9)、`test_compiler_codegen`(5)、`test_optimizer`(5)、`test_compiler_assemble`(3)、`test__opcode`(2)、`test_ast`(2)、`test_capi`(2)、`test_fileutils`(未解析)
 5. **数值/比较/哈希语义（10）**：`test_complex`(24)、`test_hash`(14)、`test_int`(12)、`test_operator`(12)、`test_float`(9)、`test_fractions`(6)、`test_compare`(4)、`test_math`(1)、`test_numeric_tower`(1)、`test_richcmp`(1)
@@ -177,7 +180,7 @@
 24. **字符串格式化（2）**：`test_peepholer`(6554)、`test_format`(6)
 25. **`inspect` 签名面（1）**：`test_inspect`(488)
 
-26. **残余（38）**：`test_argparse`(145)、`test_dataclasses`(36)、`test_functools`(36)、`test_re`(33)、`test_binascii`(24)、`test_funcattrs`(16)、`test_isinstance`(14)、`test_enum`(10)、`test_call`(9)、`test_doctest`(9)、`test_property`(7)、`test_generators`(6)、`test_pprint`(5)、`test_quopri`(6)、`test_random`(6)、`test_unparse`(6)、`test_reprlib`(3)、`test_zlib`(5)、`test_apple`(4)、`test_code_module`(4)、`test_mailbox`(4)、`test_smtplib`(4)、`test_plistlib`(3)、`test_userstring`(3)、`test_bigmem`(2)、`test_gzip`(2)、`test_linecache`(2)、`test_lzma`(2)、`test_threading_local`(2)、`test_extcall`(1)、`test_genexps`(1)、`test_htmlparser`(1)、`test_ipaddress`(1)、`test_metaclass`(1)、`test_pep646_syntax`(1)、`test_unpack_ex`(1)、`test_yield_from`(1)、`test_http_cookies`(未解析)
+26. **残余（37）**：`test_argparse`(145)、`test_dataclasses`(36)、`test_functools`(36)、`test_re`(33)、`test_binascii`(24)、`test_funcattrs`(16)、`test_isinstance`(14)、`test_enum`(10)、`test_call`(9)、`test_doctest`(9)、`test_property`(7)、`test_generators`(6)、`test_pprint`(5)、`test_random`(6)、`test_unparse`(6)、`test_reprlib`(3)、`test_zlib`(5)、`test_apple`(4)、`test_code_module`(4)、`test_mailbox`(4)、`test_smtplib`(4)、`test_plistlib`(3)、`test_quopri`(2)、`test_bigmem`(2)、`test_gzip`(2)、`test_linecache`(2)、`test_lzma`(2)、`test_threading_local`(2)、`test_genexps`(1)、`test_htmlparser`(1)、`test_ipaddress`(1)、`test_pep646_syntax`(1)、`test_unpack_ex`(1)、`test_yield_from`(1)、`test_http_cookies`(未解析)
 
 ## 7. 采集与复核说明
 

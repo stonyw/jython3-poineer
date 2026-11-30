@@ -1657,9 +1657,19 @@ public final class Interpreter {
      * else.
      */
     private static void mergeInto(PyDict target, PyObject source, PyObject callable) {
+        // `DICT_MERGE` (`override == 2`) is the call's keyword collection, and a key that is
+        // already there is `_PyEval_FormatKwargsError`'s "got multiple values"; `DICT_UPDATE`
+        // (`override == 0`) is a display and overwrites.
+        boolean merging = callable != null;
         if (source instanceof PyDict map) {
             for (java.util.Map.Entry<PyObject, PyObject> entry : map.getItems().entrySet()) {
-                target.put(entry.getKey(), entry.getValue());
+                PyObject key = entry.getKey();
+                if (merging && target.hasKey(key)) {
+                    throw Slots.typeError(
+                            "%s got multiple values for keyword argument '%s'",
+                            functionStr(callable), Slots.str(key));
+                }
+                target.put(key, entry.getValue());
             }
             return;
         }
@@ -1681,6 +1691,11 @@ public final class Interpreter {
         PyIterator iterator = Slots.iterator(keys);
         PyObject key;
         while ((key = iterator.nextOrNull()) != null) {
+            if (merging && target.hasKey(key)) {
+                throw Slots.typeError(
+                        "%s got multiple values for keyword argument '%s'",
+                        functionStr(callable), Slots.str(key));
+            }
             target.put(key, Slots.getItem(source, key));
         }
     }

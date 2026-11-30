@@ -9,7 +9,7 @@
 > `Exception in thread ...: java.*`/`org.python.*`、`OutOfMemoryError`）——测试线程自己的 Python
 > traceback（`Exception in thread Thread-N:`）不算；`timeout` 记 240s 内未打印汇总的进程。
 >
-> **363 套：OK 125 / FAILED 232 / no-summary 0 / crash 1 / timeout 5。**
+> **363 套：OK 128 / FAILED 229 / no-summary 0 / crash 1 / timeout 5。**
 >
 > 较切片 8 复核：OK +9。`test_ast` 400F/312E → 1F/3E，`test_tokenize` 50F/6E → 全绿，
 > `test_zipfile`、`test_urllib*`、`test_abc`、`test_collections`（24F→2F）等转绿或大幅收敛；
@@ -79,6 +79,13 @@
 > 其 `entryDepth` 少一，内层 `async for` 的异常表深度随之少一，`END_ASYNC_FOR` 弹栈后留下
 > null 槽，外层 `MAP_ADD` 读到 null 即 NPE。`comprehensionLoop` 的 dict 分支在 key/value
 > 之间补记这一层深度。故 crash 2→1、FAILED 231→232。
+>
+> 2026-11-30 M6-p 切片 8：`test_metaclass`（类关键字重复改为编译期 `SyntaxError`）、
+> `test_extcall`（单个 `*operand` 直接交给 `CALL_FUNCTION_EX`，`__build_class__` 与调用都
+> 由 `DICT_MERGE` 检出重复关键字；文案改为指名被调对象）、`test_userstring`
+> （`%(...)s` 的映射键按括号配对）、`test_quopri` 6→2（`b2a_qp` 大写转义与 header 模式、
+> `a2b_qp` 的 `==`/软换行）、`test_dict` 15→6（同一 `**` 合并修复）。
+> 故 OK 125→128、FAILED 232→229。
 
 | # | 套件 | 状态 | ran | F | E | S |
 |---|---|---|---|---|---|---|
@@ -168,7 +175,7 @@
 | 84 | `test.test_deque` | FAILED | 82 | 1 | 0 | 1 |
 | 85 | `test.test_descr` | FAILED | 163 | 4 | 4 | 8 |
 | 86 | `test.test_descrtut` | OK | 8 | 0 | 0 | 0 |
-| 87 | `test.test_dict` | FAILED | 122 | 9 | 6 | 0 |
+| 87 | `test.test_dict` | FAILED | 122 | 2 | 4 | 0 |
 | 88 | `test.test_dictcomps` | FAILED | 10 | 3 | 0 | 0 |
 | 89 | `test.test_dictviews` | FAILED | 16 | 0 | 2 | 0 |
 | 90 | `test.test_difflib` | OK | 59 | 0 | 0 | 0 |
@@ -189,7 +196,7 @@
 | 105 | `test.test_exception_hierarchy` | OK | 16 | 0 | 0 | 1 |
 | 106 | `test.test_exception_variations` | OK | 30 | 0 | 0 | 0 |
 | 107 | `test.test_exceptions` | FAILED | 113 | 33 | 1 | 13 |
-| 108 | `test.test_extcall` | FAILED | 1 | 1 | 0 | 0 |
+| 108 | `test.test_extcall` | OK | 1 | 0 | 0 | 0 |
 | 109 | `test.test_file` | FAILED | 36 | 1 | 1 | 2 |
 | 110 | `test.test_file_eintr` | FAILED | 18 | 3 | 15 | 0 |
 | 111 | `test.test_filecmp` | OK | 16 | 0 | 0 | 0 |
@@ -263,7 +270,7 @@
 | 179 | `test.test_math_property` | OK | 2 | 0 | 0 | 2 |
 | 180 | `test.test_memoryio` | FAILED | 188 | 18 | 44 | 2 |
 | 181 | `test.test_memoryview` | FAILED | 171 | 0 | 20 | 20 |
-| 182 | `test.test_metaclass` | FAILED | 1 | 1 | 0 | 0 |
+| 182 | `test.test_metaclass` | OK | 1 | 0 | 0 | 0 |
 | 183 | `test.test_mimetypes` | OK | 46 | 0 | 0 | 3 |
 | 184 | `test.test_minidom` | FAILED | 133 | 0 | 98 | 0 |
 | 185 | `test.test_mmap` | FAILED | 53 | 0 | 2 | 11 |
@@ -316,7 +323,7 @@
 | 232 | `test.test_pyexpat` | FAILED | 86 | 15 | 5 | 17 |
 | 233 | `test.test_pyrepl` | FAILED | 62 | 0 | 6 | 15 |
 | 234 | `test.test_queue` | OK | 164 | 0 | 0 | 6 |
-| 235 | `test.test_quopri` | FAILED | 11 | 6 | 0 | 0 |
+| 235 | `test.test_quopri` | FAILED | 11 | 2 | 0 | 0 |
 | 236 | `test.test_raise` | FAILED | 37 | 1 | 2 | 0 |
 | 237 | `test.test_random` | FAILED | 116 | 2 | 4 | 3 |
 | 238 | `test.test_range` | FAILED | 29 | 1 | 0 | 0 |
@@ -419,7 +426,7 @@
 | 335 | `test.test_urlparse` | FAILED | 77 | 0 | 1 | 5 |
 | 336 | `test.test_userdict` | FAILED | 28 | 1 | 0 | 0 |
 | 337 | `test.test_userlist` | FAILED | 54 | 2 | 5 | 0 |
-| 338 | `test.test_userstring` | FAILED | 71 | 0 | 3 | 2 |
+| 338 | `test.test_userstring` | OK | 71 | 0 | 0 | 2 |
 | 339 | `test.test_utf8_mode` | FAILED | 12 | 5 | 0 | 1 |
 | 340 | `test.test_utf8source` | FAILED | 3 | 0 | 1 | 0 |
 | 341 | `test.test_uuid` | OK | 120 | 0 | 0 | 18 |

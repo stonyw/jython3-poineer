@@ -3529,6 +3529,8 @@ public final class Compiler {
 
         List<Object> bases = seq(node.field("bases"));
         List<Object> keywords = seq(node.field("keywords"));
+        // A repeated literal keyword is `SyntaxError` at compile time, exactly as in a call.
+        checkKeywordNames(keywords);
         // The class body's own free list, which for a name the body also binds is not the same as
         // the symbol table's scope bits: it arrives through DEF_FREE_CLASS. Building the tuple from
         // the finished code object keeps the two in step whatever the reason for the free variable.
@@ -4212,6 +4214,7 @@ public final class Compiler {
 
         List<Object> bases = seq(node.field("bases"));
         List<Object> keywords = seq(node.field("keywords"));
+        checkKeywordNames(keywords);
         boolean expands = false;
         for (Object base : bases) {
             if ("Starred".equals(ast(base).kind())) {
@@ -6496,43 +6499,53 @@ public final class Compiler {
             exprDepth = base;
             return;
         }
-        builder.at(node);
-        builder.emit(Opcodes.BUILD_LIST, 0);
-        // The positional list sits above the callable and its slot; each item is evaluated with the
-        // list on the stack and leaves it there, because the append pops only the item.
-        int itemDepth = argumentDepth + 1;
-        for (Object arg : args) {
-            Ast item = ast(arg);
-            exprDepth = itemDepth;
-            if ("Starred".equals(item.kind())) {
-                expression(ast(item.field("value")));
-                builder.at(item);
-                builder.emit(Opcodes.LIST_EXTEND, 1);
-            } else {
-                expression(item);
-                builder.at(node);
-                builder.emit(Opcodes.LIST_APPEND, 1);
+        // A single `*operand` is handed to CALL_FUNCTION_EX as is, like the reference does: the
+        // runtime checks it for iterability while knowing the callee, so a refusal names the
+        // function instead of saying "Value after *".
+        boolean loneStar = args.size() == 1 && "Starred".equals(ast(args.get(0)).kind());
+        if (loneStar) {
+            exprDepth = argumentDepth;
+            expression(ast(ast(args.get(0)).field("value")));
+            exprDepth = base;
+        } else {
+            builder.at(node);
+            builder.emit(Opcodes.BUILD_LIST, 0);
+            // The positional list sits above the callable and its slot; each item is evaluated with the
+            // list on the stack and leaves it there, because the append pops only the item.
+            int itemDepth = argumentDepth + 1;
+            for (Object arg : args) {
+                Ast item = ast(arg);
+                exprDepth = itemDepth;
+                if ("Starred".equals(item.kind())) {
+                    expression(ast(item.field("value")));
+                    builder.at(item);
+                    builder.emit(Opcodes.LIST_EXTEND, 1);
+                } else {
+                    expression(item);
+                    builder.at(node);
+                    builder.emit(Opcodes.LIST_APPEND, 1);
+                }
             }
+            exprDepth = base;
+            builder.emit(Opcodes.CALL_INTRINSIC_1, INTRINSIC_LIST_TO_TUPLE);
         }
-        exprDepth = base;
-        builder.emit(Opcodes.CALL_INTRINSIC_1, INTRINSIC_LIST_TO_TUPLE);
         if (keywords.isEmpty()) {
             // CALL_FUNCTION_EX reads a null keyword slot, not None: the runtime checks Java null
             // before it checks the mapping type.
             builder.emit(Opcodes.PUSH_NULL);
-        } else if (args.isEmpty() && keywords.size() == 1
-                && ast(keywords.get(0)).field("arg") == null) {
-            // `f(**b)` hands the mapping over untouched, as the reference compiler does. Building and
-            // merging into a fresh dict here would also lose the callee's name from a refusal.
-            exprDepth = argumentDepth + 2;
-            expression(ast(ast(keywords.get(0)).field("value")));
         } else {
             builder.emit(Opcodes.BUILD_MAP, 0);
             // callable, receiver slot, positional tuple, keyword map.
             int mapDepth = argumentDepth + 2;
+            // A run of explicit keywords becomes its own map and is merged like a `**` argument.
+            // Merging is what refuses a name an earlier unpacking already supplied; adding each
+            // pair with MAP_ADD would silently overwrite it.
+            List<Object> explicit = new ArrayList<>();
             for (Object keyword : keywords) {
                 Ast item = ast(keyword);
                 if (item.field("arg") == null) {
+                    flushKeywords(explicit, mapDepth);
+                    explicit.clear();
                     exprDepth = mapDepth;
                     expression(ast(item.field("value")));
                     builder.at(item);
@@ -6540,17 +6553,32 @@ public final class Compiler {
                     // still see under the dict; DICT_UPDATE would lose it.
                     builder.emit(Opcodes.DICT_MERGE, 1);
                 } else {
-                    builder.emit(
-                            Opcodes.LOAD_CONST, builder.addConst(PyStr.of(str(item.field("arg")))));
-                    exprDepth = mapDepth + 1;
-                    expression(ast(item.field("value")));
-                    builder.at(item);
-                    builder.emit(Opcodes.MAP_ADD, 1);
+                    explicit.add(item);
                 }
             }
+            flushKeywords(explicit, mapDepth);
         }
         exprDepth = base;
         builder.emit(Opcodes.CALL_FUNCTION_EX, keywords.isEmpty() ? 0 : 1);
+    }
+
+    /** Builds one map for a run of explicit keywords and merges it into the call's keyword map. */
+    private void flushKeywords(List<Object> items, int mapDepth) {
+        if (items.isEmpty()) {
+            return;
+        }
+        for (int i = 0; i < items.size(); i++) {
+            Ast item = ast(items.get(i));
+            builder.at(item);
+            builder.emit(
+                    Opcodes.LOAD_CONST, builder.addConst(PyStr.of(str(item.field("arg")))));
+            exprDepth = mapDepth + 2 * i + 1;
+            expression(ast(item.field("value")));
+        }
+        builder.at(ast(items.get(items.size() - 1)));
+        builder.emit(Opcodes.BUILD_MAP, items.size());
+        exprDepth = mapDepth;
+        builder.emit(Opcodes.DICT_MERGE, 1);
     }
 
     /**

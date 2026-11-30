@@ -7150,3 +7150,16 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 修后 `test_coroutines` 100 例 8F/16E/3S，4s；余项为顶层 await（`PyCF_ALLOW_TOP_LEVEL_AWAIT`
     未实现，6 例）、warning 捕获与 `test_func_*`/`test_for_*` 的 async 语义，非崩溃。
   - 台账：crash 2→1、FAILED 231→232。
+- 切片 8（残余套件 3 套转 OK，2 套收敛）：
+  - 类定义的关键字列表在编译期查重，`class C(metaclass=type, metaclass=type)` 恢复
+    `SyntaxError: keyword argument repeated: metaclass`；`genericClassDef` 同步。`test_metaclass` OK。
+  - 调用侧：单个 `*operand` 不再先建列表，直接作为 `CALL_FUNCTION_EX` 的实参，运行时报错
+    可指名被调对象；显式关键字按 CPython 的“连续成组”方式建 `BUILD_MAP` 后 `DICT_MERGE`，
+    `DICT_MERGE` 与 `**` 映射合并统一在 `mergeInto` 里查重并抛
+    “got multiple values for keyword argument”。`test_extcall` OK，`test_dict` 15→6。
+  - `Percent`：printf 长度修饰符按参考实现放到精度之后跳过（`%3ld` 可用）；`%(...)s` 的
+    映射键按括号配对（`%((foo))s` 读 `(foo)`）。`test_userstring` 3E→OK。
+  - `binascii`：`b2a_qp` 用大写十六进制、header 模式转义 `_`；`a2b_qp` 处理 `==` 与 `\r`
+    软换行。`test_quopri` 6→2（余项为子进程脚本往返）。
+  - 台账：OK 125→128、FAILED 232→229；残余 38→37 套。
+
