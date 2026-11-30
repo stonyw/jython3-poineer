@@ -66,6 +66,38 @@ final class Fds {
     }
 
     /**
+     * A named FIFO, emulated because Java has no way to open one without blocking.
+     *
+     * <p>{@code open(2)} on a FIFO blocks until the other end is opened, and a {@code
+     * RandomAccessFile} cannot be told otherwise, so the two ends are joined here instead: every
+     * descriptor opened on the path shares one {@link Pipe}, and the counts say when each side has
+     * gone. The path still exists on disk — {@code os.stat} reports the real FIFO — but the bytes
+     * travel through this table, which is enough for {@code select} and the asyncio pipe transports.
+     */
+    private static final class Fifo {
+        final Pipe pipe = new Pipe();
+        final String key;
+        int readers;
+        int writers;
+
+        Fifo(String key) {
+            this.key = key;
+        }
+
+        /** Bring the pipe's two flags in line with who still has the FIFO open. */
+        void refresh() {
+            synchronized (pipe) {
+                pipe.writerClosed = writers == 0;
+                pipe.readerClosed = readers == 0;
+                pipe.notifyAll();
+            }
+        }
+    }
+
+    /** The named FIFOs this process has open, keyed by path. */
+    private static final java.util.Map<String, Fifo> FIFOS = new java.util.HashMap<>();
+
+    /**
      * What a descriptor-backed Java stream reports when {@link #read} came back with {@code null}.
      *
      * <p>{@link java.io.InputStream} has no third answer between "these bytes" and "end of file", so a
@@ -86,6 +118,10 @@ final class Fds {
      */
     private static final class Slot {
         final Pipe pipe;
+        /** The named FIFO this descriptor is an end of, or null for an anonymous pipe. */
+        final Fifo fifo;
+        final boolean fifoRead;
+        final boolean fifoWrite;
         final boolean writable;
         final boolean devnull;
         /** A real file behind this descriptor, or null for a pipe end and the null device. */
@@ -111,28 +147,37 @@ final class Fds {
         volatile boolean blocking = true;
 
         Slot(Pipe pipe, boolean writable, boolean devnull) {
-            this(pipe, writable, devnull, null, null, false, false, -1);
+            this(pipe, null, false, false, writable, devnull, null, null, false, false, -1);
+        }
+
+        /** One end of a named FIFO: the shared pipe plus which side of it this descriptor opens. */
+        Slot(Fifo fifo, boolean writable, boolean readEnd, boolean writeEnd) {
+            this(fifo.pipe, fifo, readEnd, writeEnd, writable, false, null, null, false, false, -1);
         }
 
         Slot(java.io.RandomAccessFile file, java.nio.file.Path path,
                 boolean writable, boolean appending) {
-            this(null, writable, false, file, path, false, appending, -1);
+            this(null, null, false, false, writable, false, file, path, false, appending, -1);
         }
 
         /** A directory opened read-only: a path with no handle, which {@code fstat} still describes. */
         Slot(java.nio.file.Path path) {
-            this(null, false, false, null, path, true, false, -1);
+            this(null, null, false, false, false, false, null, path, true, false, -1);
         }
 
         /** A standard descriptor: number 0 reads, 1 and 2 write, and the JVM owns the console. */
         Slot(int standard) {
-            this(null, standard != 0, false, null, null, false, false, standard);
+            this(null, null, false, false, standard != 0, false, null, null, false, false, standard);
         }
 
-        private Slot(Pipe pipe, boolean writable, boolean devnull,
+        private Slot(Pipe pipe, Fifo fifo, boolean fifoRead, boolean fifoWrite,
+                boolean writable, boolean devnull,
                 java.io.RandomAccessFile file, java.nio.file.Path path, boolean directory,
                 boolean appending, int standard) {
             this.pipe = pipe;
+            this.fifo = fifo;
+            this.fifoRead = fifoRead;
+            this.fifoWrite = fifoWrite;
             this.writable = writable;
             this.devnull = devnull;
             this.file = file;
@@ -212,6 +257,60 @@ final class Fds {
             file.setLength(0);
         }
         return allocate(new Slot(file, path, writable, append));
+    }
+
+    /**
+     * {@code open(2)} on a named FIFO: one end of a process-local pipe standing in for the kernel's.
+     *
+     * <p>A blocking open waits until the other side is open, which is what makes a reader that
+     * starts first meet the writer instead of deadlocking on {@code RandomAccessFile}'s own blocking
+     * open. The wait gives up the interpreter lock the same way a pipe read does.
+     */
+    static int openFifo(java.nio.file.Path path, boolean read, boolean write, boolean nonblock) {
+        String key = path.toString();
+        Fifo fifo;
+        synchronized (FIFOS) {
+            fifo = FIFOS.get(key);
+            if (fifo == null) {
+                fifo = new Fifo(key);
+                FIFOS.put(key, fifo);
+            }
+        }
+        int holds = Gil.suspend();
+        try {
+            synchronized (fifo) {
+                // open(2) blocks for the peer unless O_NONBLOCK is set; an O_RDWR open is its own peer.
+                if (!nonblock && read != write) {
+                    while (read ? fifo.writers == 0 : fifo.readers == 0) {
+                        try {
+                            fifo.wait();
+                        } catch (InterruptedException interrupted) {
+                            Thread.currentThread().interrupt();
+                            break;
+                        }
+                    }
+                }
+                if (read) {
+                    fifo.readers++;
+                }
+                if (write) {
+                    fifo.writers++;
+                }
+                fifo.refresh();
+            }
+        } finally {
+            Gil.resume(holds);
+        }
+        Slot slot = new Slot(fifo, write, read, write);
+        // O_NONBLOCK is the descriptor's own flag, which os.get_blocking reports and reads honour.
+        slot.blocking = !nonblock;
+        return allocate(slot);
+    }
+
+    /** Whether the descriptor is one end of a named FIFO rather than an anonymous pipe. */
+    static boolean isNamedFifo(int fd) {
+        Slot slot = peek(fd);
+        return slot != null && slot.fifo != null;
     }
 
     /** Whether the number names a real file or a directory rather than a pipe end or the null device. */
@@ -312,6 +411,34 @@ final class Fds {
         }
         if (slot.devnull || slot.standard >= 0 || slot.directory) {
             // A directory descriptor owns nothing to close: the number being dropped is the whole of it.
+            return;
+        }
+        if (slot.fifo != null) {
+            // A FIFO end stops being a peer only when the last descriptor on its side goes; the
+            // shared pipe then reports end-of-file or EPIPE to the remaining side.
+            Fifo fifo = slot.fifo;
+            synchronized (fifo) {
+                if (slot.fifoRead) {
+                    fifo.readers--;
+                }
+                if (slot.fifoWrite) {
+                    fifo.writers--;
+                }
+                if (slot.fifoRead && fifo.readers == 0) {
+                    // Unread bytes in a FIFO nobody reads are discarded, as closing the last reader
+                    // of a kernel FIFO does.
+                    synchronized (fifo.pipe) {
+                        fifo.pipe.start = 0;
+                        fifo.pipe.length = 0;
+                    }
+                }
+                fifo.refresh();
+                if (fifo.readers == 0 && fifo.writers == 0) {
+                    synchronized (FIFOS) {
+                        FIFOS.remove(fifo.key, fifo);
+                    }
+                }
+            }
             return;
         }
         if (slot.file != null) {

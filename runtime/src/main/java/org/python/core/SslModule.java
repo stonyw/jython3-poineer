@@ -1048,7 +1048,12 @@ final class SslModule {
         Arguments.exactly("_SSLSocket.read", args, null, 2);
         Ssl ssl = object(args[0]);
         int length = Numbers.asIndex(args[1]).intValue();
-        if (length <= 0) {
+        if (length < 0) {
+            // _ssl.c refuses a negative length only when no buffer was passed; the buffer form
+            // treats every length of zero or less as "as much as the buffer holds".
+            throw Slots.valueError("size should not be negative");
+        }
+        if (length == 0) {
             return PyBytes.of(new byte[0]);
         }
         byte[] buffer = new byte[length];
@@ -1067,10 +1072,12 @@ final class SslModule {
         PyMemoryView view = PyMemoryView.of(args[1]);
         int length = Numbers.asIndex(args[2]).intValue();
         int room = view.byteLength();
-        if (length > room) {
+        // _ssl.c: with a buffer, "len <= 0 || len > buffer->len" means the whole buffer, which is
+        // what ssl.SSLSocket.read(-1, buffer) relies on.
+        if (length <= 0 || length > room) {
             length = room;
         }
-        if (length <= 0) {
+        if (length == 0) {
             return PyInt.of(0);
         }
         byte[] buffer = new byte[length];

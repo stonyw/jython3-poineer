@@ -9,7 +9,7 @@
 > `Exception in thread ...: java.*`/`org.python.*`、`OutOfMemoryError`）——测试线程自己的 Python
 > traceback（`Exception in thread Thread-N:`）不算；`timeout` 记 240s 内未打印汇总的进程。
 >
-> **363 套：OK 136 / FAILED 222 / no-summary 0 / crash 1 / timeout 4。**
+> **363 套：OK 137 / FAILED 223 / no-summary 0 / crash 1 / timeout 2。**
 >
 > 较切片 8 复核：OK +9。`test_ast` 400F/312E → 1F/3E，`test_tokenize` 50F/6E → 全绿，
 > `test_zipfile`、`test_urllib*`、`test_abc`、`test_collections`（24F→2F）等转绿或大幅收敛；
@@ -118,6 +118,16 @@
 > 阻塞）、ssl 卡在 `test_recv_send` 收尾、httpservers 卡在 `test_get`（引用计数硬墙）。台账不变：
 > OK 136 / FAILED 222 / crash 1 / timeout 4。`test_zipimport`（`testZip64LargeFile` 在 1g 堆上造
 > >4GiB ZIP）与 `test_zipfile64` 的大归档写（278s）本轮不再投入，分别记为硬墙与性能遗留。
+>
+> 2026-11-30 M6-p 切片 12：`test_ssl` 由 timeout 转 FAILED（207 例 41F/27E/33S，33.7s）——
+> `SSLSocket.read(-1, buffer)` 按 `_ssl.c` 把 `len <= 0` 当作缓冲区长度（无缓冲的 `read(-1)`
+> 才报 `ValueError`），`sslReadInto` 原先直接回 0，`test_recv_send` 第一个读断言失败后
+> `with server` 的 join 挂起。`test_zipfile64` 由 timeout 转 **OK**（4 例，193.0s）——`zlib.crc32`
+> 的逐字节 Java 循环改为 slicing-by-8，6 GiB 写+读从 31.6s 降到 13.7s。asyncio 的命名 FIFO 改为
+> 进程内共享 `Pipe`（`Fds.openFifo`），越过 `test_write_named_fifo_unread_data` 后停在
+> `test_locks.ConditionTests.test_cancelled_error_re_aquire`：`return` 路径展开外层 finally 时
+> 副本落在内层 try 的异常表范围，属编译期缺陷（见 failure-clusters §4.2），仍记 timeout；
+> httpservers 仍在 `test_get` 的引用计数硬墙。台账：OK 136→137、FAILED 222→223、timeout 4→2。
 
 | # | 套件 | 状态 | ran | F | E | S |
 |---|---|---|---|---|---|---|
@@ -388,7 +398,7 @@
 | 265 | `test.test_socketserver` | FAILED | 27 | 0 | 2 | 7 |
 | 266 | `test.test_sort` | FAILED | 21 | 1 | 0 | 0 |
 | 267 | `test.test_source_encoding` | OK | 94 | 0 | 0 | 1 |
-| 268 | `test.test_ssl` | timeout | 0 | 0 | 0 | 0 |
+| 268 | `test.test_ssl` | FAILED | 207 | 41 | 27 | 33 |
 | 269 | `test.test_stat` | OK | 22 | 0 | 0 | 2 |
 | 270 | `test.test_statistics` | OK | 400 | 0 | 0 | 0 |
 | 271 | `test.test_str` | FAILED | 139 | 3 | 6 | 7 |
@@ -479,7 +489,7 @@
 | 356 | `test.test_yield_from` | FAILED | 43 | 0 | 1 | 0 |
 | 357 | `test.test_zipapp` | OK | 36 | 0 | 0 | 0 |
 | 358 | `test.test_zipfile` | OK | 388 | 0 | 0 | 3 |
-| 359 | `test.test_zipfile64` | timeout | 0 | 0 | 0 | 0 |
+| 359 | `test.test_zipfile64` | OK | 4 | 0 | 0 | 0 |
 | 360 | `test.test_zipimport` | crash | 0 | 0 | 0 | 0 |
 | 361 | `test.test_zipimport_support` | FAILED | 4 | 2 | 1 | 0 |
 | 362 | `test.test_zlib` | FAILED | 79 | 2 | 3 | 2 |

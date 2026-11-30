@@ -282,6 +282,11 @@ final class PosixModule {
                     boolean append = (flags & 0x8) != 0;
                     Path target = resolve(path.text());
                     boolean existed = Files.exists(target);
+                    if (!create && existed && isFifo(target)) {
+                        // Java cannot open a FIFO without blocking, so the two ends are joined in
+                        // Fds instead; the path itself stays the kernel's FIFO for stat().
+                        return PyInt.of(Fds.openFifo(target, read, write, (flags & 0x4) != 0));
+                    }
                     int fd;
                     try {
                         fd = Fds.open(target, read, write, append, create, exclusive, truncate);
@@ -1325,14 +1330,17 @@ final class PosixModule {
         }
         long size = Fds.size(fd);
         boolean devnull = Fds.isDevnull(fd);
+        boolean namedFifo = Fds.isNamedFifo(fd);
         // An anonymous pipe is a FIFO with no name: the reference reports mode 0o10660 and nlink 0.
         // asyncio's write-pipe transport keys its "peer closed" poll on exactly that zero, so a
-        // pipe that claims to have a link is treated as a named FIFO and never watched.
+        // pipe that claims to have a link is treated as a named FIFO and never watched. A named
+        // FIFO is the other case: it has a link, and the transport deliberately does not watch it
+        // on macOS, where the write end polls readable whenever unread data sits in the FIFO.
         long mode = (devnull ? 8192 : 4096) | (devnull ? 438 : 432);
         return PyStatResult.of(
                 new PyObject[] {
                     PyInt.of(mode),
-                    PyInt.of(0),
+                    PyInt.of(devnull || namedFifo ? 1 : 0),
                     PyInt.of(0),
                     PyInt.of(devnull ? 1 : 0),
                     PyInt.of(0),

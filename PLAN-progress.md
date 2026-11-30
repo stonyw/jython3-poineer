@@ -7213,4 +7213,19 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     timeout 4。
   - `test_zipimport`（>4GiB ZIP 在 1g 堆上 OOM）与 `test_zipfile64`（大归档写 278s）本轮不再
     投入，分别记为硬墙与性能遗留。
+- 切片 12（命名 FIFO、SSL 读边界与 zipfile64 收口）：
+  - `test_ssl`：`sslReadInto` 对 `length <= 0` 直接回 0，而 `_ssl.c` 的带 buffer `read` 把任何
+    `len <= 0` 当作缓冲区长度（无 buffer 的 `read(-1)` 才报 `ValueError`）。`test_recv_send`
+    的首个 `read(-1, buffer)` 得空串，断言失败后 `with server` 退出时 handler 仍在等数据，
+    join 挂起。按 `_ssl.c` 分支修正，207 例 41F/27E/33S，33.7s，转 FAILED。
+  - `test_zipfile64`：`zlib.crc32` 的逐字节循环改为 slicing-by-8（八张表、每步八字节）。归档
+    整块写与 4 KiB 读块都要过 CRC，6 GiB 写+读 31.6s→13.7s，四例 193.0s **OK**，转 OK。
+  - `test_asyncio`：命名 FIFO 改为进程内共享 `Pipe`（`Fds.openFifo`），`os.open` 不再用
+    `RandomAccessFile` 阻塞；`fstat` 对命名 FIFO 报 `st_nlink=1`、`O_NONBLOCK` 记进 Slot。
+    随后停在 `test_locks.ConditionTests.test_cancelled_error_re_aquire`。最小复现
+    （`build/scratch/wait_repro.py`）显示 `return` 路径展开外层 finally 的副本落在内层 try 的
+    异常表范围，`raise err` 重入内层 finally 后锁不再释放；需在编译期把
+    `emitCleanups`/`emitReturnUnwind` 的副本从 `finallyRange` 排除（`Handler` 分段），列为下一片。
+  - 文档：exec-census 表头改 **OK 137 / FAILED 223 / crash 1 / timeout 2** 并刷新 2 行；
+    failure-clusters §4 余 2 套、§3 未归簇 13 套（加入 `test_ssl`）。
 

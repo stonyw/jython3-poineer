@@ -65,10 +65,10 @@
 > 与下表行数一致。切片 10 再消解 `test_plistlib`、`test_bigmem`、`test_quopri`、`test_linecache`
 > 四套，并把 34s 内跑完的 `test_logging` 从 timeout 并入，余 **29 套**。
 >
-> 另有 **12 套**在 M6-p 切片 1–7 由 timeout/crash 转为 FAILED（`test_pdb`、`test_exceptions`、
+> 另有 **13 套**由 timeout/crash 转为 FAILED（切片 1–7：`test_pdb`、`test_exceptions`、
 > `test_cmd_line_script`、`test_threading`、`test_code`、`test_pydoc`、`test_email`、`test_xpickle`、
-> `test_shutil`、`test_tarfile`、`test_unittest`、`test_coroutines`），尚未按共同根因重新归簇，
-> 也不在下表；它们计入 `FAILED` 总数，但不计入「25 簇 + 残余」的分解。
+> `test_shutil`、`test_tarfile`、`test_unittest`、`test_coroutines`；切片 12：`test_ssl`），
+> 尚未按共同根因重新归簇，也不在下表；它们计入 `FAILED` 总数，但不计入「25 簇 + 残余」的分解。
 
 | 套件 | 失败块 | 原因 |
 |---|---|---|
@@ -118,19 +118,20 @@
 > cookie 修复转 OK（不属残余簇）。`test_reprlib` 3F→1F、`test_gzip` 2F→1F。
 
 
-## 4. timeout 失败簇（原 12 套，2026-11-30 切片 10 后余 4 套）
+## 4. timeout 失败簇（原 12 套，2026-11-30 切片 12 后余 2 套）
 
 > 2026-11-29 M6-p 逐套重跑并修复：`test_pdb`、`test_exceptions`、`test_cmd_line_script`、
 > `test_threading` 四套已在 240s 内打印汇总（转 FAILED，见 §4.1），`test_xmlrpc` 转 OK（切片 3）；
 > `test_email`、`test_xpickle` 在 M6-n 切片 23 已消解。
 > 2026-11-30 切片 10 复核：`test_logging` 在 email 折叠修复后 34s 跑完（279 例 4F/3E/10S），
 > 转 FAILED 并计入残余；`test_zipfile64` 278s 内 **OK**（4 例），仍超 240s 口径，继续记 timeout。
-> 余 4 套如下。
+> 2026-11-30 切片 12：`test_ssl` 33.7s 跑完（207 例 41F/27E/33S）转 FAILED；`test_zipfile64`
+> 在 `zlib.crc32` 改为 slicing-by-8 后 **193.0s OK**（4 例），转 OK。余 2 套如下。
 
 | 簇 | 规模 | 套件（当前最后用例） | 现象 |
 |---|---|---|---|
-| 网络/服务器阻塞 | 3 | `test_asyncio`、`test_httpservers`、`test_ssl` | `test_asyncio` 修掉子进程 stdin 的 EOF 后越过全部 subprocess 用例，停在 `SelectEventLoopTests.test_write_named_fifo_unread_data`（`os.open` 用 `RandomAccessFile` 打开命名 FIFO，darwin 上阻塞）；`test_httpservers` 停在 `RequestHandlerLoggingTestCase.test_get`（丢弃的 `HTTPResponse` 无引用计数，keep-alive 连接不关，`shutdown()` 等不到 EOF——§2 排名 7 的硬墙；`test_err` 已过）；`test_ssl` 越过 `test_nonblocking_send` 后停在 `test_recv_send` 收尾（客户端 `s.close()` 后服务器 handler 的 `SSLSocket.read()` 未收到 EOF，`server.stop()` 的 join 不返回） |
-| 大输入/超线性算法 | 1 | `test_zipfile64` | 278s 内跑完 4 例且 **OK**，但写大归档仍超 240s 口径 |
+| 网络/服务器阻塞 | 2 | `test_asyncio`、`test_httpservers` | `test_asyncio` 越过全部 subprocess 用例与命名 FIFO 用例后停在 `test_locks.ConditionTests.test_cancelled_error_re_aquire`（取消发生在条件变量重拿锁时，`raise err` 的异常表落回内层 finally，重跑 finally 后锁不再释放；见 §4.2）；`test_httpservers` 停在 `RequestHandlerLoggingTestCase.test_get`（丢弃的 `HTTPResponse` 无引用计数，keep-alive 连接不关，`shutdown()` 等不到 EOF——§2 排名 7 的硬墙；`test_err` 已过） |
+
 
 > 2026-11-30 M6-p 切片 11：三套网络/服务器 timeout 联合定位，修掉四处运行时缺陷，阻塞点均
 > 后移但仍在 240s 内未打印汇总。
@@ -148,6 +149,25 @@
 > - `test_httpservers` 停在 `test_get`，仍是 §2 排名 7 的引用计数硬墙：丢弃的 `HTTPResponse`
 >   无法确定时机关闭，keep-alive 连接不关，`shutdown()` 等不到 EOF。
 > 台账不变（OK 136 / FAILED 222 / crash 1 / timeout 4），仅记录阻塞点后移。
+
+> 2026-11-30 M6-p 切片 12：命名 FIFO 与 SSL 读边界两处修掉后，`test_ssl` 与 `test_zipfile64`
+> 已能收口，asyncio 的阻塞点转到纯事件循环语义。
+> - `test_ssl`：`_ssl.c` 里带 buffer 的 `read` 把任何 `len <= 0` 当作缓冲区长度（`read(-1)`
+>   无缓冲才报 `ValueError`）；`sslReadInto` 原先对 `length <= 0` 直接回 0，`test_recv_send`
+>   的第一个 `read(-1, buffer)` 得空串，断言失败后 `with server` 退出时 handler 仍在等数据，
+>   join 挂起。按 `_ssl.c` 分支修正后 207 例 33.7s，41F/27E/33S。
+> - `test_zipfile64`：性能根因是 `zlib.crc32` 的逐字节 Java 循环（约 2 ns/octet）：归档写入
+>   按整块、读取按 4 KiB 块都要过一次 CRC，6 GiB 规模的写+读因此多出 25s 以上。改为
+>   slicing-by-8（八张表、每步八字节）后，6 GiB 写+读从 31.6s 降到 13.7s，四例 193.0s 全绿。
+> - `test_asyncio`：命名 FIFO 改为进程内两端共享一个 `Pipe`（`Fds.openFifo`），`os.open` 不再
+>   用 `RandomAccessFile` 阻塞在 `O_NONBLOCK` 上；随后停在
+>   `test_locks.ConditionTests.test_cancelled_error_re_aquire`。最小复现（`build/scratch` 的
+>   `wait_repro.py`）显示 `return` 路径展开外层 finally 时，副本被编进内层 try 的异常表范围：
+>   `raise err` 先跳回内层 finally、再被外层 finally 的副本接走，重拿锁后永不放。根因在编译期
+>   ——`emitCleanups`/`emitReturnUnwind` 发出的 finally 副本未从当前 try 的 `finallyRange`
+>   排除（CPython 是先弹块再发副本，异常归外层）。修复需给 `CodeBuilder.Handler` 加分段范围，
+>   列为下一片。
+> 台账：OK 136→137、FAILED 222→223、timeout 4→2。
 
 ### 4.1 已消解的四套（M6-p）
 
@@ -214,8 +234,8 @@
 
 26. **残余（29）**：`test_argparse`(145)、`test_dataclasses`(36)、`test_functools`(36)、`test_re`(33)、`test_binascii`(24)、`test_funcattrs`(16)、`test_isinstance`(14)、`test_enum`(10)、`test_call`(9)、`test_doctest`(9)、`test_property`(7)、`test_generators`(6)、`test_random`(6)、`test_pprint`(5)、`test_unparse`(6)、`test_reprlib`(1)、`test_zlib`(5)、`test_apple`(4)、`test_mailbox`(4)、`test_logging`(7)、`test_gzip`(1)、`test_lzma`(2)、`test_threading_local`(2)、`test_genexps`(1)、`test_htmlparser`(1)、`test_pep646_syntax`(1)、`test_unpack_ex`(1)、`test_yield_from`(1)、`test_http_cookies`(未解析)
 
-> 此外 12 套由 timeout/crash 转来的 FAILED 尚未归簇（清单见 §3 开头），合计 181 个簇内套件 +
-> 29 残余 + 12 未归簇 = 222 FAILED（切片 10 后）。
+> 此外 13 套由 timeout/crash 转来的 FAILED 尚未归簇（清单见 §3 开头，切片 12 加入 `test_ssl`），
+> 合计 181 个簇内套件 + 29 残余 + 13 未归簇 = 223 FAILED（切片 12 后）。
 
 
 ## 7. 采集与复核说明
