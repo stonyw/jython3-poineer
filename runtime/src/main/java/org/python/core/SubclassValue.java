@@ -86,7 +86,10 @@ final class SubclassValue {
      */
     static PyObject strObject(PyObject self, java.util.function.Supplier<String> fallback) {
         PyObject answer = displayed(self, "__str__");
-        if (answer == null) {
+        if (answer == null && !(self instanceof PyStr)) {
+            // `object.__str__` falls back to the repr slot, but `str` declares its own `__str__`, which
+            // every class written under it inherits: a str subclass that overrides only `__repr__`
+            // still prints its text.
             answer = displayed(self, "__repr__");
         }
         if (answer == null) {

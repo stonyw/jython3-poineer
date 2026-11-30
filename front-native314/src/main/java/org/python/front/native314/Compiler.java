@@ -5072,8 +5072,10 @@ public final class Compiler {
         int star = -1;
         for (int i = 0; i < elements.size(); i++) {
             if ("Starred".equals(ast(elements.get(i)).kind())) {
+                if (star >= 0) {
+                    throw syntaxError(node, "multiple starred expressions in assignment");
+                }
                 star = i;
-                break;
             }
         }
         builder.at(node);

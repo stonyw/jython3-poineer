@@ -1055,6 +1055,29 @@ public final class Parser extends ParserExpr {
             return at(Ast.node("AugAssign", "target", target, "op", op, "value", value), start);
         } catch (Fail fail) {
             reset(saved);
+            // `invalid_augassign`: an expression the grammar allows on the left but that cannot be
+            // stored into. The message names its shape, e.g. a generator expression.
+            Ast candidate = null;
+            try {
+                candidate = starExpressions();
+            } catch (Fail ignored) {
+                // Not an expression statement at all; the alternatives below get their chance.
+            }
+            if (candidate != null) {
+                try {
+                    augAssignOperator();
+                    throw locatedError("SyntaxError",
+                            "'" + exprName(candidate)
+                                    + "' is an illegal expression for augmented assignment",
+                            candidate);
+                } catch (Fail ignored) {
+                    // The statement is some other assignment form; the alternatives below retry it
+                    // from its start.
+                    reset(saved);
+                }
+            } else {
+                reset(saved);
+            }
         }
         saved = mark();
         List<Object> targets = new ArrayList<>();

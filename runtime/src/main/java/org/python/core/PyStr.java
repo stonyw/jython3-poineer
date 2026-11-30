@@ -1024,7 +1024,15 @@ public class PyStr extends PyObject {
                             + "The string is never truncated.");
 
     private static String text(PyObject self) {
-        return ((PyStr) self).value;
+        if (self instanceof PyStr string) {
+            return string.value;
+        }
+        // A class Python wrote under a class Python wrote under `str` keeps `str` in its MRO but our
+        // type builder gives its instances no str layout; answer with the descriptor's own refusal
+        // instead of dying on the cast.
+        throw Slots.typeError(
+                "descriptor for 'str' objects doesn't apply to a '%s' object",
+                self.getType().name());
     }
 
     /**

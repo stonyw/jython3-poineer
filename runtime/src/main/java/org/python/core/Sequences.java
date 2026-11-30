@@ -52,8 +52,10 @@ final class Sequences {
         int common = Math.min(left.length, right.length);
         for (int i = 0; i < common; i++) {
             // `PyObject_RichCompareBool` answers identity before it asks `__eq__`, so two sequences that
-            // share an element which is not equal to itself — a NaN — still compare equal on it.
-            if (left[i] != right[i] && !left[i].eq(right[i])) {
+            // share an element which is not equal to itself — a NaN — still compare equal on it. The
+            // reflected form matters too: a subclass on the right that overrides `__eq__` (an
+            // `IPv4Interface` inside a tuple with an `IPv4Address`) gets to answer first.
+            if (left[i] != right[i] && !Slots.compareTrue(CompareOp.EQ, left[i], right[i])) {
                 return Slots.compare(cmp, left[i], right[i]);
             }
         }

@@ -1799,6 +1799,11 @@ final class Builtins {
         if (containsNull(source)) {
             throw nullBytes();
         }
+        // The lexer encodes the text to UTF-8 before reading it, so a lone surrogate is refused
+        // before any parse, tree or code object alike.
+        if (source instanceof PyStr text) {
+            Classes.checkUtf8(text.getValue());
+        }
         // An answer that is a tree rather than a code object: PyCF_ONLY_AST asks for the parse, and
         // PyCF_OPTIMIZED_AST carries that bit too, so it lands here with the optimizer's folding.
         boolean answersTree = (flags & (ONLY_AST | OPTIMIZED_AST)) != 0;
@@ -1958,6 +1963,9 @@ final class Builtins {
     /** The text of a string source argument; bytes-like objects take the compiler's bytes path. */
     private static String sourceText(String name, PyObject source) {
         if (source instanceof PyStr string) {
+            // The parser turns the text into UTF-8 before reading it, so a lone surrogate is refused
+            // here even though the string itself is fine.
+            Classes.checkUtf8(string.getValue());
             return string.getValue();
         }
         throw Slots.typeError(

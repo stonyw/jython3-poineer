@@ -7162,4 +7162,17 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - `binascii`：`b2a_qp` 用大写十六进制、header 模式转义 `_`；`a2b_qp` 处理 `==` 与 `\r`
     软换行。`test_quopri` 6→2（余项为子进程脚本往返）。
   - 台账：OK 125→128、FAILED 232→229；残余 38→37 套。
+- 切片 9（残余套件 3 套转 OK，另修两处诊断/健壮性）：
+  - `SubclassValue`：`str` 子类没有自己写 `__str__` 时走 `str.__str__`（返回文本），不再落到
+    `object.__str__` 的 `__repr__` 回退。email 头折叠恢复，`test_smtplib` 4E→OK。
+  - `Sequences.compare`：逐元素相等改用 `PyObject_RichCompareBool`，右端子类重载的
+    `__eq__` 获得优先（`IPv4Interface` 在元组里不再与 `IPv4Address` 相等），`test_ipaddress` OK。
+  - `compile()`/`eval()`/`exec()` 对 str 源码先做 UTF-8 可编码检查，孤立代理项抛
+    `UnicodeEncodeError`，`test_code_module` OK。
+  - 编译器：多重星号赋值抛 `SyntaxError: multiple starred expressions in assignment`；
+    解析器补 `possible_augassign` 的“…… is an illegal expression for augmented assignment”。
+  - 发现 `class C(B)`（`B` 本身是 Python 写的 `str` 子类）的实例仍是 `PyInstance`，没有 str
+    布局；`PyStr.text` 遇到这种对象改抛描述符 `TypeError`，避免 JVM 崩溃（`test_email`
+    回到 FAILED 而非无汇总退出）。根因待后续切片：类型构造需沿用基类的内建布局。
+  - 台账：OK 128→131、FAILED 229→226；残余 37→34 套。
 

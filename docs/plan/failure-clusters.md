@@ -55,9 +55,9 @@
 | 23 | `unicodedata` API 缺口 | 3 | 1% | `test_unicodedata`（22）、`test_ucn`（9）、`test_urlparse`（1） | `bidirectional`/`combining`/`decimal`/`digit`/`name`/`lookup`/`decomposition` 未实现（UCD 表未装配） |
 | 24 | 字符串格式化 | 2 | 1% | `test_peepholer`（6554）、`test_format`（6） | `%`-format 拒绝整数精度（`'%.d' % 1234` 抛 `ValueError`），complex `__format__` 的精度/宽度未支持 |
 | 25 | `inspect` 签名面 | 1 | 0% | `test_inspect`（488） | `inspect.signature` 依赖的 `__text_signature__` 未装配：Java 内置类型的 method/类型无签名文本 |
-| — | 残余（非共同根因） | 37 | 17% | `argparse`、`re`、`dataclasses`、`doctest` | 各库 repr/参数面/错误文案/协议细节不同，彼此无共同机制；逐套原因见 §3 |
+| — | 残余（非共同根因） | 34 | 15% | `argparse`、`re`、`dataclasses`、`doctest` | 各库 repr/参数面/错误文案/协议细节不同，彼此无共同机制；逐套原因见 §3 |
 
-## 3. 残余：单套件级偏差（原 40 套，2026-11-30 M6-p 切片 8 后余 37 套）
+## 3. 残余：单套件级偏差（原 40 套，2026-11-30 M6-p 切片 9 后余 34 套）
 
 | 套件 | 失败块 | 原因 |
 |---|---|---|
@@ -80,11 +80,8 @@
 | `test_reprlib` | 3 | 长模块名/内建方法 repr 截断 |
 | `test_zlib` | 5 | `zlib` 往返与错误文案 |
 | `test_apple` | 4 | `sys._apple_support` 平台钩子未实现，回调期望值不符 |
-| `test_code_module` | 4 | `code.InteractiveConsole` 的标志/命名空间处理 |
 | `test_mailbox` | 4 | `KeyError` 未按预期抛出 |
-| `test_smtplib` | 4 | email 头折叠触发 `HeaderWriteError` |
 | `test_plistlib` | 3 | 解析错误类型与正则文案 |
-| `test_userstring` | 3 | `UserString` 拼接/格式化 |
 | `test_bigmem` | 2 | 大内存压力用例的 `support.requires` 断言（无具体 API 缺口） |
 | `test_gzip` | 2 | `ResourceWarning` 未触发与属性差异 |
 | `test_linecache` | 2 | 行缓存内容/顺序 |
@@ -92,7 +89,6 @@
 | `test_threading_local` | 2 | `threading.local` 属性名/清理 |
 | `test_genexps` | 1 | 生成器表达式 doctest 输出 |
 | `test_htmlparser` | 1 | 深度嵌套输入触发 `RecursionError` |
-| `test_ipaddress` | 1 | `__slots__`/`repr` 的列表差异 |
 | `test_pep646_syntax` | 1 | `*` 解包 doctest 输出 |
 | `test_unpack_ex` | 1 | `*` 解包 doctest 输出 |
 | `test_yield_from` | 1 | `yield from` 的异常传播（`ZeroDivisionError`） |
@@ -101,6 +97,11 @@
 > 切片 8 消解：`test_metaclass`（类关键字重复的 `SyntaxError`）、`test_extcall`（`*`/`**`
 > 实参错误文案与重复关键字检测）、`test_userstring`（`%((foo))s` 括号配对的映射键）。
 > 同时 `test_quopri` 6→2、`test_dict` 15→6（`b2a_qp` 大写转义与 header 模式、`**` 合并）。
+>
+> 切片 9 消解：`test_smtplib`（str 子类的 `str()` 改走 `str.__str__` 而非 `__repr__`，头折叠
+> 恢复正常）、`test_ipaddress`（序列比较的元素相等改用 `PyObject_RichCompareBool`，右端子类
+> 的 `__eq__` 优先）、`test_code_module`（`compile()` 对含孤立代理项的 str 源码抛
+> `UnicodeEncodeError`）。另补：多重星号赋值与非法增强赋值的 `SyntaxError` 文案。
 
 
 ## 4. timeout 失败簇（原 12 套，2026-11-29 M6-p 后余 5 套）
@@ -140,7 +141,6 @@
 > `test_shutil`（225 例 8E/81S）、`test_tarfile`（768 例 9F/1E/39S）——`FORMAT_ALONE` 只校验
 > properties 字节，普通 tar 头的文件名被当成 ~1 GiB 字典并直接分配。切片 7 消解
 > `test_coroutines`。余 1 套：
-
 | 簇 | 规模 | 套件 | Java 层错误 |
 |---|---|---|---|
 | 大输入/流式压缩 | 1 | `test_zipimport` | `testZip64LargeFile` 在 1g 堆上造 >4 GiB ZIP，`ZlibModule.Compress` 全量缓冲后 `OutOfMemoryError` |
@@ -180,7 +180,7 @@
 24. **字符串格式化（2）**：`test_peepholer`(6554)、`test_format`(6)
 25. **`inspect` 签名面（1）**：`test_inspect`(488)
 
-26. **残余（37）**：`test_argparse`(145)、`test_dataclasses`(36)、`test_functools`(36)、`test_re`(33)、`test_binascii`(24)、`test_funcattrs`(16)、`test_isinstance`(14)、`test_enum`(10)、`test_call`(9)、`test_doctest`(9)、`test_property`(7)、`test_generators`(6)、`test_pprint`(5)、`test_random`(6)、`test_unparse`(6)、`test_reprlib`(3)、`test_zlib`(5)、`test_apple`(4)、`test_code_module`(4)、`test_mailbox`(4)、`test_smtplib`(4)、`test_plistlib`(3)、`test_quopri`(2)、`test_bigmem`(2)、`test_gzip`(2)、`test_linecache`(2)、`test_lzma`(2)、`test_threading_local`(2)、`test_genexps`(1)、`test_htmlparser`(1)、`test_ipaddress`(1)、`test_pep646_syntax`(1)、`test_unpack_ex`(1)、`test_yield_from`(1)、`test_http_cookies`(未解析)
+26. **残余（34）**：`test_argparse`(145)、`test_dataclasses`(36)、`test_functools`(36)、`test_re`(33)、`test_binascii`(24)、`test_funcattrs`(16)、`test_isinstance`(14)、`test_enum`(10)、`test_call`(9)、`test_doctest`(9)、`test_property`(7)、`test_generators`(6)、`test_random`(6)、`test_pprint`(5)、`test_unparse`(6)、`test_reprlib`(3)、`test_zlib`(5)、`test_apple`(4)、`test_mailbox`(4)、`test_plistlib`(3)、`test_quopri`(2)、`test_bigmem`(2)、`test_gzip`(2)、`test_linecache`(2)、`test_lzma`(2)、`test_threading_local`(2)、`test_genexps`(1)、`test_htmlparser`(1)、`test_pep646_syntax`(1)、`test_unpack_ex`(1)、`test_yield_from`(1)、`test_http_cookies`(未解析)
 
 ## 7. 采集与复核说明
 

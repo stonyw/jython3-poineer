@@ -9,7 +9,7 @@
 > `Exception in thread ...: java.*`/`org.python.*`、`OutOfMemoryError`）——测试线程自己的 Python
 > traceback（`Exception in thread Thread-N:`）不算；`timeout` 记 240s 内未打印汇总的进程。
 >
-> **363 套：OK 128 / FAILED 229 / no-summary 0 / crash 1 / timeout 5。**
+> **363 套：OK 131 / FAILED 226 / no-summary 0 / crash 1 / timeout 5。**
 >
 > 较切片 8 复核：OK +9。`test_ast` 400F/312E → 1F/3E，`test_tokenize` 50F/6E → 全绿，
 > `test_zipfile`、`test_urllib*`、`test_abc`、`test_collections`（24F→2F）等转绿或大幅收敛；
@@ -86,6 +86,15 @@
 > （`%(...)s` 的映射键按括号配对）、`test_quopri` 6→2（`b2a_qp` 大写转义与 header 模式、
 > `a2b_qp` 的 `==`/软换行）、`test_dict` 15→6（同一 `**` 合并修复）。
 > 故 OK 125→128、FAILED 232→229。
+>
+> 2026-11-30 M6-p 切片 9：`test_smtplib`（`str` 子类的 `str()` 走 `str.__str__` 而非
+> `__repr__`，email 头折叠复原）、`test_ipaddress`（序列比较的元素相等改用
+> `PyObject_RichCompareBool`，右端子类的 `__eq__` 优先）、`test_code_module`（`compile()`
+> 对含孤立代理项的 str 源码抛 `UnicodeEncodeError`）三套转 OK。另补多重星号赋值与非法
+> 增强赋值的 `SyntaxError` 文案。发现 `class C(B)`（`B` 已是 Python 写的 `str` 子类）的实例
+> 仍是 `PyInstance`、没有 str 布局，`PyStr.text` 改为抛 `TypeError` 而非 JVM
+> `ClassCastException`（`test_email` 从无汇总崩溃回到 FAILED，`test_contentmanager` 仍是
+> FAIL）。台账：OK 128→131、FAILED 229→226。
 
 | # | 套件 | 状态 | ran | F | E | S |
 |---|---|---|---|---|---|---|
@@ -132,7 +141,7 @@
 | 41 | `test.test_cmd_line` | FAILED | 1 | 0 | 1 | 0 |
 | 42 | `test.test_cmd_line_script` | FAILED | 49 | 27 | 0 | 0 |
 | 43 | `test.test_code` | FAILED | 37 | 10 | 143 | 5 |
-| 44 | `test.test_code_module` | FAILED | 18 | 4 | 0 | 0 |
+| 44 | `test.test_code_module` | OK | 18 | 0 | 0 | 0 |
 | 45 | `test.test_codeccallbacks` | FAILED | 44 | 15 | 77 | 0 |
 | 46 | `test.test_codecencodings_cn` | FAILED | 76 | 5 | 16 | 2 |
 | 47 | `test.test_codecencodings_hk` | FAILED | 19 | 1 | 5 | 0 |
@@ -248,7 +257,7 @@
 | 157 | `test.test_int_literal` | OK | 6 | 0 | 0 | 0 |
 | 158 | `test.test_interpreters` | OK | 5 | 0 | 0 | 5 |
 | 159 | `test.test_io` | FAILED | 675 | 72 | 57 | 20 |
-| 160 | `test.test_ipaddress` | FAILED | 211 | 1 | 0 | 0 |
+| 160 | `test.test_ipaddress` | OK | 211 | 0 | 0 | 0 |
 | 161 | `test.test_isinstance` | FAILED | 23 | 0 | 14 | 0 |
 | 162 | `test.test_iter` | FAILED | 57 | 8 | 8 | 0 |
 | 163 | `test.test_iterlen` | FAILED | 22 | 4 | 1 | 0 |
@@ -350,7 +359,7 @@
 | 259 | `test.test_signal` | FAILED | 57 | 9 | 3 | 38 |
 | 260 | `test.test_site` | FAILED | 43 | 7 | 0 | 4 |
 | 261 | `test.test_slice` | OK | 11 | 0 | 0 | 0 |
-| 262 | `test.test_smtplib` | FAILED | 85 | 0 | 4 | 0 |
+| 262 | `test.test_smtplib` | OK | 85 | 0 | 0 | 0 |
 | 263 | `test.test_smtpnet` | OK | 8 | 0 | 0 | 0 |
 | 264 | `test.test_socket` | FAILED | 749 | 8 | 23 | 505 |
 | 265 | `test.test_socketserver` | FAILED | 27 | 0 | 2 | 7 |
