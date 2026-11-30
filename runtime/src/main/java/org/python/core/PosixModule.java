@@ -1324,13 +1324,17 @@ final class PosixModule {
             return statPath(new FsPath(Fds.path(fd).toString(), false), true);
         }
         long size = Fds.size(fd);
-        long mode = (Fds.isDevnull(fd) ? 8192 : 4096) | 438;
+        boolean devnull = Fds.isDevnull(fd);
+        // An anonymous pipe is a FIFO with no name: the reference reports mode 0o10660 and nlink 0.
+        // asyncio's write-pipe transport keys its "peer closed" poll on exactly that zero, so a
+        // pipe that claims to have a link is treated as a named FIFO and never watched.
+        long mode = (devnull ? 8192 : 4096) | (devnull ? 438 : 432);
         return PyStatResult.of(
                 new PyObject[] {
                     PyInt.of(mode),
                     PyInt.of(0),
                     PyInt.of(0),
-                    PyInt.of(1),
+                    PyInt.of(devnull ? 1 : 0),
                     PyInt.of(0),
                     PyInt.of(0),
                     PyInt.of(size),

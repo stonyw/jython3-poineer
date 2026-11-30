@@ -496,6 +496,11 @@ final class Fds {
             synchronized (console) {
                 console.write(bytes, 0, bytes.length);
                 console.flush();
+                // PrintStream never raises: a broken pipe is only visible through checkError, and a
+                // child that writes to a closed standard stream has to see EPIPE, not a silent drop.
+                if (console.checkError()) {
+                    throw brokenPipe();
+                }
             }
             return bytes.length;
         }
@@ -708,11 +713,36 @@ final class Fds {
             return true;
         }
         if (slot.writable) {
-            return false;
+            // A write end only polls readable once its peer is gone, which is the kernel's POLLHUP.
+            // asyncio's write-pipe transport watches its own write descriptor this way to notice the
+            // child's exit; reporting busy here leaves stdin open and the transport never finishes.
+            Pipe pipe = slot.pipe;
+            return pipe != null && pipe.readerClosed;
         }
         Pipe pipe = slot.pipe;
         synchronized (pipe) {
             return pipe.length > 0 || pipe.writerClosed || pipe.readerClosed;
+        }
+    }
+
+    /**
+     * Report that the reading side of a pipe is gone, the way a dead child closes the end it held.
+     *
+     * <p>The parent keeps a retained descriptor of the child's end so the pump can copy into it; when
+     * the child exits that descriptor would otherwise stay open forever, so the write side never sees
+     * end-of-file and a selector-driven writer waits for a disconnect that never comes.
+     */
+    static void peerClosed(int fd) {
+        Slot slot = peek(fd);
+        if (slot == null || slot.pipe == null) {
+            return;
+        }
+        Pipe pipe = slot.pipe;
+        synchronized (pipe) {
+            pipe.readerClosed = true;
+            pipe.start = 0;
+            pipe.length = 0;
+            pipe.notifyAll();
         }
     }
 

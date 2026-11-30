@@ -7196,4 +7196,21 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 口径订正：切片 8 的「残余 38→37」应为 38→35，切片 9 收尾实为 32 套而非 34；另 12 套
     由 timeout/crash 转 FAILED 的套件一直未归簇，已在 `failure-clusters.md` §3 注明。
   - 台账：OK 131→136、FAILED 226→222、timeout 5→4；残余 32→29（消解 4、并入 logging 1）。
+- 切片 11（三套网络/服务器 timeout 联合定位；阻塞点后移，台账不变）：
+  - 非阻塞 `SSLSocket.send`：写前用临时 `Selector` 询问 `OP_WRITE`，不可写即抛
+    `SSLWantWriteError(3)`，不再把 channel 切到阻塞后无限写 JSSE。`test_ssl` 越过
+    `test_nonblocking_send`。
+  - 标准 fd 的 `Fds.write` 写后查 `PrintStream.checkError()`，写已关闭的 fd1/2 得
+    `BrokenPipeError`；子进程 `echo.py` 能按参考写 `ERR:BrokenPipeError`。
+  - 子进程退出时 `waitpid` 对 stdin 的保留端调用 `Fds.peerClosed`，可写 fd 在 `readerClosed`
+    时报告可读（POLLHUP）；匿名管道 `fstat` 的 `st_nlink` 改为 0（darwin 上 nlink>0 的 FIFO
+    不注册 reader trick）。`test_asyncio` 的全部 subprocess 用例转绿，越过
+    `close_client_stream`、`kill`、`terminate`。
+  - 阻塞点后移：asyncio 停在 `test_write_named_fifo_unread_data`（`os.open` 用
+    `RandomAccessFile` 打开命名 FIFO，darwin 上 `O_RDWR` 阻塞）；ssl 停在 `test_recv_send`
+    收尾（客户端 `s.close()` 后服务端 `SSLSocket.read()` 未收到 EOF）；httpservers 停在
+    `test_get`（引用计数硬墙，`test_err` 已过）。台账不变：OK 136 / FAILED 222 / crash 1 /
+    timeout 4。
+  - `test_zipimport`（>4GiB ZIP 在 1g 堆上 OOM）与 `test_zipfile64`（大归档写 278s）本轮不再
+    投入，分别记为硬墙与性能遗留。
 

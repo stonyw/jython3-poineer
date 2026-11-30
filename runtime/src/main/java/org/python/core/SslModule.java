@@ -9,6 +9,8 @@ import java.math.BigInteger;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.channels.SelectableChannel;
+import java.nio.channels.SelectionKey;
+import java.nio.channels.Selector;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -1098,6 +1100,9 @@ final class SslModule {
         Arguments.exactly("_SSLSocket.write", args, null, 2);
         Ssl ssl = object(args[0]);
         byte[] data = PyMemoryView.bufferOctets(args[1]);
+        if (ssl.nonBlocking && !writableNow(ssl)) {
+            throw wantWrite();
+        }
         try {
             blocking(ssl, () -> {
                 ssl.socket().setSoTimeout(ssl.timeoutMillis);
@@ -1113,6 +1118,30 @@ final class SslModule {
         } catch (RuntimeException failure) {
             throw translate(failure, ssl.timeoutMillis, ssl.nonBlocking, false, true);
         }
+    }
+
+    /**
+     * Whether a non-blocking write would make progress right now.
+     *
+     * <p>JSSE refuses a non-blocking channel, so nothing can be handed to it until the channel is
+     * switched to blocking for one call. That switch is what turns a full send buffer into an
+     * indefinite wait instead of the {@code SSLWantWriteError} the reference reports, so write
+     * readiness is asked first: a socket with no room raises at once and the caller retries, which
+     * is exactly what the selector loop around a non-blocking SSL socket expects.
+     */
+    private static boolean writableNow(Ssl ssl) {
+        try (Selector selector = Selector.open()) {
+            ssl.channel.register(selector, SelectionKey.OP_WRITE);
+            return selector.selectNow() > 0;
+        } catch (IOException failure) {
+            // A closed or otherwise broken channel is left for the write itself to report.
+            return true;
+        }
+    }
+
+    private static PyRaise wantWrite() {
+        return raiseNamed("SSLWantWriteError", PyInt.of(3),
+                PyStr.of("The operation did not complete (write)"));
     }
 
     private static PyObject sslGetPeerCert(PyObject[] args) {

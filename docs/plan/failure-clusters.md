@@ -129,8 +129,25 @@
 
 | 簇 | 规模 | 套件（当前最后用例） | 现象 |
 |---|---|---|---|
-| 网络/服务器阻塞 | 3 | `test_asyncio`、`test_httpservers`、`test_ssl` | `test_asyncio` 停在 `SelectEventLoopTests.test_subprocess_close_client_stream`；`test_httpservers` 过了 CGI 用例后停在 `RequestHandlerLoggingTestCase.test_get`（丢弃的 `HTTPResponse` 无引用计数，keep-alive 连接不关，`shutdown()` 等不到 EOF——§2 排名 7 的硬墙）；`test_ssl` 停在 `test_nonblocking_send` |
+| 网络/服务器阻塞 | 3 | `test_asyncio`、`test_httpservers`、`test_ssl` | `test_asyncio` 修掉子进程 stdin 的 EOF 后越过全部 subprocess 用例，停在 `SelectEventLoopTests.test_write_named_fifo_unread_data`（`os.open` 用 `RandomAccessFile` 打开命名 FIFO，darwin 上阻塞）；`test_httpservers` 停在 `RequestHandlerLoggingTestCase.test_get`（丢弃的 `HTTPResponse` 无引用计数，keep-alive 连接不关，`shutdown()` 等不到 EOF——§2 排名 7 的硬墙；`test_err` 已过）；`test_ssl` 越过 `test_nonblocking_send` 后停在 `test_recv_send` 收尾（客户端 `s.close()` 后服务器 handler 的 `SSLSocket.read()` 未收到 EOF，`server.stop()` 的 join 不返回） |
 | 大输入/超线性算法 | 1 | `test_zipfile64` | 278s 内跑完 4 例且 **OK**，但写大归档仍超 240s 口径 |
+
+> 2026-11-30 M6-p 切片 11：三套网络/服务器 timeout 联合定位，修掉四处运行时缺陷，阻塞点均
+> 后移但仍在 240s 内未打印汇总。
+> - `test_ssl` 原先卡在 `test_nonblocking_send`：非阻塞 `SSLSocket.send` 把 channel 切到阻塞后
+>   直接写 JSSE，发送缓冲满时无限等待，`SSLWantWriteError` 永远不出现。`sslWrite` 在写前用临时
+>   `Selector` 询问 `OP_WRITE`，不可写即抛 `SSLWantWriteError(3)`，与 `SSL_write` 的
+>   `SSL_ERROR_WANT_WRITE` 同义。
+> - `test_asyncio` 原先卡在 `test_subprocess_close_client_stream`：子进程写已关闭的 fd1 时，
+>   `Fds.write` 走 `PrintStream`，`IOException` 被吞，子进程永远收不到 EPIPE。标准 fd 写入后改查
+>   `checkError()`，出错抛 `BrokenPipeError`。随后卡在 `test_subprocess_kill`：子进程退出后 stdin
+>   的泵仍持有子端 fd，父端永远看不到 EOF；asyncio 的写管道 transport 因此不断开，而
+>   `_try_finish` 要求所有管道断开才触发 `connection_lost`。`waitpid` 回收子进程时对 stdin 的
+>   保留端调用 `Fds.peerClosed`，可写 fd 在 `readerClosed` 时报告可读（POLLHUP），匿名管道的
+>   `fstat` 的 `st_nlink` 改为 0（darwin 上 nlink>0 的 FIFO 不注册 reader trick）。
+> - `test_httpservers` 停在 `test_get`，仍是 §2 排名 7 的引用计数硬墙：丢弃的 `HTTPResponse`
+>   无法确定时机关闭，keep-alive 连接不关，`shutdown()` 等不到 EOF。
+> 台账不变（OK 136 / FAILED 222 / crash 1 / timeout 4），仅记录阻塞点后移。
 
 ### 4.1 已消解的四套（M6-p）
 

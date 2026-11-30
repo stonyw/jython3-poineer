@@ -106,6 +106,18 @@
 > `test_ssl` 仍 timeout。另修 `sys._framework`：macOS 上报 `"Python"` 而非空串，`site`/`sysconfig`
 > 的用户包目录随之与参考一致（`~/Library/Python/3.14` 而非 `.local`），`test_sys` 少 1 个
 > failure；`test_site`/`test_sysconfig` 计数不变。台账：OK 131→136、FAILED 226→222、timeout 5→4。
+>
+> 2026-11-30 M6-p 切片 11：三套网络/服务器 timeout 联合定位，修掉四处运行时缺陷：
+> ① 非阻塞 `SSLSocket.send` 在写前用临时 `Selector` 询问 `OP_WRITE`，不可写抛
+> `SSLWantWriteError`，不再把 channel 切到阻塞后无限等 JSSE；② 标准 fd 的 `Fds.write` 写后查
+> `PrintStream.checkError()`，子进程写已关闭的 fd 得到 `BrokenPipeError`；③ `waitpid` 回收子进程时
+> 对 stdin 的保留端调用 `Fds.peerClosed`，可写 fd 在 `readerClosed` 时报告可读（POLLHUP）；
+> ④ 匿名管道 `fstat` 的 `st_nlink` 改为 0，darwin 上 asyncio 才会注册写管道的 reader trick。
+> `test_asyncio` 的子进程用例全部转绿，但三套仍在 240s 内未打印汇总：asyncio 卡在
+> `test_write_named_fifo_unread_data`（`os.open` 用 `RandomAccessFile` 打开命名 FIFO，darwin 上
+> 阻塞）、ssl 卡在 `test_recv_send` 收尾、httpservers 卡在 `test_get`（引用计数硬墙）。台账不变：
+> OK 136 / FAILED 222 / crash 1 / timeout 4。`test_zipimport`（`testZip64LargeFile` 在 1g 堆上造
+> >4GiB ZIP）与 `test_zipfile64` 的大归档写（278s）本轮不再投入，分别记为硬墙与性能遗留。
 
 | # | 套件 | 状态 | ran | F | E | S |
 |---|---|---|---|---|---|---|

@@ -38,6 +38,16 @@ final class PosixSubprocessModule {
     /** The pids this runtime has started, until {@code os.waitpid} reaps them. */
     private static final Map<Long, Child> CHILDREN = new HashMap<>();
 
+    /**
+     * The retained child end of the stdin pipe, for each pid.
+     *
+     * <p>The pump that copies the parent's writes into the child holds that end open; when the child
+     * dies nobody writes to the pipe again, so without closing this end the parent's write side never
+     * sees end-of-file. asyncio's write-pipe transport watches precisely that, and a process killed
+     * while its stdin went unused would otherwise never report itself finished.
+     */
+    private static final Map<Long, Integer> STDIN_ENDS = new HashMap<>();
+
     /** {@code WNOHANG}, repeated here so {@code waitpid} does not depend on the os module's constants. */
     private static final int WNOHANG = 1;
 
@@ -131,7 +141,11 @@ final class PosixSubprocessModule {
             CHILDREN.put(pid, new Child(process));
         }
         if (p2cread > 2 && Fds.known(p2cread) && !Fds.isDevnull(p2cread)) {
-            pumpToChild(process, Fds.retain(p2cread));
+            int end = Fds.retain(p2cread);
+            synchronized (CHILDREN) {
+                STDIN_ENDS.put(pid, end);
+            }
+            pumpToChild(process, end);
         }
         if (c2pwrite > 2 && Fds.known(c2pwrite) && !Fds.isDevnull(c2pwrite)) {
             pumpFromChild(process.getInputStream(), Fds.retain(c2pwrite));
@@ -174,8 +188,14 @@ final class PosixSubprocessModule {
             }
         });
         int status = encodeWaitStatus(waited);
+        Integer stdinEnd;
         synchronized (CHILDREN) {
             CHILDREN.remove(pid);
+            stdinEnd = STDIN_ENDS.remove(pid);
+        }
+        if (stdinEnd != null) {
+            // The child is gone: its end of the stdin pipe is closed, so the parent's end sees it.
+            Fds.peerClosed(stdinEnd);
         }
         return PyTuple.of(PyInt.of(pid), PyInt.of(status));
     }
