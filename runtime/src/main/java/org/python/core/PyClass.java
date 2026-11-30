@@ -486,6 +486,14 @@ public class PyClass extends PyType {
         return qualName.str();
     }
 
+    /** A Python class carries {@code __module__} in its namespace rather than in the type's name. */
+    @Override
+    String displayName() {
+        PyObject module = module();
+        String qualified = dottedName();
+        return module instanceof PyStr text ? text.getValue() + "." + qualified : qualified;
+    }
+
     /** The module this class was defined in, which {@code type} takes from the frame that built it. */
     PyObject module() {
         return namespace.get(PyStr.interned("__module__"));

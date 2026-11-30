@@ -1225,12 +1225,15 @@ final class HashlibModule {
         HashObject prototype;
         if (values[2] instanceof PyStr named) {
             prototype = newHash(named.getValue());
+        } else if (values[2] instanceof PyNativeFunction constructor
+                && constructor.name().startsWith("openssl_")) {
+            // `_hashlib` only knows its own constructors; anything else is the module's sentinel error
+            // that `hmac`'s fallback path catches before falling back to the pure-Python HMAC.
+            prototype = newHash(constructor.name().substring("openssl_".length()));
         } else {
-            PyObject made = Slots.call(values[2], new PyObject[0], null);
-            if (!(made instanceof HashObject hash)) {
-                throw Slots.typeError("invalid digestmod");
-            }
-            prototype = hash;
+            throw PyRaise.raise(
+                    ExceptionTypes.UNSUPPORTED_DIGESTMOD_ERROR,
+                    "Unsupported digestmod " + values[2].repr());
         }
         HashObject object = new HashObject(
                 PyType.HMAC,
@@ -1293,6 +1296,7 @@ final class HashlibModule {
         hashlib.set("HASHXOF", PyType.HASHXOF);
         hashlib.set("HMAC", PyType.HMAC);
         hashlib.set("UnsupportedDigestmodError", ExceptionTypes.UNSUPPORTED_DIGESTMOD_ERROR);
+        hashlib.set("_GIL_MINSIZE", PyInt.of(2048));
         hashlib.set("new", new PyNativeFunction("new", HashlibModule::newHash));
         hashlib.set("pbkdf2_hmac", new PyNativeFunction("pbkdf2_hmac", HashlibModule::pbkdf2));
         hashlib.set("hmac_new", new PyNativeFunction("hmac_new", HashlibModule::hmacNew));
@@ -1323,9 +1327,12 @@ final class HashlibModule {
 
         PyModule md5 = alphabet("_md5", "md5");
         md5.set("MD5Type", PyType.MD5);
+        md5.set("_GIL_MINSIZE", PyInt.of(2048));
         PyModule sha1 = alphabet("_sha1", "sha1");
         sha1.set("SHA1Type", PyType.SHA1);
+        sha1.set("_GIL_MINSIZE", PyInt.of(2048));
         PyModule sha2 = alphabet("_sha2", "sha224", "sha256", "sha384", "sha512", "sha512_224", "sha512_256");
+        sha2.set("_GIL_MINSIZE", PyInt.of(2048));
         sha2.set("SHA224Type", PyType.SHA224_TYPE);
         sha2.set("SHA256Type", PyType.SHA256_TYPE);
         sha2.set("SHA384Type", PyType.SHA384_TYPE);
@@ -1335,6 +1342,7 @@ final class HashlibModule {
         sha2.set("SHA512_256Type", PyType.SHA512_256_TYPE);
         PyModule sha3 = new PyModule("_sha3");
         PyRuntime.markBuiltIn(sha3, "_sha3");
+        sha3.set("_GIL_MINSIZE", PyInt.of(2048));
         sha3.set("sha3_224", PyType.SHA3_224);
         sha3.set("sha3_256", PyType.SHA3_256);
         sha3.set("sha3_384", PyType.SHA3_384);
@@ -1343,6 +1351,7 @@ final class HashlibModule {
         sha3.set("shake_256", PyType.SHAKE_256);
         PyModule blake2 = new PyModule("_blake2");
         PyRuntime.markBuiltIn(blake2, "_blake2");
+        blake2.set("_GIL_MINSIZE", PyInt.of(2048));
         blake2.set("blake2b", PyType.BLAKE2B);
         blake2.set("blake2s", PyType.BLAKE2S);
         return new PyModule[] {hashlib, md5, sha1, sha2, sha3, blake2};
@@ -1382,6 +1391,13 @@ final class HashlibModule {
 
     private static PyObject compareDigest(PyObject[] args, String[] kwNames) {
         Arguments.exactly("compare_digest", args, kwNames, 2);
+        boolean leftIsText = args[0] instanceof PyStr;
+        boolean rightIsText = args[1] instanceof PyStr;
+        if (leftIsText != rightIsText) {
+            throw Slots.typeError(
+                    "unsupported operand types(s) or combination of types: '%s' and '%s'",
+                    args[0].getType().filedName(), args[1].getType().filedName());
+        }
         byte[] a = digestBytes(args[0]);
         byte[] b = digestBytes(args[1]);
         if (a.length != b.length) {

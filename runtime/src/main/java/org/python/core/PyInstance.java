@@ -791,6 +791,7 @@ public class PyInstance extends PyObject {
 
     /** CPython's {@code object.__repr__} says where the value is; an address this runtime has no use for. */
     String defaultDisplay() {
-        return "<" + type.filedName() + " object at " + System.identityHashCode(this) + ">";
+        return "<" + type.displayName() + " object at 0x"
+                + Integer.toHexString(System.identityHashCode(this)) + ">";
     }
 }

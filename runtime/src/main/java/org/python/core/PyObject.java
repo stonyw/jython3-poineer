@@ -521,7 +521,9 @@ public abstract class PyObject {
 
     /** Python {@code repr()}. */
     public String repr() {
-        return "<" + type.name() + " object at " + System.identityHashCode(this) + ">";
+        // CPython 3.14 writes the module too, but keeps it off for builtins: `<object object at …>`.
+        return "<" + type.displayName() + " object at 0x"
+                + Integer.toHexString(System.identityHashCode(this)) + ">";
     }
 
     /**

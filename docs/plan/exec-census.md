@@ -9,7 +9,7 @@
 > `Exception in thread ...: java.*`/`org.python.*`、`OutOfMemoryError`）——测试线程自己的 Python
 > traceback（`Exception in thread Thread-N:`）不算；`timeout` 记 240s 内未打印汇总的进程。
 >
-> **363 套：OK 123 / FAILED 233 / no-summary 0 / crash 2 / timeout 5。**
+> **363 套：OK 125 / FAILED 231 / no-summary 0 / crash 2 / timeout 5。**
 >
 > 较切片 8 复核：OK +9。`test_ast` 400F/312E → 1F/3E，`test_tokenize` 50F/6E → 全绿，
 > `test_zipfile`、`test_urllib*`、`test_abc`、`test_collections`（24F→2F）等转绿或大幅收敛；
@@ -64,6 +64,15 @@
 > 现按 liblzma 的规则校验字典长度（0/2 的幂/`0xFFFFFFFF` 哨兵/1.5 GiB 上限），其余报
 > "Input format not supported by decoder"。`test_zipimport` 仍 crash：`testZip64LargeFile`
 > 在 1g 堆上造 >4 GiB ZIP，属大输入/流式压缩硬墙。故 FAILED 231→233、crash 4→2。
+>
+> 2026-11-30 M6-p 切片 6：残余套件 `test_hmac`（146 例，3S）与 `test_secrets`（11 例）转 **OK**。
+> 三处语义：① `_hashlib.compare_digest` 不校验 str/bytes 混用（`_operator._compare_digest`
+> 早已校验），补同一条 TypeError；② `_hashlib.hmac_new` 对非字符串 digestmod 直接调用，参考只认
+> 自己的 `openssl_*` 构造器、其余抛 `UnsupportedDigestmodError`（`hmac` 据此回退纯 Python 路径）；
+> ③ `_md5/_sha1/_sha2/_sha3/_blake2/_hashlib` 补 `_GIL_MINSIZE = 2048`。同时默认
+> `object.__repr__` 补上 3.14 的 `module.QualName` 与 `0x` 地址（内建类型仍省略模块），
+> `test_reprlib` 5F→3F、`test_pprint` 4E→3E；`test_pickle` 28F→29F（余项仍为引用计数/`sizeof`
+> 硬墙）。故 OK 123→125、FAILED 233→231。
 
 | # | 套件 | 状态 | ran | F | E | S |
 |---|---|---|---|---|---|---|
@@ -211,7 +220,7 @@
 | 142 | `test.test_hash` | FAILED | 30 | 10 | 4 | 10 |
 | 143 | `test.test_hashlib` | OK | 90 | 0 | 0 | 6 |
 | 144 | `test.test_heapq` | OK | 69 | 0 | 0 | 0 |
-| 145 | `test.test_hmac` | FAILED | 146 | 3 | 8 | 3 |
+| 145 | `test.test_hmac` | OK | 146 | 0 | 0 | 3 |
 | 146 | `test.test_html` | OK | 2 | 0 | 0 | 0 |
 | 147 | `test.test_htmlparser` | FAILED | 68 | 0 | 1 | 0 |
 | 148 | `test.test_http_cookiejar` | OK | 81 | 0 | 0 | 0 |
@@ -277,7 +286,7 @@
 | 208 | `test.test_peepholer` | FAILED | 142 | 97 | 6460 | 0 |
 | 209 | `test.test_peg_generator` | OK | 4 | 0 | 0 | 4 |
 | 210 | `test.test_pep646_syntax` | FAILED | 1 | 1 | 0 | 0 |
-| 211 | `test.test_pickle` | FAILED | 1014 | 28 | 0 | 51 |
+| 211 | `test.test_pickle` | FAILED | 1014 | 29 | 0 | 51 |
 | 212 | `test.test_picklebuffer` | FAILED | 9 | 0 | 1 | 3 |
 | 213 | `test.test_pickletools` | OK | 190 | 0 | 0 | 13 |
 | 214 | `test.test_pkg` | OK | 8 | 0 | 0 | 0 |
@@ -289,7 +298,7 @@
 | 220 | `test.test_posix` | FAILED | 180 | 21 | 4 | 132 |
 | 221 | `test.test_posixpath` | FAILED | 94 | 2 | 1 | 7 |
 | 222 | `test.test_pow` | OK | 7 | 0 | 0 | 0 |
-| 223 | `test.test_pprint` | FAILED | 45 | 2 | 4 | 0 |
+| 223 | `test.test_pprint` | FAILED | 45 | 2 | 3 | 0 |
 | 224 | `test.test_print` | OK | 9 | 0 | 0 | 0 |
 | 225 | `test.test_profile` | OK | 7 | 0 | 0 | 0 |
 | 226 | `test.test_property` | FAILED | 31 | 5 | 2 | 2 |
@@ -307,7 +316,7 @@
 | 238 | `test.test_range` | FAILED | 29 | 1 | 0 | 0 |
 | 239 | `test.test_re` | FAILED | 166 | 21 | 12 | 4 |
 | 240 | `test.test_repl` | FAILED | 18 | 15 | 1 | 1 |
-| 241 | `test.test_reprlib` | FAILED | 33 | 5 | 0 | 2 |
+| 241 | `test.test_reprlib` | FAILED | 33 | 3 | 0 | 2 |
 | 242 | `test.test_resource` | OK | 13 | 0 | 0 | 3 |
 | 243 | `test.test_richcmp` | FAILED | 11 | 0 | 1 | 0 |
 | 244 | `test.test_rlcompleter` | FAILED | 11 | 0 | 1 | 0 |
@@ -317,7 +326,7 @@
 | 248 | `test.test_sched` | OK | 11 | 0 | 0 | 0 |
 | 249 | `test.test_scope` | FAILED | 41 | 3 | 3 | 0 |
 | 250 | `test.test_script_helper` | OK | 10 | 0 | 0 | 0 |
-| 251 | `test.test_secrets` | FAILED | 11 | 1 | 0 | 0 |
+| 251 | `test.test_secrets` | OK | 11 | 0 | 0 | 0 |
 | 252 | `test.test_select` | FAILED | 6 | 1 | 2 | 1 |
 | 253 | `test.test_selectors` | FAILED | 121 | 0 | 2 | 89 |
 | 254 | `test.test_set` | FAILED | 630 | 4 | 6 | 0 |

@@ -2587,6 +2587,13 @@ public class PyType extends PyObject {
         return dot < 0 ? "builtins" : filedName.substring(0, dot);
     }
 
+    /** The {@code module.qualname} that the default {@code object.__repr__} prints. */
+    String displayName() {
+        String module = moduleName();
+        String qualified = dottedName();
+        return "builtins".equals(module) ? qualified : module + "." + qualified;
+    }
+
     /**
      * The bases this type is declared over. One for every built-in but {@code ExceptionGroup}, which
      * CPython creates over {@code (BaseExceptionGroup, Exception)} and which therefore cannot be a parent

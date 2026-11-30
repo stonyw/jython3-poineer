@@ -68,17 +68,16 @@
 | `test_binascii` | 24 | `a2b_qp`/`b2a_uu` 的参数个数与错误文案 |
 | `test_funcattrs` | 16 | 函数对象 `__dict__`/`__qualname__` 等属性面 |
 | `test_isinstance` | 14 | `isinstance/issubclass` 对 union/特殊形式的参数校验 |
-| `test_hmac` | 11 | `compare_digest` 参数面与 `_hashlib._GIL_MINSIZE` |
 | `test_enum` | 10 | `StrEnum` 混入与 `in`/迭代协议 |
 | `test_call` | 9 | 调用/`**kwargs` 顺序与错误文案不一致 |
 | `test_doctest` | 9 | doctest 输出与回溯措辞差异 |
 | `test_property` | 7 | `property` 属性错误与 `__set_name__` |
 | `test_generators` | 6 | 生成器 doctest 与 `close()` 文案 |
-| `test_pprint` | 6 | 递归对象/`defaultdict` 打印 |
+| `test_pprint` | 5 | 递归对象/`defaultdict` 打印 |
 | `test_quopri` | 6 | `binascii`/`quopri` 的字节结果差异 |
 | `test_random` | 6 | 大区间/子类参数导致 `MemoryError` |
 | `test_unparse` | 6 | `ast.unparse` 输出与名字解析 |
-| `test_reprlib` | 5 | 长模块名/内建方法 repr 截断 |
+| `test_reprlib` | 3 | 长模块名/内建方法 repr 截断 |
 | `test_zlib` | 5 | `zlib` 往返与错误文案 |
 | `test_apple` | 4 | `sys._apple_support` 平台钩子未实现，回调期望值不符 |
 | `test_code_module` | 4 | `code.InteractiveConsole` 的标志/命名空间处理 |
@@ -97,7 +96,6 @@
 | `test_ipaddress` | 1 | `__slots__`/`repr` 的列表差异 |
 | `test_metaclass` | 1 | metaclass doctest 输出 |
 | `test_pep646_syntax` | 1 | `*` 解包 doctest 输出 |
-| `test_secrets` | 1 | `compare_digest` 类型校验 |
 | `test_unpack_ex` | 1 | `*` 解包 doctest 输出 |
 | `test_yield_from` | 1 | `yield from` 的异常传播（`ZeroDivisionError`） |
 | `test_http_cookies` | 未解析 | 大 cookie 解析触发正则递归 |
@@ -174,7 +172,7 @@
 24. **字符串格式化（2）**：`test_peepholer`(6554)、`test_format`(6)
 25. **`inspect` 签名面（1）**：`test_inspect`(488)
 
-26. **残余（40）**：`test_argparse`(145)、`test_dataclasses`(36)、`test_functools`(36)、`test_re`(33)、`test_binascii`(24)、`test_funcattrs`(16)、`test_isinstance`(14)、`test_hmac`(11)、`test_enum`(10)、`test_call`(9)、`test_doctest`(9)、`test_property`(7)、`test_generators`(6)、`test_pprint`(6)、`test_quopri`(6)、`test_random`(6)、`test_unparse`(6)、`test_reprlib`(5)、`test_zlib`(5)、`test_apple`(4)、`test_code_module`(4)、`test_mailbox`(4)、`test_smtplib`(4)、`test_plistlib`(3)、`test_userstring`(3)、`test_bigmem`(2)、`test_gzip`(2)、`test_linecache`(2)、`test_lzma`(2)、`test_threading_local`(2)、`test_extcall`(1)、`test_genexps`(1)、`test_htmlparser`(1)、`test_ipaddress`(1)、`test_metaclass`(1)、`test_pep646_syntax`(1)、`test_secrets`(1)、`test_unpack_ex`(1)、`test_yield_from`(1)、`test_http_cookies`(未解析)
+26. **残余（38）**：`test_argparse`(145)、`test_dataclasses`(36)、`test_functools`(36)、`test_re`(33)、`test_binascii`(24)、`test_funcattrs`(16)、`test_isinstance`(14)、`test_enum`(10)、`test_call`(9)、`test_doctest`(9)、`test_property`(7)、`test_generators`(6)、`test_pprint`(5)、`test_quopri`(6)、`test_random`(6)、`test_unparse`(6)、`test_reprlib`(3)、`test_zlib`(5)、`test_apple`(4)、`test_code_module`(4)、`test_mailbox`(4)、`test_smtplib`(4)、`test_plistlib`(3)、`test_userstring`(3)、`test_bigmem`(2)、`test_gzip`(2)、`test_linecache`(2)、`test_lzma`(2)、`test_threading_local`(2)、`test_extcall`(1)、`test_genexps`(1)、`test_htmlparser`(1)、`test_ipaddress`(1)、`test_metaclass`(1)、`test_pep646_syntax`(1)、`test_unpack_ex`(1)、`test_yield_from`(1)、`test_http_cookies`(未解析)
 
 ## 7. 采集与复核说明
 
