@@ -7228,7 +7228,7 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `emitCleanups`/`emitReturnUnwind` 的副本从 `finallyRange` 排除（`Handler` 分段），列为下一片。
   - 文档：exec-census 表头改 **OK 137 / FAILED 223 / crash 1 / timeout 2** 并刷新 2 行；
     failure-clusters §4 余 2 套、§3 未归簇 13 套（加入 `test_ssl`）。
-- 切片 13（检查点，进行中）：
+- 切片 13（`asyncio` 收口）：
   - 上一片的编译期缺陷已落地：`CodeBuilder.Handler` 的异常表范围改为可分段（`suspend`/`resume`），
     `Compiler` 在 `emitCleanups`/`emitReturnUnwind` 复制 `finally` 体前挂起外层 `finallyRange`，
     副本不再落回原 `try` 的异常表（`raise err` 不会重入同一个 finally）。
@@ -7237,7 +7237,22 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - `SSL_shutdown` 只关写半并读完对端 `close_notify`；`session`/`version` 未握手时回 `None`；
     close_notify 之后的 `read` 回 EOF（JSSE 报 "already shutdown"）。
   - `_ssl._wrap_bio` 落地：JSSE 引擎跑在私有的回环对上（`_SSLObject`），调用方仍只搬
-    `incoming`/`outgoing`。
+    `incoming`/`outgoing`。泵改为按 TLS 记录头记账（`_note_pair_bytes`）：`expect` 路径要等到
+    本次操作的记录整条落进 `outgoing`，只在记录完整后接受紧随其后的字节，不再用固定的静默窗
+    猜边界。`build/scratch/bio_stream_check.py` 300×5 轮 0 失配（修前 1/300 出现
+    `got=16367 want=16384`）。
+  - `test_asyncio` 的 90s 空转：慢 socket 用例把传输的每一块交给只写一半的假 socket，最后一字节
+    成为 `send(b'')`；`writeStream` 把空切片当作 would-block 抛 `BlockingIOError`，而 asyncio 的
+    `_write_send` 在 `except BlockingIOError` 里丢掉已弹出的块，缓冲区清空后 writer 仍在注册，
+    于是 `assert self._buffer` 每轮触发（9 万次）。空切片现在直接回 0；非阻塞 `send` 也改为先
+    尝试 `channel.write`、只在真的 0 字节时抛 EAGAIN（`ready()` 预探测会误报）。
+  - 重复 `connect`：Java channel 第二次 connect 抛 `ConnectionPendingException`；改为先
+    `finishConnect()`，把第一次连接的结果（成功/拒绝）如实报出，`test_sock_client_connect_racing`
+    由 10s 超时转 **OK**（0.1s）。
+  - `_SSLObject._WRITE_UNIT` 16384→65536：回环对两侧各 256 KiB，可容纳四条满记录；SSL 用例
+    （`test_shutdown_timeout_after_eof_from_not_reading_peer` 等 4 例）27.6s→18.6s。
   - 门禁 `:runtime:test :front-native314:test :embedding:test` 全绿（759/575/632 例，0F/0E）。
-  - 余下：`wrap_bio` 的泵在引擎记录尚未落到回环对时提前返回，`test_asyncio` 仍无汇总。
+  - `test_asyncio` 首次打印汇总：`Ran 2587 tests in 227.711s`，72F/49E/94S（余 90s 的慢 socket
+    用例是参考实现同样存在的 `_HAS_SENDMSG=False` 退化路径，需 `socket.sendmsg` 才能转绿，
+    记为能力缺口而非切片阻塞）。台账该行由 timeout 改 FAILED（2587/72/49/94）。
 

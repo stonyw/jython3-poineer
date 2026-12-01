@@ -1091,13 +1091,39 @@ final class SslModule {
     }
 
     private static int read(Ssl ssl, byte[] buffer, int length) {
+        if (ssl.nonBlocking) {
+            // The non-blocking emulation is a 1 ms SO_TIMEOUT. Asking readiness first keeps a
+            // polling caller (asyncio's transport) from paying that millisecond on every read
+            // with nothing to do, while still letting a buffered record be taken.
+            try {
+                if (ssl.socket().getInputStream().available() == 0 && !readableNow(ssl)) {
+                    throw wantRead();
+                }
+            } catch (IOException ignore) {
+                // A broken or closed socket is reported by the read itself.
+            }
+        }
         try {
             return blocking(ssl, () -> {
                 ssl.socket().setSoTimeout(ssl.timeoutMillis);
                 return Gil.blockingIO(() -> {
                     try {
                         InputStream in = ssl.socket().getInputStream();
-                        return in.read(buffer, 0, length);
+                        while (true) {
+                            try {
+                                return in.read(buffer, 0, length);
+                            } catch (SocketTimeoutException timeout) {
+                                // The non-blocking emulation is a 1 ms SO_TIMEOUT. JSSE may have
+                                // already decrypted plaintext for us but not returned it yet;
+                                // that is not want-read, so take it instead of bouncing the
+                                // caller. A record split across reads otherwise leaves the tail
+                                // behind and the caller sees a short read.
+                                if (ssl.nonBlocking && in.available() > 0) {
+                                    continue;
+                                }
+                                throw timeout;
+                            }
+                        }
                     } catch (IOException done) {
                         // Once the peer's close_notify has been delivered, JSSE marks the input
                         // side shut down and refuses further reads. The reference reports every
@@ -1158,9 +1184,24 @@ final class SslModule {
         }
     }
 
+    /** Whether a non-blocking read would have socket data to hand to the engine right now. */
+    private static boolean readableNow(Ssl ssl) {
+        try (Selector selector = Selector.open()) {
+            ssl.channel.register(selector, SelectionKey.OP_READ);
+            return selector.selectNow() > 0;
+        } catch (IOException failure) {
+            return true;
+        }
+    }
+
     private static PyRaise wantWrite() {
         return raiseNamed("SSLWantWriteError", PyInt.of(3),
                 PyStr.of("The operation did not complete (write)"));
+    }
+
+    private static PyRaise wantRead() {
+        return raiseNamed("SSLWantReadError", PyInt.of(2),
+                PyStr.of("The operation did not complete (read)"));
     }
 
     private static PyObject sslGetPeerCert(PyObject[] args) {

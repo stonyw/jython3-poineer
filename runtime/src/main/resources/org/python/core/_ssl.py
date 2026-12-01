@@ -721,6 +721,21 @@ class _SSLObject:
         self._endpoint = local
         self._pending = bytearray()
         self._eof_sent = False
+        self._shutdown_started = False
+        self._short_read = False
+        # TLS record accounting, one direction each. The engine's output reaches us through
+        # `_peer`; the ciphertext we hand it goes out through `_peer.send`. A record header
+        # carries its own length, so a record boundary is known exactly rather than guessed
+        # from a pause in delivery.
+        self._wire_header = b''
+        self._wire_need = 0
+        self._wire_started = 0
+        self._wire_records = 0
+        self._wire_closed = False
+        self._in_header = b''
+        self._in_need = 0
+        self._in_started = 0
+        self._in_records = 0
         self._ssl = context._wrap_socket(
             local, server_side, server_hostname, owner=local, session=session)
         return self
@@ -741,10 +756,48 @@ class _SSLObject:
 
     # -- the pump ---------------------------------------------------------------------------
 
+    def _note_pair_bytes(self, data, prefix):
+        """Fold bytes that crossed the pair into the record accounting."""
+        header = getattr(self, '_' + prefix + '_header')
+        need = getattr(self, '_' + prefix + '_need')
+        started = getattr(self, '_' + prefix + '_started')
+        records = getattr(self, '_' + prefix + '_records')
+        pos = 0
+        size = len(data)
+        while pos < size:
+            if need:
+                take = min(need, size - pos)
+                need -= take
+                pos += take
+                if need == 0:
+                    records += 1
+            else:
+                take = min(5 - len(header), size - pos)
+                header += data[pos:pos + take]
+                pos += take
+                if len(header) == 5:
+                    need = (header[3] << 8) | header[4]
+                    header = b''
+                    started += 1
+                    if need == 0:
+                        records += 1
+        setattr(self, '_' + prefix + '_header', header)
+        setattr(self, '_' + prefix + '_need', need)
+        setattr(self, '_' + prefix + '_started', started)
+        setattr(self, '_' + prefix + '_records', records)
+
     def _flush_in(self):
-        """Hand the engine every byte the caller has fed to ``incoming``."""
+        """Hand the engine every byte the caller has fed to ``incoming``.
+
+        Returns whether one complete TLS record has now been handed over. Returning with
+        bytes still in ``_pending`` would leave the engine with a partial record: it then
+        reports want-read even though the caller has nothing left to deliver, and the bytes
+        would only move on the next operation -- which a reader waiting for this one never
+        performs.
+        """
         if self._peer is None:
-            return
+            return False
+        before = self._in_records
         while True:
             if self._pending:
                 chunk = bytes(self._pending)
@@ -759,19 +812,22 @@ class _SSLObject:
                 sent = self._peer.send(chunk)
             except BlockingIOError:
                 self._pending.extend(chunk)
-                return
+                return self._in_records > before
             except OSError:
                 # The engine closed its end; its next operation reports why.
-                return
+                return self._in_records > before
             if sent < len(chunk):
                 self._pending.extend(chunk[sent:])
-                return
+                self._note_pair_bytes(chunk[:sent], 'in')
+                return self._in_records > before
+            self._note_pair_bytes(chunk, 'in')
         if self._incoming.eof and not self._eof_sent and not self._pending:
             try:
                 self._peer.shutdown(self._net.SHUT_WR)
             except OSError:
                 pass
             self._eof_sent = True
+        return self._in_records > before
 
     def _drain_out(self):
         """Move whatever the engine wrote into ``outgoing``; the number of bytes moved."""
@@ -786,8 +842,10 @@ class _SSLObject:
             except OSError:
                 return moved
             if not data:
+                self._wire_closed = True
                 return moved
             self._outgoing.write(data)
+            self._note_pair_bytes(data, 'wire')
             moved += len(data)
 
     def _drain_quiet(self):
@@ -803,37 +861,68 @@ class _SSLObject:
             pass
 
     def _drain_settled(self, expect=0):
-        """Drain until the pair has been quiet for a moment.
+        """Drain until the record this operation produced has fully landed in ``outgoing``.
 
-        The engine hands a record to the pair in pieces: the bytes can stop arriving while the
-        rest of the record is still on its way, so a size check alone would let the tail of the
-        record stay behind. Only a quiet window means the record is complete.
+        The engine hands a record to the pair in pieces, and may write it only after the
+        operation that produced it returns. A pause in delivery is therefore never evidence
+        that the record ended; only the record header's own length is. With ``expect`` the
+        drain waits for a complete record and then a short quiet window for any record that
+        follows it. Without ``expect`` (a handshake or shutdown) the quiet window alone is
+        what marks the pair silent.
         """
         import select as _select
         import time as _time
 
-        moved = self._drain_out()
-        quiet = 0.003 if expect else 0.001
-        deadline = _time.monotonic() + (0.2 if expect else quiet)
+        if self._peer is None or self._outgoing.eof:
+            return
+        quiet = 0.001
+        deadline = _time.monotonic() + (1.0 if expect else quiet)
+        before = self._wire_started
+        moved = 0
         while True:
+            moved += self._drain_out()
+            if self._wire_closed:
+                return
             left = deadline - _time.monotonic()
             if left <= 0:
                 return
+            if expect:
+                # A record that started before the operation is not its output, and a wire
+                # length below the plaintext plus one record's framing cannot hold it. Wait
+                # until this operation's record has both started and completely landed.
+                enough = moved >= expect + 21
+                if enough and self._wire_started > before \
+                        and not self._wire_need and not self._wire_header:
+                    # Take anything already queued behind the record without a grace period.
+                    try:
+                        ready, _, _ = _select.select([self._peer], [], [], 0)
+                    except (OSError, ValueError):
+                        return
+                    if not ready:
+                        return
+                    continue
+                # The record is still on its way: wait for a byte, not for silence.
+                try:
+                    _select.select([self._peer], [], [], left)
+                except (OSError, ValueError):
+                    return
+                continue
             try:
                 ready, _, _ = _select.select([self._peer], [], [], min(left, quiet))
             except (OSError, ValueError):
                 return
             if not ready:
                 return
-            moved += self._drain_out()
+
 
     # -- operations -------------------------------------------------------------------------
 
     #: Plaintext handed to the engine per call. JSSE writes whole TLS records through the pair,
     #: and the pair's buffers are made to hold one such write without blocking: a non-blocking
     #: write waits at most a millisecond, and a timeout in the middle of a record is not
-    #: resumable, so a piece small enough to fit every time is the safe unit.
-    _WRITE_UNIT = 16384
+    #: resumable, so a piece small enough to fit every time is the safe unit. The 256 KiB pair
+    #: buffers leave room for four maximum-size records, so 64 KiB still fits whole.
+    _WRITE_UNIT = 65536
 
     def do_handshake(self):
         self._flush_in()
@@ -844,13 +933,60 @@ class _SSLObject:
             self._drain_settled()
 
     def read(self, length=1024, buffer=None):
-        self._flush_in()
+        landed = self._flush_in()
         try:
+            try:
+                result = self._read_engine(length, buffer)
+            except SSLWantReadError:
+                if not (landed or self._pending or self._short_read):
+                    self._short_read = False
+                    raise
+                # A complete record this call earns the engine time to decrypt it; a short
+                # previous read earns only a brief chance for the rest of its plaintext.
+                budget = 0.1 if (landed or self._pending) else 0.01
+                return self._read_settled(length, buffer, budget)
             if buffer is not None:
-                return self._ssl.read(length, buffer)
-            return self._ssl.read(length)
+                self._short_read = 0 < result < length
+            elif length > 0:
+                self._short_read = len(result) < length
+            return result
         finally:
             self._drain_quiet()
+
+    def _read_engine(self, length, buffer):
+        if buffer is not None:
+            count = self._ssl.read(length, buffer)
+            if count <= 0 and length > 0 and self._shutdown_started:
+                raise SSLZeroReturnError(
+                    SSL_ERROR_ZERO_RETURN, 'TLS/SSL connection has been closed (EOF)')
+            return count
+        data = self._ssl.read(length)
+        if not data and length > 0 and self._shutdown_started:
+            # Once this side has sent close_notify, the reference reports the peer's
+            # close_notify as end of stream rather than as an empty read, which is what a
+            # caller looping on read needs to stop.
+            raise SSLZeroReturnError(
+                SSL_ERROR_ZERO_RETURN, 'TLS/SSL connection has been closed (EOF)')
+        return data
+
+    def _read_settled(self, length, buffer, budget):
+        """Retry a read whose ciphertext record is already in the engine.
+
+        The engine's non-blocking mode is a 1 ms ``SO_TIMEOUT``; under load it can report
+        want-read after a complete record was handed to it but before it decrypted it.
+        Nothing else will deliver that record again, so the answer is a retry, not want-read.
+        """
+        import time as _time
+
+        deadline = _time.monotonic() + budget
+        while True:
+            self._flush_in()
+            try:
+                return self._read_engine(length, buffer)
+            except SSLWantReadError:
+                if _time.monotonic() >= deadline:
+                    self._short_read = False
+                    raise
 
     def write(self, data):
         import time as _time
@@ -879,12 +1015,16 @@ class _SSLObject:
 
     def shutdown(self):
         self._flush_in()
+        self._shutdown_started = True
         try:
             self._ssl.shutdown()
             # `SSL_shutdown` reports "not finished" until the peer's close_notify has been
             # read; a read is how this engine observes its arrival, and it raises want-read
-            # while the peer has not sent one yet.
-            self._ssl.read(65536)
+            # while the peer has not sent one yet. Once it has, the read reports EOF.
+            try:
+                self._ssl.read(65536)
+            except SSLZeroReturnError:
+                pass
         finally:
             self._drain_quiet()
             self._drain_settled()

@@ -129,13 +129,19 @@
 > 副本落在内层 try 的异常表范围，属编译期缺陷（见 failure-clusters §4.2），仍记 timeout；
 > httpservers 仍在 `test_get` 的引用计数硬墙。台账：OK 136→137、FAILED 222→223、timeout 4→2。
 >
-> 2026-12-02 M6-p 切片 13（检查点）：编译期把复制 `finally` 体的异常表范围分段
+> 2026-12-02 M6-p 切片 13：编译期把复制 `finally` 体的异常表范围分段
 > （`CodeBuilder.Handler` 的 `suspend`/`resume`，`Compiler.emitCleanups`/`emitReturnUnwind`
 > 在副本前挂起外层 `finallyRange`）；`select` 对未绑定数据报报可写
 > （`SocketModule.unboundDatagram`）；`SSL_shutdown` 只关写半并读完 `close_notify`，
 > `session`/`version` 未握手时回 `None`，close_notify 之后的 `read` 回 EOF；`_ssl._wrap_bio`
 > 以私有回环对承载 JSSE 引擎（`_SSLObject`）。门禁全绿（759/575/632 例）。
-> `test_asyncio` 待泵的回环对静默修复后在 240s 内复核；台账暂不变。
+> `test_asyncio` 现可在 240s 内打印汇总：2587 例 **227.7s**，72F/49E/94S，由 timeout 转 FAILED。
+> 三处收口：①泵按 TLS 记录头的长度等到记录整条落到回环对（`_note_pair_bytes`），
+> `wrap_bio` 300×N 不再出现 `got=16367 want=16384`；②非阻塞 `send` 对空切片回 0（asyncio 的
+> 假慢 socket 把最后一字节截成空切片，原先被当成 EAGAIN，丢块后 `_write_send` 空转 90s）；
+> ③重复 `connect` 先 `finishConnect()`，把内核在第二次 connect 时给的拒绝/完成如实报出。
+> 另把 `_SSLObject._WRITE_UNIT` 提到 64 KiB（回环对 256 KiB 可容纳四条满记录），
+> SSL 相关用例省约 9s。
 
 | # | 套件 | 状态 | ran | F | E | S |
 |---|---|---|---|---|---|---|
@@ -152,7 +158,7 @@
 | 11 | `test.test_array` | FAILED | 893 | 14 | 42 | 14 |
 | 12 | `test.test_ast` | FAILED | 217 | 1 | 3 | 1 |
 | 13 | `test.test_asyncgen` | FAILED | 85 | 13 | 15 | 0 |
-| 14 | `test.test_asyncio` | timeout | 0 | 0 | 0 | 0 |
+| 14 | `test.test_asyncio` | FAILED | 2587 | 72 | 49 | 94 |
 | 15 | `test.test_atexit` | FAILED | 8 | 2 | 0 | 5 |
 | 16 | `test.test_audit` | FAILED | 30 | 22 | 0 | 8 |
 | 17 | `test.test_augassign` | OK | 7 | 0 | 0 | 0 |

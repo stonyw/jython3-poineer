@@ -747,10 +747,18 @@ final class SocketModule {
                 return;
             }
         } catch (java.nio.channels.ConnectionPendingException pending) {
-            // A Java channel cannot start a second connect; the reference lets a program retry on
-            // the same socket, so the channel is dropped and the next call makes a fresh one.
-            discard(handle, channel);
-            throw osError(EALREADY, "Operation already in progress");
+            // A Java channel cannot start a second connect, but the reference lets a program ask
+            // again on the same socket: the first attempt is finished (or reported failed) here,
+            // which is the answer the kernel would give on the second `connect`.
+            try {
+                if (channel.finishConnect()) {
+                    return;
+                }
+                throw osError(EINPROGRESS, "Operation now in progress");
+            } catch (IOException failure) {
+                discard(handle, channel);
+                throw fault(failure);
+            }
         } catch (IOException e) {
             discard(handle, channel);
             throw fault(e);
@@ -1063,11 +1071,16 @@ final class SocketModule {
                 }
             }
             channel.configureBlocking(false);
-            if (limit == 0.0) {
-                if (!ready(channel, SelectionKey.OP_WRITE, 0.0)) {
-                    throw wouldBlock();
-                }
-            } else if (!ready(channel, SelectionKey.OP_WRITE, limit)) {
+            if (!buffer.hasRemaining()) {
+                // send() of nothing is not a would-block: the reference answers 0 without asking
+                // the kernel. asyncio's fake full-buffer socket halves every chunk, so the last
+                // byte of a backlog arrives here as an empty slice.
+                return 0;
+            }
+            // A non-blocking send asks the kernel by trying: a readiness probe first can say "no
+            // room" and the caller then treats a send the socket would have accepted as a block.
+            // asyncio drops the popped chunk on EAGAIN, so one false answer wedges the transport.
+            if (limit != 0.0 && !ready(channel, SelectionKey.OP_WRITE, limit)) {
                 throw timedOut();
             }
             int count = channel.write(buffer);
