@@ -314,7 +314,8 @@ final class SocketModule {
      * The channel behind a socket descriptor, for {@link SelectModule} to wait on.
      *
      * <p>Null for a socket that has not made its channel yet — a datagram handle that was never bound
-     * or connected. Such a socket is never ready, which is what the reference says about it too.
+     * or connected. The kernel refuses to report readiness for such a socket, so a watcher has to
+     * answer it through {@link #unboundDatagram} instead.
      */
     static SelectableChannel channelFor(int fd) {
         Handle found = HANDLES.get(fd);
@@ -328,6 +329,19 @@ final class SocketModule {
             return found.stream;
         }
         return found.datagram;
+    }
+
+    /**
+     * Whether {@code fd} is a datagram socket that has not been bound yet.
+     *
+     * <p>Sending on it autobinds it, so the kernel calls it writable from the start, and the
+     * reference's {@code select} says so. Java has no channel for it until that send, though, so a
+     * selector watching it would wait for a readiness the kernel delivers only to a channel that
+     * does not exist. Watchers answer the write themselves from this.
+     */
+    static boolean unboundDatagram(int fd) {
+        Handle found = HANDLES.get(fd);
+        return found != null && found.type == SOCK_DGRAM && found.datagram == null;
     }
 
     /**

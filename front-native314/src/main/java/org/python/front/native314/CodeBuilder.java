@@ -45,8 +45,12 @@ final class CodeBuilder {
      * to be known up front, and are turned into code units after layout.
      */
     static final class Handler {
-        final int start;
+        /** Start of the segment currently being emitted, or -1 while {@link #suspend}ed. */
+        int start;
+        /** Closed segments, in emission order: {@code {start, end}} instruction indices. */
+        final List<int[]> segments = new ArrayList<>();
         int end = -1;
+        int suspendDepth;
         final Label target;
         final int stackLevel;
         final boolean pushLasti;
@@ -56,6 +60,34 @@ final class CodeBuilder {
             this.target = target;
             this.stackLevel = stackLevel;
             this.pushLasti = pushLasti;
+        }
+
+        /**
+         * Stops covering instructions until {@link #resume}: what a copied {@code finally} body
+         * needs, since it runs after this try has been left and its own exceptions belong to the
+         * enclosing handlers, not to this one.
+         */
+        void suspend(int index) {
+            if (suspendDepth++ == 0 && start >= 0) {
+                if (index > start) {
+                    segments.add(new int[] {start, index});
+                }
+                start = -1;
+            }
+        }
+
+        void resume(int index) {
+            if (--suspendDepth == 0) {
+                start = index;
+            }
+        }
+
+        void close(int index) {
+            if (start >= 0 && index > start) {
+                segments.add(new int[] {start, index});
+            }
+            start = -1;
+            end = index;
         }
 
         int end() {
@@ -214,12 +246,17 @@ final class CodeBuilder {
         return handler;
     }
 
+    /** The number of instructions emitted so far; handler segments are recorded against it. */
+    int position() {
+        return code.size();
+    }
+
     /** Closes {@code handler} at the current instruction; the handler block itself is outside. */
     void endHandler(Handler handler) {
         if (handler.end >= 0) {
             throw new IllegalStateException("handler range closed twice");
         }
-        handler.end = code.size();
+        handler.close(code.size());
     }
 
     /** The index of {@code value} in the constant pool, adding it at the end when it is new. */
@@ -391,14 +428,16 @@ final class CodeBuilder {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         for (int i = handlers.size() - 1; i >= 0; i--) {
             Handler handler = handlers.get(i);
-            int start = unitOf(handler.start, totalUnits);
-            int end = unitOf(handler.end(), totalUnits);
             int target = unitOf(handler.target.target, totalUnits);
             int depth = (handler.stackLevel << 1) | (handler.pushLasti ? 1 : 0);
-            writeVarint(out, start, true);
-            writeVarint(out, Math.max(0, end - start), false);
-            writeVarint(out, target, false);
-            writeVarint(out, depth, false);
+            for (int[] segment : handler.segments) {
+                int start = unitOf(segment[0], totalUnits);
+                int end = unitOf(segment[1], totalUnits);
+                writeVarint(out, start, true);
+                writeVarint(out, Math.max(0, end - start), false);
+                writeVarint(out, target, false);
+                writeVarint(out, depth, false);
+            }
         }
         return out.toByteArray();
     }

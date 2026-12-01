@@ -559,6 +559,15 @@ public final class Compiler {
         final List<Loop> outerLoops;
         final List<Cleanup> outerCleanups;
         final int level;
+        /**
+         * The guarded range of the {@code try} this finally belongs to.
+         *
+         * <p>A copy of the body runs after the try has been left, so an exception it raises must
+         * reach an enclosing handler rather than re-enter this try's own finally. While the copy is
+         * emitted the range is suspended, which splits it into the instructions before and after the
+         * copy.
+         */
+        CodeBuilder.Handler range;
 
         FinallyCleanup(
                 List<Object> body, int outerBase, List<Loop> outerLoops, List<Cleanup> outerCleanups,
@@ -1715,8 +1724,37 @@ public final class Compiler {
      * {@code finally} bodies are compiled again at this exit site.
      */
     private void emitCleanups(int depth, Ast site) {
+        List<CodeBuilder.Handler> suspended = suspendCopiedRanges(depth);
+        try {
+            for (int i = cleanups.size() - 1; i >= depth; i--) {
+                emitCleanup(cleanups.get(i), site);
+            }
+        } finally {
+            resumeCopiedRanges(suspended);
+        }
+    }
+
+    /**
+     * Suspends the guarded range of every {@code try} whose finally is about to be copied.
+     *
+     * <p>The copies run after their try has been left, so an exception they raise must reach an
+     * enclosing handler; leaving the range armed would send it back to the same finally, which then
+     * runs again. CPython gets this by popping each {@code fblock} before emitting its copy.
+     */
+    private List<CodeBuilder.Handler> suspendCopiedRanges(int depth) {
+        List<CodeBuilder.Handler> suspended = new ArrayList<>();
         for (int i = cleanups.size() - 1; i >= depth; i--) {
-            emitCleanup(cleanups.get(i), site);
+            if (cleanups.get(i) instanceof FinallyCleanup fin && fin.range != null) {
+                fin.range.suspend(builder.position());
+                suspended.add(fin.range);
+            }
+        }
+        return suspended;
+    }
+
+    private void resumeCopiedRanges(List<CodeBuilder.Handler> suspended) {
+        for (int i = suspended.size() - 1; i >= 0; i--) {
+            suspended.get(i).resume(builder.position());
         }
     }
 
@@ -1760,13 +1798,23 @@ public final class Compiler {
             }
         }
         order.sort((left, right) -> Integer.compare(unwindLevel(right), unwindLevel(left)));
-        for (Object action : order) {
-            if (action instanceof Loop) {
-                builder.at(site);
-                builder.emit(Opcodes.POP_TOP);
-            } else {
-                emitCleanup((Cleanup) action, site);
+        List<CodeBuilder.Handler> suspended = new ArrayList<>();
+        try {
+            for (Object action : order) {
+                if (action instanceof Loop) {
+                    builder.at(site);
+                    builder.emit(Opcodes.POP_TOP);
+                } else {
+                    Cleanup cleanup = (Cleanup) action;
+                    if (cleanup instanceof FinallyCleanup fin && fin.range != null) {
+                        fin.range.suspend(builder.position());
+                        suspended.add(fin.range);
+                    }
+                    emitCleanup(cleanup, site);
+                }
             }
+        } finally {
+            resumeCopiedRanges(suspended);
         }
     }
 
@@ -1830,6 +1878,7 @@ public final class Compiler {
                             new ArrayList<>(loops),
                             new ArrayList<>(cleanups),
                             ++nestLevel);
+            fin.range = finallyRange;
             cleanups.add(fin);
         }
 
@@ -1967,6 +2016,7 @@ public final class Compiler {
                             new ArrayList<>(loops),
                             new ArrayList<>(cleanups),
                             ++nestLevel);
+            fin.range = finallyRange;
             cleanups.add(fin);
         }
 

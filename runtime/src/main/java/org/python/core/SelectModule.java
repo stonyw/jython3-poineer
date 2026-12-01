@@ -82,19 +82,24 @@ final class SelectModule {
         try (Selector selector = Selector.open()) {
             register(selector, reading, writing);
             while (true) {
-                waitOnce(selector, blocking, timeout, deadline, pipes);
+                // Answer first what needs no wait — a zero timeout still has to poll once, which
+                // the next branch does — and poll only when nothing is ready yet.
+                if (!blocking && timeout <= 0) {
+                    waitOnce(selector, blocking, timeout, deadline, pipes);
+                    Ready readyFds = selected(selector);
+                    return answer(collect(reading, readyFds.reading, true),
+                            collect(writing, readyFds.writing, false));
+                }
                 Ready readyFds = selected(selector);
                 List<PyObject> readable = collect(reading, readyFds.reading, true);
                 List<PyObject> writable = collect(writing, readyFds.writing, false);
                 if (!readable.isEmpty() || !writable.isEmpty()) {
                     return answer(readable, writable);
                 }
-                if (!blocking && timeout <= 0) {
-                    return answer(new ArrayList<>(), new ArrayList<>());
-                }
                 if (!blocking && System.nanoTime() >= deadline) {
                     return answer(new ArrayList<>(), new ArrayList<>());
                 }
+                waitOnce(selector, blocking, timeout, deadline, pipes);
             }
         } catch (IOException failure) {
             throw badDescriptor();
@@ -236,7 +241,8 @@ final class SelectModule {
      * The descriptors in one list that are ready now.
      *
      * <p>A socket's answer comes from the selector's own report; a {@link Fds} descriptor's from the
-     * pipe it names.
+     * pipe it names. A datagram socket that has not been bound yet has nothing to register, and the
+     * kernel calls it writable because a send will autobind it.
      */
     private static List<PyObject> collect(
             List<Entry> entries, Set<Integer> readyFds, boolean reading) {
@@ -245,6 +251,7 @@ final class SelectModule {
             boolean isReady =
                     SocketModule.owns(entry.fd())
                             ? readyFds.contains(entry.fd())
+                                    || (!reading && SocketModule.unboundDatagram(entry.fd()))
                             : reading ? Fds.readable(entry.fd()) : Fds.writable(entry.fd());
             if (isReady) {
                 ready.add(entry.object);

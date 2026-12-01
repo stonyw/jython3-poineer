@@ -7,6 +7,7 @@ import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.math.BigInteger;
 import java.net.Socket;
+import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.nio.channels.SelectableChannel;
 import java.nio.channels.SelectionKey;
@@ -1094,8 +1095,19 @@ final class SslModule {
             return blocking(ssl, () -> {
                 ssl.socket().setSoTimeout(ssl.timeoutMillis);
                 return Gil.blockingIO(() -> {
-                    InputStream in = ssl.socket().getInputStream();
-                    return in.read(buffer, 0, length);
+                    try {
+                        InputStream in = ssl.socket().getInputStream();
+                        return in.read(buffer, 0, length);
+                    } catch (IOException done) {
+                        // Once the peer's close_notify has been delivered, JSSE marks the input
+                        // side shut down and refuses further reads. The reference reports every
+                        // read after close_notify as end of stream, which is what a caller
+                        // looping on `read` expects.
+                        if (String.valueOf(done.getMessage()).contains("already shutdown")) {
+                            return 0;
+                        }
+                        throw done;
+                    }
                 });
             });
         } catch (RuntimeException failure) {
@@ -1237,22 +1249,63 @@ final class SslModule {
         if (ssl.closed) {
             return PyNone.INSTANCE;
         }
-        try {
-            // Closing the TLS stream sends close_notify. JSSE does not support unwrapping all
-            // the way back to a usable plaintext socket, so this is the honest end of the TLS
-            // layer and `unwrap()` returns a socket that is already finished.
-            ssl.socket().getOutputStream().close();
-        } catch (Exception ignored) {
-            // Shutting down a connection whose peer has gone is not an error here.
-        }
         ssl.closed = true;
+        try {
+            // `shutdownOutput` sends close_notify and ends only the write half, which is what
+            // `SSL_shutdown(SHUT_WR)` does; closing the stream instead would close the socket
+            // while the peer's records are still unread.
+            blocking(ssl, () -> {
+                ssl.socket().setSoTimeout(ssl.timeoutMillis);
+                ssl.socket().shutdownOutput();
+                return null;
+            });
+        } catch (RuntimeException ignored) {
+            // A peer that has already gone has nothing left to shut down.
+        }
+        if (!ssl.nonBlocking) {
+            // Complete the shutdown handshake the way `unwrap()` promises: read until the peer's
+            // close_notify (or its FIN). Without this the socket is closed with unread records,
+            // the kernel answers with a reset, and the peer never sees the graceful end.
+            try {
+                blocking(ssl, () -> {
+                    ssl.socket().setSoTimeout(ssl.timeoutMillis);
+                    return Gil.blockingIO(() -> {
+                        InputStream in = ssl.socket().getInputStream();
+                        byte[] scratch = new byte[8192];
+                        try {
+                            while (in.read(scratch) >= 0) {
+                                // Anything after close_notify has nowhere to go.
+                            }
+                        } catch (SocketException gone) {
+                            // The peer dropped the connection instead of sending close_notify.
+                        }
+                        return null;
+                    });
+                });
+            } catch (RuntimeException failure) {
+                // A timeout is reported the way `SSLSocket.unwrap()` reports one.
+                throw failure;
+            }
+            try {
+                // JSSE cannot hand back a usable plaintext socket, so the TLS layer ends here
+                // and `unwrap()` returns an owner that is already finished.
+                ssl.socket().close();
+            } catch (Exception ignored) {
+                // Already closed by the peer's side of the shutdown.
+            }
+        }
         return PyNone.INSTANCE;
     }
 
     private static PyObject sslVersion(PyObject[] args) {
         Arguments.exactlyOne("_SSLSocket.version", args, null);
         Ssl ssl = object(args[0]);
-        return PyStr.of(ssl.socket().getSession().getProtocol());
+        try {
+            return PyStr.of(ssl.socket().getSession().getProtocol());
+        } catch (RuntimeException notNegotiated) {
+            // Same as `session`: no handshake has run, so there is no protocol to report.
+            return PyNone.INSTANCE;
+        }
     }
 
     private static PyObject sslChannelBinding(PyObject[] args) {
@@ -1281,7 +1334,15 @@ final class SslModule {
     private static PyObject sslSession(PyObject[] args) {
         Arguments.exactlyOne("_SSLSocket.session", args, null);
         Ssl ssl = object(args[0]);
-        SSLSession session = ssl.socket().getSession();
+        SSLSession session;
+        try {
+            session = ssl.socket().getSession();
+        } catch (RuntimeException notNegotiated) {
+            // JSSE's getSession() runs the handshake when none has happened yet; asking for the
+            // session of a wrapped-but-not-handshaked socket must not start one (and cannot, on
+            // the non-blocking channel a BIO object owns). The reference reports no session.
+            return PyNone.INSTANCE;
+        }
         if (session == null) {
             return PyNone.INSTANCE;
         }

@@ -7228,4 +7228,16 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `emitCleanups`/`emitReturnUnwind` 的副本从 `finallyRange` 排除（`Handler` 分段），列为下一片。
   - 文档：exec-census 表头改 **OK 137 / FAILED 223 / crash 1 / timeout 2** 并刷新 2 行；
     failure-clusters §4 余 2 套、§3 未归簇 13 套（加入 `test_ssl`）。
+- 切片 13（检查点，进行中）：
+  - 上一片的编译期缺陷已落地：`CodeBuilder.Handler` 的异常表范围改为可分段（`suspend`/`resume`），
+    `Compiler` 在 `emitCleanups`/`emitReturnUnwind` 复制 `finally` 体前挂起外层 `finallyRange`，
+    副本不再落回原 `try` 的异常表（`raise err` 不会重入同一个 finally）。
+  - `select`：未绑定的数据报 socket 没有可注册的 channel，但内核因 `send` 会自动绑定而报可写；
+    `SocketModule.unboundDatagram` 让 watcher 自己回答这一项。
+  - `SSL_shutdown` 只关写半并读完对端 `close_notify`；`session`/`version` 未握手时回 `None`；
+    close_notify 之后的 `read` 回 EOF（JSSE 报 "already shutdown"）。
+  - `_ssl._wrap_bio` 落地：JSSE 引擎跑在私有的回环对上（`_SSLObject`），调用方仍只搬
+    `incoming`/`outgoing`。
+  - 门禁 `:runtime:test :front-native314:test :embedding:test` 全绿（759/575/632 例，0F/0E）。
+  - 余下：`wrap_bio` 的泵在引擎记录尚未落到回环对时提前返回，`test_asyncio` 仍无汇总。
 

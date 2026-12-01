@@ -128,6 +128,14 @@
 > `test_locks.ConditionTests.test_cancelled_error_re_aquire`：`return` 路径展开外层 finally 时
 > 副本落在内层 try 的异常表范围，属编译期缺陷（见 failure-clusters §4.2），仍记 timeout；
 > httpservers 仍在 `test_get` 的引用计数硬墙。台账：OK 136→137、FAILED 222→223、timeout 4→2。
+>
+> 2026-12-02 M6-p 切片 13（检查点）：编译期把复制 `finally` 体的异常表范围分段
+> （`CodeBuilder.Handler` 的 `suspend`/`resume`，`Compiler.emitCleanups`/`emitReturnUnwind`
+> 在副本前挂起外层 `finallyRange`）；`select` 对未绑定数据报报可写
+> （`SocketModule.unboundDatagram`）；`SSL_shutdown` 只关写半并读完 `close_notify`，
+> `session`/`version` 未握手时回 `None`，close_notify 之后的 `read` 回 EOF；`_ssl._wrap_bio`
+> 以私有回环对承载 JSSE 引擎（`_SSLObject`）。门禁全绿（759/575/632 例）。
+> `test_asyncio` 待泵的回环对静默修复后在 240s 内复核；台账暂不变。
 
 | # | 套件 | 状态 | ran | F | E | S |
 |---|---|---|---|---|---|---|

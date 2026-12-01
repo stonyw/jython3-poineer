@@ -571,8 +571,8 @@ class _SSLContext:
 
     def _wrap_bio(self, incoming, outgoing, server_side=False, server_hostname=None,
                   owner=None, session=None):
-        raise NotImplementedError(
-            "_wrap_bio is not implemented: the SSLEngine memory-BIO path is not wired yet")
+        return _SSLObject._create(self, incoming, outgoing, bool(server_side),
+                                  server_hostname, session)
 
 
 # --- socket wrapper ------------------------------------------------------------------------
@@ -676,6 +676,282 @@ class _SSLSocket:
     def verify_client_post_handshake(self):
         raise NotImplementedError(
             "post-handshake authentication is not supported by the JVM TLS stack")
+
+
+# --- memory BIO object ---------------------------------------------------------------------
+
+# JSSE's TLS lives on a java.net.Socket and has no memory-BIO entry point here, so an
+# SSLObject runs its engine over a private loopback pair: the bytes the caller puts in
+# `incoming` are pushed into the far end, and what the engine writes is read back out of
+# it into `outgoing`. Nothing of that pair reaches the wire -- the caller still moves
+# `outgoing` to the peer and `incoming` back itself.
+
+class _SSLObject:
+
+    def __new__(cls, *args, **kwargs):
+        raise TypeError("cannot create '_ssl._SSLObject' instances")
+
+    @classmethod
+    def _create(cls, context, incoming, outgoing, server_side, server_hostname, session):
+        import socket as _net
+        listener = _net.socket(_net.AF_INET, _net.SOCK_STREAM)
+        try:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(1)
+            local = _net.socket(_net.AF_INET, _net.SOCK_STREAM)
+            local.connect(listener.getsockname())
+            peer, _ = listener.accept()
+        finally:
+            listener.close()
+        # Room for one write unit on each side, so a record never has to wait.
+        for sock in (local, peer):
+            try:
+                sock.setsockopt(_net.SOL_SOCKET, _net.SO_SNDBUF, 262144)
+                sock.setsockopt(_net.SOL_SOCKET, _net.SO_RCVBUF, 262144)
+            except OSError:
+                pass
+        local.setblocking(False)
+        peer.setblocking(False)
+
+        self = object.__new__(cls)
+        self._net = _net
+        self._incoming = incoming
+        self._outgoing = outgoing
+        self._peer = peer
+        self._endpoint = local
+        self._pending = bytearray()
+        self._eof_sent = False
+        self._ssl = context._wrap_socket(
+            local, server_side, server_hostname, owner=local, session=session)
+        return self
+
+    def __del__(self):
+        self._close_pair()
+
+    def _close_pair(self):
+        """Retire the private pair; its file descriptors are what a TLS session costs here."""
+        for sock in (getattr(self, "_peer", None), getattr(self, "_endpoint", None)):
+            if sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+        self._peer = None
+        self._endpoint = None
+
+    # -- the pump ---------------------------------------------------------------------------
+
+    def _flush_in(self):
+        """Hand the engine every byte the caller has fed to ``incoming``."""
+        if self._peer is None:
+            return
+        while True:
+            if self._pending:
+                chunk = bytes(self._pending)
+                del self._pending[:]
+            elif self._incoming.pending:
+                chunk = self._incoming.read(65536)
+            else:
+                break
+            if not chunk:
+                continue
+            try:
+                sent = self._peer.send(chunk)
+            except BlockingIOError:
+                self._pending.extend(chunk)
+                return
+            except OSError:
+                # The engine closed its end; its next operation reports why.
+                return
+            if sent < len(chunk):
+                self._pending.extend(chunk[sent:])
+                return
+        if self._incoming.eof and not self._eof_sent and not self._pending:
+            try:
+                self._peer.shutdown(self._net.SHUT_WR)
+            except OSError:
+                pass
+            self._eof_sent = True
+
+    def _drain_out(self):
+        """Move whatever the engine wrote into ``outgoing``; the number of bytes moved."""
+        if self._peer is None or self._outgoing.eof:
+            return 0
+        moved = 0
+        while True:
+            try:
+                data = self._peer.recv(65536)
+            except BlockingIOError:
+                return moved
+            except OSError:
+                return moved
+            if not data:
+                return moved
+            self._outgoing.write(data)
+            moved += len(data)
+
+    def _drain_quiet(self):
+        """Drain until the pair has nothing queued.
+
+        The engine can append a record just after the operation that produced it returns.
+        Whatever it appended then belongs to the same TLS stream, and asyncio flushes
+        ``outgoing`` only around its own operations, so leaving it behind would hold those bytes
+        back until the next operation -- which an application that is waiting to read never
+        performs.
+        """
+        while self._drain_out():
+            pass
+
+    def _drain_settled(self, expect=0):
+        """Drain until the pair has been quiet for a moment.
+
+        The engine hands a record to the pair in pieces: the bytes can stop arriving while the
+        rest of the record is still on its way, so a size check alone would let the tail of the
+        record stay behind. Only a quiet window means the record is complete.
+        """
+        import select as _select
+        import time as _time
+
+        moved = self._drain_out()
+        quiet = 0.003 if expect else 0.001
+        deadline = _time.monotonic() + (0.2 if expect else quiet)
+        while True:
+            left = deadline - _time.monotonic()
+            if left <= 0:
+                return
+            try:
+                ready, _, _ = _select.select([self._peer], [], [], min(left, quiet))
+            except (OSError, ValueError):
+                return
+            if not ready:
+                return
+            moved += self._drain_out()
+
+    # -- operations -------------------------------------------------------------------------
+
+    #: Plaintext handed to the engine per call. JSSE writes whole TLS records through the pair,
+    #: and the pair's buffers are made to hold one such write without blocking: a non-blocking
+    #: write waits at most a millisecond, and a timeout in the middle of a record is not
+    #: resumable, so a piece small enough to fit every time is the safe unit.
+    _WRITE_UNIT = 16384
+
+    def do_handshake(self):
+        self._flush_in()
+        try:
+            self._ssl.do_handshake()
+        finally:
+            self._drain_quiet()
+            self._drain_settled()
+
+    def read(self, length=1024, buffer=None):
+        self._flush_in()
+        try:
+            if buffer is not None:
+                return self._ssl.read(length, buffer)
+            return self._ssl.read(length)
+        finally:
+            self._drain_quiet()
+
+    def write(self, data):
+        import time as _time
+
+        self._flush_in()
+        # Empty the pair first so the engine's record has room in it.
+        self._drain_quiet()
+        if len(data) > self._WRITE_UNIT:
+            data = data[:self._WRITE_UNIT]
+        deadline = _time.monotonic() + 1.0
+        while True:
+            try:
+                count = self._ssl.write(data)
+                break
+            except SSLWantWriteError:
+                # asyncio's SSL layer only treats want-read as retryable; a want-write from the
+                # engine has to be absorbed here, after making room in the pair.
+                self._drain_quiet()
+                if _time.monotonic() > deadline:
+                    raise
+                _time.sleep(0.0005)
+        # The record for these bytes must reach ``outgoing`` before returning: asyncio flushes it
+        # next, and nothing else would ever drain a record that arrived after this call.
+        self._drain_settled(count)
+        return count
+
+    def shutdown(self):
+        self._flush_in()
+        try:
+            self._ssl.shutdown()
+            # `SSL_shutdown` reports "not finished" until the peer's close_notify has been
+            # read; a read is how this engine observes its arrival, and it raises want-read
+            # while the peer has not sent one yet.
+            self._ssl.read(65536)
+        finally:
+            self._drain_quiet()
+            self._drain_settled()
+        self._close_pair()
+
+    # -- state, all of it the engine's ------------------------------------------------------
+
+    @property
+    def context(self):
+        return self._ssl.context
+
+    @context.setter
+    def context(self, value):
+        self._ssl.context = value
+
+    @property
+    def session(self):
+        return self._ssl.session
+
+    @session.setter
+    def session(self, value):
+        self._ssl.session = value
+
+    @property
+    def session_reused(self):
+        return self._ssl.session_reused
+
+    @property
+    def server_side(self):
+        return self._ssl.server_side
+
+    @property
+    def server_hostname(self):
+        return self._ssl.server_hostname
+
+    def getpeercert(self, binary_form=False):
+        return self._ssl.getpeercert(binary_form)
+
+    def get_verified_chain(self):
+        return self._ssl.get_verified_chain()
+
+    def get_unverified_chain(self):
+        return self._ssl.get_unverified_chain()
+
+    def selected_alpn_protocol(self):
+        return self._ssl.selected_alpn_protocol()
+
+    def cipher(self):
+        return self._ssl.cipher()
+
+    def shared_ciphers(self):
+        return self._ssl.shared_ciphers()
+
+    def compression(self):
+        return self._ssl.compression()
+
+    def pending(self):
+        return self._ssl.pending()
+
+    def version(self):
+        return self._ssl.version()
+
+    def get_channel_binding(self, cb_type="tls-unique"):
+        return self._ssl.get_channel_binding(cb_type)
+
+    def verify_client_post_handshake(self):
+        return self._ssl.verify_client_post_handshake()
 
 
 # --- module helpers ------------------------------------------------------------------------
