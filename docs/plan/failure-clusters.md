@@ -277,3 +277,11 @@
    gh-139951 惰性跟踪（`gc.is_tracked`）。余量全部为具名硬墙：JVM tzdata 与系统 ZoneInfo 的版本差
    （12）、`_datetime` 扩展模块卸载/子解释器（5）、`sys.getsizeof`/GC 计数与 `__del__` 确定时点
    （refcount 边界）、迭代器结果元组按引用计数复用（分配伪影）。
+9. **第 1 簇余量（M6-r 切片 8）**：`test_eof` 与 `test_univnewlines` 已转 OK。
+   - `test_eof`：参考的字符串分词器与 file/readline 分词器在 EOF 处不同（前者不动游标，后者先
+     `cur = inp = buf`），`tok_continuation_line` 取失败读取后的 `inp`。新增 `lineInput` 分流，
+     启动器脚本走 `compileFileBytes`；`exec('\\')` 等字符串面保持原列号。
+   - `test_univnewlines`：`PyStream.tell` 改为参考 snapshot 回放（原始八位组 + 字符宽度），
+     修正通用换行下每个 CRLF 少算一字节。`test_io`/`test_fileio` 的 tell/seek 面未新增失败。
+   - `test_warnings` 余 3 为具名硬墙：子进程 stderr 的终结期 `__del__` 与未关闭文件
+     `ResourceWarning` 依赖引用计数时序，JVM 无法在解释器退出时复现。

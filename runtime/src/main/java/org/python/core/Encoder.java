@@ -477,6 +477,19 @@ final class Encoder {
 
     private Encoder() {}
 
+    /**
+     * The octets one code point costs under a codec, with no leading mark.
+     *
+     * <p>{@code TextIOWrapper.tell} reconstructs where a character boundary lies in the octets the
+     * decoder read. That needs each decoded character's width under the codec's own rules — escapes
+     * included — so the answer comes from the same writer {@code encode} uses. The name passed here
+     * is the decoder-matching encoder ({@code utf_8} rather than {@code utf_8_sig}), which is why no
+     * mark is ever counted.
+     */
+    static int width(String encoding, int codePoint, String errors) {
+        return writing(codecOf(encoding), new String(Character.toChars(codePoint)), errors).length;
+    }
+
     /** {@code s.encode(encoding, errors)} and {@code bytes(s, encoding, errors)}: the same call. */
     static PyBytes encode(String text, String encoding, String errors) {
         if (!knows(encoding)) {

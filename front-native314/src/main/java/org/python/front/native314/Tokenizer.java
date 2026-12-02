@@ -114,6 +114,16 @@ public final class Tokenizer {
     /** Whether the source gets the reference's {@code exec} newline when it ends without one. */
     private final boolean execInput;
 
+    /**
+     * Whether the input came through one of the reference's line tokenizers.
+     *
+     * <p>{@code compile()} of a string runs the string tokenizer; a script run by the launcher runs
+     * the file one, and {@code tokenize} runs the readline one. The last two agree with each other
+     * and differ from the string tokenizer at end of input: they rewind the buffer before finding
+     * that no line follows, so a continuation that ends the input reports the buffer's start.
+     */
+    private final boolean lineInput;
+
     /* ---- f-string mode stack ---- */
     private final Mode[] modes = new Mode[MAXFSTRINGLEVEL];
     private int modeIndex;
@@ -135,8 +145,17 @@ public final class Tokenizer {
             String source,
             boolean execInput,
             java.util.function.BiConsumer<String, Integer> warnings) {
+        this(source, execInput, warnings, false);
+    }
+
+    private Tokenizer(
+            String source,
+            boolean execInput,
+            java.util.function.BiConsumer<String, Integer> warnings,
+            boolean lineInput) {
         this.lines = splitLines(source);
         this.execInput = execInput;
+        this.lineInput = lineInput;
         this.warnings = warnings;
         // verify_identifier is skipped when tok_extra_tokens is set, i.e. for tokenize.
         this.verifyIdentifiers = warnings != null;
@@ -182,7 +201,20 @@ public final class Tokenizer {
             String source,
             boolean execInput,
             java.util.function.BiConsumer<String, Integer> warnings) {
-        Tokenizer tokenizer = new Tokenizer(source, execInput, warnings);
+        return tokenize(source, execInput, warnings, false);
+    }
+
+    /**
+     * The same, choosing between the reference's string tokenizer and its line tokenizers.
+     *
+     * <p>{@code lineInput} selects the file/readline behavior described on {@link #lineInput}.
+     */
+    public static List<Token> tokenize(
+            String source,
+            boolean execInput,
+            java.util.function.BiConsumer<String, Integer> warnings,
+            boolean lineInput) {
+        Tokenizer tokenizer = new Tokenizer(source, execInput, warnings, lineInput);
         tokenizer.run();
         return tokenizer.out;
     }
@@ -195,7 +227,7 @@ public final class Tokenizer {
         SourceEncoding.Detection detection = SourceEncoding.detectForTokenize(source);
         Tokenizer tokenizer =
                 new Tokenizer(
-                        SourceEncoding.decodeForTokenize(detection), true, null);
+                        SourceEncoding.decodeForTokenize(detection), true, null, true);
         tokenizer.out.add(new Token(Tokens.ENCODING, detection.encoding(), 0, 0, 0, 0, ""));
         tokenizer.run();
         return tokenizer.out;
@@ -261,6 +293,22 @@ public final class Tokenizer {
     private boolean underflow() {
         // CPython restarts from the beginning of the buffer; we drop the consumed prefix instead.
         // This is only legal when no in-progress token can refer to earlier positions.
+        if (lineIndex >= lines.size()) {
+            // At end of input the string tokenizer and the line tokenizers part company. The file and
+            // readline readers have already moved the cursor back to the buffer's start
+            // (`tok->cur = tok->inp = tok->buf`) before finding that no line follows, while
+            // `tok_underflow_string` returns without touching the cursor. A continuation's refusal
+            // is where the difference shows.
+            if (lineInput && start == NULL_POS && modeIndex == 0) {
+                len = 0;
+                bufStart = 0;
+                cur = 0;
+                inp = 0;
+                lineSlices.clear();
+            }
+            done = E_EOF;
+            return false;
+        }
         if (start == NULL_POS && modeIndex == 0) {
             len = 0;
             bufStart = 0;
@@ -268,10 +316,6 @@ public final class Tokenizer {
             inp = 0;
             // Offsets restart at zero for the next line, so cached line slices would alias.
             lineSlices.clear();
-        }
-        if (lineIndex >= lines.size()) {
-            done = E_EOF;
-            return false;
         }
         int[] line = lines.get(lineIndex++);
         if (line.length == 0) {
@@ -321,12 +365,12 @@ public final class Tokenizer {
             done = E_LINECONT;
             throw tokenizerError();
         }
-        int end = inp;
-        int endLine = lineStart;
         c = nextc();
         if (c == EOF) {
-            cur = end;
-            lineStart = endLine;
+            // `tok->cur = tok->inp`: after the failed read, not before it. The file tokenizer has
+            // rewound the cursor as part of looking for the next line, so this is the buffer's start
+            // there, while the string tokenizer leaves it at the end of the input.
+            cur = inp;
             done = E_EOF;
             throw tokenizerError();
         }

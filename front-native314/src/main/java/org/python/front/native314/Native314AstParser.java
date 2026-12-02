@@ -131,6 +131,22 @@ public final class Native314AstParser implements AstParser {
     static Ast parseTree(
             String source, String fileName, String mode, int flags, int optimize,
             int featureVersion) {
+        return parseTree(source, fileName, mode, flags, optimize, featureVersion, false);
+    }
+
+    /**
+     * The same, choosing CPython's file tokenizer for source the launcher read from a script.
+     *
+     * <p>Only {@code exec} mode reaches it; the file/string distinction exists only for modules.
+     */
+    static Ast parseTree(
+            String source,
+            String fileName,
+            String mode,
+            int flags,
+            int optimize,
+            int featureVersion,
+            boolean fileInput) {
         boolean barryAsFlufl = (flags & CO_FUTURE_BARRY_AS_BDFL) != 0;
         Ast tree;
         try {
@@ -140,7 +156,8 @@ public final class Native314AstParser implements AstParser {
                 case "single" -> Parser.parseInteractive(
                         source, fileName, featureVersion, barryAsFlufl);
                 case "func_type" -> Parser.parseFuncType(source, fileName, featureVersion);
-                default -> Parser.parse(source, fileName, featureVersion, barryAsFlufl);
+                default -> Parser.parse(
+                        source, fileName, featureVersion, barryAsFlufl, fileInput);
             };
         } catch (Peg.ReservedName reserved) {
             throw refused(

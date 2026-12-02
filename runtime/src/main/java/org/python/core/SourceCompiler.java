@@ -52,6 +52,23 @@ public interface SourceCompiler {
             int featureVersion);
 
     /**
+     * Compile a script file the way the launcher runs it.
+     *
+     * <p>CPython feeds a {@code -c} string and a {@code compile()} of bytes to its string tokenizer,
+     * but a script named on the command line to its file tokenizer; the two differ only at end of
+     * input. Front ends that do not carry the distinction inherit {@link #compileBytes}.
+     */
+    default PyCode compileFileBytes(
+            byte[] source,
+            String fileName,
+            String mode,
+            int flags,
+            int optimize,
+            int featureVersion) {
+        return compileBytes(source, fileName, mode, flags, optimize, featureVersion);
+    }
+
+    /**
      * Parse {@code source} and answer the tree as the text that rebuilds it.
      *
      * <p>The reference parser knows the tree and this runtime knows the node classes, so neither side

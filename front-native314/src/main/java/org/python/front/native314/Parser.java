@@ -39,7 +39,22 @@ public final class Parser extends ParserExpr {
     /** Parses a module, letting a {@code CO_FUTURE_BARRY_AS_BDFL} compile flag switch {@code <>} on. */
     public static Ast parse(
             String source, String filename, int featureVersion, boolean barryAsFlufl) {
-        Loaded loaded = load(source, filename, featureVersion, true);
+        return parse(source, filename, featureVersion, barryAsFlufl, false);
+    }
+
+    /**
+     * The same, for source the launcher read from a script file.
+     *
+     * <p>{@code fileInput} selects the reference's file tokenizer, whose only visible difference is
+     * where a continuation that ends the input reports its column.
+     */
+    public static Ast parse(
+            String source,
+            String filename,
+            int featureVersion,
+            boolean barryAsFlufl,
+            boolean fileInput) {
+        Loaded loaded = load(source, filename, featureVersion, true, fileInput);
         loaded.throwLexicalFailure();
         Parser parser = loaded.parser();
         parser.barryAsFlufl |= barryAsFlufl;
@@ -63,7 +78,7 @@ public final class Parser extends ParserExpr {
 
     public static Ast parseExpression(
             String source, String filename, int featureVersion, boolean barryAsFlufl) {
-        Loaded loaded = load(source, filename, featureVersion, false);
+        Loaded loaded = load(source, filename, featureVersion, false, false);
         loaded.throwLexicalFailure();
         Parser parser = loaded.parser();
         parser.barryAsFlufl |= barryAsFlufl;
@@ -95,7 +110,7 @@ public final class Parser extends ParserExpr {
 
     public static Ast parseInteractive(
             String source, String filename, int featureVersion, boolean barryAsFlufl) {
-        Loaded loaded = load(source, filename, featureVersion, true);
+        Loaded loaded = load(source, filename, featureVersion, true, false);
         loaded.throwLexicalFailure();
         Parser parser = loaded.parser();
         parser.barryAsFlufl |= barryAsFlufl;
@@ -123,7 +138,7 @@ public final class Parser extends ParserExpr {
     }
 
     public static Ast parseFuncType(String source, String filename, int featureVersion) {
-        Loaded loaded = load(source, filename, featureVersion, false);
+        Loaded loaded = load(source, filename, featureVersion, false, false);
         loaded.throwLexicalFailure();
         Parser parser = loaded.parser();
         try {
@@ -392,7 +407,11 @@ public final class Parser extends ParserExpr {
     }
 
     private static Loaded load(
-            String source, String filename, int featureVersion, boolean execInput) {
+            String source,
+            String filename,
+            int featureVersion,
+            boolean execInput,
+            boolean fileInput) {
         source = Tokenizer.translateNewlines(source);
         java.util.function.BiConsumer<String, Integer> warnings =
                 (message, line) -> org.python.core.PyRuntime.issueCompileWarning(
@@ -401,7 +420,7 @@ public final class Parser extends ParserExpr {
             return new Loaded(
                     new Parser(
                             source,
-                            Tokenizer.tokenize(source, execInput, warnings),
+                            Tokenizer.tokenize(source, execInput, warnings, fileInput),
                             filename,
                             featureVersion),
                     null);

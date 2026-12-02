@@ -223,6 +223,24 @@ public final class PyStream extends PyIterator {
     private String pending = "";
     private int pendingUsed;
 
+    /**
+     * The last chunk's raw input and how it became {@link #pending} — the reference's
+     * {@code snapshot}: {@code (dec_flags, next_input)}.
+     *
+     * <p>{@code tell} does not encode the unread text and subtract it: that reads {@code '\r\n'} as
+     * one character and loses an octet for every ending the translator folded. The reference instead
+     * remembers the octets the chunk handed to the decoder and replays them character by character,
+     * so the cookie is the raw position of the text cursor. {@code chunkInputLength} is
+     * {@code len(next_input)}; the position of its first octet is below {@code buffer.tell()} by that
+     * much. {@code chunkMapText} is the chunk's decoded text with the same {@code '\r'} carry and
+     * trailing hold applied, and {@code chunkMapSkipFirst} marks a leading {@code '\r'} that came
+     * from the previous chunk and therefore costs no octet here.
+     */
+    private long chunkInputLength;
+    private String chunkMapText = "";
+    private boolean chunkMapSkipFirst;
+    private boolean chunkMapValid;
+
     /** The octets the incremental decoder could not finish, kept for the chunk that follows. */
     private byte[] carried = new byte[0];
 
@@ -750,6 +768,10 @@ public final class PyStream extends PyIterator {
         chunkSize = 8192;
         pending = "";
         pendingUsed = 0;
+        chunkInputLength = 0;
+        chunkMapText = "";
+        chunkMapSkipFirst = false;
+        chunkMapValid = false;
         carried = new byte[0];
         bytesPerChar = 0;
         carriedReturn = false;
@@ -947,7 +969,10 @@ public final class PyStream extends PyIterator {
         if (wanted < 0) {
             String rest = take(-1) + settle(decode(readAllOctets(), true), true);
             // The whole read runs the descriptor dry, and the reference drops the decoded buffer at the
-            // end of it, which is why the stream is reconfigurable again afterwards.
+            // end of it, which is why the stream is reconfigurable again afterwards. It drops the
+            // snapshot with it, so a later `tell` is the buffer's own position.
+            replacePending("");
+            chunkMapValid = false;
             hasDecoded = false;
             return PyStr.of(rest);
         }
@@ -1063,10 +1088,23 @@ public final class PyStream extends PyIterator {
      */
     private boolean readChunk(long sizeHint) {
         long wanted = sizeHint > 0 ? (long) (Math.max(bytesPerChar, 1.0) * sizeHint) : 0;
+        int carriedBefore = carried.length;
         byte[] octets = readOctets(Math.max(chunkSize, wanted));
         boolean atEnd = octets.length == 0;
         hasDecoded = !atEnd;
-        String text = settle(decode(octets, atEnd), atEnd);
+        String decoded = decode(octets, atEnd);
+        // `settle` prepends the previous chunk's held '\r' and withholds this chunk's trailing one;
+        // the mapping text has to agree with what the program can see, so the same two edits apply.
+        boolean prependReturn = holdsReturn() && carriedReturn;
+        String text = settle(decoded, atEnd);
+        String map = prependReturn ? "\r" + decoded : decoded;
+        if (holdsReturn() && !atEnd && map.endsWith("\r")) {
+            map = map.substring(0, map.length() - 1);
+        }
+        chunkInputLength = carriedBefore + (long) octets.length;
+        chunkMapText = map;
+        chunkMapSkipFirst = prependReturn;
+        chunkMapValid = true;
         int characters = characters(text);
         bytesPerChar = characters > 0 ? (double) octets.length / characters : 0.0;
         replacePending(text);
@@ -1460,15 +1498,19 @@ public final class PyStream extends PyIterator {
     }
 
     /**
-     * {@code tell}: the buffer's position, less the octets of the decoded text the program has not taken.
+     * {@code tell}: the position of the text cursor as an opaque cookie.
      *
-     * <p>The reference answers an opaque cookie, and on a stream whose decoder has nothing pending that
-     * cookie is the buffer's byte position; with text still in hand it is that position less the octets
-     * those characters cost, which is why reading two characters of {@code 'héllo'} leaves a utf-8 stream
-     * telling 3 and not 2. The subtraction is the encoder's, so a markful codec counts its mark the way
-     * the decoder read it. What this cannot reproduce is a universal-newline chunk whose consumed prefix
-     * held a {@code '\r\n'}: translation happens after decoding, so the pair is gone by the time the
-     * arithmetic runs here — a named deviation in PLAN-progress.md.
+     * <p>The reference answers a cookie derived from the buffer's own position and the snapshot it
+     * took when it last read a chunk. The snapshot is the octets that chunk handed the decoder; the
+     * cookie is the position of the first of them plus the octets the characters the program has
+     * taken cost. Replaying the chunk that way is what keeps universal newlines honest: a consumed
+     * {@code '\r\n'} costs two octets though it is one character, and a cookie computed by encoding
+     * the *unread* translated text would miss one octet per such ending — which is exactly the two
+     * characters {@code test_univnewlines} measured on a CRLF file.
+     *
+     * <p>When no snapshot is held — before any read, and after {@code read()} ran the descriptor dry
+     * — the reference answers the buffer's position itself, less whatever half character the decoder
+     * is still holding.
      */
     private PyObject tellAnswer() {
         checkAttached();
@@ -1476,16 +1518,57 @@ public final class PyStream extends PyIterator {
         if (buffer == null || !seekableLayer) {
             throw Slots.unsupportedOperation("underlying stream is not seekable");
         }
-        long cookie = Numbers.cLong(askBuffer("tell", new PyObject[0]));
-        int left = characters(pending) - pendingUsed;
-        if (left > 0) {
-            cookie -= Encoder.encode(cut(pending, pendingUsed, characters(pending)), decoderEncoder(),
-                            errors)
-                    .getValue().length;
+        long position = Numbers.cLong(askBuffer("tell", new PyObject[0]));
+        if (!chunkMapValid) {
+            return PyInt.of(position - carried.length);
         }
-        // The half character the last chunk could not finish sits inside the buffer's position too.
-        cookie -= carried.length;
-        return PyInt.of(cookie);
+        return PyInt.of(position - chunkInputLength + octetsBefore(pendingUsed));
+    }
+
+    /**
+     * How many octets of the last chunk's snapshot the first {@code count} decoded characters cost.
+     *
+     * <p>The walk is character by character over the chunk's own text, with the same two newline
+     * rules {@code settle} applied: a {@code '\r'} that begins a {@code '\r\n'} in a translating
+     * universal mode is one character worth two octets, and the {@code '\r'} a previous chunk left
+     * behind costs nothing here because its octet belongs to that chunk.
+     */
+    private long octetsBefore(int count) {
+        String text = chunkMapText;
+        boolean translate = newline == null;
+        int characters = 0;
+        long octets = 0;
+        int i = 0;
+        while (i < text.length() && characters < count) {
+            int codePoint = text.codePointAt(i);
+            int units = Character.charCount(codePoint);
+            long width = i == 0 && chunkMapSkipFirst ? 0 : octetWidth(codePoint);
+            if (translate && codePoint == '\r') {
+                if (i + units < text.length() && text.codePointAt(i + units) == '\n') {
+                    width += octetWidth('\n');
+                    i += units + 1;
+                } else {
+                    i += units;
+                }
+            } else {
+                i += units;
+            }
+            octets += width;
+            characters++;
+        }
+        return octets;
+    }
+
+    /** The octets one decoded character cost under this stream's codec. */
+    private int octetWidth(int codePoint) {
+        return switch (codec) {
+            case "ascii", "latin_1", "cp1252", "cp1251", "cp437", "iso8859_7", "iso8859_15" -> 1;
+            case "utf_8", "utf_8_sig" -> codePoint < 0x80 ? 1
+                    : codePoint < 0x800 ? 2 : codePoint < 0x10000 ? 3 : 4;
+            case "utf_16", "utf_16_le", "utf_16_be" -> codePoint < 0x10000 ? 2 : 4;
+            case "utf_32", "utf_32_le", "utf_32_be" -> 4;
+            default -> Encoder.width(decoderEncoder(), codePoint, errors);
+        };
     }
 
     /** The encoder that matches the decoder, so a cookie counts the octets the decoder consumed. */
@@ -1535,6 +1618,7 @@ public final class PyStream extends PyIterator {
                         ? new PyObject[] {PyInt.of(cookie), PyInt.of(0)}
                         : new PyObject[] {PyInt.of(0), PyInt.of(whence)});
         replacePending("");
+        chunkMapValid = false;
         resetDecoder();
         hasDecoded = false;
         // A markful encoder writes its mark only while it sits at the start, and a seek is what moves it

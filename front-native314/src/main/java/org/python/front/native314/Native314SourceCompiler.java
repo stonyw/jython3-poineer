@@ -58,12 +58,24 @@ public final class Native314SourceCompiler implements SourceCompiler {
             int flags,
             int optimize,
             int featureVersion) {
+        return compile(source, fileName, mode, flags, optimize, featureVersion, false);
+    }
+
+    private PyCode compile(
+            String source,
+            String fileName,
+            String mode,
+            int flags,
+            int optimize,
+            int featureVersion,
+            boolean fileInput) {
         checkMode(mode, fileName);
         checkFeatureVersion(featureVersion, fileName);
         Ast root;
         try {
             root = Native314AstParser.parseTree(
-                    source, fileName, mode, flags, Math.max(optimize, 0), featureVersion);
+                    source, fileName, mode, flags, Math.max(optimize, 0), featureVersion,
+                    fileInput);
         } catch (ParseError error) {
             throw Native314AstParser.refuse(error);
         }
@@ -79,6 +91,21 @@ public final class Native314SourceCompiler implements SourceCompiler {
             int optimize,
             int featureVersion) {
         return compile(decode(source, fileName), fileName, mode, flags, optimize, featureVersion);
+    }
+
+    /**
+     * {@code compileBytes} for a script the launcher will run, which CPython feeds through its file
+     * tokenizer rather than its string one.
+     */
+    @Override
+    public PyCode compileFileBytes(
+            byte[] source,
+            String fileName,
+            String mode,
+            int flags,
+            int optimize,
+            int featureVersion) {
+        return compile(decode(source, fileName), fileName, mode, flags, optimize, featureVersion, true);
     }
 
     @Override

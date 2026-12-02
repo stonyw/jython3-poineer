@@ -1932,7 +1932,33 @@ public final class PyRuntime {
     /** The same for bytes, so that a script's encoding declaration decodes itself. */
     public static PyCode compileLauncherBytes(
             byte[] source, String fileName, String mode, int optimize) {
-        return compileBytesUnit(source, fileName, mode, 0, optimize, -1);
+        return compileFileBytesUnit(source, fileName, mode, 0, optimize, -1);
+    }
+
+    /**
+     * Compile bytes a launcher read from a script file.
+     *
+     * <p>A script on the command line goes through CPython's file tokenizer, which differs from the
+     * string one only in the column a line-continuation at end of input reports.
+     */
+    static PyCode compileFileBytesUnit(
+            byte[] source,
+            String fileName,
+            String mode,
+            int flags,
+            int optimize,
+            int featureVersion) {
+        if (sourceCompiler == null) {
+            throw Slots.notImplemented(
+                    "importing a source file needs a compiler (setSourceCompiler)");
+        }
+        try {
+            return sourceCompiler.compileFileBytes(
+                    source, fileName, mode, flags,
+                    optimize == -1 ? optimizeLevel() : optimize, featureVersion);
+        } catch (SourceRefused refused) {
+            throw refused.python();
+        }
     }
 
     /**

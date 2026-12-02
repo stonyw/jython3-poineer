@@ -7455,4 +7455,27 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     4→1、`test_eof` 3→1、`test_univnewlines` 1→1。余量集中在字节码/位置元数据（`co_code`、
     peephole、`co_linetable`、`co_consts` 排序）与 `tracemalloc`/终结时序，非语法诊断面。
   - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
+- M6-r 切片 8（近绿套件收尾：`test_eof`、`test_univnewlines`，2026-12-02）：
+  - 分词器按参考拆出「字符串 vs 行式」两种 EOF 行为。参考的 `tok_underflow_string` 到末尾
+    不再移动游标，而 `tok_underflow_file`/`tok_underflow_readline` 在 `start == NULL` 时先做
+    `cur = inp = buf` 再发现没有下一行；`tok_continuation_line` 命中 EOF 时取的是失败读取后的
+    `tok->inp`，不是读取前的 `end`。新增 `Tokenizer.lineInput`：字符串 `compile()` 传 false，
+    `tokenize()`（readline）与脚本文件传 true；`tokContinuationLine` 改为 `cur = inp`。
+    脚本路径经新增的 `SourceCompiler.compileFileBytes`（默认回落 `compileBytes`）由
+    `PyRuntime.compileLauncherBytes` 调用，`Compiler`/`Native314AstParser`/`Parser` 逐层透传。
+    效果：文件末行只有空白 + 续行反斜杠时按参考报第 0 列（无 caret），字符串 `exec('\\')`
+    仍是第 2 列。`test_eof` 3 块 → **6/6 OK**；tokenize 差分语料保持全绿。
+  - `PyStream.tell` 按参考 `_textiowrapper_tell` 的 snapshot 算法重写。旧实现把未读文本重新编码
+    后从 `buffer.tell()` 减去，通用换行把 `\r\n` 折成一个字符后每个 CRLF 少算一字节；现记录上一块
+    `next_input` 的长度与该块解码文本（含上一块遗留 `\r` 的宽度 0、本块末尾被扣住 `\r` 的扣除），
+    `tell` 以 `buffer.tell() - len(next_input) + 前 N 个字符的原始字节宽度` 回答，`\r\n` 折一字符
+    计两字节；无 snapshot（首次读取、`read()` 读尽、`seek` 后）回落 `buffer.tell() - carried`。
+    `test_univnewlines` 1 块 → **34/34 OK**（`CTestCRLFNewlines.test_seek` 的 `tell`/`seek` 往返）。
+    顺带核对 `test_io`/`test_fileio`：失败仍是既有的析构/终结、fd errno、C 加速类身份墙
+    （`test_io` 127 块、`test_fileio` 17 块），本轮未新增 tell/seek 相关失败。
+  - `test_warnings` 余 3（`FinalizationTest.test_finalization`、
+    `FinalizationTest.test_late_resource_warning`、`PyWarningsDisplayTests.test_tracemalloc`）：
+    三条都断言子进程 stderr 的终结期告警，JVM 无引用计数、解释器退出不按参考时序跑 `__del__`
+    或对未关闭文件发 `ResourceWarning`，记为具名硬墙（refcount/终结时序），不再投入。
+  - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
 
