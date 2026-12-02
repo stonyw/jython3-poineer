@@ -7549,3 +7549,34 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `test_datetime_hash` 等）。
   - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
 
+- M6-r 切片 12（`sys` 内省面：structseq、`getsizeof`、构建元数据，2026-12-02）：
+  - 新增 `PyStructSeq`（`PyTuple` 子类，按名字表答字段、`repr` 以 `name=value` 展开、赋值一律
+    拒绝）。`sys.flags`/`sys.float_info`/`sys.hash_info` 由 `PyNamespace` 改为 structseq，
+    并补 `sys.int_info`、`sys.thread_info`；`sys.flags` 的十八项之外把 3.14 的
+    `gil`/`thread_inherit_context`/`context_aware_warnings` 挂在类型的表上，`len()` 仍是十八。
+  - `sys.getsizeof` 改为参考的路线：内置类型先查逐类型表（与 `sys.getsizeof` 的实测值一致：
+    `int`28、`float`24、`bytes`33+len、`str`49+2·len、`tuple`40+8n、`list`56+8n、`dict`64+24n、
+    `set`216+24n），其余调用对象的 `__sizeof__`，是 GC 类型时加 `SIZEOF_PYGC_HEAD` 的 16；
+    方法缺失且有 default 时回 default，没有时报参考的 `Type ... doesn't define __sizeof__`。
+  - `sys._stdlib_dir` 由启动器新发布的 `jy3.stdlib` 回答；未发布（测试把
+    `-Djy3.executable` 指到安装外的脚本）时回落到 `sys.path` 上第一个含 `os.py` 的目录。
+    启动器只在 `layout.stdlib()` 非空时发布该属性，避免 `System.setProperty` 收到 null。
+  - `sys.orig_argv`（启动器路径 + 原样参数）、`sys._git`（`('CPython','','')`）、
+    `sys.supports_isolated_interpreters` 改 `True`。
+  - `sys.intern` 拒绝 `str` 子类（`can't intern subclass of string`），非 `str` 的类型名取
+    `type.name()`；`PyStr` 的 `value`/`interned` 改为可变，`internInPlace()` 让首次 interning
+    原地标记并登记，`sys._is_interned` 因此可观察。补 `sys._is_immortal`（含 0/1 字符 latin1
+    串、≤1 字节 bytes、内建类型）、`sys._is_gil_enabled`、`sys._clear_type_cache`（3.14 的
+    弃用告警）、`sys._getframemodulename`。
+  - `sys.set_asyncgen_hooks` 只在显式给出时更新钩子，`set_asyncgen_hooks(finalizer=f)` 不再
+    清掉 `firstiter`；`_testinternalcapi` 补 `SIZEOF_PYGC_HEAD`/`SIZEOF_MANAGED_PRE_HEADER`。
+  - `unpack` 只对**精确**的 `tuple`/`list` 读存储，子类走 `__iter__`
+    （`platform.uname_result` 五项答六个值）。
+  - `code()` 构造器把奇数长度的 `co_code` 报成参考的 `ValueError: code: co_code is malformed`，
+    不再让 `NativeCodeInstructions` 的 `IllegalArgumentException` 逃成 internal error。
+  - 度量：`test_platform` 33E→**1E**；`test_array` 42E→14E（共 28 块）；`test_sys` 23E→5E
+    （共 18 块，余 trace/frame、locale、`__del__` 时序与 `getsizeof` 逐类型精确值）；
+    `test_str` 3F/6E→7F/2E（`test_raiseMemError` 因 `calcobjsize` 现在算得出而执行，是分配
+    上限硬墙）；`test_build_details`/`test_structseq`/`test_sysconfig`/`test_site` 不变。
+  - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
+

@@ -478,6 +478,14 @@ public final class jy3 {
             // order the two switches came in.
             warnOptions.add(0, "default");
         }
+        // The command line as the process received it: the launcher's own path first, then every
+        // switch and operand in order. `sys.orig_argv` reports this list unchanged.
+        List<String> origArgv = new ArrayList<>();
+        String launcher = System.getProperty("jy3.executable", "");
+        origArgv.add(launcher.isEmpty()
+                ? "jy3"
+                : Path.of(launcher).toAbsolutePath().normalize().toString());
+        origArgv.addAll(java.util.Arrays.asList(args));
         PyRuntime.CommandLine switches =
                 new PyRuntime.CommandLine(
                         List.copyOf(warnOptions),
@@ -489,7 +497,8 @@ public final class jy3 {
                         noUserSite,
                         optimize,
                         isolated,
-                        ignoreEnvironment);
+                        ignoreEnvironment,
+                        List.copyOf(origArgv));
         PyRuntime.setCommandLine(switches);
 
         // `sys.prefix` is the installation the launcher belongs to, or the directory
@@ -934,6 +943,11 @@ public final class jy3 {
         System.setProperty("jy3.base_prefix", layout.basePrefix());
         System.setProperty("jy3.base_exec_prefix", layout.baseExecPrefix());
         System.setProperty("jy3.base_executable", layout.baseExecutable());
+        // A launcher asked for a compiler on a class path outside an installation has no standard
+        // library of its own; publishing nothing lets `sys._stdlib_dir` answer from `sys.path`.
+        if (layout.stdlib() != null) {
+            System.setProperty("jy3.stdlib", layout.stdlib());
+        }
         return layout;
     }
 

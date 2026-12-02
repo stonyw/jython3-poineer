@@ -28,8 +28,8 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public class PyStr extends PyObject {
 
-    private final String value;
-    private final boolean interned;
+    private String value;
+    private boolean interned;
     private final int codePoints;
     /**
      * Whether a UTF-16 offset and a Python code-point index are the same number, which holds when the
@@ -71,7 +71,30 @@ public class PyStr extends PyObject {
      * so they answer with this object, and {@code '' is ''.lower()} is true. A str of one character has
      * no such shared instance, so the same question about {@code 'a'} is false.
      */
-    private static final PyStr EMPTY = new PyStr("", false);
+    private static final PyStr EMPTY = new PyStr("", true);
+
+    /**
+     * Intern this value in place, or answer the canonical value it equals.
+     *
+     * <p>{@code sys.intern} is observable through identity: {@code sys.intern(s) is s} holds for a
+     * string that was not interned before, so the first call has to mark <em>this</em> value rather
+     * than build a second one. A value that already has a canonical twin is answered with the twin
+     * and left untouched, which is why the argument of a second call keeps {@code _is_interned} false.
+     */
+    PyStr internInPlace() {
+        if (interned) {
+            return this;
+        }
+        String key = value.intern();
+        PyStr known = INTERNED.get(key);
+        if (known != null) {
+            return known;
+        }
+        value = key;
+        interned = true;
+        PyStr raced = INTERNED.putIfAbsent(key, this);
+        return raced == null ? this : raced;
+    }
 
     /**
      * Interning is what lets the interpreter compare method and variable names by pointer. Java's

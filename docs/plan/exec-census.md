@@ -212,6 +212,17 @@
 > 负 DST、Tehran/Bogota/Winnipeg 历史换时，12）、`_datetime` 扩展模块卸载/子解释器（5）、
 > `sys.getsizeof`/GC 计数/`__del__` 确定时点（refcount 边界，含 `free_after_iterating`、
 > `sort` 键析构、dict 迭代中变更）、迭代器结果元组按引用计数复用（分配伪影，6）。
+>
+> 2026-12-02 M6-r 切片 12（第二批第 9 簇：`sys`/`platform` 与构建元数据）：`sys.flags`/
+> `float_info`/`hash_info` 改为 structseq 并补 `int_info`/`thread_info`（`PyStructSeq`）；
+> `sys.getsizeof` 改走逐类型表 + 对象 `__sizeof__` + `SIZEOF_PYGC_HEAD`；`sys._stdlib_dir`
+> （启动器 `jy3.stdlib`，缺失时按 `sys.path` 上的 `os.py` 回落）、`sys.orig_argv`、
+> `sys._git`、`sys._is_interned`/`_is_immortal`/`_is_gil_enabled`/`_clear_type_cache`/
+> `_getframemodulename`；`sys.intern` 拒绝 `str` 子类；`unpack` 只对精确 `tuple`/`list`
+> 读存储；`code()` 的奇数 `co_code` 报 `ValueError: code: co_code is malformed`。
+> 逐套：`test_platform` 33E→1E；`test_array` 42E→14E（共 28 块）；`test_sys` 23E→5E（共 18 块）；
+> `test_str` 3F/6E→7F/2E；`test_build_details`/`test_structseq`/`test_sysconfig`/`test_site`
+> 不变。状态总数不变（均仍为 FAILED）。
 
 | # | 套件 | 状态 | ran | F | E | S |
 |---|---|---|---|---|---|---|
@@ -225,7 +236,7 @@
 | 8 | `test.test_annotationlib` | FAILED | 118 | 38 | 34 | 0 |
 | 9 | `test.test_apple` | FAILED | 12 | 4 | 0 | 0 |
 | 10 | `test.test_argparse` | FAILED | 1654 | 145 | 0 | 1 |
-| 11 | `test.test_array` | FAILED | 893 | 14 | 42 | 14 |
+| 11 | `test.test_array` | FAILED | 893 | 14 | 14 | 14 |
 | 12 | `test.test_ast` | FAILED | 217 | 1 | 3 | 1 |
 | 13 | `test.test_asyncgen` | FAILED | 85 | 13 | 15 | 0 |
 | 14 | `test.test_asyncio` | FAILED | 2587 | 72 | 49 | 94 |
@@ -429,7 +440,7 @@
 | 212 | `test.test_picklebuffer` | FAILED | 9 | 0 | 1 | 3 |
 | 213 | `test.test_pickletools` | OK | 190 | 0 | 0 | 13 |
 | 214 | `test.test_pkg` | OK | 8 | 0 | 0 | 0 |
-| 215 | `test.test_platform` | FAILED | 39 | 0 | 33 | 3 |
+| 215 | `test.test_platform` | FAILED | 39 | 0 | 1 | 3 |
 | 216 | `test.test_plistlib` | OK | 71 | 0 | 0 | 0 |
 | 217 | `test.test_popen` | OK | 5 | 0 | 0 | 0 |
 | 218 | `test.test_poplib` | FAILED | 71 | 0 | 2 | 0 |
@@ -485,7 +496,7 @@
 | 268 | `test.test_ssl` | FAILED | 207 | 41 | 27 | 33 |
 | 269 | `test.test_stat` | OK | 22 | 0 | 0 | 2 |
 | 270 | `test.test_statistics` | OK | 400 | 0 | 0 | 0 |
-| 271 | `test.test_str` | FAILED | 139 | 3 | 6 | 7 |
+| 271 | `test.test_str` | FAILED | 139 | 7 | 2 | 7 |
 | 272 | `test.test_strftime` | FAILED | 4 | 1 | 0 | 0 |
 | 273 | `test.test_string` | FAILED | 55 | 0 | 2 | 0 |
 | 274 | `test.test_string_literals` | FAILED | 20 | 5 | 0 | 0 |
@@ -500,7 +511,7 @@
 | 283 | `test.test_support` | FAILED | 72 | 41 | 0 | 4 |
 | 284 | `test.test_symtable` | OK | 36 | 0 | 0 | 0 |
 | 285 | `test.test_syntax` | FAILED | 48 | 32 | 4 | 0 |
-| 286 | `test.test_sys` | FAILED | 103 | 12 | 23 | 35 |
+| 286 | `test.test_sys` | FAILED | 103 | 13 | 5 | 35 |
 | 287 | `test.test_sys_setprofile` | FAILED | 29 | 2 | 0 | 0 |
 | 288 | `test.test_sys_settrace` | FAILED | 448 | 6 | 0 | 10 |
 | 289 | `test.test_sysconfig` | FAILED | 39 | 5 | 1 | 5 |

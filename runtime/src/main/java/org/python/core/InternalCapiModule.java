@@ -78,6 +78,11 @@ final class InternalCapiModule {
         // does not specialize, but the monitoring tests use the value to choose iteration counts.
         module.set("SPECIALIZATION_THRESHOLD", PyInt.of(8));
         module.set("SHARED_KEYS_MAX_SIZE", PyInt.of(30));
+        // The sizes `test.support.check_sizeof` adds to an expected C struct's size. A GC-tracked
+        // value here carries the reference's header (two words), and there is no managed pre-header
+        // beyond it; the numbers must be what `sys.getsizeof` adds or every size check disagrees.
+        module.set("SIZEOF_PYGC_HEAD", PyInt.of(16));
+        module.set("SIZEOF_MANAGED_PRE_HEADER", PyInt.of(0));
         module.set("reset_rare_event_counters",
                 PyNativeFunction.positional("reset_rare_event_counters", args -> {
                     Arguments.none("reset_rare_event_counters()", args, null);

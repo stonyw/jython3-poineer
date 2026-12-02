@@ -1652,6 +1652,32 @@ public class PyType extends PyObject {
             namedSequence("sys.version_info")
                     .documented("sys.version_info\n\nVersion information as a named tuple.");
 
+    /** {@code sys.flags}'s class: eighteen visible items and three names filed beside them. */
+    static final PyType SYS_FLAGS =
+            namedSequence("sys.flags").documented("sys.flags\n\nFlags provided by the interpreter.");
+
+    /** {@code sys.float_info}'s class. */
+    static final PyType FLOAT_INFO =
+            namedSequence("sys.float_info")
+                    .documented("sys.float_info\n\nDetailed information about the compiler used.");
+
+    /** {@code sys.int_info}'s class. */
+    static final PyType INT_INFO =
+            namedSequence("sys.int_info")
+                    .documented("sys.int_info\n\nDetailed information about Python's internal integer"
+                            + " representation.");
+
+    /** {@code sys.hash_info}'s class. */
+    static final PyType HASH_INFO =
+            namedSequence("sys.hash_info")
+                    .documented("sys.hash_info\n\nDetailed information about the implementation of the"
+                            + " dict lookup.");
+
+    /** {@code sys.thread_info}'s class. */
+    static final PyType THREAD_INFO =
+            namedSequence("sys.thread_info")
+                    .documented("sys.thread_info\n\nDetailed information about the thread implementation.");
+
     /**
      * {@code sys.get_asyncgen_hooks()}'s own class: the second named sequence over {@code tuple}.
      *

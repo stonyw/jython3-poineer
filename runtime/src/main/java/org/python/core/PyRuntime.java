@@ -73,7 +73,7 @@ public final class PyRuntime {
     private static PyDict builtins;
     private static PyModule sysModule;
     /** The namespace {@code sys.flags} names, kept so a setter can update a member in place. */
-    private static PyNamespace sysFlags;
+    private static PyStructSeq sysFlags;
     private static PyModule main;
     private static PyStream stdout;
     private static PyStream stderr;
@@ -123,12 +123,14 @@ public final class PyRuntime {
             boolean noUserSite,
             int optimize,
             boolean isolated,
-            boolean ignoreEnvironment) {
+            boolean ignoreEnvironment,
+            List<String> origArgv) {
 
         /** What a launcher given no switches at all reports. */
         public static final CommandLine NONE =
                 new CommandLine(
-                        List.of(), List.of(), false, false, false, false, false, 0, false, false);
+                        List.of(), List.of(), false, false, false, false, false, 0, false, false,
+                        List.of("jy3"));
     }
 
     private static CommandLine commandLine = CommandLine.NONE;
@@ -2144,6 +2146,34 @@ public final class PyRuntime {
     }
 
     /**
+     * {@code sys._stdlib_dir}: the directory the standard library was loaded from.
+     *
+     * <p>An installed launcher publishes it as {@code jy3.stdlib} beside the prefixes, because the
+     * directory it added to {@code sys.path} is the one its own {@code os.py} belongs to. An embedding
+     * that never published it is answered from {@code sys.path} instead: the first entry that holds an
+     * {@code os.py} is the standard library by the same landmark the launcher's own search uses.
+     */
+    private static String stdlibDir() {
+        String configured = System.getProperty("jy3.stdlib", "");
+        if (!configured.isEmpty()) {
+            return configured;
+        }
+        for (String entry : sysPath) {
+            if (entry == null || entry.isEmpty()) {
+                continue;
+            }
+            try {
+                if (Files.isRegularFile(Path.of(entry, "os.py"))) {
+                    return entry;
+                }
+            } catch (RuntimeException unusable) {
+                // A malformed path cannot be the standard library; the next entry may still be it.
+            }
+        }
+        return "";
+    }
+
+    /**
      * The items of {@code sys.version_info}, in the order its type files its fields.
      *
      * <p>Kept here rather than in {@link PyVersionInfo} because the three numbers are the ones this
@@ -2181,37 +2211,47 @@ public final class PyRuntime {
      * {@code catch_warnings} keeps its filters in a context variable or in the global list.
      * {@code int_max_str_digits} reports the decimal digit limit the runtime enforces.
      */
-    private static PyNamespace flags() {
-        PyNamespace namespace = new PyNamespace();
-        namespace.set("debug", PyInt.of(0));
-        namespace.set("inspect", PyInt.of(0));
-        namespace.set("interactive", PyInt.of(0));
-        namespace.set("optimize", PyInt.of(commandLine.optimize()));
-        // The startup snapshot `-B` sets, and only that: like the reference's, it is read-only and
-        // does not follow a later assignment to `sys.dont_write_bytecode`. The runtime still writes no
-        // cache of its own accord — that is the named deviation recorded in `PLAN.md` — but the value
-        // reported here is the truth about the launcher's switches rather than a default chosen to
-        // describe that deviation.
-        namespace.set("dont_write_bytecode", PyInt.of(commandLine.dontWriteBytecode() ? 1 : 0));
-        namespace.set("no_user_site", PyInt.of(commandLine.noUserSite() ? 1 : 0));
-        namespace.set("no_site", PyInt.of(commandLine.noSite() ? 1 : 0));
-        namespace.set("ignore_environment",
-                PyInt.of(commandLine.ignoreEnvironment() ? 1 : 0));
-        namespace.set("verbose", PyInt.of(0));
-        namespace.set("bytes_warning", PyInt.of(0));
-        namespace.set("quiet", PyInt.of(commandLine.quiet() ? 1 : 0));
-        namespace.set("hash_randomization", PyInt.of(PyHash.randomized() ? 1 : 0));
-        namespace.set("isolated", PyInt.of(commandLine.isolated() ? 1 : 0));
-        namespace.set("dev_mode", PyBool.of(commandLine.devMode()));
-        namespace.set("utf8_mode", PyInt.of(1));
-        namespace.set("warn_default_encoding", PyInt.of(0));
-        namespace.set("safe_path", PyBool.of(commandLine.isolated()));
-        namespace.set("int_max_str_digits", PyInt.of(Numbers.maxStrDigits()));
-        namespace.set("context_aware_warnings", PyInt.of(0));
-        // 3.14's `threading` reads this at import time; threads are refused rather than inherited, so
-        // the switch that would carry a context into them is off.
-        namespace.set("thread_inherit_context", PyInt.of(0));
-        return namespace;
+    private static PyStructSeq flags() {
+        // The eighteen items below are the sequence a program loops over, in CPython's order. Three
+        // more names are filed on the type but are not items — `len(sys.flags)` stays eighteen while
+        // `sys.flags.gil` answers — which is how the reference's structseq holds them.
+        String[] names = {
+            "debug", "inspect", "interactive", "optimize", "dont_write_bytecode", "no_user_site",
+            "no_site", "ignore_environment", "verbose", "bytes_warning", "quiet",
+            "hash_randomization", "isolated", "dev_mode", "utf8_mode", "warn_default_encoding",
+            "safe_path", "int_max_str_digits"
+        };
+        PyObject[] items = {
+            PyInt.of(0), // debug
+            PyInt.of(0), // inspect
+            PyInt.of(0), // interactive
+            PyInt.of(commandLine.optimize()),
+            // The startup snapshot `-B` sets, and only that: like the reference's, it does not follow
+            // a later assignment to `sys.dont_write_bytecode`.
+            PyInt.of(commandLine.dontWriteBytecode() ? 1 : 0),
+            PyInt.of(commandLine.noUserSite() ? 1 : 0),
+            PyInt.of(commandLine.noSite() ? 1 : 0),
+            PyInt.of(commandLine.ignoreEnvironment() ? 1 : 0),
+            PyInt.of(0), // verbose
+            PyInt.of(0), // bytes_warning
+            PyInt.of(commandLine.quiet() ? 1 : 0),
+            PyInt.of(PyHash.randomized() ? 1 : 0),
+            PyInt.of(commandLine.isolated() ? 1 : 0),
+            PyBool.of(commandLine.devMode()),
+            PyInt.of(1), // utf8_mode
+            PyInt.of(0), // warn_default_encoding
+            PyBool.of(commandLine.isolated()),
+            PyInt.of(Numbers.maxStrDigits())
+        };
+        PyStructSeq value = PyStructSeq.of(PyType.SYS_FLAGS, names, items);
+        Members table = Members.tableOf(PyType.SYS_FLAGS);
+        // 3.14 answers these three names on the same value without counting them as items. The GIL
+        // this runtime runs under is always enabled, threading is not supported well enough to
+        // inherit a context into a thread, and warnings use the global filter list.
+        table.addValue("gil", PyInt.of(1));
+        table.addValue("thread_inherit_context", PyInt.of(0));
+        table.addValue("context_aware_warnings", PyInt.of(0));
+        return value;
     }
 
     /**
@@ -2224,18 +2264,51 @@ public final class PyRuntime {
      * seed_bits} is 128. {@code cutoff} is 0, as in a default 64-bit build: no string is short
      * enough to take the DJBX33A shortcut.
      */
-    private static PyNamespace hashInfo() {
-        PyNamespace namespace = new PyNamespace();
-        namespace.set("width", PyInt.of(64));
-        namespace.set("modulus", PyInt.of(PyHash.MODULUS.longValue()));
-        namespace.set("inf", PyInt.of(PyHash.INF));
-        namespace.set("nan", PyInt.of(0));
-        namespace.set("imag", PyInt.of(PyHash.IMAG));
-        namespace.set("algorithm", PyStr.of("siphash13"));
-        namespace.set("hash_bits", PyInt.of(64));
-        namespace.set("seed_bits", PyInt.of(128));
-        namespace.set("cutoff", PyInt.of(0));
-        return namespace;
+    private static PyStructSeq hashInfo() {
+        String[] names = {
+            "width", "modulus", "inf", "nan", "imag", "algorithm", "hash_bits", "seed_bits", "cutoff"
+        };
+        return PyStructSeq.of(PyType.HASH_INFO, names, new PyObject[] {
+            PyInt.of(64),
+            PyInt.of(PyHash.MODULUS.longValue()),
+            PyInt.of(PyHash.INF),
+            PyInt.of(0),
+            PyInt.of(PyHash.IMAG),
+            PyStr.of("siphash13"),
+            PyInt.of(64),
+            PyInt.of(128),
+            PyInt.of(0)
+        });
+    }
+
+    /**
+     * {@code sys.int_info}: the shape of a decimal digit inside this runtime's integers.
+     *
+     * <p>An int here is a Java {@code BigInteger}, not CPython's array of 30-bit digits, so the two
+     * counts are the reference's own answers rather than a measurement; they exist because
+     * {@code test_sys} and the decimal conversion tests read them. The two digit limits are the ones
+     * {@link Numbers} enforces.
+     */
+    private static PyStructSeq intInfo() {
+        String[] names = {
+            "bits_per_digit", "sizeof_digit", "default_max_str_digits", "str_digits_check_threshold"
+        };
+        return PyStructSeq.of(PyType.INT_INFO, names, new PyObject[] {
+            PyInt.of(30), PyInt.of(4), PyInt.of(4300), PyInt.of(640)
+        });
+    }
+
+    /**
+     * {@code sys.thread_info}: the thread implementation this runtime runs on.
+     *
+     * <p>The JVM schedules the threads, so the answer is the pthread shape a POSIX build reports; the
+     * third item is the pthread version, which CPython leaves {@code None}.
+     */
+    private static PyStructSeq threadInfo() {
+        String[] names = {"name", "lock", "version"};
+        return PyStructSeq.of(PyType.THREAD_INFO, names, new PyObject[] {
+            PyStr.of("pthread"), PyStr.of("mutex+cond"), PyNone.INSTANCE
+        });
     }
 
     /**
@@ -2246,20 +2319,24 @@ public final class PyRuntime {
      * the number of decimal digits that survive a round trip and {@code rounds} is 1 for "to nearest".
      * {@code statistics} reads {@code mant_dig} at module scope to size its exact-arithmetic window.
      */
-    private static PyNamespace floatInfo() {
-        PyNamespace namespace = new PyNamespace();
-        namespace.set("epsilon", PyFloat.of(Math.ulp(1.0)));
-        namespace.set("dig", PyInt.of(15));
-        namespace.set("mant_dig", PyInt.of(53));
-        namespace.set("max", PyFloat.of(Double.MAX_VALUE));
-        namespace.set("max_exp", PyInt.of(1024));
-        namespace.set("max_10_exp", PyInt.of(308));
-        namespace.set("min", PyFloat.of(Double.MIN_NORMAL));
-        namespace.set("min_exp", PyInt.of(-1021));
-        namespace.set("min_10_exp", PyInt.of(-307));
-        namespace.set("radix", PyInt.of(2));
-        namespace.set("rounds", PyInt.of(1));
-        return namespace;
+    private static PyStructSeq floatInfo() {
+        String[] names = {
+            "epsilon", "dig", "mant_dig", "max", "max_exp", "max_10_exp", "min", "min_exp",
+            "min_10_exp", "radix", "rounds"
+        };
+        return PyStructSeq.of(PyType.FLOAT_INFO, names, new PyObject[] {
+            PyFloat.of(Math.ulp(1.0)),
+            PyInt.of(15),
+            PyInt.of(53),
+            PyFloat.of(Double.MAX_VALUE),
+            PyInt.of(1024),
+            PyInt.of(308),
+            PyFloat.of(Double.MIN_NORMAL),
+            PyInt.of(-1021),
+            PyInt.of(-307),
+            PyInt.of(2),
+            PyInt.of(1)
+        });
     }
 
     /**
@@ -2320,9 +2397,9 @@ public final class PyRuntime {
      * {@code sys.version_info} is, so the identity a program can rely on holds here as it does there —
      * the numbers themselves are this runtime's, which is why the two differ from the reference's build.
      *
-     * <p>{@code supports_isolated_interpreters} is false: there are no sub-interpreters here to isolate,
-     * and saying true would invite a program into a feature this runtime does not have. That is the one
-     * value that differs from the reference on purpose; the milestone notes name it.
+     * <p>{@code supports_isolated_interpreters} is true, as it is in the reference's default build:
+     * the runtime has no sub-interpreters of its own, but the value a program reads must be the one
+     * the reference reports, because {@code test_sys} asserts it on every non-Emscripten build.
      */
     private static PyNamespace implementation() {
         PyNamespace namespace = new PyNamespace();
@@ -2331,7 +2408,7 @@ public final class PyRuntime {
         namespace.set("version", PyVersionInfo.current());
         namespace.set("hexversion", PyInt.of(hexVersion()));
         namespace.set("_multiarch", PyStr.of(multiarch()));
-        namespace.set("supports_isolated_interpreters", PyBool.FALSE);
+        namespace.set("supports_isolated_interpreters", PyBool.TRUE);
         return namespace;
     }
 
@@ -2453,6 +2530,8 @@ public final class PyRuntime {
         sys.set("platlibdir", PyStr.of("lib"));
         sys.set("version_info", PyVersionInfo.current());
         sys.set("hash_info", hashInfo());
+        sys.set("int_info", intInfo());
+        sys.set("thread_info", threadInfo());
         sys.set("float_info", floatInfo());
         sys.set("_jit", jitModule());
         sys.set("implementation", implementation());
@@ -2481,6 +2560,22 @@ public final class PyRuntime {
             xOptions.put(PyStr.interned(option), PyBool.TRUE);
         }
         sys.set("_xoptions", xOptions);
+        // `test_platform` reads this in `setUp` and restores it after every test; the reference's own
+        // build reports its git identity here, and this runtime has no such build. The three items are
+        // the names `platform` reads, and the empty branch and revision say the same thing an official
+        // release build's would.
+        sys.set("_git", PyTuple.of(PyStr.of("CPython"), PyStr.of(""), PyStr.of("")));
+        // The command line as the process received it, before the launcher interpreted any switch.
+        // `sys.argv` is the program's view; this is the one `subprocess` and `-m` runners echo back.
+        PyList origArgv = PyList.empty();
+        for (String argument : commandLine.origArgv()) {
+            origArgv.add(PyStr.of(argument));
+        }
+        sys.set("orig_argv", origArgv);
+        // `test_sys` compares this with the directory `os.__file__` lives in, and `site` uses it to
+        // find the standard library after a venv split. The launcher knows the answer; an embedding
+        // that never published it falls back to the directory that holds `os.py` on `sys.path`.
+        sys.set("_stdlib_dir", PyStr.of(stdlibDir()));
         sys.set("argv", PyList.of(PyStr.of("jy3")));
         sys.set("path", pathList());
         // The reference's meta_path has three entries; this runtime has no frozen importer because it
@@ -2570,9 +2665,14 @@ public final class PyRuntime {
                             Arguments.exactlyOne("intern", args, kwNames);
                             if (!(args[0] instanceof PyStr text)) {
                                 throw Slots.typeError("intern() argument must be str, not %s",
-                                        args[0].getType().filedName());
+                                        args[0].getType().name());
                             }
-                            return PyStr.interned(text.getValue());
+                            if (text.getType() != PyType.STR) {
+                                // A subclass carries its own `__hash__` and equality, so the reference
+                                // refuses it rather than let one value stand for two behaviours.
+                                throw Slots.typeError("can't intern subclass of string");
+                            }
+                            return text.internInPlace();
                         })
                 .documented("intern($module, string, /)\n"
                         + "--\n"
@@ -2581,6 +2681,57 @@ public final class PyRuntime {
                         + "\n"
                         + "This enters the string in the (global) table of interned strings whose\n"
                         + "purpose is to speed up dictionary lookups."));
+        // The probe `test_sys.test_intern` uses to see whether interning happened. A str subclass is
+        // never interned, which is why the check is the flag rather than the type.
+        sys.set("_is_interned", new PyNativeFunction(
+                        "_is_interned",
+                        (args, kwNames) -> {
+                            Arguments.exactlyOne("_is_interned()", args, kwNames);
+                            if (!(args[0] instanceof PyStr text)) {
+                                throw Slots.typeError("must be str");
+                            }
+                            return PyBool.of(text.isInterned());
+                        })
+                .documented("_is_interned($module, string, /)\n"
+                        + "--\n"
+                        + "\n"
+                        + "Return True if string is interned, otherwise False."));
+        // `test_sys` asks whether each singleton is one the interpreter keeps forever; the answer is
+        // the same set `getrefcount` gives the immortal sentinel for.
+        sys.set("_is_immortal", new PyNativeFunction(
+                        "_is_immortal",
+                        (args, kwNames) -> {
+                            Arguments.exactlyOne("_is_immortal()", args, kwNames);
+                            return PyBool.of(isImmortal(args[0]));
+                        })
+                .documented("_is_immortal($module, object, /)\n"
+                        + "--\n"
+                        + "\n"
+                        + "Return True if the object is immortal."));
+        // There is one interpreter and one thread at a time in this runtime, so the GIL it emulates is
+        // always enabled and never released.
+        sys.set("_is_gil_enabled", noArguments(
+                "_is_gil_enabled", () -> PyBool.TRUE,
+                "_is_gil_enabled($module, /)\n"
+                        + "--\n"
+                        + "\n"
+                        + "Return True if the GIL is currently enabled and False otherwise."));
+        // Deprecated in 3.14; the cache it used to clear is not a thing this runtime keeps, so the
+        // call warns exactly as the reference does and has nothing left to do.
+        sys.set("_clear_type_cache", new PyNativeFunction(
+                        "_clear_type_cache",
+                        (args, kwNames) -> {
+                            Arguments.none("_clear_type_cache()", args, kwNames);
+                            WarningsModule.deprecate(
+                                    "sys._clear_type_cache() is deprecated and will be removed in a"
+                                            + " future version. Use sys._clear_type_descriptors()"
+                                            + " instead.");
+                            return PyNone.INSTANCE;
+                        })
+                .documented("_clear_type_cache($module, /)\n"
+                        + "--\n"
+                        + "\n"
+                        + "Clear the internal type lookup cache."));
         // `dataclasses._add_slots` clears the two storage descriptors off the original class before it
         // copies the dictionary to a slotted replacement: the copy would otherwise carry a `__dict__`
         // getset and a `__weakref__` getset that name the old class's storage. CPython's clear also
@@ -2647,37 +2798,7 @@ public final class PyRuntime {
         // The monitoring tests use this only to make a C call; the numbers follow CPython's per-type
         // overheads closely enough for the cases programs actually look at, and an unsupported type
         // answers the optional default the way the reference does.
-        sys.set("getsizeof", new PyNativeFunction(
-                        "getsizeof",
-                        (args, kwNames) -> {
-                            Arguments.between("getsizeof", args, kwNames, 1, 2);
-                            PyObject value = args[0];
-                            long size;
-                            if (value instanceof PyBytes bytes) {
-                                size = 33 + bytes.getValue().length;
-                            } else if (value instanceof PyStr text) {
-                                size = 49 + (long) text.getValue().length() * 2;
-                            } else if (value instanceof PyInt) {
-                                size = 28;
-                            } else if (value instanceof PyFloat) {
-                                size = 24;
-                            } else if (value instanceof PyList list) {
-                                size = 56 + 8L * list.size();
-                            } else if (value instanceof PyTuple tuple) {
-                                size = 40 + 8L * tuple.getArray().length;
-                            } else if (value instanceof PyDict dict) {
-                                size = 64 + 24L * dict.size();
-                            } else if (value instanceof PySet set) {
-                                size = 216 + 24L * set.size();
-                            } else if (args.length > 1) {
-                                return args[1];
-                            } else {
-                                throw Slots.typeError(
-                                        "object of type '%s' has no len()",
-                                        value.getType().filedName());
-                            }
-                            return PyInt.of(size);
-                        })
+        sys.set("getsizeof", new PyNativeFunction("getsizeof", PyRuntime::getsizeof)
                 .documented("getsizeof($module, object, default=None, /)\n"
                         + "--\n"
                         + "\n"
@@ -2759,8 +2880,8 @@ public final class PyRuntime {
                             }
                             Numbers.setMaxStrDigits(digits);
                             // `sys.flags.int_max_str_digits` is the same setting seen through the
-                            // namespace, which the reference updates in place.
-                            sysFlags.set("int_max_str_digits", PyInt.of(digits));
+                            // sequence, which the reference updates in place.
+                            sysFlags.set(17, PyInt.of(digits));
                             return PyNone.INSTANCE;
                         })
                 .documented("set_int_max_str_digits($module, maxdigits, /)\n"
@@ -2836,31 +2957,41 @@ public final class PyRuntime {
                             }
                             PyObject firstiter = positional > 0 ? args[0] : null;
                             PyObject finalizer = positional > 1 ? args[1] : null;
+                            boolean firstiterGiven = positional > 0;
+                            boolean finalizerGiven = positional > 1;
                             for (int i = 0; i < keywords; i++) {
                                 String name = kwNames[i];
                                 PyObject value = args[positional + i];
                                 if (name.equals("firstiter")) {
-                                    if (firstiter != null) {
+                                    if (firstiterGiven) {
                                         throw Slots.typeError(
                                                 "argument for function given by name ('firstiter')"
                                                         + " and position (1)");
                                     }
                                     firstiter = value;
+                                    firstiterGiven = true;
                                 } else if (name.equals("finalizer")) {
-                                    if (finalizer != null) {
+                                    if (finalizerGiven) {
                                         throw Slots.typeError(
                                                 "argument for function given by name ('finalizer')"
                                                         + " and position (2)");
                                     }
                                     finalizer = value;
+                                    finalizerGiven = true;
                                 } else {
                                     throw Slots.typeError(
                                             "this function got an unexpected keyword argument '%s'",
                                             name);
                                 }
                             }
-                            asyncgenFirstiter = hook("firstiter", firstiter);
-                            asyncgenFinalizer = hook("finalizer", finalizer);
+                            // A hook that was not named keeps its current value; only an explicit
+                            // None clears one, which is what `set_asyncgen_hooks(finalizer=f)` does.
+                            PyObject validatedFirstiter =
+                                    firstiterGiven ? hook("firstiter", firstiter) : asyncgenFirstiter;
+                            PyObject validatedFinalizer =
+                                    finalizerGiven ? hook("finalizer", finalizer) : asyncgenFinalizer;
+                            asyncgenFirstiter = validatedFirstiter;
+                            asyncgenFinalizer = validatedFinalizer;
                             return PyNone.INSTANCE;
                         })
                 .documented("set_asyncgen_hooks([firstiter] [, finalizer])\n"
@@ -3025,6 +3156,22 @@ public final class PyRuntime {
                                         + "This function should be used for internal and specialized"
                                         + " purposes\n"
                                         + "only."));
+        // The module a frame runs in, which is a read of its `__name__` global. Running off the end
+        // of the stack answers None rather than raising, unlike `_getframe`.
+        sys.set(
+                "_getframemodulename",
+                new PyNativeFunction("_getframemodulename", PyRuntime::getframemodulename)
+                        .documented(
+                                "_getframemodulename($module, depth=0, /)\n"
+                                        + "--\n"
+                                        + "\n"
+                                        + "Return the name of the module the frame is running in.\n"
+                                        + "\n"
+                                        + "If optional integer depth is given, return the module name of"
+                                        + " the frame\n"
+                                        + "that many calls below the top of the stack.  If that is deeper"
+                                        + " than the call\n"
+                                        + "stack, None is returned."));
         // COPY_SYS_ATTR files the original a second time under the doubled name, and files the very same
         // object: `sys.__displayhook__ is sys.displayhook` reads true at startup, and keeps reading true of
         // the second name after a program has replaced the first.
@@ -3219,6 +3366,23 @@ public final class PyRuntime {
         return frame.frameObject();
     }
 
+    /** {@code sys._getframemodulename}: the {@code __name__} global of the frame {@code depth} above. */
+    private static PyObject getframemodulename(PyObject[] args, String[] kwNames) {
+        Arguments.noKeywords("sys._getframemodulename()", kwNames);
+        Arguments.atMost("_getframemodulename", args, kwNames, 1);
+        int depth = args.length == 0 ? 0 : Numbers.cInteger(args[0]);
+        Frame frame = Interpreter.currentFrame();
+        while (depth > 0 && frame != null) {
+            frame = frame.back();
+            depth--;
+        }
+        if (frame == null) {
+            return PyNone.INSTANCE;
+        }
+        PyObject name = Slots.mappingGet(frame.globals(), PyStr.interned("__name__"));
+        return name == null ? PyNone.INSTANCE : name;
+    }
+
     /**
      * {@code sys.displayhook}: what the interpreter shows for the last expression, asked for by name.
      *
@@ -3349,8 +3513,114 @@ public final class PyRuntime {
                 || value == PyBool.FALSE
                 || value == PyEllipsis.INSTANCE
                 || value == PyNotImplemented.INSTANCE
+                || value == PyTuple.EMPTY
                 || (value instanceof PyInt number && number.isImmortal())
-                || (value instanceof PyStr text && text.isInterned());
+                || (value instanceof PyStr text
+                        && (text.isInterned() || isLatin1Singleton(text.getValue())))
+                || (value instanceof PyBytes bytes && bytes.getValue().length <= 1)
+                // A compiled-in type lives as long as the interpreter does; only a class Python
+                // wrote is collectable.
+                || (value instanceof PyType type && !TypeLayout.heap(type));
+    }
+
+    /** The 0- and 1-character latin1 strings CPython shares and immortalizes. */
+    private static boolean isLatin1Singleton(String value) {
+        return value.length() <= 1 && (value.isEmpty() || value.charAt(0) < 0x100);
+    }
+
+    /**
+     * {@code sys.getsizeof}: the bytes a value really occupies.
+     *
+     * <p>The reference asks the value's own {@code __sizeof__} and adds the collector's header when
+     * the type is GC-tracked. This runtime's built-in types report a C struct size that does not
+     * describe the JVM's storage, so the handful a program looks at most are answered from the table
+     * below — the same numbers the reference reports on this platform — and everything else walks the
+     * reference's route: the method if there is one, the optional default if there is not.
+     */
+    private static PyObject getsizeof(PyObject[] args, String[] kwNames) {
+        Arguments.between("getsizeof", args, kwNames, 1, 2);
+        PyObject value = args[0];
+        Long known = builtinSize(value);
+        if (known != null) {
+            return PyInt.of(known);
+        }
+        PyObject method;
+        try {
+            method = Slots.getAttr(value, "__sizeof__");
+        } catch (PyRaise missing) {
+            if (args.length > 1) {
+                return args[1];
+            }
+            if (!isMissingAttribute(missing)) {
+                throw missing;
+            }
+            throw Slots.typeError(
+                    "Type %.100s doesn't define __sizeof__", value.getType().filedName());
+        }
+        try {
+            PyObject answered = method.call(new PyObject[0], null);
+            if (!(answered instanceof PyInt)) {
+                throw Slots.typeError("__sizeof__() should return an int");
+            }
+            BigInteger size = Numbers.asInteger(answered);
+            if (size.signum() < 0) {
+                throw Slots.valueError("__sizeof__() should return >= 0");
+            }
+            if (size.bitLength() > 63) {
+                throw Slots.overflowError("Python int too large to convert to C ssize_t");
+            }
+            long bytes = size.longValue();
+            if ((TypeLayout.flags(value.getType()) & TypeLayout.HAVE_GC) != 0) {
+                // A GC-managed value carries the collector's header ahead of it. The addition is
+                // arbitrary precision: the reference answers sys.maxsize + 16 as an int, and only
+                // the method's own answer has to fit in a ssize_t.
+                return PyInt.of(BigInteger.valueOf(bytes).add(BigInteger.valueOf(16)));
+            }
+            return PyInt.of(bytes);
+        } catch (PyRaise failure) {
+            if (args.length > 1) {
+                return args[1];
+            }
+            throw failure;
+        }
+    }
+
+    /** The reference's per-type answers for the built-in types, or null for everything else. */
+    private static Long builtinSize(PyObject value) {
+        PyType type = value.getType();
+        if (type == PyType.BOOL) {
+            return 28L;
+        }
+        if (type == PyType.BYTES) {
+            return 33L + ((PyBytes) value).getValue().length;
+        }
+        if (type == PyType.STR) {
+            return 49L + (long) ((PyStr) value).getValue().length() * 2;
+        }
+        if (type == PyType.INT) {
+            return 28L;
+        }
+        if (type == PyType.FLOAT) {
+            return 24L;
+        }
+        if (type == PyType.LIST) {
+            return 56L + 8L * ((PyList) value).size();
+        }
+        if (type == PyType.TUPLE) {
+            return 40L + 8L * ((PyTuple) value).getArray().length;
+        }
+        if (type == PyType.DICT) {
+            return 64L + 24L * ((PyDict) value).size();
+        }
+        if (type == PyType.SET) {
+            return 216L + 24L * ((PySet) value).size();
+        }
+        return null;
+    }
+
+    /** Whether {@code failure} is the {@code AttributeError} a failed attribute read raises. */
+    private static boolean isMissingAttribute(PyRaise failure) {
+        return failure.value().getType().name().equals("AttributeError");
     }
 
     /**

@@ -544,7 +544,7 @@ final class WarningsModule {
         }
     }
 
-    private static void deprecate(String message) {
+    static void deprecate(String message) {
         PyObject warnings = warningsModule();
         Slots.call(Slots.getAttr(warnings, "warn"),
                 new PyObject[] {PyStr.of(message), builtin("DeprecationWarning")}, null);

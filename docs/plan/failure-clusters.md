@@ -38,7 +38,7 @@
 | 6 | POSIX/os 运行时 API 缺口 | 9 | 4% | `test_posix`（25）、`test_os`（22）、`test_file_eintr`（18） | `os.spawnv`/`device_encoding`/`reload_environ`/`truncate`、`select.poll`、`os.dup2`、`signal.raise_signal`、`os.times_result`、`_path_splitroot_ex` 等未实现 |
 | 7 | 引用计数/弱引用/确定性终结 | 9 | 4% | `test_gc`（41）、`test_weakref`（40）、`test_memoryview`（20） | JVM 无引用计数：`sys.getrefcount` 未实现、弱引用/代理提前失效、`__del__`/生成器 `close()` 无确定时点、CPython 的 tuple/对象复用不可观察 |
 | 8 | 子进程与解释器 flag | 9 | 4% | `test_c_locale_coercion`（54）、`test_cmd_line`（49）、`test_support`（41） | `Process return code` 与参考不符、`preexec_fn` 不支持、`-X utf8`/`-X dev` 未实现、`sys.executable` 身份、venv/ensurepip 子进程链路 |
-| 9 | `sys`/`platform` 与构建元数据 | 9 | 4% | `test_array`（56）、`test_sys`（34）、`test_platform`（33） | `sys.getsizeof`、`int_info`、`_git`、`orig_argv`、`_stdlib_dir` 与 `platform` 依赖的构建 JSON 未提供 |
+| 9 | `sys`/`platform` 与构建元数据（切片 12 已扫） | 9 | 4% | `test_array`（28）、`test_sys`（18）、`test_platform`（1） | `sys.flags`/`hash_info`/`float_info` 改 structseq、补 `int_info`/`thread_info`、`sys.getsizeof` 逐类型表与 `__sizeof__` 路线、`_stdlib_dir`/`orig_argv`/`_git`/`_is_interned`/`_is_immortal`/`_is_gil_enabled`/`_clear_type_cache`/`_getframemodulename`、`intern` 拒子类已落地；`test_platform` 33E→1E、`test_array` 42E→14E、`test_sys` 23E→5E。余量：`getsizeof` 逐类型精确值、trace/frame、locale、`__del__` 时序与分配上限 |
 | 10 | socket/TLS/网络 | 7 | 3% | `test_socket`（31）、`test_ftplib`（9）、`test_imaplib`（6） | 测试证书 hostname 校验、连接复位、`SOCK_RDM`/`getnameinfo`/`getservbyname` 等 socket 面、服务器 accept 行为 |
 | 11 | typing/PEP 695 类型对象 | 7 | 3% | `test_typing`（431）、`test_type_aliases`（153）、`test_annotationlib`（72） | `object.__new__(typing.TypeVar/ParamSpec/TypeAliasType)` 被拒、Java 内置类型不可下标/不可弱引用，注解求值（PEP 649）与 `ForwardRef` 行为不一致 |
 | 12 | Java 宿主对象协议面 | 6 | 3% | `test_context`（13）、`test_module`（7）、`test_getpass`（5） | 不可子类化/不可调用、缺 `__qualname__`、不支持上下文管理器协议、`__dict__`/`__init_subclass__` 语义 |
@@ -254,8 +254,10 @@
 1. **codecs（3）**：M6-r 切片 1/2 落地注册表/错误回调（`test_codecs` 317→37、
    `test_codeccallbacks` 92→39、`test_sax` 89→3）；切片 4 用参考生成的 CJK 码表补齐
    ISO-2022 全变体，10 个编码/码表套件全部转 OK；余量为 UnicodeError 构造与代理项表示硬墙。
-2. **`sys` 内省面（9）**：`sys.getsizeof`、`int_info`、`orig_argv`、`_git` 是纯数据面，
-   补齐后 `array`/`dict`/`itertools`/`io`/`platform`/`sysconfig` 的阻塞点一起消失。
+2. **`sys` 内省面（9）**：切片 12 已落地 `sys.getsizeof`、五个 structseq、`int_info`、
+   `orig_argv`、`_git`、`_stdlib_dir` 与 `intern`/`_is_interned` 等探针；`test_platform`
+   33E→1E、`test_array` 42E→14E、`test_sys` 23E→5E。余量为 `getsizeof` 逐类型精确值、
+   trace/frame 事件、locale 与 `__del__` 时序。
 3. **`%`-format 整数精度（2 套、6336 条）**：`'%.d' % 1234` 的精度为空/零时按参考输出，
    单点修复即可让 `test_peepholer` 的绝大多数失败消失。
 4. **`array.array` 序列槽（container-iter 内 1452 条）**：补 `sq_length`/`mp_subscript` 后

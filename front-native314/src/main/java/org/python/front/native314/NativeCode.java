@@ -298,6 +298,12 @@ public final class NativeCode extends PyObject implements PyCode {
 
     @Override
     public PyCode newCode(Fields fields) {
+        // `_PyCode_Validate`: an instruction array that is not a whole number of code units cannot be
+        // indexed by unit, which every later read assumes. The reference refuses it here rather than
+        // letting the decoder trip over the trailing byte.
+        if ((fields.code().getValue().length & 1) != 0) {
+            throw Slots.valueError("code: co_code is malformed");
+        }
         if (fields.argCount() < fields.posOnlyArgCount()) {
             throw Slots.valueError("code: co_argcount is smaller than co_posonlyargcount");
         }

@@ -1714,12 +1714,16 @@ public final class Interpreter {
     private static void unpack(Frame frame, int before, int after, boolean starred) {
         PyObject source = frame.pop();
         java.util.List<PyObject> items = new java.util.ArrayList<>();
-        if (source instanceof PyTuple tuple) {
+        // Only an exact tuple or list takes the measured shortcut: a subclass may declare its own
+        // `__iter__`, and CPython's `unpack_iterable` asks the iterator rather than reading the
+        // storage, which is observable (`platform.uname_result` yields six values from five items).
+        if (source.getType() == PyType.TUPLE) {
+            PyTuple tuple = (PyTuple) source;
             for (int i = 0; i < tuple.size(); i++) {
                 items.add(tuple.at(i));
             }
-        } else if (source instanceof PyList list) {
-            items.addAll(list.getItems());
+        } else if (source.getType() == PyType.LIST) {
+            items.addAll(((PyList) source).getItems());
         } else {
             // One `__iter__` call and one only: asking whether the value is iterable and then asking
             // for its iterator would run the method twice, and a profiler watching the two would see
