@@ -7530,3 +7530,22 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `_testcapi`/`_decimal` 可选模块缺失；`test_int` 整体 OK。
   - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
 
+- M6-r 切片 11（哈希与随机化：`test_hash`，2026-12-02）：
+  - SipHash13 按 `Python/pyhash.c` 逐行移植：四字初始状态、每 8 字节一个 `SINGLE_ROUND`
+    （两个 HALF_ROUND，旋转 13/16/32 与 17/21/32）、末块以 `len << 56` 加剩余字节、三次终轮。
+    Java 的 `Long.rotateLeft` 与 C 的无符号移位同解，因此密钥与输入相同即逐位相同。
+  - `_Py_HashSecret` 的 24 字节：`PYTHONHASHSEED=0` 留全零并关闭随机化；其他十进制（含
+    32 位上限）走 `lcg_urandom`——`x = x*214013 + 2531011`，每轮取 `(x >> 16) & 0xff`；
+    未设或 `random` 用 24 字节 `SecureRandom`。`k0`/`k1` 按 `_le64toh` 从秘密前 16 字节读出。
+  - `textHash` 按参考的内部表示取 UCS-1/2/4 字节（非 ASCII 字符是一、二或四字节，不是 UTF-8
+    拼写）；`bytesHash`/`memoryview` 直接用原字节；`hashBuffer` 对空串返回 0（不泄漏密钥），
+    并把 SipHash 的 -1 让到 -2。
+  - `sys.hash_info` 的 `algorithm`/`seed_bits` 改报 `siphash13`/128，`sys.flags.hash_randomization`
+    由 `PyHash.randomized()` 回答；`test_hash` 的 `test_datetime_hash` 因此看到 `date`/
+    `datetime`/`time` 的哈希逐进程变化（它们的 `__hash__` 走 `Py_HashBuffer` 的字节路径）。
+  - 已知偏差（均已在代码具名）：非法 `PYTHONHASHSEED` 在参考里是启动期致命错误，这里因没有
+    配置失败阶段而回落为随机；`any`/`object` 一类地址哈希仍是 JVM 身份哈希，本来不可复现。
+  - 度量：`test_hash` **30 例全过**（`test_hash` 的 `HashTest`/`SipHash`/`HashRandomization`/
+    `test_datetime_hash` 等）。
+  - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
+

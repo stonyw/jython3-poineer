@@ -268,7 +268,8 @@
    转换与弃用告警、`int()` 旧式八进制、rich compare 同一性/decline、列表长度短路、`math` 的
    `trunc/ceil/floor`、`loghelper`、`ldexp`、`comb/perm/factorial`、`pow/fmod/remainder` NaN 传播
    已落地。余下三面按独立特性切片推进：siphash13 + `PYTHONHASHSEED` 随机化与 datetime 字节哈希
-   （`test_hash`）、`_pylong` mock 内部委派（`test_int`，切片 10 已收口，见第 11 条）、
+   （`test_hash`，切片 11 已收口，见第 12 条）、`_pylong` mock 内部委派
+   （`test_int`，切片 10 已收口，见第 11 条）、
    `fma`/`hypot`/`sumprod`/`log2` 精确值/`nextafter(steps=)`/`mtestfile`（`test_math`，切片 9
    已收口，见第 10 条）。
 8. **容器/迭代/序列协议（切片 6 已扫）**：`strftime` 的 C99/BSD 指令（`%C/%F/%G/%g/%V/%D/%T/%R/%r/%k/%l`）
@@ -300,3 +301,9 @@
     `sizeW > 300 && sizeV - sizeW > 150` 的除法。委派发生在字面量校验与位数上限检查之后，
     模块返回值按参考做类型边界检查（`str`、`int`、长度 2 的二元组），错误消息逐字照抄。
     `test_int` 余 5 skip 是可选 C 模块缺失，非缺陷。
+12. **哈希与随机化（M6-r 切片 11，`test_hash` 已 OK）**：`pyhash.c` 的 SipHash13 与 24 字节
+    `_Py_HashSecret` 照抄——`PYTHONHASHSEED=0` 全零并关随机化、数字种子走 `lcg_urandom`、
+    未设/`random` 走系统随机；`str` 用 UCS-1/2/4 内部字节（非 UTF-8），`bytes`/`memoryview`
+    用原字节，空串 0、-1 变 -2；`sys.hash_info` 报 `siphash13`/64/128，`test_datetime_hash`
+    因此看到 date/datetime/time 的哈希逐进程变化。余下是参考设计上不可复现的部分：非法种子
+    （参考启动期致命，此处回落随机）与地址哈希。

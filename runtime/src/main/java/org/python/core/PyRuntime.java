@@ -2169,8 +2169,9 @@ public final class PyRuntime {
      * reports {@code -E}, which keeps {@code PYTHONPATH}, {@code PYTHONHOME} and
      * {@code PYTHONWARNINGS} out of the configuration; {@code isolated}, {@code safe_path} and
      * {@code no_user_site} report {@code -I}, which adds {@code -E} and keeps the first entry off
-     * {@code sys.path}. {@code hash_randomization} is 0 because text hashing is a
-     * deterministic FNV-1a with no per-process seed. {@code optimize} is what {@code -O} or
+     * {@code sys.path}. {@code hash_randomization} is 0 only when {@code PYTHONHASHSEED=0} pinned
+     * the secret to zero; unset, {@code random} and every other seed leave it randomized, which is
+     * what {@link PyHash#randomized()} answers. {@code optimize} is what {@code -O} or
      * {@code -OO} asked for, because the level really does reach the code objects.
      * {@code dev_mode}, {@code safe_path} and {@code isolated} are booleans in the reference.
      *
@@ -2199,7 +2200,7 @@ public final class PyRuntime {
         namespace.set("verbose", PyInt.of(0));
         namespace.set("bytes_warning", PyInt.of(0));
         namespace.set("quiet", PyInt.of(commandLine.quiet() ? 1 : 0));
-        namespace.set("hash_randomization", PyInt.of(0));
+        namespace.set("hash_randomization", PyInt.of(PyHash.randomized() ? 1 : 0));
         namespace.set("isolated", PyInt.of(commandLine.isolated() ? 1 : 0));
         namespace.set("dev_mode", PyBool.of(commandLine.devMode()));
         namespace.set("utf8_mode", PyInt.of(1));
@@ -2218,9 +2219,10 @@ public final class PyRuntime {
      *
      * <p>The numeric members are this runtime's actual constants — {@link PyHash#MODULUS},
      * {@link PyHash#INF}, {@link PyHash#IMAG}, and 0 for NaN — so they answer the same questions the
-     * reference's do. {@code algorithm} names what {@link PyHash} really does rather than the
-     * reference's {@code siphash13}: text hashing here is a deterministic FNV-1a with no per-process
-     * seed, which is why {@code seed_bits} is 0 and {@code cutoff} is 0 as well.
+     * reference's do. {@code algorithm} is the reference's {@code siphash13}: text and byte hashes
+     * run SipHash13 keyed from the same 24-byte secret CPython derives, which is why {@code
+     * seed_bits} is 128. {@code cutoff} is 0, as in a default 64-bit build: no string is short
+     * enough to take the DJBX33A shortcut.
      */
     private static PyNamespace hashInfo() {
         PyNamespace namespace = new PyNamespace();
@@ -2229,9 +2231,9 @@ public final class PyRuntime {
         namespace.set("inf", PyInt.of(PyHash.INF));
         namespace.set("nan", PyInt.of(0));
         namespace.set("imag", PyInt.of(PyHash.IMAG));
-        namespace.set("algorithm", PyStr.of("fnv-1a"));
+        namespace.set("algorithm", PyStr.of("siphash13"));
         namespace.set("hash_bits", PyInt.of(64));
-        namespace.set("seed_bits", PyInt.of(0));
+        namespace.set("seed_bits", PyInt.of(128));
         namespace.set("cutoff", PyInt.of(0));
         return namespace;
     }

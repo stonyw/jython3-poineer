@@ -7,8 +7,14 @@ import java.math.BigInteger;
  *
  * Numeric hashes must match: Python guarantees {@code hash(1) == hash(1.0) == hash(True)}, so a
  * {@code {1: 'a'}} lookup has to find the key written as {@code True}. Text and byte hashes cannot
- * match — CPython seeds SipHash with a per-process random value — so they are deterministic here
- * instead, which makes set iteration order reproducible in tests.
+ * match across runs — CPython seeds SipHash13 with a per-process random value — but their shape is
+ * the reference's: {@link #siphash13} over the bytes of a {@code str}'s internal representation, a
+ * {@code bytes} value, or a {@code memoryview} window, keyed from the 24-byte {@code _Py_HashSecret}.
+ *
+ * <p>The secret is read once, by a static initializer: {@code PYTHONHASHSEED=0} leaves it zero and
+ * turns randomization off, any other number is expanded through the reference's LCG, and an unset
+ * value (or {@code random}) asks the operating system for 24 bytes. Python 3.14 hashes with
+ * SipHash13, which is why {@code sys.hash_info} names that algorithm and reports 128 seed bits.
  */
 public final class PyHash {
 
@@ -112,17 +118,181 @@ public final class PyHash {
         return acc == -1 ? 1546275796L : acc;
     }
 
-    /** Deterministic 64-bit FNV-1a over UTF-8 bytes, for str/bytes. */
-    public static long textHash(String s) {
-        return bytesHash(encodeUtf8(s));
+    // --- the hash secret ---------------------------------------------------------------------
+
+    /** The elements of {@code _Py_HashSecret_t}: {@code k0}, {@code k1}, and the DJBX33A suffix. */
+    private static final long SIPHASH_K0;
+    private static final long SIPHASH_K1;
+    private static final boolean RANDOMIZED;
+
+    static {
+        byte[] secret = new byte[24];
+        boolean randomized = true;
+        String seed = System.getenv("PYTHONHASHSEED");
+        if (seed != null && !seed.isEmpty() && !seed.equals("random")) {
+            Long value = decimalSeed(seed);
+            if (value != null && value == 0) {
+                // `hash_seed == 0` is the one spelling that disables randomization: the secret stays
+                // all zero and `sys.flags.hash_randomization` reports 0.
+                randomized = false;
+            } else if (value != null) {
+                lcgSecret(value, secret);
+            } else {
+                // The reference refuses a malformed seed while reading the configuration; there is
+                // no configuration phase to fail here, so an unusable spelling falls back to random.
+                randomSecret(secret);
+            }
+        } else {
+            randomSecret(secret);
+        }
+        SIPHASH_K0 = littleEndianLong(secret, 0);
+        SIPHASH_K1 = littleEndianLong(secret, 8);
+        RANDOMIZED = randomized;
     }
 
-    public static long bytesHash(byte[] bytes) {
-        long h = 0xcbf29ce484222325L;
-        for (byte b : bytes) {
-            h = (h ^ (b & 0xff)) * 0x100000001b3L;
+    /** Whether {@code sys.flags.hash_randomization} is 1, which it is unless the seed was zero. */
+    public static boolean randomized() {
+        return RANDOMIZED;
+    }
+
+    /** The seed as an unsigned 32-bit decimal, or null when it is not one. */
+    private static Long decimalSeed(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            if (text.charAt(i) < '0' || text.charAt(i) > '9') {
+                return null;
+            }
         }
-        return avoidMinusOne(h);
+        try {
+            long value = Long.parseLong(text);
+            return value <= 0xffffffffL ? value : null;
+        } catch (NumberFormatException overflow) {
+            return null;
+        }
+    }
+
+    /** {@code lcg_urandom}: one byte of the seed expansion per turn of the reference's LCG. */
+    private static void lcgSecret(long seed, byte[] secret) {
+        int x = (int) seed;
+        for (int i = 0; i < secret.length; i++) {
+            x = x * 214013 + 2531011;
+            secret[i] = (byte) ((x >>> 16) & 0xff);
+        }
+    }
+
+    /** The operating system's contribution, which is what an absent seed asks for. */
+    private static void randomSecret(byte[] secret) {
+        new java.security.SecureRandom().nextBytes(secret);
+    }
+
+    /** The little-endian {@code uint64_t} the reference's {@code _le64toh} reads from the secret. */
+    private static long littleEndianLong(byte[] bytes, int offset) {
+        long value = 0;
+        for (int i = 7; i >= 0; i--) {
+            value = (value << 8) | (bytes[offset + i] & 0xff);
+        }
+        return value;
+    }
+
+    // --- SipHash13 ---------------------------------------------------------------------------
+
+    /** {@code siphash13}, transcribed from {@code Python/pyhash.c} with its single round. */
+    private static long siphash13(long k0, long k1, byte[] src, int length) {
+        long v0 = k0 ^ 0x736f6d6570736575L;
+        long v1 = k1 ^ 0x646f72616e646f6dL;
+        long v2 = k0 ^ 0x6c7967656e657261L;
+        long v3 = k1 ^ 0x7465646279746573L;
+        long[] state = {v0, v1, v2, v3};
+
+        int index = 0;
+        int remaining = length;
+        while (remaining >= 8) {
+            long block = littleEndianLong(src, index);
+            index += 8;
+            remaining -= 8;
+            state[3] ^= block;
+            singleRound(state);
+            state[0] ^= block;
+        }
+
+        // The final block is the length in its top byte and the leftover input bytes below it. The
+        // C code copies those bytes into a little-endian zeroed word, which this loop does directly.
+        long last = (long) length << 56;
+        for (int i = 0; i < remaining; i++) {
+            last |= (long) (src[index + i] & 0xff) << (8 * i);
+        }
+        state[3] ^= last;
+        singleRound(state);
+        state[0] ^= last;
+        state[2] ^= 0xff;
+        singleRound(state);
+        singleRound(state);
+        singleRound(state);
+        return (state[0] ^ state[1]) ^ (state[2] ^ state[3]);
+    }
+
+    /**
+     * One {@code SINGLE_ROUND}: two half rounds, each of which adds one lane pair, rotates and
+     * xors, and finishes by rotating the first lane half a word.
+     */
+    private static void singleRound(long[] v) {
+        // HALF_ROUND(v0, v1, v2, v3, 13, 16)
+        v[0] += v[1];
+        v[2] += v[3];
+        v[1] = Long.rotateLeft(v[1], 13) ^ v[0];
+        v[3] = Long.rotateLeft(v[3], 16) ^ v[2];
+        v[0] = Long.rotateLeft(v[0], 32);
+        // HALF_ROUND(v2, v1, v0, v3, 17, 21)
+        v[2] += v[1];
+        v[0] += v[3];
+        v[1] = Long.rotateLeft(v[1], 17) ^ v[2];
+        v[3] = Long.rotateLeft(v[3], 21) ^ v[0];
+        v[2] = Long.rotateLeft(v[2], 32);
+    }
+
+    /**
+     * {@code Py_HashBuffer}: the empty run is zero (so the secret does not leak through it), and
+     * SipHash's own {@code -1} answer is moved to {@code -2} like every other Python hash.
+     */
+    private static long hashBuffer(byte[] data, int length) {
+        if (length == 0) {
+            return 0;
+        }
+        return avoidMinusOne(siphash13(SIPHASH_K0, SIPHASH_K1, data, length));
+    }
+
+    /** {@code hash(str)}: SipHash13 over the bytes of the value's internal representation. */
+    public static long textHash(String s) {
+        if (s.isEmpty()) {
+            return 0;
+        }
+        // CPython stores a string as UCS-1, UCS-2 or UCS-4 and hashes those bytes directly; a
+        // non-ASCII character is therefore one, two or four bytes, not its UTF-8 spelling.
+        int max = 0;
+        int codePoints = 0;
+        for (int i = 0; i < s.length(); ) {
+            int cp = s.codePointAt(i);
+            i += Character.charCount(cp);
+            codePoints++;
+            if (cp > max) {
+                max = cp;
+            }
+        }
+        int kind = max < 0x100 ? 1 : max < 0x10000 ? 2 : 4;
+        byte[] data = new byte[codePoints * kind];
+        int at = 0;
+        for (int i = 0; i < s.length(); ) {
+            int cp = s.codePointAt(i);
+            i += Character.charCount(cp);
+            for (int b = 0; b < kind; b++) {
+                data[at++] = (byte) (cp >> (8 * b));
+            }
+        }
+        return hashBuffer(data, data.length);
+    }
+
+    /** {@code hash(bytes)}: SipHash13 over the bytes themselves. */
+    public static long bytesHash(byte[] bytes) {
+        return hashBuffer(bytes, bytes.length);
     }
 
     /**
