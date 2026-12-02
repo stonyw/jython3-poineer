@@ -235,6 +235,62 @@ public final class PyFileIO extends PyIOStream {
         };
     }
 
+    /** Whether the handle is this stream's to close, which is what {@code closefd} says. */
+    boolean ownsDescriptor() {
+        return closefd;
+    }
+
+    /**
+     * Retire this guard without running it, so a layer above can take the descriptor over.
+     *
+     * <p>A buffered layer's guard flushes the octets still in its store before it closes this
+     * descriptor; it claims the handle by cancelling this guard, exactly as {@link #close()} does.
+     */
+    void cancelFinalizer() {
+        Finalization.Registration guard = finalizer;
+        finalizer = null;
+        if (guard != null) {
+            guard.cancel();
+        }
+    }
+
+    /** Close the descriptor without entering Python, for a guard running on the reaper thread. */
+    void closeDescriptorQuietly() {
+        release(in, out, file, cleanupFd).run();
+    }
+
+    /**
+     * Hand the octets a buffered writer still held to this descriptor, after that writer was collected.
+     *
+     * <p>This is {@code _bufferedwriter_flush_unlocked}'s rewind arithmetic without the Python: the
+     * accepted octets start at {@code from} in the caller's store, and the descriptor has to move back
+     * to where they belong before they are written. When {@code rawPos} is known it is the descriptor
+     * position that corresponds to {@code pos}; when it is not, the buffer's own {@code pos} is the
+     * only anchor. A pipe has no position to move, so its octets go to the descriptor as they are.
+     */
+    void writePending(byte[] store, int from, int to, int pos, long rawPos) {
+        if (to <= from) {
+            return;
+        }
+        byte[] octets = Arrays.copyOfRange(store, from, to);
+        try {
+            if (file != null) {
+                long current = file.getFilePointer();
+                long rewind = (rawPos >= 0 ? rawPos - pos : 0) + (pos - from);
+                long target = current - rewind;
+                if (target >= 0 && target != current) {
+                    file.seek(target);
+                }
+                file.write(octets);
+            } else if (out != null) {
+                out.write(octets);
+                out.flush();
+            }
+        } catch (IOException ignored) {
+            // The owner is gone; a descriptor the JVM already lost has nobody to report to.
+        }
+    }
+
     @Override
     boolean closedFlag() {
         return closed;
@@ -492,11 +548,7 @@ public final class PyFileIO extends PyIOStream {
     public PyObject close() {
         // Cancelling first means a concurrent collection cannot also close what this call is about
         // to close; the guard and close() claim the same descriptor.
-        Finalization.Registration guard = finalizer;
-        finalizer = null;
-        if (guard != null) {
-            guard.cancel();
-        }
+        cancelFinalizer();
         // The base class's body flushes first and re-raises a failure — but the descriptor still has to
         // be let go and `closed` still has to become true, which is what the reference's close does.
         PyRaise flushFailure = null;

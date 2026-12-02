@@ -49,6 +49,25 @@ public final class PyBufferedReader extends PyIOStream {
 
     private volatile PyObject descriptor;
 
+    /**
+     * The accepted octets, in a form the guard can read after this object is gone.
+     *
+     * <p>The write buffer lives here as well as in the fields below because a cleanup may not
+     * capture its owner: the guard holds this holder and the raw descriptor, never this object.
+     * {@link #leave()} refreshes it whenever a row gives the lock back, so the copy is current at
+     * the moment the object becomes unreachable.
+     */
+    private final PendingWrite pending = new PendingWrite();
+
+    /**
+     * The guard that flushes the store and closes the descriptor when this layer is collected
+     * without {@code close()}, or null when the raw is not a descriptor this runtime owns.
+     *
+     * <p>CPython's {@code _io} types do this in {@code __del__}: flush, then close the raw. A guard
+     * is the part of that which needs no object, so it is what this runtime can honour.
+     */
+    private Finalization.Registration finalizer;
+
     /** {@code self->buffer_size}, which every blockful below is measured in. */
     private int bufferSize;
 
@@ -125,6 +144,7 @@ public final class PyBufferedReader extends PyIOStream {
         this.readable = readable;
         this.writable = writable;
         initializeStore(bufferSize);
+        arm();
     }
 
     /**
@@ -158,6 +178,7 @@ public final class PyBufferedReader extends PyIOStream {
         writeEnd = -1;
         rawPos = 0;
         absPos = -1;
+        pending.clear();
     }
 
     /**
@@ -243,12 +264,36 @@ public final class PyBufferedReader extends PyIOStream {
                 || getType().matches(PyType.BUFFERED_RANDOM);
         initializeStore(size);
         initialized = true;
+        arm();
         // `_buffered_init` asks the descriptor where it is and remembers the answer, clearing the
         // failure when the descriptor has no tell — that cached answer is `RAW_TELL` from then on.
         try {
             rawTell();
         } catch (PyRaise notSeekable) {
             absPos = -1;
+        }
+    }
+
+    /**
+     * Take the descriptor under this layer's guard, or give it back.
+     *
+     * <p>Only a raw descriptor this runtime owns is guarded: the three streams the interpreter
+     * builds have {@code closefd=False} and must outlive any collection. A raw written in Python is
+     * left alone too — its cleanup would have to run Python, which a guard cannot do. What the guard
+     * buys over the raw's own is the flush: the octets accepted by {@code write} and not yet handed
+     * over are lost if the descriptor is closed first, so this layer claims the descriptor and
+     * flushes through {@link PendingWrite} before closing it.
+     */
+    private void arm() {
+        Finalization.Registration previous = finalizer;
+        finalizer = null;
+        if (previous != null) {
+            previous.cancel();
+        }
+        pending.stop();
+        if (writable && descriptor instanceof PyFileIO file && file.ownsDescriptor()) {
+            pending.start(file);
+            finalizer = Finalization.register(this, pending);
         }
     }
 
@@ -290,6 +335,9 @@ public final class PyBufferedReader extends PyIOStream {
 
     /** {@code LEAVE_BUFFERED}. */
     private void leave() {
+        // The row is over, so this is the state a guard would have to reproduce: refresh the copy it
+        // holds before the object can become unreachable.
+        pending.capture(store, writePos, writeEnd, pos, rawPos, writable);
         owner = null;
         lock.unlock();
     }
@@ -1008,6 +1056,13 @@ public final class PyBufferedReader extends PyIOStream {
     private PyObject detach() {
         held();
         Slots.call(Slots.getAttr(this, "flush"), new PyObject[0], null);
+        // The descriptor is the caller's now, so this guard must not flush or close it later.
+        Finalization.Registration guard = finalizer;
+        finalizer = null;
+        if (guard != null) {
+            guard.cancel();
+        }
+        pending.stop();
         detached = true;
         return descriptor;
     }
@@ -1015,6 +1070,14 @@ public final class PyBufferedReader extends PyIOStream {
     /** {@code buffer.close()}: flush first, then the descriptor, and the descriptor closes either way. */
     @Override
     public PyObject close() {
+        // Cancelling before the flush means a concurrent collection cannot also close the descriptor;
+        // the guard and this call claim the same resource.
+        Finalization.Registration guard = finalizer;
+        finalizer = null;
+        if (guard != null) {
+            guard.cancel();
+        }
+        pending.stop();
         held();
         boolean wasClosed;
         enter();
@@ -1474,5 +1537,72 @@ public final class PyBufferedReader extends PyIOStream {
             return "<_io." + typeName + ">";
         }
         return "<_io." + typeName + " name=" + Slots.repr(name) + ">";
+    }
+
+    /**
+     * The write buffer in a form a guard may hold: the store, the two cursors and the raw descriptor.
+     *
+     * <p>The cleanup a collection runs may not capture the object it belongs to, or that object would
+     * never become unreachable. This holder is the part of the state the flush needs, refreshed by
+     * {@link #leave()} at the end of every locked row. Its {@link #run()} claims the descriptor from
+     * the raw layer's own guard, hands over whatever {@code write} accepted and has not written, and
+     * only then closes the descriptor — the order CPython's {@code __del__} gives the three layers.
+     */
+    private static final class PendingWrite implements Runnable {
+
+        private volatile byte[] store;
+        private volatile int writePos;
+        private volatile int writeEnd = -1;
+        private volatile int pos;
+        private volatile long rawPos;
+        private volatile boolean writable;
+        private volatile PyFileIO raw;
+
+        /** Take a descriptor over, so a later collection flushes and closes it. */
+        void start(PyFileIO target) {
+            raw = target;
+        }
+
+        /** Give the descriptor back, for a {@code close()} or {@code detach()} that already ran. */
+        void stop() {
+            raw = null;
+            writeEnd = -1;
+            store = null;
+        }
+
+        /** {@code initializeStore} emptied the buffer, so there is nothing a guard could hand over. */
+        void clear() {
+            writeEnd = -1;
+            store = null;
+        }
+
+        void capture(byte[] store, int writePos, int writeEnd, int pos, long rawPos, boolean writable) {
+            this.store = store;
+            this.writePos = writePos;
+            this.writeEnd = writeEnd;
+            this.pos = pos;
+            this.rawPos = rawPos;
+            this.writable = writable;
+        }
+
+        @Override
+        public void run() {
+            PyFileIO target = raw;
+            raw = null;
+            if (target == null) {
+                return;
+            }
+            // This layer owns the descriptor now, so the raw's own guard must not close it first —
+            // which would drop the octets still in the store.
+            target.cancelFinalizer();
+            try {
+                byte[] octets = store;
+                if (writable && octets != null && writeEnd > writePos) {
+                    target.writePending(octets, writePos, writeEnd, pos, rawPos);
+                }
+            } finally {
+                target.closeDescriptorQuietly();
+            }
+        }
     }
 }

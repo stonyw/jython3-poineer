@@ -7277,4 +7277,21 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 已知偏差：`__del__` 的确定性终结仍未做（资源 guard 不复活对象，Java `finalize()`/`Cleaner`
     不承诺时机且后者不能复活）；缓冲写流被 GC 时只关 fd 不 flush；`os.open` 的 Fds 槽、`mmap`、
     `select`、`subprocess` 管道待复用 guard。
+- M6-q 切片 2（缓冲写 flush + 其余所有者复查，2026-12-02）：
+  - `PyBufferedReader` 的写状态拆进 `PendingWrite`（store/cursors/raw 强引用），`leave()` 在每行
+    结束时刷新，guard 才能在不捕获 owner 的前提下读到写缓冲；`close()`/`detach()` 先取消 guard，
+    `initialize()` 重新指向 raw 时重新武装。
+  - guard 顺序与 CPython `_io` 的 `__del__` 相同：`raw.cancelFinalizer()` → `writePending()` 按
+    `flush_unlocked` 的回退算术交还八位组 → `closeDescriptorQuietly()`；`PyFileIO` 新增
+    `ownsDescriptor`/`cancelFinalizer`/`closeDescriptorQuietly`/`writePending`，全部不跑 Python。
+  - 只在 `writable && raw instanceof PyFileIO && closefd` 时注册：标准流（`closefd=False`）和
+    Python raw 不注册，避免 `hasLive()` 永真和 reaper 线程进入解释器。
+  - 探针：二进制/文本层写后丢弃、`seek(0)` 改写后丢弃、300 KiB 写后丢弃、显式 `close()`、
+    append 模式全部保留完整内容（此前最后一块丢失）。
+  - 其余资源所有者复查结论：`os.open` 返回 `int`（CPython 同样靠 `os.close`，不是缺口）；
+    `mmap` 复用 `Fds` 槽且依赖 JVM 解除映射，没有独立 fd；`select.select()` 的 `Selector` 每次
+    调用即关；`subprocess` 管道由 `io.open(fd, closefd=True)` 的 `PyFileIO` guard 覆盖；
+    `ssl` 随 socket guard。
+  - weakref 回调与 asyncgen finalizer 复查：都需要跑 Python 代码，不能在 reaper 线程；仍只在
+    `gc.collect()` 末尾 drain，`Weakref` 的类注释保留这一偏差，本轮不加新轮询点。
 
