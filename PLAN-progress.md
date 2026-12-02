@@ -7412,4 +7412,37 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     Tehran/Bogota/Winnipeg 历史换时，12）、`_datetime` 扩展模块卸载/子解释器（5）、
     `sys.getsizeof`/GC 计数/`__del__` 确定时点（refcount 边界：`free_after_iterating`、`sort`
     键析构、dict 迭代中变更）、迭代器结果元组按引用计数复用（分配伪影，6）。
+- M6-r 切片 7（第 1 簇：编译期诊断/警告面，2026-12-02；检查点）：
+  - 编译期预处理改为所有编译入口都跑：`Native314AstParser` 原先只在 `PyCF_OPTIMIZED_AST` 下调用
+    `AstOptimizer.fold`，现按参考 `new_compiler` 对普通 `compile()` 也折叠（`__debug__`、docstring、
+    match 字面量、`%` 格式化）。`AstOptimizer` 的模块/交互语句体先换成可变列表再原地折叠，解析产物
+    的不可变列表不再抛异常。由此暴露并修：`Compiler.formattedValue`/`compileInterpolation` 把
+    `format_spec` 当 `JoinedStr` 编译，`%s` 折叠出的裸 `Constant` 因此变成空说明符（`%-20s` 丢宽度）；
+    改为按参考 `codegen_formatted_value` 走表达式分派，`embedding` 的 39 个语料失败随之清零。
+  - 交互模式（`single`）按 `single_compound_stmt NEWLINE` 收口：只有复合语句最后消费的终结符是
+    分词器在输入末尾伪造的空 `NEWLINE` 才拒绝；真实换行与 `DEDENT` 都算合法。实测与 3.14.10 一致：
+    `if 1: pass` 拒绝、`if 1: pass\n`/`if 1: pass\n\n` 接受、块 suite 带不带尾换行都接受；
+    `DONT_IMPLY_DEDENT` 仍由既有的 `incompleteInteractive` 分支处理。doctest 的
+    `def f(): pass\n` 恢复可编译，`def __debug__(): pass` 两条实现同报 `cannot assign to __debug__`。
+  - `~False` 不再在编译期折叠：`eval_const_unaryop` 对布尔操作数拒绝 `UNARY_INVERT`，
+    保留 `LOAD_CONST False` + `UNARY_INVERT`，运行时发 `DeprecationWarning` 且值为 -1；
+    `~5`、`-0.0`、`-True` 等数值折叠保持。
+  - 解析器补齐专用文案：链式赋值里的 `yield` 报 `cannot assign to yield expression`（裸
+    `yield = 1` 仍是 `assignment to yield expression not possible`）、`from x import y,` 报
+    `trailing comma not allowed without surrounding parentheses`、条件表达式缺 `else` 报
+    `expected 'else' after 'if' expression`。
+  - `compile(..., optimize=...)` 的整型转换从 `asIndex` 改为 `cInteger`：`2**40` 与参考同报
+    `OverflowError`，`True`/`-2`/`2.5` 的接受/拒绝面不变。
+  - 编译期告警按 (行号, 文案) 去重：参考在预处理阶段对每个 AST 节点只发一次，而代码生成会为
+    `finally` 展开路径重复生成同一节点，去重后 `SyntaxWarning` 不再成对出现。
+    `sys.settrace(None)` 后再装钩子重新计入活跃线程（`Tracing` 的槽位用 `PyNone` 表示显式关闭）。
+  - 度量（`exec-census` 口径的 `-m unittest test.<name>`）：第 1 簇 20 套中 14 套转 OK——
+    `test_patma` 66→OK、`test_source_encoding` 46→OK、`test_grammar` 19→OK、
+    `test_type_comments` 14→OK、`test_codeop` 13→OK、`test_named_expressions` 8→OK、
+    `test_string_literals` 5→OK、`test_flufl` 4→OK，`test_bool`/`test_future_stmt`/`test_index`/
+    `test_keywordonlyarg`/`test_utf8source`/`test_tstring` 各 1→OK；余 6 套：
+    `test_compile` 69→45 块、`test_syntax` 26→1、`test_warnings` 6→3、`test_positional_only_arg`
+    4→1、`test_eof` 3→1、`test_univnewlines` 1→1。余量集中在字节码/位置元数据（`co_code`、
+    peephole、`co_linetable`、`co_consts` 排序）与 `tracemalloc`/终结时序，非语法诊断面。
+  - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
 

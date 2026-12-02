@@ -63,7 +63,11 @@ abstract class ParserExpr extends Peg {
             if (isName("if")) {
                 advance();
                 Ast test = disjunction();
-                expectWord("else");
+                if (!eatWord("else")) {
+                    // `invalid_expression`: the reference names the missing 'else' rather than
+                    // reporting a bare syntax error.
+                    throw error("SyntaxError", "expected 'else' after 'if' expression", tok());
+                }
                 if (startsStatement()) {
                     throw error("SyntaxError",
                             "expected expression after 'else', but statement is given", tok());

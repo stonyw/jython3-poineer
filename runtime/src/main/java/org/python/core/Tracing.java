@@ -160,7 +160,9 @@ final class Tracing {
             }
             state.trace = PyNone.INSTANCE;
         } else if (Slots.isCallable(function)) {
-            if (state.trace == null) {
+            // `PyNone` in the slot is an explicit `settrace(None)`, so installing a hook after one
+            // switches this thread from inactive to active again and must be counted.
+            if (state.trace == null || state.trace == PyNone.INSTANCE) {
                 traceCount++;
             }
             state.trace = function;

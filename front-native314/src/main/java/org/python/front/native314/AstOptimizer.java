@@ -37,8 +37,11 @@ final class AstOptimizer {
 
     private static Ast foldTop(Ast node, State state) {
         switch (node.kind()) {
-            case "Module" -> foldBody(list(node.field("body")), state);
-            case "Interactive" -> foldEach(list(node.field("body")), state);
+            case "Module" -> foldBody(node, "body", state);
+            case "Interactive" -> {
+                List<Object> body = mutable(node, "body");
+                foldEach(body, state);
+            }
             case "Expression" -> node.setFieldValue(indexOf(node, "body"),
                     foldAny((Ast) node.field("body"), state));
             default -> {
@@ -57,7 +60,7 @@ final class AstOptimizer {
                     String name = node.fieldName(i);
                     Object value = node.fieldValue(i);
                     if (name.equals("body")) {
-                        foldBody(list(value), state);
+                        foldBody(node, "body", state);
                     } else {
                         node.setFieldValue(i, foldValue(value, state));
                     }
@@ -72,8 +75,12 @@ final class AstOptimizer {
      * A statement list that may own a docstring. The removal happens before the statements are
      * folded, exactly like {@code astfold_body}; a one-statement body keeps a {@code pass} where the
      * docstring was so the body does not come out empty.
+     *
+     * <p>The list is replaced by a mutable copy first: a parsed tree may hold an immutable list,
+     * while the folding pass edits the body in place.
      */
-    private static void foldBody(List<Object> stmts, State state) {
+    private static void foldBody(Ast owner, String field, State state) {
+        List<Object> stmts = mutable(owner, field);
         boolean docstring = isDocstring(stmts);
         if (docstring && state.optimize() >= 2) {
             Ast first = (Ast) stmts.get(0);
@@ -486,7 +493,7 @@ final class AstOptimizer {
             return foldAny(child, state);
         }
         if (value instanceof List<?>) {
-            List<Object> list = list(value);
+            List<Object> list = new ArrayList<>((List<Object>) value);
             for (int i = 0; i < list.size(); i++) {
                 Object item = list.get(i);
                 if (item instanceof Ast child) {
@@ -496,6 +503,13 @@ final class AstOptimizer {
             return list;
         }
         return value;
+    }
+
+    /** Replaces {@code owner}'s {@code field} with a mutable copy of its statement list. */
+    private static List<Object> mutable(Ast owner, String field) {
+        List<Object> copy = new ArrayList<>(list(owner.field(field)));
+        owner.setFieldValue(indexOf(owner, field), copy);
+        return copy;
     }
 
     private static void foldEach(List<Object> nodes, State state) {

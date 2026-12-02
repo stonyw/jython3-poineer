@@ -180,11 +180,20 @@ public final class Parser extends ParserExpr {
         return args;
     }
 
-    private List<Object> interactive() {        if (type() == Tokens.ENDMARKER) {
+    private List<Object> interactive() {
+        if (type() == Tokens.ENDMARKER) {
             throw Fail.INSTANCE;
         }
         List<Object> body = statement();
         int terminator = pos - 1;
+        if (body.size() == 1 && body.get(0) instanceof Ast node && isCompound(node.kind())
+                && endsOnFabricatedNewline(terminator)) {
+            // `single_compound_stmt NEWLINE`: an inline suite consumes the only NEWLINE on its line.
+            // The tokenizer fabricates that NEWLINE when the input does not end in one, so it is
+            // empty; a real newline (or a closing DEDENT) leaves the rule the NEWLINE it needs.
+            // `def f(): pass` is refused while `def f(): pass\n` is accepted.
+            throw Fail.INSTANCE;
+        }
         while (type() == Tokens.NEWLINE) {
             advance();
         }
@@ -198,6 +207,15 @@ public final class Parser extends ParserExpr {
             throw multipleStatements(terminator);
         }
         return body;
+    }
+
+    /** Whether the statement ended on the empty {@code NEWLINE} the tokenizer makes at end of input. */
+    private boolean endsOnFabricatedNewline(int terminator) {
+        if (terminator < 0) {
+            return true;
+        }
+        Token last = toks[terminator];
+        return last.type() == Tokens.NEWLINE && last.string().isEmpty();
     }
 
     /**
@@ -1034,7 +1052,12 @@ public final class Parser extends ParserExpr {
             return at(Ast.node("Continue"), saved);
         }
         if (isName("yield")) {
-            return at(Ast.node("Expr", "value", yieldExpr()), saved);
+            Ast yielded = yieldExpr();
+            if (isOp("=")) {
+                throw locatedError("SyntaxError",
+                        "assignment to yield expression not possible", yielded);
+            }
+            return at(Ast.node("Expr", "value", yielded), saved);
         }
         return at(Ast.node("Expr", "value", starExpressions()), saved);
     }
@@ -1119,8 +1142,28 @@ public final class Parser extends ParserExpr {
             throw Fail.INSTANCE;
         }
         Ast value = annotatedRhs();
+        if (isOp("=")) {
+            // The grammar stopped collecting targets because the part just parsed as the value is
+            // not a target (`x = y = True = z = 3`, `x = y = yield = 1`). The reference reports the
+            // first such target, not a bare syntax error.
+            ParseError refusal = invalidChainedTarget(value);
+            if (refusal != null) {
+                throw refusal;
+            }
+        }
         return at(Ast.node("Assign", "targets", targets, "value", value,
                 "type_comment", null), start);
+    }
+
+    /** The refusal for a chained-assignment element that cannot be stored into, if any. */
+    private ParseError invalidChainedTarget(Ast value) {
+        if (value.kind().equals("Yield") || value.kind().equals("YieldFrom")) {
+            // `invalid_assignment`: the chained spelling names the refusal differently from a bare
+            // `yield = 1`, whose message is "assignment to yield expression not possible".
+            return locatedError("SyntaxError", "cannot assign to yield expression", value);
+        }
+        Ast leaf = invalidTarget(value);
+        return leaf == null ? null : cannotAssignError(exprName(leaf), leaf);
     }
 
     private Ast annAssign() {
@@ -1330,10 +1373,10 @@ public final class Parser extends ParserExpr {
             names = List.of(at(Ast.node("alias", "name", "*", "asname", null), star));
         } else if (isOp("(")) {
             advance();
-            names = importAsNames();
+            names = importAsNames(true);
             expectOp(")");
         } else {
-            names = importAsNames();
+            names = importAsNames(false);
         }
         if (level == 0 && "__future__".equals(module)) {
             for (Object alias : names) {
@@ -1347,16 +1390,23 @@ public final class Parser extends ParserExpr {
                 "level", level), start);
     }
 
-    private List<Object> importAsNames() {
+    private List<Object> importAsNames(boolean parenthesized) {
         List<Object> names = new ArrayList<>();
         names.add(alias());
         while (isOp(",")) {
-            int saved = mark();
+            int comma = mark();
             advance();
             if (isOp(")") || type() == Tokens.NEWLINE) {
+                if (!parenthesized) {
+                    // `from x import y,` outside parentheses is refused; the reference names the
+                    // trailing comma rather than the line it ends.
+                    throw error("SyntaxError",
+                            "trailing comma not allowed without surrounding parentheses",
+                            toks[comma]);
+                }
                 break;
             }
-            reset(saved);
+            reset(comma);
             advance();
             names.add(alias());
         }

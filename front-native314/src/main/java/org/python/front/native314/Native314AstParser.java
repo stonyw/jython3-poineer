@@ -110,6 +110,9 @@ public final class Native314AstParser implements AstParser {
     /** {@code PyCF_OPTIMIZED_AST}'s own bit; see {@code compile.h}. */
     static final int OPTIMIZED_AST = 32768;
 
+    /** {@code PyCF_ONLY_AST}; the request answers a tree rather than a code object. */
+    static final int ONLY_AST = 1024;
+
     /** {@code PyCF_TYPE_COMMENTS}; the tokenizer keeps comments only for this request. */
     static final int TYPE_COMMENTS = 4096;
 
@@ -170,7 +173,11 @@ public final class Native314AstParser implements AstParser {
         if ((flags & TYPE_COMMENTS) != 0 && "exec".equals(mode)) {
             attachTypeComments(source, tree, fileName, featureVersion);
         }
-        if ((flags & OPTIMIZED_AST) != 0) {
+        if ((flags & OPTIMIZED_AST) != 0
+                || (flags & ONLY_AST) == 0) {
+            // `ast.parse` folds only when an optimization level is asked for, but every compiling
+            // entry point runs `_PyAST_Preprocess` before building the symbol table (`new_compiler`),
+            // so a plain `compile()` already folds `__debug__`, docstrings and match literals.
             AstOptimizer.fold(tree, Math.max(optimize, 0), false);
         }
         if ((flags & TYPE_COMMENTS) != 0 && "exec".equals(mode)) {

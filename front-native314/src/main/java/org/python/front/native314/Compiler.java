@@ -697,6 +697,9 @@ public final class Compiler {
     /** Where {@code SyntaxWarning}s go, or {@code null} when the caller does not collect them. */
     private List<CompileWarning> warnings;
 
+    /** The warnings already emitted, keyed by line and text so duplicated bodies report once. */
+    private final Set<String> reportedWarnings = new HashSet<>();
+
     /** Whether {@code from __future__ import annotations} turns every annotation into text. */
     private boolean futureAnnotations;
 
@@ -849,6 +852,12 @@ public final class Compiler {
 
     /** Appends one warning at {@code node}'s first line, as {@code warnings} reports it. */
     private void warning(Ast node, String message) {
+        // The reference raises these once per AST node from its pre-processing pass. Code generation
+        // duplicates some bodies (a `finally` block is emitted again for the unwinding path), so the
+        // same node would otherwise report twice; a set keyed by position and text keeps one copy.
+        if (!reportedWarnings.add(node.lineno() + "\u0000" + message)) {
+            return;
+        }
         if (warnings != null) {
             warnings.add(new CompileWarning("SyntaxWarning", message, node.lineno()));
         }
@@ -6078,8 +6087,11 @@ public final class Compiler {
         }
         Ast specification = ast(node.field("format_spec"));
         if (specification != null) {
+            // `codegen_interpolation` visits the specification as an expression. It is a
+            // `JoinedStr` in a parsed f-string but a bare `Constant` in the tree `%`-formatting
+            // folds to, and only the expression dispatch compiles both.
             exprDepth = base + 2;
-            joinedStr(specification);
+            expression(specification);
             builder.at(node);
             argument |= 1;
         }
@@ -6100,8 +6112,10 @@ public final class Compiler {
         if (specification == null) {
             builder.emit(Opcodes.FORMAT_SIMPLE);
         } else {
+            // `codegen_formatted_value` visits the specification as an expression; see
+            // `compileInterpolation` for why a bare `Constant` must reach that dispatch too.
             exprDepth = base + 1;
-            joinedStr(specification);
+            expression(specification);
             exprDepth = base;
             builder.at(node);
             builder.emit(Opcodes.FORMAT_WITH_SPEC);
@@ -6119,9 +6133,21 @@ public final class Compiler {
     }
 
     private void unary(Ast node) {
-        expression(ast(node.field("operand")));
+        Ast operand = ast(node.field("operand"));
+        String kind = str(ast(node.field("op")).kind());
+        if (operand.kind().equals("Constant")) {
+            // `fold_unaryop`: a numeric literal under a unary sign becomes one constant. The sign
+            // matters for zero, so `-0.0` must reach the pool as a negative zero.
+            PyObject folded = foldUnaryConstant(kind, operand.field("value"));
+            if (folded != null) {
+                builder.at(node);
+                builder.emit(Opcodes.LOAD_CONST, builder.addConst(folded));
+                return;
+            }
+        }
+        expression(operand);
         builder.at(node);
-        switch (str(ast(node.field("op")).kind())) {
+        switch (kind) {
             case "USub" -> builder.emit(Opcodes.UNARY_NEGATIVE);
             case "Invert" -> builder.emit(Opcodes.UNARY_INVERT);
             case "Not" -> {
@@ -6130,6 +6156,44 @@ public final class Compiler {
             }
             case "UAdd" -> builder.emit(Opcodes.CALL_INTRINSIC_1, INTRINSIC_UNARY_POSITIVE);
             default -> throw refuse(node, "unary operator " + ast(node.field("op")).kind());
+        }
+    }
+
+    /** {@code fold_unaryop}: the value of a unary sign applied to a numeric constant, else null. */
+    private static PyObject foldUnaryConstant(String kind, Object value) {
+        switch (kind) {
+            case "USub":
+                if (value instanceof BigInteger integer) {
+                    return PyInt.of(integer.negate());
+                }
+                if (value instanceof Double floating) {
+                    return PyFloat.of(-floating);
+                }
+                if (value instanceof Ast.Complex complex) {
+                    return PyComplex.of(-complex.real(), -complex.imag());
+                }
+                return null;
+            case "UAdd":
+                if (value instanceof BigInteger integer) {
+                    return PyInt.of(integer);
+                }
+                if (value instanceof Double floating) {
+                    return PyFloat.of(floating);
+                }
+                if (value instanceof Ast.Complex complex) {
+                    return PyComplex.of(complex.real(), complex.imag());
+                }
+                return null;
+            case "Invert":
+                if (value instanceof BigInteger integer) {
+                    return PyInt.of(integer.not());
+                }
+                // `eval_const_unaryop` refuses to fold `~bool`: the runtime emits the DeprecationWarning
+                // there, and folding here would lose it (`~False` must stay `LOAD_CONST False` plus
+                // `UNARY_INVERT`).
+                return null;
+            default:
+                return null;
         }
     }
 

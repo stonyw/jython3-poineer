@@ -1800,7 +1800,7 @@ final class Builtins {
                         : "compile() mode must be 'exec', 'eval' or 'single'");
             }
         }
-        int optimize = Numbers.asIndex(given[5]).intValue();
+        int optimize = Numbers.cInteger(given[5]);
         if (optimize < -1 || optimize > 2) {
             throw Slots.valueError("compile(): invalid optimize value");
         }
