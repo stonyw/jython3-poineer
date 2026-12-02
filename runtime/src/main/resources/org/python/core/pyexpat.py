@@ -97,6 +97,7 @@ class xmlparser:
     specified_attributes = False
     namespace_prefixes = False
     buffer_size = 8192
+    intern = None
 
     def __setattr__(self, name, value):
         # expat's type has a fixed set of writable names: the callbacks and the
@@ -107,6 +108,11 @@ class xmlparser:
                             % type(name).__name__)
         if name in _FLAGS:
             object.__setattr__(self, name, bool(value))
+        elif name == 'intern':
+            # expat's `intern` slot: a dict the parser files its names in.  This
+            # reader already interns handler names globally, so the value is only
+            # kept for callers that expect to read it back.
+            object.__setattr__(self, name, value)
         elif name == 'buffer_size':
             if isinstance(value, float):
                 raise TypeError("'float' object cannot be interpreted as an integer")
@@ -206,13 +212,14 @@ class xmlparser:
         for name in _FLAGS:
             setattr(sub, name, getattr(self, name))
         sub.buffer_size = self.buffer_size
+        sub.intern = self.intern
         return sub
 
 
 XMLParserType = xmlparser
 
 
-def ParserCreate(encoding=None, namespace_separator=None):
+def ParserCreate(encoding=None, namespace_separator=None, *, intern=None):
     if not isinstance(namespace_separator, str):
         if namespace_separator is not None:
             raise TypeError(
@@ -229,4 +236,5 @@ def ParserCreate(encoding=None, namespace_separator=None):
     parser = xmlparser()
     parser._id = _jy3_new(encoding, namespace_separator, True)
     parser._separator = namespace_separator
+    parser.intern = intern
     return parser

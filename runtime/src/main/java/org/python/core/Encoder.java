@@ -1,6 +1,7 @@
 package org.python.core;
 
 import java.io.ByteArrayOutputStream;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Set;
@@ -249,8 +250,13 @@ final class Encoder {
         BACKSLASHREPLACE,
         SURROGATEESCAPE,
         SURROGATEPASS,
-        NAMEREPLACE
+        NAMEREPLACE,
+        /** A function {@code codecs.register_error} filed, called with the exception object. */
+        CUSTOM
     }
+
+    /** The handler a name picks: one of the eight fast paths, or a registered function. */
+    private record Chosen(Handler handler, PyObject callable) {}
 
     /** How a codec decides which characters it can write, and how it writes the ones it can. */
     private enum Kind {
@@ -474,7 +480,12 @@ final class Encoder {
     /** {@code s.encode(encoding, errors)} and {@code bytes(s, encoding, errors)}: the same call. */
     static PyBytes encode(String text, String encoding, String errors) {
         if (!knows(encoding)) {
-            return registered(text, encoding, errors);
+            PyObject info = CodecsModule.lookup(encoding);
+            if (!Slots.truth(info.getAttr("_is_text_encoding"))) {
+                throw Slots.lookupError("'" + encoding
+                        + "' is not a text encoding; use codecs.encode() to handle arbitrary codecs");
+            }
+            return registered(info, text, encoding, errors);
         }
         if (codec(encoding).equals("utf_7")) {
             // UTF-7 is the one codec here with a mode that outlives a character: a run of characters it
@@ -615,16 +626,15 @@ final class Encoder {
                 unit += Character.charCount(codePoint);
                 continue;
             }
-            Handler handler = named(errors);
+            Chosen handler = named(errors);
             int stop = unit;
             int end = at;
             do {
                 stop += Character.charCount(text.codePointAt(stop));
                 end++;
             } while (codec.collects && stop < text.length() && codec.refuses(text.codePointAt(stop)));
-            handled(codec, handler, text, out, unit, stop, at, end);
-            unit = stop;
-            at = end;
+            unit = handled(codec, handler, text, out, unit, stop, at, end);
+            at = text.codePointCount(0, unit);
         }
         return out.toByteArray();
     }
@@ -633,28 +643,43 @@ final class Encoder {
      * What one handler answers for the run of characters at {@code [from, to)} of the text and
      * {@code [start, stop)} of the code points.
      */
-    private static void handled(
+    private static int handled(
             Codec codec,
-            Handler handler,
+            Chosen chosen,
             String text,
             ByteArrayOutputStream out,
             int from,
             int to,
             long start,
             long stop) {
-        switch (handler) {
+        switch (chosen.handler()) {
             case STRICT -> throw Slots.unicodeEncode(codec.reported, text, start, stop, codec.reason);
-            case IGNORE -> {}
+            case IGNORE -> {
+                return to;
+            }
             case REPLACE -> {
                 for (int unit = from; unit < to; ) {
                     unit += Character.charCount(text.codePointAt(unit));
                     codec.write(out, '?');
                 }
+                return to;
             }
-            case BACKSLASHREPLACE -> write(codec, out, text, from, to, true, false);
-            case XMLCHARREFREPLACE -> write(codec, out, text, from, to, false, true);
-            case NAMEREPLACE -> writeNames(codec, out, text, from, to);
-            case SURROGATEESCAPE -> escape(codec, out, text, from, to, start, stop);
+            case BACKSLASHREPLACE -> {
+                write(codec, out, text, from, to, true, false);
+                return to;
+            }
+            case XMLCHARREFREPLACE -> {
+                write(codec, out, text, from, to, false, true);
+                return to;
+            }
+            case NAMEREPLACE -> {
+                writeNames(codec, out, text, from, to);
+                return to;
+            }
+            case SURROGATEESCAPE -> {
+                escape(codec, out, text, from, to, start, stop);
+                return to;
+            }
             case SURROGATEPASS -> {
                 if (!codec.carriesSurrogates()) {
                     // surrogatepass asks the encoding whether it is one of the utf family that carries a
@@ -666,8 +691,88 @@ final class Encoder {
                     unit += Character.charCount(codePoint);
                     codec.write(out, codePoint);
                 }
+                return to;
+            }
+            case CUSTOM -> {
+                return custom(codec, chosen.callable(), text, out, start, stop);
             }
         }
+        throw new AssertionError(chosen.handler());
+    }
+
+    /**
+     * What a {@code codecs.register_error} function answers for the run at {@code [start, stop)} of the
+     * code points: {@code (replacement, new position)}, the position counted in code points the way
+     * {@code PyUnicode_GET_LENGTH} counts them. A {@code str} replacement is encoded again through the
+     * same codec with {@code strict}, which is what {@code PyUnicode_AsEncodedString(replacement,
+     * encoding, NULL)} does; a {@code bytes} replacement is written as it stands.
+     */
+    private static int custom(
+            Codec codec,
+            PyObject handler,
+            String text,
+            ByteArrayOutputStream out,
+            long start,
+            long stop) {
+        PyRaise error = Slots.unicodeEncode(codec.reported, text, start, stop, codec.reason);
+        PyObject answer = Slots.call(handler, new PyObject[] {error.value()}, null);
+        if (!(answer instanceof PyTuple tuple) || tuple.getArray().length != 2) {
+            throw Slots.typeError(
+                    "encoding error handler must return (str/bytes, int) tuple");
+        }
+        PyObject[] pair = tuple.getArray();
+        BigInteger position = Numbers.asInteger(pair[1]);
+        if (position == null) {
+            throw Slots.typeError(
+                    "encoding error handler must return (str/bytes, int) tuple");
+        }
+        int length = text.codePointCount(0, text.length());
+        long resume = position.longValue();
+        if (resume < 0) {
+            resume += length;
+        }
+        if (resume < 0 || resume > length) {
+            throw Slots.indexError("position %d from error handler out of bounds", resume);
+        }
+        if (pair[0] instanceof PyBytes replacement) {
+            // A bytes replacement is copied as it stands, but a wide codec needs whole code units.
+            int width =
+                    switch (codec.kind()) {
+                        case UTF16 -> 2;
+                        case UTF32 -> 4;
+                        default -> 1;
+                    };
+            if (replacement.getValue().length % width != 0) {
+                throw error;
+            }
+            out.writeBytes(replacement.getValue());
+        } else if (pair[0] instanceof PyStr replacement) {
+            String value = replacement.getValue();
+            boolean asciiOnly = switch (codec.kind()) {
+                case UTF8, UTF16, UTF32 -> true;
+                default -> false;
+            };
+            for (int unit = 0; unit < value.length(); ) {
+                int codePoint = value.codePointAt(unit);
+                unit += Character.charCount(codePoint);
+                if (asciiOnly ? codePoint > 0x7F : codec.refuses(codePoint)) {
+                    // The reference refuses a replacement the codec cannot spell by re-raising the
+                    // original error over the original text, not by blaming the replacement.
+                    throw error;
+                }
+                codec.write(out, codePoint);
+            }
+        } else {
+            throw Slots.typeError(
+                    "encoding error handler must return (str/bytes, int) tuple");
+        }
+        int at = 0;
+        int unit = 0;
+        while (at < resume) {
+            unit += Character.charCount(text.codePointAt(unit));
+            at++;
+        }
+        return unit;
     }
 
     /** The escapes or the character references of a run, written as text and then encoded. */
@@ -857,8 +962,8 @@ final class Encoder {
      * <p>The refusal clips the name the way {@code "%.400s"} does, so a handler named with 405 characters is
      * complained about with the first 400 of them; {@code unknown encoding} below carries no such clip.
      */
-    private static Handler named(String errors) {
-        return switch (errors) {
+    private static Chosen named(String errors) {
+        Handler builtIn = switch (errors) {
             case "strict" -> Handler.STRICT;
             case "ignore" -> Handler.IGNORE;
             case "replace" -> Handler.REPLACE;
@@ -867,8 +972,12 @@ final class Encoder {
             case "surrogateescape" -> Handler.SURROGATEESCAPE;
             case "surrogatepass" -> Handler.SURROGATEPASS;
             case "namereplace" -> Handler.NAMEREPLACE;
-            default -> throw Slots.lookupError("unknown error handler name '" + clipped(errors) + "'");
+            default -> null;
         };
+        if (builtIn != null) {
+            return new Chosen(builtIn, null);
+        }
+        return new Chosen(Handler.CUSTOM, ErrorHandlers.lookup(errors));
     }
 
     /** {@code %.400s}: how much of a handler's name the registry's complaint carries. */
@@ -908,10 +1017,16 @@ final class Encoder {
      * which is how {@code idna} and the other pure-Python codecs reach {@code str.encode}. The encoder
      * answers bytes or {@code (bytes, length)}, and both are accepted as the reference accepts them.
      */
-    private static PyBytes registered(String text, String encoding, String errors) {
-        PyObject info = CodecsModule.lookup(encoding);
-        PyObject answer = info.getAttr("encode")
-                .call(new PyObject[] {PyStr.of(text), PyStr.of(errors)}, null);
+    private static PyBytes registered(
+            PyObject info, String text, String encoding, String errors) {
+        PyObject answer;
+        try {
+            answer = info.getAttr("encode")
+                    .call(new PyObject[] {PyStr.of(text), PyStr.of(errors)}, null);
+        } catch (PyRaise failure) {
+            CodecsModule.annotate(failure, "encoding", encoding);
+            throw failure;
+        }
         PyObject bytes = answer instanceof PyTuple
                 ? Slots.getItem(answer, PyInt.of(0))
                 : answer;
@@ -928,7 +1043,7 @@ final class Encoder {
      * character that is not ASCII is punctuation rather than a letter, which is what makes {@code é} worth
      * nothing in an encoding name.
      */
-    private static String normalize(String encoding) {
+    static String normalize(String encoding) {
         StringBuilder name = new StringBuilder(encoding.length());
         boolean punct = false;
         for (int at = 0; at < encoding.length(); at++) {

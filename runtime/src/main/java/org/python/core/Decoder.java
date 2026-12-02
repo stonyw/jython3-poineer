@@ -1,5 +1,6 @@
 package org.python.core;
 
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
@@ -49,8 +50,14 @@ final class Decoder {
         SURROGATEPASS,
 
         /** {@code xmlcharrefreplace} and {@code namereplace}, which have nothing to say about octets. */
-        REFUSED
+        REFUSED,
+
+        /** A function {@code codecs.register_error} filed, called with the exception object. */
+        CUSTOM
     }
+
+    /** The handler a name picks: one of the eight fast paths, or a registered function. */
+    private record Chosen(Handler handler, PyObject callable) {}
 
     /** What a handler gives back: the text it writes, and the octet the walk resumes at. */
     private record Answer(String text, int resume) {}
@@ -70,10 +77,17 @@ final class Decoder {
     /** {@code b.decode(encoding, errors)} and {@code str(b, encoding, errors)}: the same call. */
     static String decode(byte[] data, String encoding, String errors) {
         if (data.length == 0) {
+            // The reference answers the empty run before it reads the encoding name at all, which the
+            // DecoderTest pins with b"".decode("nope").
             return "";
         }
         if (!Encoder.knows(encoding)) {
-            return registered(data, encoding, errors);
+            PyObject info = CodecsModule.lookup(encoding);
+            if (!Slots.truth(info.getAttr("_is_text_encoding"))) {
+                throw Slots.lookupError("'" + encoding
+                        + "' is not a text encoding; use codecs.decode() to handle arbitrary codecs");
+            }
+            return registered(info, data, encoding, errors);
         }
         StringBuilder out = new StringBuilder(data.length);
         switch (Encoder.codec(encoding)) {
@@ -106,10 +120,16 @@ final class Decoder {
      * which is how {@code idna} and the other pure-Python codecs reach {@code bytes.decode}. The decoder
      * answers a string or {@code (str, length)}, and both are accepted as the reference accepts them.
      */
-    private static String registered(byte[] data, String encoding, String errors) {
-        PyObject info = CodecsModule.lookup(encoding);
-        PyObject answer = info.getAttr("decode")
-                .call(new PyObject[] {PyBytes.wrap(data), PyStr.of(errors)}, null);
+    private static String registered(
+            PyObject info, byte[] data, String encoding, String errors) {
+        PyObject answer;
+        try {
+            answer = info.getAttr("decode")
+                    .call(new PyObject[] {PyBytes.wrap(data), PyStr.of(errors)}, null);
+        } catch (PyRaise failure) {
+            CodecsModule.annotate(failure, "decoding", encoding);
+            throw failure;
+        }
         PyObject text = answer instanceof PyTuple
                 ? Slots.getItem(answer, PyInt.of(0))
                 : answer;
@@ -703,7 +723,7 @@ final class Decoder {
     private static int rawHexEscape(
             StringBuilder out, String errors, String reported, byte[] data, int at, int kind) {
         int width = kind == 'u' ? 4 : 8;
-        int value = 0;
+        long value = 0;
         int end = at + 2;
         while (end < at + 2 + width) {
             if (end >= data.length) {
@@ -719,7 +739,7 @@ final class Decoder {
         if (value > 0x10FFFF) {
             return handled(errors, reported, data, out, at, end, "\\Uxxxxxxxx out of range");
         }
-        out.appendCodePoint(value);
+        out.appendCodePoint((int) value);
         return end;
     }
 
@@ -763,7 +783,7 @@ final class Decoder {
     private static int hexEscape(
             StringBuilder out, String errors, String reported, byte[] data, int at, int kind) {
         int width = kind == 'x' ? 2 : kind == 'u' ? 4 : 8;
-        int value = 0;
+        long value = 0;
         int end = at + 2;
         while (end < at + 2 + width) {
             if (end >= data.length) {
@@ -779,7 +799,7 @@ final class Decoder {
         if (value > 0x10FFFF) {
             return handled(errors, reported, data, out, at, end, "illegal Unicode character");
         }
-        out.appendCodePoint(value);
+        out.appendCodePoint((int) value);
         return end;
     }
 
@@ -862,13 +882,13 @@ final class Decoder {
      * replace} writes a {@code ?} per character.
      */
     private static Answer answer(
-            Handler handler,
+            Chosen chosen,
             String reported,
             byte[] data,
             int start,
             int stop,
             String reason) {
-        switch (handler) {
+        switch (chosen.handler()) {
             case STRICT:
                 throw Slots.unicodeDecode(reported, data, start, stop, reason);
             case IGNORE:
@@ -894,8 +914,57 @@ final class Decoder {
             case REFUSED:
                 throw Slots.typeError(
                     "don't know how to handle UnicodeDecodeError in error callback");
+            case CUSTOM:
+                return custom(chosen.callable(), reported, data, start, stop, reason);
         }
-        throw new AssertionError(handler);
+        throw new AssertionError(chosen.handler());
+    }
+
+    /**
+     * What a {@code codecs.register_error} function answers for the octets at {@code [start, stop)}:
+     * {@code (replacement text, new position)}, the position counted in octets.
+     */
+    private static Answer custom(
+            PyObject handler,
+            String reported,
+            byte[] data,
+            int start,
+            int stop,
+            String reason) {
+        PyRaise error = Slots.unicodeDecode(reported, data, start, stop, reason);
+        PyObject answer = Slots.call(handler, new PyObject[] {error.value()}, null);
+        if (!(answer instanceof PyTuple tuple) || tuple.getArray().length != 2) {
+            throw Slots.typeError(
+                    "decoding error handler must return (str, int) tuple");
+        }
+        PyObject[] pair = tuple.getArray();
+        BigInteger position = Numbers.asInteger(pair[1]);
+        if (position == null || !(pair[0] instanceof PyStr text)) {
+            throw Slots.typeError(
+                    "decoding error handler must return (str, int) tuple");
+        }
+        // A handler may replace UnicodeDecodeError.object with a longer buffer, and the reference then
+        // continues reading that buffer from the position it answered (unicode_decode_call_errorhandler_writer
+        // copies the bytes variables back).  Without this the repeated-position test loops for ever.
+        PyObject object = error.value().getAttr("object");
+        if (!(object instanceof PyBytes octets)) {
+            throw Slots.typeError("UnicodeError 'object' attribute must be bytes");
+        }
+        byte[] input = octets.getValue();
+        long resume = position.longValue();
+        if (resume < 0) {
+            resume += input.length;
+        }
+        if (resume < 0 || resume > input.length) {
+            throw Slots.indexError("position %d from error handler out of bounds", resume);
+        }
+        if (!Arrays.equals(input, data)) {
+            String tail = decode(
+                    Arrays.copyOfRange(input, (int) resume, input.length),
+                    resolvable(reported), "strict");
+            return new Answer(text.getValue() + tail, data.length);
+        }
+        return new Answer(text.getValue(), (int) resume);
     }
 
     /**
@@ -966,6 +1035,19 @@ final class Decoder {
         return new Answer(String.valueOf((char) ch), start + width);
     }
 
+    /**
+     * The encoding a refusal reports is sometimes not the name {@code codecs.lookup} answers to:
+     * {@code unicode-escape} complains as {@code unicodeescape}. An error handler that swaps the buffer
+     * asks this runtime to read it again, and that second read needs the resolvable spelling.
+     */
+    private static String resolvable(String reported) {
+        return switch (reported) {
+            case "unicodeescape" -> "unicode_escape";
+            case "rawunicodeescape" -> "raw_unicode_escape";
+            default -> reported;
+        };
+    }
+
     /** A byte that may stand in the second, third or fourth place of a UTF-8 sequence. */
     private static boolean isContinuation(int octet) {
         return (octet & 0xC0) == 0x80;
@@ -990,8 +1072,8 @@ final class Decoder {
     }
 
     /** The registry's answer to a handler name: the six it answers for octets, and the two it does not. */
-    private static Handler named(String errors) {
-        return switch (errors) {
+    private static Chosen named(String errors) {
+        Handler builtIn = switch (errors) {
             case "strict" -> Handler.STRICT;
             case "ignore" -> Handler.IGNORE;
             case "replace" -> Handler.REPLACE;
@@ -999,8 +1081,11 @@ final class Decoder {
             case "surrogateescape" -> Handler.SURROGATEESCAPE;
             case "surrogatepass" -> Handler.SURROGATEPASS;
             case "xmlcharrefreplace", "namereplace" -> Handler.REFUSED;
-            default -> throw Slots.lookupError(
-                    "unknown error handler name '" + Encoder.clipped(errors) + "'");
+            default -> null;
         };
+        if (builtIn != null) {
+            return new Chosen(builtIn, null);
+        }
+        return new Chosen(Handler.CUSTOM, ErrorHandlers.lookup(errors));
     }
 }

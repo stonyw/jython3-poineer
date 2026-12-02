@@ -274,6 +274,20 @@ final class MultibyteCodecModule {
                         Slots.setAttr(args[0], "linebuffer", PyNone.INSTANCE);
                         return PyNone.INSTANCE;
                     }));
+            // CPython's MultibyteStreamReader.read takes None to mean "everything"; the inherited
+            // codecs.StreamReader.read does not, and the stdlib's own multibytecodec test calls it that
+            // way.  The rest of the reading is left to codecs.StreamReader in the MRO.
+            namespace.put(PyStr.interned("read"), PyNativeFunction.method("read", (args, kwNames) -> {
+                PyObject self = args[0];
+                PyObject size = args.length > 1 ? args[1] : PyNone.INSTANCE;
+                if (args.length > 2) {
+                    throw Slots.typeError("read() takes at most 1 argument (2 given)");
+                }
+                if (size == PyNone.INSTANCE) {
+                    size = PyInt.of(-1);
+                }
+                return Slots.call(inherited(self, "read"), new PyObject[] {size}, null);
+            }));
             streamReaderType = Classes.declare("MultibyteStreamReader",
                     PyTuple.of(PyType.OBJECT), namespace, PyType.TYPE, new PyObject[0], null);
         }
@@ -296,6 +310,33 @@ final class MultibyteCodecModule {
                     PyTuple.of(PyType.OBJECT), namespace, PyType.TYPE, new PyObject[0], null);
         }
         return streamWriterType;
+    }
+
+    /**
+     * The next {@code name} in {@code self}'s order after the multibyte base, bound to {@code self}.
+     *
+     * <p>A method declared on {@link #streamReaderType()} has to reach past itself to the
+     * {@code codecs.StreamReader} the concrete encoding modules also inherit; walking the MRO by hand
+     * starts at the first type after this one so the lookup cannot come back to this method.
+     */
+    private static PyObject inherited(PyObject self, String name) {
+        PyType type = self.getType();
+        boolean after = false;
+        for (PyType candidate : type.mro()) {
+            if (candidate == streamReaderType) {
+                after = true;
+                continue;
+            }
+            if (!after) {
+                continue;
+            }
+            PyObject member = Specials.declared(candidate, name);
+            if (member != null) {
+                return Descriptors.get(member, self, candidate);
+            }
+        }
+        throw Slots.attributeError("'%s' object has no attribute '%s'",
+                type.name(), name);
     }
 
     private static PyDict baseNamespace(String name) {

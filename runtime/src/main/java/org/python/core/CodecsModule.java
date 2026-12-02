@@ -59,21 +59,25 @@ final class CodecsModule {
         module.set("__doc__", PyStr.of(DOC));
         PyRuntime.markBuiltIn(module, "_codecs");
 
-        module.set("encode", PyNativeFunction.positional("encode", args -> {
-            Arguments.between("encode", args, null, 1, 3);
-            String encoding = args.length > 1 ? Numbers.asText(args[1]) : "utf-8";
-            String errors = args.length > 2 ? Numbers.asText(args[2]) : "strict";
-            if (!(args[0] instanceof PyStr text)) {
-                throw Slots.typeError("argument should be a str object, not '%s'",
-                        args[0].getType().filedName());
+        String[] codecArguments = {"obj", "encoding", "errors"};
+        PyObject[] codecDefaults = {PyStr.of("utf-8"), PyStr.of("strict")};
+        module.set("encode", new PyNativeFunction("encode", (args, kwNames) -> {
+            PyObject[] values = Arguments.parameters(
+                    "encode", args, kwNames, codecArguments, codecDefaults, 0);
+            if (values[0] == null) {
+                throw Slots.typeError("encode() missing required argument 'obj' (pos 1)");
             }
-            return Encoder.encode(text.getValue(), encoding, errors);
+            return codecEncode(values[0], Numbers.asText(values[1]),
+                    Numbers.asText(values[2]));
         }));
-        module.set("decode", PyNativeFunction.positional("decode", args -> {
-            Arguments.between("decode", args, null, 1, 3);
-            String encoding = args.length > 1 ? Numbers.asText(args[1]) : "utf-8";
-            String errors = args.length > 2 ? Numbers.asText(args[2]) : "strict";
-            return PyStr.of(Decoder.decode(octets(args[0]), encoding, errors));
+        module.set("decode", new PyNativeFunction("decode", (args, kwNames) -> {
+            PyObject[] values = Arguments.parameters(
+                    "decode", args, kwNames, codecArguments, codecDefaults, 0);
+            if (values[0] == null) {
+                throw Slots.typeError("decode() missing required argument 'obj' (pos 1)");
+            }
+            return codecDecode(values[0], Numbers.asText(values[1]),
+                    Numbers.asText(values[2]));
         }));
         module.set("lookup", PyNativeFunction.positional("lookup", args -> {
             Arguments.exactlyOne("lookup", args, null);
@@ -81,12 +85,23 @@ final class CodecsModule {
         }));
         module.set("register", PyNativeFunction.positional("register", args -> {
             Arguments.exactlyOne("register", args, null);
+            if (args[0] instanceof PyNone || !Slots.isCallable(args[0])) {
+                throw Slots.typeError("argument must be callable");
+            }
             SEARCHES.add(args[0]);
             return PyNone.INSTANCE;
         }));
         module.set("unregister", PyNativeFunction.positional("unregister", args -> {
             Arguments.exactlyOne("unregister", args, null);
-            SEARCHES.remove(args[0]);
+            // CPython's PyCodec_Unregister compares the function by identity: a search function with an
+            // eager __eq__ (unittest.mock.Mock is the one the stdlib's own test registers) must not take
+            // the place of an earlier entry.
+            for (int at = 0; at < SEARCHES.size(); at++) {
+                if (SEARCHES.get(at) == args[0]) {
+                    SEARCHES.remove(at);
+                    break;
+                }
+            }
             return PyNone.INSTANCE;
         }));
         module.set("register_error", new PyNativeFunction("register_error", (args, kwNames) -> {
@@ -472,14 +487,34 @@ final class CodecsModule {
         }
     }
 
-    /** {@code codecs.lookup}: the seventeen first, then the registered search functions. */
+    /**
+     * {@code codecs.lookup}: the registered search functions first, then the seventeen.
+     *
+     * <p>CPython's registry is built the same way: {@code encodings} registers the search function that
+     * knows every codec module, so a built-in name is answered by the module (and therefore carries its
+     * {@code streamreader}, {@code streamwriter} and incremental classes). The hardcoded seventeen are
+     * only the fallback for a runtime booted without a stdlib, where
+     * {@link #loadEncodings()} registers nothing.
+     *
+     * <p>The name handed to a search function is normalized the way {@code _PyCodec_Lookup} does it:
+     * lowercased, with every run of punctuation folded into one underscore, except for the dot that
+     * names a codec module.
+     */
     static PyObject lookup(String name) {
         loadEncodings();
+        String normalized = Encoder.normalize(name);
+        for (PyObject search : SEARCHES) {
+            PyObject answer =
+                    Slots.call(search, new PyObject[] {PyStr.of(normalized)}, null);
+            if (answer != PyNone.INSTANCE) {
+                return asCodecInfo(answer);
+            }
+        }
         String canonical = null;
         try {
             canonical = Encoder.codec(name);
         } catch (PyRaise unknown) {
-            // Not one of the seventeen: a search function may still know it, so fall through.
+            // Not one of the seventeen: a dotted name may still name a module.
         }
         if (canonical != null) {
             for (String[] codec : CODECS) {
@@ -488,17 +523,60 @@ final class CodecsModule {
                 }
             }
         }
-        for (int at = SEARCHES.size() - 1; at >= 0; at--) {
-            PyObject answer = SEARCHES.get(at).call(new PyObject[] {PyStr.of(name)}, null);
-            if (answer != PyNone.INSTANCE) {
-                return asCodecInfo(answer);
-            }
-        }
         if (name.indexOf('.') >= 0) {
             return asCodecInfo(PyRuntime.importModule(name).getAttr("getregentry")
                     .call(new PyObject[0], null));
         }
         throw Slots.lookupError("unknown encoding: " + name);
+    }
+
+    /**
+     * {@code _codecs.encode}: call the registered encoder and answer its first item.
+     *
+     * <p>The reference does not require a str: a search function may register a codec for a type of its
+     * own, and {@code codecs.encode(None, name)} is the weakness the stdlib's tests pin. Only a value
+     * that fails inside the encoder is refused, and the exception then carries the "encoding with ..."
+     * note the reference attaches.
+     */
+    private static PyObject codecEncode(PyObject value, String encoding, String errors) {
+        PyObject info = lookup(encoding);
+        PyObject answer;
+        try {
+            answer = Slots.call(info.getAttr("encode"),
+                    new PyObject[] {value, PyStr.of(errors)}, null);
+        } catch (PyRaise failure) {
+            annotate(failure, "encoding", encoding);
+            throw failure;
+        }
+        return firstOf("encoder", answer);
+    }
+
+    /** {@code _codecs.decode}: the decoder's side of {@link #codecEncode}. */
+    private static PyObject codecDecode(PyObject value, String encoding, String errors) {
+        PyObject info = lookup(encoding);
+        PyObject answer;
+        try {
+            answer = Slots.call(info.getAttr("decode"),
+                    new PyObject[] {value, PyStr.of(errors)}, null);
+        } catch (PyRaise failure) {
+            annotate(failure, "decoding", encoding);
+            throw failure;
+        }
+        return firstOf("decoder", answer);
+    }
+
+    /** The first item of the {@code (object, integer)} pair a codec answers. */
+    private static PyObject firstOf(String codec, PyObject answer) {
+        if (!(answer instanceof PyTuple tuple) || tuple.getArray().length != 2) {
+            throw Slots.typeError("%s must return a tuple (object, integer)", codec);
+        }
+        return tuple.getArray()[0];
+    }
+
+    /** {@code _PyErr_FormatNote}: the sentence a failed codec call hangs on its exception. */
+    static void annotate(PyRaise failure, String operation, String encoding) {
+        failure.value().appendNote(
+                operation + " with '" + encoding + "' codec failed");
     }
 
     /**
@@ -535,24 +613,25 @@ final class CodecsModule {
                 PyStr.of(display));
     }
 
-    /** A search function may answer with a {@code CodecInfo} or with the items one is built from. */
+    /**
+     * A search function must answer with a four-item tuple ({@code None} means "not mine").
+     *
+     * <p>A subclass of {@code tuple} — the {@code codecs.CodecInfo} the stdlib's own search function
+     * returns — is handed back as it is, because that object's attribute dictionary is what carries
+     * {@code name}, {@code streamreader} and the rest. A plain tuple is dressed in the built-in
+     * {@code CodecInfo} so the caller can still read those names.
+     */
     private static PyObject asCodecInfo(PyObject answer) {
-        if (answer.getType() == PyType.TUPLE) {
-            PyObject[] items = ((PyTuple) answer).getArray();
-            if (items.length < 2) {
-                throw Slots.typeError(
-                        "codec search functions must return 4-tuples");
-            }
-            PyObject streamreader = items.length > 2 ? items[2] : PyNone.INSTANCE;
-            PyObject streamwriter = items.length > 3 ? items[3] : PyNone.INSTANCE;
-            PyObject name = items.length > 6 ? items[6] : PyNone.INSTANCE;
-            return new PyCodecInfo(
-                    new PyObject[] {items[0], items[1], streamreader, streamwriter},
-                    items.length > 4 ? items[4] : PyNone.INSTANCE,
-                    items.length > 5 ? items[5] : PyNone.INSTANCE,
-                    name);
+        if (!(answer instanceof PyTuple tuple) || tuple.getArray().length != 4) {
+            throw Slots.typeError("codec search functions must return 4-tuples");
         }
-        return answer;
+        if (tuple.getType() != PyType.TUPLE) {
+            return tuple;
+        }
+        PyObject[] items = tuple.getArray();
+        return new PyCodecInfo(
+                new PyObject[] {items[0], items[1], items[2], items[3]},
+                PyNone.INSTANCE, PyNone.INSTANCE, PyNone.INSTANCE);
     }
 
     // --- the per-codec functions ---------------------------------------------------------------------

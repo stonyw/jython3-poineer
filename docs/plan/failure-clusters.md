@@ -32,7 +32,7 @@
 |---|---|---|---|---|---|
 | 1 | 编译期诊断/警告面 | 20 | 9% | `test_compile`（69）、`test_patma`（66）、`test_source_encoding`（46） | `SyntaxWarning`/`DeprecationWarning` 不触发、`SyntaxError` 缺失或文案不符（t-string 混用、位置参数、pattern matching、`type_comments`、源码编码） |
 | 2 | 容器/迭代/序列协议 | 16 | 7% | `test_datetime`（2311）、`test_itertools`（24）、`test_dict`（6） | `array.array` 缺 C 序列槽（`bisect` 报 “not a sequence”）、迭代器缺 `__iter__`、容器变更检测与 `__contains__`/`sort` 语义；`test_datetime` 的其余块是 `ZoneInfoTest` 历史时区偏移与 `strftime` 差异（与 time-locale 簇同源） |
-| 3 | codec 注册表与编码表 | 13 | 6% | `test_codecs`（311）、`test_codeccallbacks`（92）、`test_sax`（89） | `CodecInfo.streamreader/streamwriter` 为 `None`，`codecs.open/getreader/getwriter` 全挂；CJK 多字节表与自定义 error handler 也有缺口 |
+| 3 | codec 注册表与编码表 | 13 | 6% | `test_codecs`（71）、`test_codeccallbacks`（39）、`test_sax`（3） | 注册表已改为先问搜索函数（M6-r 切片 1），`CodecInfo.streamreader/streamwriter` 与自定义 error handler 已落地；余量集中在 ISO-2022 变体与 CJK 多字节表缺口 |
 | 4 | CPython 私有/内部 API 不可见 | 11 | 5% | `test_traceback`（144）、`test_monitoring`（87）、`test_opcache`（71） | `_testcapi`/`_testinternalcapi`/`_testbuffer` 未提供，`_opcode.stack_effect`、`sys.monitoring` 事件表、子解释器 `_interpreters` 无对应实现 |
 | 5 | 数值/比较/哈希语义 | 10 | 5% | `test_complex`（24）、`test_hash`（14）、`test_int`（12） | int/float/complex/fractions/math 的边界与类型转换（`int(memoryview)`）、`hash` 已知值表、rich comparison 递归 |
 | 6 | POSIX/os 运行时 API 缺口 | 9 | 4% | `test_posix`（25）、`test_os`（22）、`test_file_eintr`（18） | `os.spawnv`/`device_encoding`/`reload_environ`/`truncate`、`select.poll`、`os.dup2`、`signal.raise_signal`、`os.times_result`、`_path_splitroot_ex` 等未实现 |
@@ -208,7 +208,7 @@
 
 1. **编译期诊断/警告面（20）**：`test_compile`(69)、`test_patma`(66)、`test_source_encoding`(46)、`test_syntax`(26)、`test_grammar`(19)、`test_type_comments`(14)、`test_codeop`(13)、`test_named_expressions`(8)、`test_warnings`(6)、`test_string_literals`(5)、`test_flufl`(4)、`test_positional_only_arg`(4)、`test_eof`(3)、`test_bool`(1)、`test_future_stmt`(1)、`test_index`(1)、`test_keywordonlyarg`(1)、`test_univnewlines`(1)、`test_utf8source`(1)、`test_tstring`(未解析)
 2. **容器/迭代/序列协议（16）**：`test_datetime`(2311)、`test_itertools`(24)、`test_dict`(6)、`test_shelve`(12)、`test_defaultdict`(10)、`test_set`(10)、`test_tuple`(7)、`test_iterlen`(5)、`test_list`(3)、`test_dictviews`(2)、`test_contains`(1)、`test_deque`(1)、`test_range`(1)、`test_sort`(1)、`test_userdict`(1)、`test_userlist`(1)
-3. **codec 注册表与编码表（13）**：`test_codecs`(311)、`test_codeccallbacks`(92)、`test_sax`(89)、`test_codecencodings_iso2022`(56)、`test_codecencodings_jp`(43)、`test_codecencodings_cn`(21)、`test_multibytecodec`(19)、`test_codecencodings_kr`(17)、`test_codecencodings_hk`(6)、`test_codecmaps_jp`(6)、`test_codecencodings_tw`(5)、`test_codecmaps_cn`(2)、`test_codecmaps_tw`(1)
+3. **codec 注册表与编码表（13）**：`test_codecs`(71)、`test_codeccallbacks`(39)、`test_sax`(3)、`test_codecencodings_iso2022`(52)、`test_codecencodings_jp`(30)、`test_codecencodings_cn`(10)、`test_multibytecodec`(18)、`test_codecencodings_kr`(11)、`test_codecencodings_hk`(6)、`test_codecmaps_jp`(6)、`test_codecencodings_tw`(2)、`test_codecmaps_cn`(2)、`test_codecmaps_tw`(1)（M6-r 切片 1 后）
 4. **CPython 私有/内部 API 不可见（11）**：`test_traceback`(144)、`test_monitoring`(87)、`test_opcache`(71)、`test_concurrent_futures`(9)、`test_compiler_codegen`(5)、`test_optimizer`(5)、`test_compiler_assemble`(3)、`test__opcode`(2)、`test_ast`(2)、`test_capi`(2)、`test_fileutils`(未解析)
 5. **数值/比较/哈希语义（10）**：`test_complex`(24)、`test_hash`(14)、`test_int`(12)、`test_operator`(12)、`test_float`(9)、`test_fractions`(6)、`test_compare`(4)、`test_math`(1)、`test_numeric_tower`(1)、`test_richcmp`(1)
 6. **POSIX/os 运行时 API 缺口（9）**：`test_posix`(25)、`test_os`(22)、`test_file_eintr`(18)、`test_structseq`(13)、`test_signal`(12)、`test__osx_support`(3)、`test_posixpath`(3)、`test_select`(3)、`test_selectors`(2)
@@ -225,7 +225,7 @@
 17. **I/O 与 buffer 协议（5）**：`test_io`(123)、`test_fileio`(17)、`test_struct`(16)、`test_buffer`(9)、`test_mmap`(2)
 18. **文件系统语义（5）**：`test_tempfile`(59)、`test_pathlib`(27)、`test_genericpath`(5)、`test_file`(2)、`test_ntpath`(2)
 19. **时间/locale/时区（5）**：`test_strptime`(108)、`test_zoneinfo`(5)、`test__locale`(3)、`test_time`(3)、`test_strftime`(1)
-20. **XML 解析（pyexpat/minidom）（5）**：`test_minidom`(98)、`test_pyexpat`(20)、`test_pulldom`(4)、`test_xml_dom_minicompat`(2)、`test_xml_dom_xmlbuilder`(2)
+20. **XML 解析（pyexpat/minidom）（5）**：`test_minidom`(98)、`test_pyexpat`(16)、`test_pulldom`(4)、`test_xml_dom_minicompat`(2)、`test_xml_dom_xmlbuilder`(2)
 21. **pty/终端/REPL（4）**：`test_repl`(16)、`test_pyrepl`(6)、`test_pty`(4)、`test_rlcompleter`(1)
 22. **async/await 语义（3）**：`test_builtin`(168)、`test_asyncgen`(28)、`test_contextlib_async`(1)
 23. **`unicodedata` API 缺口（3）**：`test_unicodedata`(22)、`test_ucn`(9)、`test_urlparse`(1)
@@ -251,14 +251,15 @@
 
 ## 8. 建议的优先修复顺序（按簇规模 × 可修性）
 
-1. **codecs（13）**：给 `CodecInfo` 装配 `streamreader/streamwriter`，一次修复 `codecs.open`、
-   `getreader/getwriter` 与 `test_sax` 的大半失败。
+1. **codecs（13）**：已由 M6-r 切片 1 落地注册表/错误回调（`test_codecs` 317→71、
+   `test_codeccallbacks` 92→39、`test_sax` 89→3）；余量转 ISO-2022 变体与 CJK 表。
 2. **`sys` 内省面（9）**：`sys.getsizeof`、`int_info`、`orig_argv`、`_git` 是纯数据面，
    补齐后 `array`/`dict`/`itertools`/`io`/`platform`/`sysconfig` 的阻塞点一起消失。
 3. **`%`-format 整数精度（2 套、6336 条）**：`'%.d' % 1234` 的精度为空/零时按参考输出，
    单点修复即可让 `test_peepholer` 的绝大多数失败消失。
 4. **`array.array` 序列槽（container-iter 内 1452 条）**：补 `sq_length`/`mp_subscript` 后
    `bisect` 与 `test_datetime` 的 `IranTest_*` 一并收敛。
-5. **`strptime`/`%U`/`%G`（5）** 与 **`pyexpat intern`（5）**：都是参数/表驱动的小面。
+5. **`strptime`/`%U`/`%G`（5）** 与 **`pyexpat intern`（5，已由 M6-r 切片 1 落地）**：都是
+   参数/表驱动的小面。
 6. 结构性项（refcount 9、hostobj 6、internals 11、typing 7）按既有硬墙/政策处理，
    不在本簇表内承诺修复。

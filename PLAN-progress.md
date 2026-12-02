@@ -7294,4 +7294,28 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `ssl` 随 socket guard。
   - weakref 回调与 asyncgen finalizer 复查：都需要跑 Python 代码，不能在 reaper 线程；仍只在
     `gc.collect()` 末尾 drain，`Weakref` 的类注释保留这一偏差，本轮不加新轮询点。
+- M6-r 切片 1（失败簇第二批第 3 簇：codec 注册表与错误回调，2026-12-02）：
+  - 注册表顺序按参考改回「先问搜索函数、再落内置十七个」：`codecs.lookup` 现在返回 `encodings.*`
+    的 Python `CodecInfo`（带 `streamreader`/`streamwriter`/incremental 类），无 stdlib 时才用
+    `PyCodecInfo` 兜底。名称按 `_PyCodec_Lookup` 归一化；搜索函数必须答四元组，非四元组按参考报
+    `codec search functions must return 4-tuples`。`register` 拒绝非可调用，`unregister` 按同一性
+    删除（`unittest.mock.Mock` 的宽松 `__eq__` 不再误删 `encodings.search_function`）。
+  - `_codecs.encode/decode` 改为 keyword-capable 的通用入口：不要求输入是 `str`/bytes 的精确类型，
+    调用注册 codec 的 `encode`/`decode` 并取 `(object, integer)` 的第一项；异常挂
+    `encoding/decoding with '<name>' codec failed` 的 `__notes__`。
+  - `Encoder`/`Decoder` 的快速路径补 `CUSTOM` handler：真实调用 `codecs.register_error` 的函数；
+    编码端支持 str/bytes 替换、`utf-16/32` 的宽度校验与 ASCII 限制、one-byte/CJK 表按 codec 拒绝
+    原字符时重抛原错误；解码端支持位置回退、替换 `UnicodeDecodeError.object` 缓冲（
+    `unicode_decode_call_errorhandler` 的赋值语义），并补 `\Uxxxxxxxx` 超出 `0x10FFFF` 的
+    `long` 累加。`codecs.CodecInfo` 的 `_is_text_encoding` 在 `str.encode`/`bytes.decode` 路径生效。
+  - `pyexpat.ParserCreate(intern=...)` 与 `xmlparser.intern` 落地（值保存可读，名称驻留仍由运行时
+    全局 intern 承担）；`MultibyteStreamReader.read(None)` 按参考当作 read(-1)，其余读写仍继承
+    `codecs.StreamReader`/`StreamWriter`。
+  - 度量（块数＝`FAIL:`+`ERROR:` 行，与台账口径一致）：`test_codecs` 53F/264E→28F/43E、
+    `test_codeccallbacks` 15F/77E→16F/23E、`test_sax` 0F/89E→3F/0E、`test_pyexpat`
+    15F/5E→14F/2E；`test_codecencodings_*`/`test_codecmaps_*` 合计 175→127 块。`:runtime:test`
+    759 例全绿（曾因把空输入检查移到注册表之后而被 `DecoderTest` 抓回，已改为先返回 `''`）。
+  - 已知余项：ISO-2022 的 `iso2022_jp_1/2/3` 与 `_ext` 变体、CJK 表的 `jisx0213`/`jis_2004`/
+    `cp932` 0x5C/0x7E 映射、`UnicodeEncodeError/UnicodeDecodeError` 构造接受 bytearray、
+    `surrogatepass` 在若干 utf-16/32 子例上的偏差、`unicode-escape` 非法转义的 `DeprecationWarning`。
 

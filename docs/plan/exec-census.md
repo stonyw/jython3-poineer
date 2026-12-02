@@ -9,7 +9,7 @@
 > `Exception in thread ...: java.*`/`org.python.*`、`OutOfMemoryError`）——测试线程自己的 Python
 > traceback（`Exception in thread Thread-N:`）不算；`timeout` 记 240s 内未打印汇总的进程。
 >
-> **363 套：OK 137 / FAILED 223 / no-summary 0 / crash 1 / timeout 2。**
+> **363 套：OK 137 / FAILED 224 / no-summary 0 / crash 1 / timeout 0。**
 >
 > 较切片 8 复核：OK +9。`test_ast` 400F/312E → 1F/3E，`test_tokenize` 50F/6E → 全绿，
 > `test_zipfile`、`test_urllib*`、`test_abc`、`test_collections`（24F→2F）等转绿或大幅收敛；
@@ -147,6 +147,15 @@
 > [m6-q-resource-release.md](m6-q-resource-release.md)）。`test_httpservers` 由 timeout 转
 > **FAILED**：93 例 0F/1E/4S（1E 为无关的 `os.geteuid` 缺失），旧挂起来自临时 `HTTPResponse`
 > 丢弃后其 socket 永不关闭、keep-alive handler 线程等不到 EOF。该行改记实测值。
+>
+> 2026-12-02 M6-r 切片 1（第二批第 3 簇：codec 注册表与错误回调）：`codecs.lookup` 改为先问
+> 注册的搜索函数再落到内置十七个，恢复 `CodecInfo.streamreader/streamwriter` 与 Python
+> `CodecInfo` 身份；`register` 拒绝非可调用、`unregister` 按同一性删除；`_codecs.encode/decode`
+> 接受关键字并允许任意输入对象；编码/解码两端的注册 error handler 真实调用（含替换缓冲、
+> 位置回退、宽度校验、错误备注）；补 `pyexpat.ParserCreate(intern=...)`/`xmlparser.intern`
+> 与 `MultibyteStreamReader.read(None)`。逐套块数：`test_codecs` 317→71、`test_codeccallbacks`
+> 92→39、`test_sax` 89→3、`test_pyexpat` 20→16；`test_codecencodings_*`/`test_codecmaps_*`
+> 分别由 166/9 收敛到 112/7 块，剩余集中在 ISO-2022 变体与 CJK 表缺口。状态总数不变。
 
 | # | 套件 | 状态 | ran | F | E | S |
 |---|---|---|---|---|---|---|
@@ -194,19 +203,19 @@
 | 42 | `test.test_cmd_line_script` | FAILED | 49 | 27 | 0 | 0 |
 | 43 | `test.test_code` | FAILED | 37 | 10 | 143 | 5 |
 | 44 | `test.test_code_module` | OK | 18 | 0 | 0 | 0 |
-| 45 | `test.test_codeccallbacks` | FAILED | 44 | 15 | 77 | 0 |
-| 46 | `test.test_codecencodings_cn` | FAILED | 76 | 5 | 16 | 2 |
+| 45 | `test.test_codeccallbacks` | FAILED | 44 | 16 | 23 | 0 |
+| 46 | `test.test_codecencodings_cn` | FAILED | 76 | 6 | 4 | 2 |
 | 47 | `test.test_codecencodings_hk` | FAILED | 19 | 1 | 5 | 0 |
-| 48 | `test.test_codecencodings_iso2022` | FAILED | 95 | 6 | 50 | 1 |
-| 49 | `test.test_codecencodings_jp` | FAILED | 133 | 12 | 31 | 0 |
-| 50 | `test.test_codecencodings_kr` | FAILED | 57 | 5 | 12 | 0 |
-| 51 | `test.test_codecencodings_tw` | FAILED | 19 | 1 | 4 | 0 |
+| 48 | `test.test_codecencodings_iso2022` | FAILED | 95 | 11 | 41 | 1 |
+| 49 | `test.test_codecencodings_jp` | FAILED | 133 | 12 | 18 | 0 |
+| 50 | `test.test_codecencodings_kr` | FAILED | 57 | 7 | 4 | 0 |
+| 51 | `test.test_codecencodings_tw` | FAILED | 19 | 1 | 1 | 0 |
 | 52 | `test.test_codecmaps_cn` | FAILED | 9 | 1 | 1 | 0 |
 | 53 | `test.test_codecmaps_hk` | OK | 3 | 0 | 0 | 0 |
 | 54 | `test.test_codecmaps_jp` | FAILED | 15 | 1 | 5 | 0 |
 | 55 | `test.test_codecmaps_kr` | OK | 9 | 0 | 0 | 0 |
 | 56 | `test.test_codecmaps_tw` | FAILED | 6 | 0 | 1 | 0 |
-| 57 | `test.test_codecs` | FAILED | 288 | 53 | 264 | 14 |
+| 57 | `test.test_codecs` | FAILED | 288 | 28 | 43 | 14 |
 | 58 | `test.test_codeop` | FAILED | 13 | 8 | 5 | 0 |
 | 59 | `test.test_collections` | FAILED | 116 | 2 | 7 | 0 |
 | 60 | `test.test_colorsys` | OK | 8 | 0 | 0 | 0 |
@@ -338,7 +347,7 @@
 | 186 | `test.test_module` | FAILED | 39 | 5 | 2 | 0 |
 | 187 | `test.test_modulefinder` | FAILED | 17 | 0 | 17 | 0 |
 | 188 | `test.test_monitoring` | FAILED | 89 | 68 | 19 | 0 |
-| 189 | `test.test_multibytecodec` | FAILED | 39 | 2 | 17 | 1 |
+| 189 | `test.test_multibytecodec` | FAILED | 39 | 2 | 16 | 1 |
 | 190 | `test.test_multiprocessing_forkserver` | OK | 4 | 0 | 0 | 4 |
 | 191 | `test.test_multiprocessing_spawn` | OK | 4 | 0 | 0 | 4 |
 | 192 | `test.test_named_expressions` | FAILED | 74 | 8 | 0 | 0 |
@@ -381,7 +390,7 @@
 | 229 | `test.test_pulldom` | FAILED | 11 | 3 | 4 | 0 |
 | 230 | `test.test_py_compile` | FAILED | 34 | 4 | 6 | 0 |
 | 231 | `test.test_pydoc` | FAILED | 121 | 23 | 11 | 8 |
-| 232 | `test.test_pyexpat` | FAILED | 86 | 15 | 5 | 17 |
+| 232 | `test.test_pyexpat` | FAILED | 86 | 14 | 2 | 17 |
 | 233 | `test.test_pyrepl` | FAILED | 62 | 0 | 6 | 15 |
 | 234 | `test.test_queue` | OK | 164 | 0 | 0 | 6 |
 | 235 | `test.test_quopri` | OK | 11 | 0 | 0 | 0 |
@@ -396,7 +405,7 @@
 | 244 | `test.test_rlcompleter` | FAILED | 11 | 0 | 1 | 0 |
 | 245 | `test.test_robotparser` | OK | 110 | 0 | 0 | 0 |
 | 246 | `test.test_runpy` | FAILED | 40 | 0 | 12 | 0 |
-| 247 | `test.test_sax` | FAILED | 191 | 0 | 89 | 1 |
+| 247 | `test.test_sax` | FAILED | 191 | 3 | 0 | 1 |
 | 248 | `test.test_sched` | OK | 11 | 0 | 0 | 0 |
 | 249 | `test.test_scope` | FAILED | 41 | 3 | 3 | 0 |
 | 250 | `test.test_script_helper` | OK | 10 | 0 | 0 | 0 |
