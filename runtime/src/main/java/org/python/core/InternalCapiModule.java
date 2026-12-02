@@ -39,6 +39,38 @@ final class InternalCapiModule {
 
     private static final String DOC = "Test module for the internal C API.";
 
+    /** The three handlers {@code _Py_DecodeLocaleEx}/{@code _Py_EncodeLocaleEx} accept. */
+    private static void localeErrors(String errors) {
+        if (!errors.equals("strict")
+                && !errors.equals("surrogateescape")
+                && !errors.equals("surrogatepass")) {
+            throw Slots.valueError("unsupported error handler");
+        }
+    }
+
+    /**
+     * The locale probes answer a {@code RuntimeError} with the position and reason, not the codec's own
+     * exception, which is what the stdlib's test compares against a direct {@code encode}/{@code decode}.
+     */
+    private static PyRaise localeFailure(String operation, PyRaise failure) {
+        String name = failure.value().getType().name();
+        if (name.equals("UnicodeEncodeError") || name.equals("UnicodeDecodeError")) {
+            long position = Numbers.asInteger(failure.value().getAttr("start")).longValue();
+            String reason = Numbers.asText(failure.value().getAttr("reason"));
+            return Slots.runtimeError(
+                    operation + " error: pos=" + position + ", reason=" + reason);
+        }
+        return failure;
+    }
+
+    private static byte[] bytesOf(PyObject value) {
+        if (value instanceof PyBytes || value instanceof PyByteArray) {
+            return PyBytes.octets(value);
+        }
+        throw Slots.typeError(
+                "a bytes-like object is required, not '%s'", value.getType().filedName());
+    }
+
     static PyModule newModule() {
         PyModule module = new PyModule("_testinternalcapi");
         module.set("__doc__", PyStr.of(DOC));
@@ -105,6 +137,38 @@ final class InternalCapiModule {
                                 + "--\n"
                                 + "\n"
                                 + "Return the names of the types' slot wrappers."));
+        module.set(
+                "EncodeLocaleEx",
+                PyNativeFunction.positional("EncodeLocaleEx", args -> {
+                    Arguments.exactly("EncodeLocaleEx()", args, null, 3);
+                    String errors = Numbers.asText(args[2]);
+                    localeErrors(errors);
+                    try {
+                        return Encoder.encode(Numbers.asText(args[0]), "utf-8", errors);
+                    } catch (PyRaise failure) {
+                        throw localeFailure("encode", failure);
+                    }
+                }).documented(
+                        "EncodeLocaleEx($module, text, error_pos, errors, /)\n"
+                                + "--\n"
+                                + "\n"
+                                + "Encode *text* with the filesystem encoding."));
+        module.set(
+                "DecodeLocaleEx",
+                PyNativeFunction.positional("DecodeLocaleEx", args -> {
+                    Arguments.exactly("DecodeLocaleEx()", args, null, 3);
+                    String errors = Numbers.asText(args[2]);
+                    localeErrors(errors);
+                    try {
+                        return PyStr.of(Decoder.decode(bytesOf(args[0]), "utf-8", errors));
+                    } catch (PyRaise failure) {
+                        throw localeFailure("decode", failure);
+                    }
+                }).documented(
+                        "DecodeLocaleEx($module, encoded, error_pos, errors, /)\n"
+                                + "--\n"
+                                + "\n"
+                                + "Decode *encoded* with the filesystem encoding."));
         module.set(
                 "run_in_subinterp_with_config",
                 PyNativeFunction.positional("run_in_subinterp_with_config", args -> {

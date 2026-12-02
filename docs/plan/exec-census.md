@@ -156,6 +156,14 @@
 > 与 `MultibyteStreamReader.read(None)`。逐套块数：`test_codecs` 317→71、`test_codeccallbacks`
 > 92→39、`test_sax` 89→3、`test_pyexpat` 20→16；`test_codecencodings_*`/`test_codecmaps_*`
 > 分别由 166/9 收敛到 112/7 块，剩余集中在 ISO-2022 变体与 CJK 表缺口。状态总数不变。
+>
+> 2026-12-02 M6-r 切片 2（同簇收尾）：`_testinternalcapi.EncodeLocaleEx/DecodeLocaleEx` 落地，
+> `LocaleCodecTest` 8/8 转绿；逐 codec 的 `_encode` 返回长度改为码点数（`escape_encode` 的
+> astral 用例）；`str.encode`/`bytes.decode` 文本模型错误改为参考的
+> `'<name>' encoder returned '<type>' instead of 'bytes'; use codecs.encode() ...`；charmap
+> 解码表的 U+FFFE 不再原样输出，改走注册 error handler（`surrogateescape` 在 iso-8859-3 等
+> 表上生效）。`test_codecs` 71→37 块（24F/13E），余量为 18 个落单代理项（UTF-16/32 的 UCS-2
+> 表示硬墙）、ISO-2022 变体与少量转义告警。
 
 | # | 套件 | 状态 | ran | F | E | S |
 |---|---|---|---|---|---|---|
@@ -215,7 +223,7 @@
 | 54 | `test.test_codecmaps_jp` | FAILED | 15 | 1 | 5 | 0 |
 | 55 | `test.test_codecmaps_kr` | OK | 9 | 0 | 0 | 0 |
 | 56 | `test.test_codecmaps_tw` | FAILED | 6 | 0 | 1 | 0 |
-| 57 | `test.test_codecs` | FAILED | 288 | 28 | 43 | 14 |
+| 57 | `test.test_codecs` | FAILED | 288 | 24 | 13 | 14 |
 | 58 | `test.test_codeop` | FAILED | 13 | 8 | 5 | 0 |
 | 59 | `test.test_collections` | FAILED | 116 | 2 | 7 | 0 |
 | 60 | `test.test_colorsys` | OK | 8 | 0 | 0 | 0 |

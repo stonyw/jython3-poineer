@@ -395,10 +395,19 @@ final class CodecsModule {
             return PyTuple.of(PyStr.of(out.toString()), PyInt.of(data.length));
         }
         if (mapping instanceof PyStr table && table.getValue().length() >= 256) {
-            for (byte octet : data) {
-                out.append(table.getValue().charAt(octet & 0xFF));
+            // A table spells an undefined octet as U+FFFE; it must reach the error handler just like a
+            // missing key from a dict, or surrogateescape/replace would be ignored on every charmap codec.
+            int at = 0;
+            while (at < data.length) {
+                char spelt = table.getValue().charAt(data[at] & 0xFF);
+                if (spelt != '\ufffe') {
+                    out.append(spelt);
+                    at++;
+                    continue;
+                }
+                at = charmapUndefined(data, errors, at, out);
             }
-            return PyTuple.of(PyStr.of(out.toString()), PyInt.of(data.length));
+            return PyTuple.of(PyStr.of(out.toString()), PyInt.of(at));
         }
         int at = 0;
         while (at < data.length) {
@@ -421,22 +430,28 @@ final class CodecsModule {
                 at++;
                 continue;
             }
-            PyRaise error =
-                    Slots.unicodeDecode("charmap", data, at, at + 1, "character maps to <undefined>");
-            PyObject answer = Slots.call(
-                    ErrorHandlers.lookup(errors), new PyObject[] {error.value()}, null);
-            PyObject[] pair = answer instanceof PyTuple tuple ? tuple.getArray() : null;
-            if (pair == null || pair.length != 2 || !(pair[0] instanceof PyStr replacement)) {
-                throw Slots.typeError("decoding error handler must return (str, int) tuple");
-            }
-            BigInteger resume = Numbers.asInteger(pair[1]);
-            if (resume == null) {
-                throw Slots.typeError("decoding error handler must return (str, int) tuple");
-            }
-            out.append(replacement.getValue());
-            at = resume.intValue();
+            at = charmapUndefined(data, errors, at, out);
         }
         return PyTuple.of(PyStr.of(out.toString()), PyInt.of(at));
+    }
+
+    /** One octet the charmap does not map: hand it to the error handler and answer where to resume. */
+    private static int charmapUndefined(
+            byte[] data, String errors, int at, StringBuilder out) {
+        PyRaise error =
+                Slots.unicodeDecode("charmap", data, at, at + 1, "character maps to <undefined>");
+        PyObject answer = Slots.call(
+                ErrorHandlers.lookup(errors), new PyObject[] {error.value()}, null);
+        PyObject[] pair = answer instanceof PyTuple tuple ? tuple.getArray() : null;
+        if (pair == null || pair.length != 2 || !(pair[0] instanceof PyStr replacement)) {
+            throw Slots.typeError("decoding error handler must return (str, int) tuple");
+        }
+        BigInteger resume = Numbers.asInteger(pair[1]);
+        if (resume == null) {
+            throw Slots.typeError("decoding error handler must return (str, int) tuple");
+        }
+        out.append(replacement.getValue());
+        return resume.intValue();
     }
 
     /** What a table maps an octet to, or null when it refuses it. */
@@ -598,7 +613,8 @@ final class CodecsModule {
             String errors = args.length > 1 ? Numbers.asText(args[1]) : "strict";
             String text = Numbers.asText(args[0]);
             return PyTuple.of(
-                    Encoder.encode(text, canonical, errors), PyInt.of(text.length()));
+                    Encoder.encode(text, canonical, errors),
+                    PyInt.of(text.codePointCount(0, text.length())));
         });
         PyObject decode = PyNativeFunction.positional(canonical + "_decode", args -> {
             Arguments.between(canonical + "_decode", args, null, 1, 3);
@@ -647,7 +663,8 @@ final class CodecsModule {
                                 args[0].getType().filedName());
                     }
                     return PyTuple.of(Encoder.encode(text.getValue(), canonical, errors),
-                            PyInt.of(text.getValue().length()));
+                            PyInt.of(text.getValue().codePointCount(
+                                    0, text.getValue().length())));
                 }));
         module.set(canonical + "_decode", PyNativeFunction.positional(
                 canonical + "_decode", args -> {

@@ -135,7 +135,9 @@ final class Decoder {
                 : answer;
         if (!(text instanceof PyStr decoded)) {
             throw Slots.typeError(
-                    "decoder returned %s instead of str", Slots.argumentName(answer));
+                    "'%s' decoder returned '%s' instead of 'str'; "
+                            + "use codecs.decode() to decode to arbitrary types",
+                    encoding, text.getType().name());
         }
         return decoded.getValue();
     }

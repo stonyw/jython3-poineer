@@ -1032,7 +1032,9 @@ final class Encoder {
                 : answer;
         if (!(bytes instanceof PyBytes encoded)) {
             throw Slots.typeError(
-                    "encoder returned %s instead of bytes", Slots.argumentName(answer));
+                    "'%s' encoder returned '%s' instead of 'bytes'; "
+                            + "use codecs.encode() to encode to arbitrary types",
+                    encoding, bytes.getType().name());
         }
         return encoded;
     }

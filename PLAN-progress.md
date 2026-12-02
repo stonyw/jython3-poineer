@@ -7318,4 +7318,19 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 已知余项：ISO-2022 的 `iso2022_jp_1/2/3` 与 `_ext` 变体、CJK 表的 `jisx0213`/`jis_2004`/
     `cp932` 0x5C/0x7E 映射、`UnicodeEncodeError/UnicodeDecodeError` 构造接受 bytearray、
     `surrogatepass` 在若干 utf-16/32 子例上的偏差、`unicode-escape` 非法转义的 `DeprecationWarning`。
+- M6-r 切片 2（第 3 簇收尾，2026-12-02）：
+  - `_testinternalcapi` 补 `EncodeLocaleEx(text, 0, errors)` / `DecodeLocaleEx(encoded, 0, errors)`：
+    只接受 `strict`/`surrogateescape`/`surrogatepass`，其余 `ValueError: unsupported error handler`；
+    编解码失败转 `RuntimeError("encode|decode error: pos=N, reason=...")`，与参考的 locale 探针一致。
+    `test_codecs.LocaleCodecTest` 8/8 转绿（此前 30 个块全因缺这两个属性）。
+  - 逐 codec 的 `_encode`（`addCodec`）返回的消费长度从 UTF-16 unit 数改为码点数，
+    `UnicodeEscapeTest/RawUnicodeEscapeTest.test_escape_encode` 的 `\U0001d120` 用例转绿。
+  - `str.encode`/`bytes.decode` 的文本模型校验文案对齐参考：
+    `"'<name>' encoder returned '<type>' instead of 'bytes'; use codecs.encode() ..."`（decoder 对称）。
+  - `charmapDecode` 的 256 字符串快表在遇到 `U+FFFE`（未定义）时不再原样输出，改为逐个字节走
+    注册 error handler；`iso-8859-3` 的 `surrogateescape` 恢复为 `\udcXX`，同时保留
+    `replace`/`ignore` 行为。
+  - 度量：`test_codecs` 71→37 块（24F/13E），`test_codeccallbacks` 39 块不变；`:runtime:test`
+    759 例仍全绿。剩余 37 块中 18 块是落单代理项：运行时的 Java `String`（UTF-16）把相邻
+    `\ud800\udc80` 与真正 astral 码点视为同一序列，UCS-4 参考能区分，属表示层硬墙，登记不投入。
 
