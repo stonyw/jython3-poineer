@@ -34,7 +34,7 @@
 | 2 | 容器/迭代/序列协议 | 16 | 7% | `test_datetime`（2311）、`test_itertools`（24）、`test_dict`（6） | `array.array` 缺 C 序列槽（`bisect` 报 “not a sequence”）、迭代器缺 `__iter__`、容器变更检测与 `__contains__`/`sort` 语义；`test_datetime` 的其余块是 `ZoneInfoTest` 历史时区偏移与 `strftime` 差异（与 time-locale 簇同源） |
 | 3 | codec 注册表与编码表 | 3 | 1% | `test_codecs`（37）、`test_codeccallbacks`（39）、`test_sax`（3） | 注册表/错误回调（M6-r 切片 1/2）、ISO-2022 全变体与 CJK 码表（切片 4）均已落地，10 个 CJK/ISO-2022/codecmaps 套件转 OK；余量为 UnicodeError 构造接受 bytearray、落单代理项 UCS-2 表示硬墙与少量 surrogatepass 语义 |
 | 4 | CPython 私有/内部 API 不可见 | 11 | 5% | `test_traceback`（144）、`test_monitoring`（79）、`test_opcache`（51） | `_testcapi`/`_testbuffer` 未提供，`_opcode.stack_effect`、C 调用返回插桩、子解释器 `_interpreters` 无对应实现；切片 3 已补 `sys.getsizeof`、`_all_events` 与 `_testinternalcapi` 的若干表/计数探针 |
-| 5 | 数值/比较/哈希语义 | 10 | 5% | `test_complex`（24）、`test_hash`（14）、`test_int`（12） | int/float/complex/fractions/math 的边界与类型转换（`int(memoryview)`）、`hash` 已知值表、rich comparison 递归 |
+| 5 | 数值/比较/哈希语义（切片 5 已收口 7/10 套） | 10 | 5% | `test_hash`（13）、`test_int`（3）、`test_math`（52） | 余量为具名硬墙：siphash13 + `PYTHONHASHSEED` 随机化与 datetime 字节哈希（`test_hash`）、`_pylong` mock 实现细节（`test_int`）、`fma`/`hypot` 精度与 `sumprod` 扩展精度/`log2` 精确值/`nextafter(steps=)`/`mtestfile`（`test_math`） |
 | 6 | POSIX/os 运行时 API 缺口 | 9 | 4% | `test_posix`（25）、`test_os`（22）、`test_file_eintr`（18） | `os.spawnv`/`device_encoding`/`reload_environ`/`truncate`、`select.poll`、`os.dup2`、`signal.raise_signal`、`os.times_result`、`_path_splitroot_ex` 等未实现 |
 | 7 | 引用计数/弱引用/确定性终结 | 9 | 4% | `test_gc`（41）、`test_weakref`（40）、`test_memoryview`（20） | JVM 无引用计数：`sys.getrefcount` 未实现、弱引用/代理提前失效、`__del__`/生成器 `close()` 无确定时点、CPython 的 tuple/对象复用不可观察 |
 | 8 | 子进程与解释器 flag | 9 | 4% | `test_c_locale_coercion`（54）、`test_cmd_line`（49）、`test_support`（41） | `Process return code` 与参考不符、`preexec_fn` 不支持、`-X utf8`/`-X dev` 未实现、`sys.executable` 身份、venv/ensurepip 子进程链路 |
@@ -210,7 +210,7 @@
 2. **容器/迭代/序列协议（16）**：`test_datetime`(2311)、`test_itertools`(24)、`test_dict`(6)、`test_shelve`(12)、`test_defaultdict`(10)、`test_set`(10)、`test_tuple`(7)、`test_iterlen`(5)、`test_list`(3)、`test_dictviews`(2)、`test_contains`(1)、`test_deque`(1)、`test_range`(1)、`test_sort`(1)、`test_userdict`(1)、`test_userlist`(1)
 3. **codec 注册表与编码表（3）**：`test_codecs`(37)、`test_codeccallbacks`(39)、`test_sax`(3)（M6-r 切片 4 后；`test_codecencodings_{iso2022,jp,cn,kr,hk,tw}`、`test_multibytecodec`、`test_codecmaps_{jp,cn,tw}` 已转 OK）
 4. **CPython 私有/内部 API 不可见（11）**：`test_traceback`(144)、`test_monitoring`(87)、`test_opcache`(71)、`test_concurrent_futures`(9)、`test_compiler_codegen`(5)、`test_optimizer`(5)、`test_compiler_assemble`(3)、`test__opcode`(2)、`test_ast`(2)、`test_capi`(2)、`test_fileutils`(未解析)
-5. **数值/比较/哈希语义（10）**：`test_complex`(24)、`test_hash`(14)、`test_int`(12)、`test_operator`(12)、`test_float`(9)、`test_fractions`(6)、`test_compare`(4)、`test_math`(1)、`test_numeric_tower`(1)、`test_richcmp`(1)
+5. **数值/比较/哈希语义（10，切片 5 后余 3）**：`test_hash`(13)、`test_int`(3)、`test_math`(52)；`test_complex`、`test_operator`、`test_float`、`test_fractions`、`test_compare`、`test_numeric_tower`、`test_richcmp` 已转 OK
 6. **POSIX/os 运行时 API 缺口（9）**：`test_posix`(25)、`test_os`(22)、`test_file_eintr`(18)、`test_structseq`(13)、`test_signal`(12)、`test__osx_support`(3)、`test_posixpath`(3)、`test_select`(3)、`test_selectors`(2)
 7. **引用计数/弱引用/确定性终结（9）**：`test_gc`(41)、`test_weakref`(40)、`test_memoryview`(20)、`test_finalization`(13)、`test_weakset`(10)、`test_trace`(9)、`test_enumerate`(8)、`test_thread`(3)、`test_optparse`(1)
 8. **子进程与解释器 flag（9）**：`test_c_locale_coercion`(54)、`test_cmd_line`(49)、`test_support`(41)、`test_audit`(22)、`test_utf8_mode`(5)、`test_atexit`(2)、`test_cprofile`(2)、`test_osx_env`(1)、`test_venv`(1)
@@ -264,3 +264,9 @@
    参数/表驱动的小面。
 6. 结构性项（refcount 9、hostobj 6、internals 11、typing 7）按既有硬墙/政策处理，
    不在本簇表内承诺修复。
+7. **数值/比较/哈希语义（切片 5 已收口 7/10）**：复数槽与 `__format__`、int/float/complex 子类
+   转换与弃用告警、`int()` 旧式八进制、rich compare 同一性/decline、列表长度短路、`math` 的
+   `trunc/ceil/floor`、`loghelper`、`ldexp`、`comb/perm/factorial`、`pow/fmod/remainder` NaN 传播
+   已落地。余下三面均为具名硬墙，宜按独立特性切片推进：siphash13 + `PYTHONHASHSEED` 随机化与
+   datetime 字节哈希（`test_hash`）、`_pylong` mock 内部委派（`test_int`）、
+   `fma`/`hypot`/`sumprod`/`log2` 精确值/`nextafter(steps=)`/`mtestfile`（`test_math`）。

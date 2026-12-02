@@ -527,6 +527,14 @@ public class PyInstance extends PyObject {
             if (!Slots.declined(custom)) {
                 return custom;
             }
+            // Only `object.__ne__`'s refusal means "ask `__eq__`": a class that wrote its own `__ne__`
+            // and returned NotImplemented declines `!=` outright, leaving the reflected slot its turn.
+            PyObject ownNe = Specials.member(type, "__ne__");
+            PyObject objectNe = Specials.member(PyType.OBJECT, "__ne__");
+            boolean ownNeWritten = ownNe != null && ownNe != objectNe;
+            if (ownNeWritten) {
+                return PyNotImplemented.INSTANCE;
+            }
             PyObject equal = Specials.invokeMaybe(this, "__eq__", other);
             if (Slots.declined(equal)) {
                 // A declined `__eq__` declines `!=` as well, so the other operand gets its turn. The

@@ -184,6 +184,21 @@
 > `test_codecencodings_iso2022` 95、`jp` 133、`kr` 57、`cn` 76（2S）、`hk` 19、`tw` 19、
 > `test_multibytecodec` 39（1S）、`test_codecmaps_jp` 15、`cn` 9、`tw` 6（`kr/hk` 原 OK）。
 > `test_codecs`/`test_codeccallbacks`/`test_sax` 未动。
+>
+> 2026-12-02 M6-r 切片 5（第二批第 5 簇：数值/比较/哈希语义）：复数槽改为参考的
+> `_Py_c_prod`/`_Py_c_quot`/`_Py_rc_quot` 与 `COMPLEX_BINOP` 门控，`complex.__format__`、
+> `complex.__complex__`、`int/float/complex` 子类转换与弃用告警、`int()` 旧式八进制/前缀下划线、
+> `_Py_HashDouble` 的 NaN 走对象哈希、列表 EQ/NE 长度短路、`PyObject_RichCompareBool` 同一性快路径、
+> `object.__eq__` 的 decline 语义与 `PyIntSubclass` 自定义 dunder 返回 NotImplemented 时不再回退
+> int 算术。另修 `math` 的 `trunc/ceil/floor`（仅 exact float 走 double，3.14 的 `trunc` 只认
+> `__trunc__`）、`log/log2/log10` 的 `loghelper`（巨大整数与大整数消息）、`ldexp` 指数饱和、
+> `comb/perm/factorial` 的 C long 溢出、`pow`/`fmod`/`remainder` 的 NaN 传播，以及
+> `_io.IncrementalNewlineDecoder` 可构造。7 套转 OK：`test_complex` 38（1S）、`test_operator` 112、
+> `test_float` 54（2S）、`test_fractions` 50、`test_compare` 16、`test_numeric_tower` 9、
+> `test_richcmp` 11；`test_decimal` 584（201S）与 `test_pow` 7 无回归。余量：`test_int` 3F 全为
+> `_pylong` mock 实现细节硬墙；`test_math` 89 例 52F 为 `fma`/`hypot` 精度/`sumprod` 扩展精度/
+> `log2` 精确值/`nextafter(steps=)`/`mtestfile` 的算法硬墙；`test_hash` 10F/3E 为 siphash13 +
+> `PYTHONHASHSEED` 随机化与 datetime 字节哈希缺口的硬墙。
 
 | # | 套件 | 状态 | ran | F | E | S |
 |---|---|---|---|---|---|---|
@@ -247,11 +262,11 @@
 | 58 | `test.test_codeop` | FAILED | 13 | 8 | 5 | 0 |
 | 59 | `test.test_collections` | FAILED | 116 | 2 | 7 | 0 |
 | 60 | `test.test_colorsys` | OK | 8 | 0 | 0 | 0 |
-| 61 | `test.test_compare` | FAILED | 16 | 4 | 0 | 0 |
+| 61 | `test.test_compare` | OK | 16 | 0 | 0 | 0 |
 | 62 | `test.test_compile` | FAILED | 185 | 66 | 3 | 33 |
 | 63 | `test.test_compiler_assemble` | FAILED | 3 | 0 | 3 | 0 |
 | 64 | `test.test_compiler_codegen` | FAILED | 5 | 0 | 5 | 0 |
-| 65 | `test.test_complex` | FAILED | 38 | 20 | 4 | 1 |
+| 65 | `test.test_complex` | OK | 38 | 0 | 0 | 1 |
 | 66 | `test.test_concurrent_futures` | FAILED | 9 | 0 | 9 | 0 |
 | 67 | `test.test_configparser` | OK | 383 | 0 | 0 | 5 |
 | 68 | `test.test_contains` | FAILED | 4 | 1 | 0 | 0 |
@@ -302,11 +317,11 @@
 | 113 | `test.test_fileio` | FAILED | 100 | 13 | 4 | 3 |
 | 114 | `test.test_fileutils` | FAILED | 1 | 0 | 35 | 0 |
 | 115 | `test.test_finalization` | FAILED | 18 | 13 | 0 | 5 |
-| 116 | `test.test_float` | FAILED | 54 | 7 | 4 | 2 |
+| 116 | `test.test_float` | OK | 54 | 0 | 0 | 2 |
 | 117 | `test.test_flufl` | FAILED | 4 | 2 | 2 | 0 |
 | 118 | `test.test_fnmatch` | OK | 24 | 0 | 0 | 0 |
 | 119 | `test.test_format` | FAILED | 19 | 1 | 5 | 2 |
-| 120 | `test.test_fractions` | FAILED | 50 | 2 | 4 | 0 |
+| 120 | `test.test_fractions` | OK | 50 | 0 | 0 | 0 |
 | 121 | `test.test_frame` | FAILED | 61 | 6 | 12 | 9 |
 | 122 | `test.test_frozen` | FAILED | 3 | 0 | 3 | 0 |
 | 123 | `test.test_ftplib` | FAILED | 96 | 0 | 9 | 1 |
@@ -328,7 +343,7 @@
 | 139 | `test.test_grammar` | FAILED | 75 | 17 | 2 | 0 |
 | 140 | `test.test_graphlib` | OK | 17 | 0 | 0 | 0 |
 | 141 | `test.test_gzip` | FAILED | 76 | 1 | 0 | 0 |
-| 142 | `test.test_hash` | FAILED | 30 | 10 | 4 | 10 |
+| 142 | `test.test_hash` | FAILED | 30 | 10 | 3 | 10 |
 | 143 | `test.test_hashlib` | OK | 90 | 0 | 0 | 6 |
 | 144 | `test.test_heapq` | OK | 69 | 0 | 0 | 0 |
 | 145 | `test.test_hmac` | OK | 146 | 0 | 0 | 3 |
@@ -342,7 +357,7 @@
 | 153 | `test.test_importlib` | OK | 335 | 0 | 0 | 38 |
 | 154 | `test.test_index` | FAILED | 55 | 1 | 0 | 0 |
 | 155 | `test.test_inspect` | FAILED | 363 | 64 | 427 | 8 |
-| 156 | `test.test_int` | FAILED | 52 | 10 | 4 | 5 |
+| 156 | `test.test_int` | FAILED | 52 | 3 | 0 | 5 |
 | 157 | `test.test_int_literal` | OK | 6 | 0 | 0 | 0 |
 | 158 | `test.test_interpreters` | OK | 5 | 0 | 0 | 5 |
 | 159 | `test.test_io` | FAILED | 675 | 72 | 57 | 20 |
@@ -364,7 +379,7 @@
 | 175 | `test.test_longexp` | OK | 1 | 0 | 0 | 0 |
 | 176 | `test.test_lzma` | FAILED | 121 | 2 | 0 | 1 |
 | 177 | `test.test_mailbox` | FAILED | 378 | 4 | 0 | 5 |
-| 178 | `test.test_math` | FAILED | 1 | 0 | 1 | 0 |
+| 178 | `test.test_math` | FAILED | 89 | 52 | 0 | 0 |
 | 179 | `test.test_math_property` | OK | 2 | 0 | 0 | 2 |
 | 180 | `test.test_memoryio` | FAILED | 188 | 18 | 44 | 2 |
 | 181 | `test.test_memoryview` | FAILED | 171 | 0 | 20 | 20 |
@@ -382,10 +397,10 @@
 | 193 | `test.test_netrc` | OK | 24 | 0 | 0 | 2 |
 | 194 | `test.test_ntpath` | FAILED | 108 | 1 | 1 | 26 |
 | 195 | `test.test_nturl2path` | OK | 6 | 0 | 0 | 0 |
-| 196 | `test.test_numeric_tower` | FAILED | 9 | 1 | 0 | 0 |
+| 196 | `test.test_numeric_tower` | OK | 9 | 0 | 0 | 0 |
 | 197 | `test.test_opcache` | FAILED | 73 | 40 | 11 | 0 |
 | 198 | `test.test_opcodes` | OK | 8 | 0 | 0 | 0 |
-| 199 | `test.test_operator` | FAILED | 112 | 10 | 2 | 0 |
+| 199 | `test.test_operator` | OK | 112 | 0 | 0 | 0 |
 | 200 | `test.test_optimizer` | FAILED | 6 | 0 | 5 | 1 |
 | 201 | `test.test_optparse` | FAILED | 154 | 0 | 1 | 1 |
 | 202 | `test.test_ordered_dict` | FAILED | 299 | 27 | 54 | 0 |
@@ -429,7 +444,7 @@
 | 240 | `test.test_repl` | FAILED | 18 | 15 | 1 | 1 |
 | 241 | `test.test_reprlib` | FAILED | 33 | 1 | 0 | 2 |
 | 242 | `test.test_resource` | OK | 13 | 0 | 0 | 3 |
-| 243 | `test.test_richcmp` | FAILED | 11 | 0 | 1 | 0 |
+| 243 | `test.test_richcmp` | OK | 11 | 0 | 0 | 0 |
 | 244 | `test.test_rlcompleter` | FAILED | 11 | 0 | 1 | 0 |
 | 245 | `test.test_robotparser` | OK | 110 | 0 | 0 | 0 |
 | 246 | `test.test_runpy` | FAILED | 40 | 0 | 12 | 0 |

@@ -49,6 +49,11 @@ final class Formats {
             // nothing else of it.
             return Slots.str(value);
         }
+        if (value instanceof PyComplex z) {
+            // The complex writer owns its own padding, because a width has to be measured around the
+            // pair rather than applied to either half of it.
+            return complex(z.real(), z.imaginary(), spec, value.getType().name());
+        }
         int presented = presentation(value);
         if (presented < 0) {
             // object.__format__ never parses: a specification it has no presentation for is the error.
@@ -231,6 +236,16 @@ final class Formats {
      * there, and {@code format(1e100, 'f')} is the 104 digits the value really holds.
      */
     private static String floating(double value, Spec spec) {
+        return floating(value, spec, spec.type.isEmpty());
+    }
+
+    /**
+     * The float body under a spec, with the omitted-type dot zero decided by the caller.
+     *
+     * <p>{@code float} always wants the {@code .0} that makes {@code repr(1.0)} say so; a complex part
+     * does not, because {@code str(1+0j)} is {@code (1+0j)} and not {@code (1.0+0.0j)}.
+     */
+    private static String floating(double value, Spec spec, boolean addDotZero) {
         boolean omitted = spec.type.isEmpty();
         char type = omitted ? 'r' : spec.type.charAt(0);
         if (!omitted && "eEfFgGn%".indexOf(type) < 0) {
@@ -244,7 +259,6 @@ final class Formats {
         }
         boolean upper = type == 'E' || type == 'F' || type == 'G';
         type = Character.toLowerCase(type);
-        boolean addDotZero = omitted;
         boolean percent = type == '%';
         if (type == 'n') {
             // The locale form is the general one, and this runtime has only the C locale to group with.
@@ -288,6 +302,69 @@ final class Formats {
     /** dtoa's digit run for a value that had no significant digit to give: one zero, or none. */
     private static boolean isNothing(String digits) {
         return digits.isEmpty() || digits.equals("0");
+    }
+
+    /**
+     * {@code format_complex_internal}: two float bodies, a {@code j}, optional brackets, and one pad.
+     *
+     * <p>The parts are not two independent {@link #floating} calls: the imaginary part always wears a
+     * sign unless the real part is omitted ({@code format(3j, '')} is {@code 3j}, not {@code +3j}), and
+     * the padding is measured once around the whole so a width never lands inside the pair. The omitted
+     * type is {@code 'r'} rather than {@code float}'s repr: {@code str(1+0j)} has no {@code .0} in it.
+     */
+    static String complex(double real, double imag, String spec, String typeName) {
+        Spec format = Spec.parse(typeName, '\0', spec);
+        if ("0".equals(format.fill)) {
+            throw Slots.valueError("Zero padding is not allowed in complex format specifier");
+        }
+        if (format.align == '=') {
+            throw Slots.valueError(
+                    "'=' alignment flag is not allowed in complex format specifier");
+        }
+        if (format.precision > Integer.MAX_VALUE) {
+            throw Slots.valueError("precision too big");
+        }
+        char type = format.type.isEmpty() ? '\0' : format.type.charAt(0);
+        if ("\0eEfFgGn".indexOf(type) < 0) {
+            throw Slots.valueError(
+                    "Unknown format code '%s' for object of type '%s'", named(type), typeName);
+        }
+        boolean addParens = false;
+        boolean skipReal = false;
+        if (type == '\0') {
+            // The omitted type is str(self): a positive zero real part is left out entirely, any other
+            // one is bracketed with the imaginary part.
+            type = 'r';
+            if (real == 0.0 && !negative(real)) {
+                skipReal = true;
+            } else {
+                addParens = true;
+            }
+        }
+        if (type == 'n') {
+            type = 'g';
+        }
+        Spec realSpec = format.copy();
+        Spec imagSpec = format.copy();
+        if (type != 'r') {
+            realSpec.type = String.valueOf(type);
+            imagSpec.type = String.valueOf(type);
+        } else {
+            realSpec.type = "";
+            imagSpec.type = "";
+        }
+        if (!skipReal) {
+            imagSpec.sign = "+";
+        }
+        String realText = skipReal ? "" : floating(real, realSpec, false);
+        String imagText = floating(imag, imagSpec, false);
+        String body =
+                (addParens ? "(" : "")
+                        + realText
+                        + imagText
+                        + "j"
+                        + (addParens ? ")" : "");
+        return format.align(body, true);
     }
 
     private static String suffix(boolean percent) {
@@ -469,12 +546,29 @@ final class Formats {
         /** {@code Py_TYPE(obj)->tp_name}, which three of the sentences below print. */
         String typeName = "";
 
+        /** A copy, so one part of a complex can change its sign or type without touching the other. */
+        Spec copy() {
+            Spec out = new Spec();
+            out.fill = fill;
+            out.align = align;
+            out.sign = sign;
+            out.alt = alt;
+            out.width = width;
+            out.precision = precision;
+            out.type = type;
+            out.grouping = grouping;
+            out.fracGrouping = fracGrouping;
+            out.zeroPad = zeroPad;
+            out.noNegZero = noNegZero;
+            out.typeName = typeName;
+            return out;
+        }
+
         /**
          * {@code parse_internal_render_format_spec}, character by character, with the object's default
          * presentation type in place of the one the grammar leaves out.
          */
-        static Spec parse(String typeName, char defaultType, String spec) {
-            Spec out = new Spec();
+        static Spec parse(String typeName, char defaultType, String spec) {            Spec out = new Spec();
             out.typeName = typeName;
             int at = 0;
             boolean fillGiven = false;

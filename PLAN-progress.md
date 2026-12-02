@@ -7372,4 +7372,25 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `test_sax` 未动。
   - 余项：`test_codecs`/`test_codeccallbacks` 的 UnicodeError 构造接受 bytearray、落单代理项的
     UCS-2 表示硬墙、部分 surrogatepass 语义，仍按原登记处理。
+- M6-r 切片 5（第 5 簇：数值/比较/哈希语义，2026-12-02）：
+  - 复数槽按参考重写：`Numeric` 以 `_Py_c_prod`/`_Py_c_quot`/`_Py_rc_quot` 的恢复分支与
+    `COMPLEX_BINOP` 的 `isNumber` 门控替换旧实现，实数⊕复数/复数⊕实数按 `cr_*`/`rc_*` 的虚部
+    符号规则；`complex_pow` 结果溢出时报 `complex exponentiation`。`PyComplex` 补
+    `__complex__`/`__format__`/`__richcompare__`（仅 EQ/NE，虚部为零时按 float 比较）。
+  - 转换语义按 `PyNumber_Long`/`PyNumber_Float`/`complex_new_impl`：`int()` 旧式八进制与
+    `0b_`/`0x_` 前缀下划线、`int(memoryview)`、float/int/complex 子类走自身 dunder 并在答复非精确
+    类型时发 `DeprecationWarning`；`complex(...)` 的两段解析与 `inf/infinity/nan` 扫描。
+  - 哈希与比较：`_Py_HashDouble` 的 NaN 返回对象哈希、列表 EQ/NE 长度短路、`PyObject_RichCompareBool`
+    同一性快路径、`object.__eq__` 的 decline（`PyObject.eq` 未覆写时不冒充 False）、
+    `PyIntSubclass` 自定义 dunder 返回 NotImplemented 时不再回退 int 算术。
+  - `math`：`trunc` 只认 `__trunc__`（3.14 不再接受仅 `__float__` 的对象）、`ceil/floor` 仅 exact
+    float 走 double；`loghelper` 处理巨大整数与 `expected a positive input, got <repr>`；`ldexp`
+    指数按 C long 饱和；`comb/perm/factorial` 的 C long 溢出；`pow`/`fmod`/`remainder` 的 NaN 传播。
+    另修 `_io.IncrementalNewlineDecoder` 可构造（`Constructors` 路由到其 `__new__`）与
+    `operator.indexOf` 停在匹配位置（不再耗尽迭代器）、`operator` 的 `__module__` 归位。
+  - 度量：`test_complex` 38（1S）、`test_operator` 112、`test_float` 54（2S）、`test_fractions` 50、
+    `test_compare` 16、`test_numeric_tower` 9、`test_richcmp` 11 全部 OK；`test_decimal` 584（201S）
+    与 `test_pow` 7 无回归。余量为具名硬墙：`test_int` 3F（`_pylong` mock）、`test_math` 89 例 52F
+    （`fma`/`hypot`/`sumprod`/`log2` 精确值/`nextafter(steps=)`/`mtestfile`）、`test_hash` 10F/3E
+    （siphash13 + `PYTHONHASHSEED` 与 datetime 字节哈希）。
 

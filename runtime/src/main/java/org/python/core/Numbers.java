@@ -134,18 +134,46 @@ final class Numbers {
      */
     static BigInteger longOf(PyObject value) {
         if (value instanceof PyInt i) {
-            return i.getValue();
+            if (value.getType() == PyType.INT) {
+                return i.getValue();
+            }
+            // A subclass that writes its own `__int__` is asked it; one that only carries the number
+            // is copied, which is `long_int`'s `_PyLong_Copy` on the inherited slot.
+            if (Specials.member(value.getType(), "__int__")
+                    == Specials.member(PyType.INT, "__int__")) {
+                return i.getValue();
+            }
         }
         if (Specials.member(value.getType(), "__int__") != null) {
             PyObject answer = asked(value, "__int__");
-            BigInteger number = asInteger(answer);
-            if (number == null) {
-                throw Slots.typeError(
-                        "__int__ returned non-int (type %s)", answer.getType().filedName());
-            }
-            return number;
+            return exactLong(answer, "__int__");
         }
         return isIndex(value) ? asIndex(value) : null;
+    }
+
+    /**
+     * The answer of an {@code __int__} slot, validated the way {@code PyNumber_Long} validates it.
+     *
+     * <p>A strict int subclass is still accepted but warns, since the ability to return one is slated
+     * for removal; anything else that is not an int is the {@code TypeError} naming its type and no
+     * class, because the sentence is the slot's rather than the caller's.
+     */
+    private static BigInteger exactLong(PyObject answer, String slot) {
+        BigInteger value = asInteger(answer);
+        if (value == null) {
+            throw Slots.typeError(
+                    "%s returned non-int (type %s)", slot, answer.getType().filedName());
+        }
+        if (!(answer instanceof PyInt) || answer.getType() != PyType.INT) {
+            PyRuntime.warn(
+                    slot
+                            + " returned non-int (type "
+                            + answer.getType().filedName()
+                            + ").  The ability to return an instance of a strict subclass of int is"
+                            + " deprecated, and may be removed in a future version of Python.",
+                    "DeprecationWarning");
+        }
+        return value;
     }
 
     /**
@@ -162,7 +190,14 @@ final class Numbers {
      */
     static Double floatOf(PyObject value) {
         if (value instanceof PyFloat f) {
-            return f.getValue();
+            // A float subclass that writes its own `__float__` is asked it — `float(Foo2())` where
+            // `Foo2.__float__` is `42.0` is 42.0 — while a subclass that inherits `float_float` is
+            // copied from its own double without a Python call.
+            if (f.getType() == PyType.FLOAT
+                    || Specials.member(f.getType(), "__float__")
+                            == Specials.member(PyType.FLOAT, "__float__")) {
+                return f.getValue();
+            }
         }
         if (Specials.member(value.getType(), "__float__") != null) {
             PyObject answer = asked(value, "__float__");
@@ -170,6 +205,16 @@ final class Numbers {
                 throw Slots.typeError(
                         "%s.__float__ returned non-float (type %s)",
                         value.getType().filedName(), answer.getType().filedName());
+            }
+            if (number.getType() != PyType.FLOAT) {
+                // `float_new_impl` still takes a strict subclass answer, but says it is deprecated.
+                PyRuntime.warn(
+                        "__float__ returned non-float (type "
+                                + number.getType().filedName()
+                                + ").  The ability to return an instance of a strict subclass of"
+                                + " float is deprecated, and may be removed in a future version of"
+                                + " Python.",
+                        "DeprecationWarning");
             }
             return number.getValue();
         }
@@ -179,6 +224,16 @@ final class Numbers {
     /** Whether {@link #longOf} would convert {@code value} rather than decline it. */
     static boolean hasLongForm(PyObject value) {
         return asInteger(value) != null
+                || Specials.member(value.getType(), "__int__") != null
+                || isIndex(value);
+    }
+
+    /**
+     * Whether {@code PyNumber_Long} would take {@code value} through its number slots rather than as
+     * text: {@code nb_int} or {@code nb_index}, which a heap str subclass gains by writing either one.
+     */
+    static boolean hasNumberConversion(PyObject value) {
+        return value instanceof PyInt
                 || Specials.member(value.getType(), "__int__") != null
                 || isIndex(value);
     }
@@ -208,6 +263,14 @@ final class Numbers {
             throw Slots.typeError("must be real number, not %s", value.getType().name());
         }
         return PyComplex.of(real, 0.0);
+    }
+
+    /**
+     * Whether {@code PyNumber_Float} would take {@code value} through its number slots rather than as
+     * text: {@code nb_float} or {@code nb_index}.
+     */
+    static boolean hasFloatOrIndex(PyObject value) {
+        return Specials.member(value.getType(), "__float__") != null || isIndex(value);
     }
 
     /**
@@ -573,10 +636,20 @@ final class Numbers {
     /** {@code long_to_decimal_string_internal}'s decimal spelling of a value, bounded by the limit. */
     static String decimal(BigInteger value) {
         int max = maxStrDigits;
-        if (max > 0 && value.abs().toString().length() > max) {
+        if (max > 0 && value.signum() != 0) {
+            // `long_to_decimal_string_internal` bounds the work before it starts: 30 bits per internal
+            // digit, and a check that is deliberately a little fuzzy so it can run in constant time.
+            long sizeA = (value.abs().bitLength() + 29) / 30;
+            long limit = 10L * max / (3 * 30) + 2;
+            if (sizeA >= limit && max / (3 * 30) <= (sizeA - 11) / 10) {
+                throw tooManyDigitsToStr(max);
+            }
+        }
+        String text = value.toString();
+        if (max > 0 && value.signum() != 0 && text.length() - (value.signum() < 0 ? 1 : 0) > max) {
             throw tooManyDigitsToStr(max);
         }
-        return value.toString();
+        return text;
     }
 
     /**

@@ -80,6 +80,14 @@ public final class Slots {
         return binary(op, left, right, op.symbol());
     }
 
+    /**
+     * The two-argument {@code **} of {@code pow()}, which names both spellings in its refusal:
+     * {@code pow(a, b)} reports {@code ** or pow()}, while the operator reports {@code **} alone.
+     */
+    static PyObject powerBinary(PyObject left, PyObject right) {
+        return binary(BinaryOp.POW, left, right, "** or pow()");
+    }
+
     /** {@link #binary} with the spelling its refusal quotes, which differs for an augmented statement. */
     private static PyObject binary(BinaryOp op, PyObject left, PyObject right, String symbol) {
         PyType leftType = left.getType();
@@ -167,19 +175,38 @@ public final class Slots {
     static PyObject power(PyObject base, PyObject exponent, PyObject modulus) {
         PyType baseType = base.getType();
         PyType exponentType = exponent.getType();
+        // `ternary_op` reads a None modulus as no modulus at all, turning `pow(a, b, None)` into
+        // `a ** b` before any slot is asked.
+        boolean twoArgument = modulus == null || modulus == PyNone.INSTANCE;
         if (exponentType != baseType
                 && exponentType.matches(baseType)
                 && overloadsReflected(baseType, exponentType, BinaryOp.POW)) {
-            PyObject answer = Specials.invoke(exponent, "__rpow__", base, modulus);
+            PyObject answer = twoArgument
+                    ? Specials.invoke(exponent, "__rpow__", base)
+                    : Specials.invoke(exponent, "__rpow__", base, modulus);
             if (!declined(answer)) {
                 return answer;
             }
         }
-        PyObject answer = Specials.invoke(base, "__pow__", exponent, modulus);
+        PyObject answer = twoArgument
+                ? Specials.invoke(base, "__pow__", exponent)
+                : Specials.invoke(base, "__pow__", exponent, modulus);
         if (!declined(answer)) {
             return answer;
         }
-        return Specials.invoke(exponent, "__rpow__", base, modulus);
+        // Built-in numeric types file their ternary slot in the type table rather than in a Python
+        // namespace, which is why `pow(1+1j, 1+1j, 1+1j)` reaches `complex_pow` and its "complex
+        // modulo" instead of falling through to the integer path.
+        PyObject javaModulus = twoArgument ? PyNone.INSTANCE : modulus;
+        if (base instanceof PyComplex) {
+            return Numeric.complexPower(base, exponent, javaModulus);
+        }
+        if (base instanceof PyFloat) {
+            return Numeric.floatPower(base, exponent, javaModulus);
+        }
+        return twoArgument
+                ? Specials.invoke(exponent, "__rpow__", base)
+                : Specials.invoke(exponent, "__rpow__", base, modulus);
     }
 
     /**

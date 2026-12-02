@@ -522,22 +522,63 @@ final class Numeric {
 
     // --- complex ---------------------------------------------------------------------------
 
-    private static PyObject complexOp(BinaryOp op, PyComplex a, PyComplex b) {
-        double ar = a.real();
-        double ai = a.imaginary();
-        double br = b.real();
-        double bi = b.imaginary();
-        return switch (op) {
-            case ADD -> PyComplex.of(ar + br, ai + bi);
-            case SUB -> PyComplex.of(ar - br, ai - bi);
-            case MUL -> PyComplex.of(ar * br - ai * bi, ar * bi + ai * br);
-            case TRUEDIV -> {
-                double[] divided = quotient(ar, ai, br, bi);
-                yield PyComplex.of(divided[0], divided[1]);
+    /** {@code _Py_c_prod}, whose recovery turns the nan+nanj of infinite operands back into an infinity. */
+    private static double[] product(double ar, double ai, double br, double bi) {
+        double ac = ar * br;
+        double bd = ai * bi;
+        double ad = ar * bi;
+        double bc = ai * br;
+        double real = ac - bd;
+        double imag = ad + bc;
+        if (Double.isNaN(real) && Double.isNaN(imag)) {
+            boolean recalc = false;
+            if (Double.isInfinite(ar) || Double.isInfinite(ai)) {
+                ar = Math.copySign(Double.isInfinite(ar) ? 1.0 : 0.0, ar);
+                ai = Math.copySign(Double.isInfinite(ai) ? 1.0 : 0.0, ai);
+                if (Double.isNaN(br)) {
+                    br = Math.copySign(0.0, br);
+                }
+                if (Double.isNaN(bi)) {
+                    bi = Math.copySign(0.0, bi);
+                }
+                recalc = true;
             }
-            case POW -> complexPow(a, b);
-            case FLOORDIV, MOD, AND, OR, XOR, LSHIFT, RSHIFT, MATMUL -> PyNotImplemented.INSTANCE;
-        };
+            if (Double.isInfinite(br) || Double.isInfinite(bi)) {
+                br = Math.copySign(Double.isInfinite(br) ? 1.0 : 0.0, br);
+                bi = Math.copySign(Double.isInfinite(bi) ? 1.0 : 0.0, bi);
+                if (Double.isNaN(ar)) {
+                    ar = Math.copySign(0.0, ar);
+                }
+                if (Double.isNaN(ai)) {
+                    ai = Math.copySign(0.0, ai);
+                }
+                recalc = true;
+            }
+            if (!recalc
+                    && (Double.isInfinite(ac)
+                            || Double.isInfinite(bd)
+                            || Double.isInfinite(ad)
+                            || Double.isInfinite(bc))) {
+                if (Double.isNaN(ar)) {
+                    ar = Math.copySign(0.0, ar);
+                }
+                if (Double.isNaN(ai)) {
+                    ai = Math.copySign(0.0, ai);
+                }
+                if (Double.isNaN(br)) {
+                    br = Math.copySign(0.0, br);
+                }
+                if (Double.isNaN(bi)) {
+                    bi = Math.copySign(0.0, bi);
+                }
+                recalc = true;
+            }
+            if (recalc) {
+                real = Double.POSITIVE_INFINITY * (ar * br - ai * bi);
+                imag = Double.POSITIVE_INFINITY * (ar * bi + ai * br);
+            }
+        }
+        return new double[] {real, imag};
     }
 
     /**
@@ -549,32 +590,78 @@ final class Numeric {
     private static double[] quotient(double ar, double ai, double br, double bi) {
         double absReal = Math.abs(br);
         double absImag = Math.abs(bi);
-        double ratio;
-        double denom;
-        double[] out;
-        if (Double.isNaN(absReal) && Double.isNaN(absImag)) {
-            return new double[] {Double.NaN, Double.NaN};
-        }
+        double real;
+        double imag;
         if (absReal >= absImag) {
-            if (br == 0.0) {
-                throw Slots.zeroDivision("complex division by zero");
+            if (absReal == 0.0) {
+                throw Slots.zeroDivision("division by zero");
             }
-            ratio = bi / br;
-            denom = br + bi * ratio;
-            out = new double[] {(ar + ai * ratio) / denom, (ai - ar * ratio) / denom};
+            double ratio = bi / br;
+            double denom = br + bi * ratio;
+            real = (ar + ai * ratio) / denom;
+            imag = (ai - ar * ratio) / denom;
+        } else if (absImag >= absReal) {
+            double ratio = br / bi;
+            double denom = br * ratio + bi;
+            real = (ar * ratio + ai) / denom;
+            imag = (ai * ratio - ar) / denom;
         } else {
-            ratio = br / bi;
-            denom = br * ratio + bi;
-            out = new double[] {(ar * ratio + ai) / denom, (ai * ratio - ar) / denom};
+            real = Double.NaN;
+            imag = Double.NaN;
         }
-        if (Double.isNaN(out[0]) && Double.isNaN(out[1])
-                && Double.isFinite(ar) && Double.isFinite(ai)
+        if (Double.isNaN(real) && Double.isNaN(imag)) {
+            if ((Double.isInfinite(ar) || Double.isInfinite(ai))
+                    && Double.isFinite(br)
+                    && Double.isFinite(bi)) {
+                double x = Math.copySign(Double.isInfinite(ar) ? 1.0 : 0.0, ar);
+                double y = Math.copySign(Double.isInfinite(ai) ? 1.0 : 0.0, ai);
+                real = Double.POSITIVE_INFINITY * (x * br + y * bi);
+                imag = Double.POSITIVE_INFINITY * (y * br - x * bi);
+            } else if ((Double.isInfinite(absReal) || Double.isInfinite(absImag))
+                    && Double.isFinite(ar)
+                    && Double.isFinite(ai)) {
+                double x = Math.copySign(Double.isInfinite(br) ? 1.0 : 0.0, br);
+                double y = Math.copySign(Double.isInfinite(bi) ? 1.0 : 0.0, bi);
+                real = 0.0 * (ar * x + ai * y);
+                imag = 0.0 * (ai * x - ar * y);
+            }
+        }
+        return new double[] {real, imag};
+    }
+
+    /** {@code _Py_rc_quot}: a real divided by a complex, the shape {@code 2 / (1+2j)} takes. */
+    private static double[] realQuotient(double a, double br, double bi) {
+        double absReal = Math.abs(br);
+        double absImag = Math.abs(bi);
+        double real;
+        double imag;
+        if (absReal >= absImag) {
+            if (absReal == 0.0) {
+                throw Slots.zeroDivision("division by zero");
+            }
+            double ratio = bi / br;
+            double denom = br + bi * ratio;
+            real = a / denom;
+            imag = (-a * ratio) / denom;
+        } else if (absImag >= absReal) {
+            double ratio = br / bi;
+            double denom = br * ratio + bi;
+            real = (a * ratio) / denom;
+            imag = (-a) / denom;
+        } else {
+            real = Double.NaN;
+            imag = Double.NaN;
+        }
+        if (Double.isNaN(real)
+                && Double.isNaN(imag)
+                && Double.isFinite(a)
                 && (Double.isInfinite(absReal) || Double.isInfinite(absImag))) {
-            double x = Math.copySign(1.0, br);
-            double y = Math.copySign(1.0, bi);
-            out = new double[] {0.0 * (ar * x), 0.0 * (-ai * y)};
+            double x = Math.copySign(Double.isInfinite(br) ? 1.0 : 0.0, br);
+            double y = Math.copySign(Double.isInfinite(bi) ? 1.0 : 0.0, bi);
+            real = 0.0 * (a * x);
+            imag = 0.0 * (-a * y);
         }
-        return out;
+        return new double[] {real, imag};
     }
 
     /** {@code _Py_c_pow}: magnitude raised to the real part, rotated by the angle, plus the log spiral. */
@@ -599,23 +686,112 @@ final class Numeric {
             magnitude *= Math.exp(-Math.atan2(ai, ar) * bi);
             phase += bi * Math.log(length);
         }
-        return PyComplex.of(magnitude * Math.cos(phase), magnitude * Math.sin(phase));
+        double real = magnitude * Math.cos(phase);
+        double imag = magnitude * Math.sin(phase);
+        if (Double.isInfinite(real) || Double.isInfinite(imag)) {
+            // `_Py_ADJUST_ERANGE2`: a result that overflows the double range is ERANGE, and
+            // `complex_pow` turns that into "complex exponentiation" — even when an operand was
+            // already infinite, because libm reports the overflow the same way.
+            throw Slots.overflowError("complex exponentiation");
+        }
+        return PyComplex.of(real, imag);
     }
 
     /**
-     * {@code CHECK_BINOP} over the pair, then the arithmetic of {@link #complexOp}.
+     * {@code CHECK_BINOP} over the pair, then the arithmetic of {@code complex_add} and its siblings.
      *
      * <p>The gate is looser than {@code float}'s because the body converts: {@code complex.__add__(1+2j, 3)}
      * answers {@code (4+2j)} where {@code float.__add__(1.5, 2j)} declines, and {@code complex.__add__(1+2j,
-     * True)} answers too — a bool is a number to {@code PyNumber_AsDouble}. What is left outside the tower
+     * True)} answers too — a bool is a number to {@code real_to_double}. What is left outside the tower
      * is declined rather than refused, so the operator can ask the reflected slot and, failing that, name
      * both types in its complaint.
+     *
+     * <p>The three shapes are not one formula with the missing parts read as zero: {@code CPython} keeps
+     * {@code a}'s imaginary part exactly when the right operand is real ({@code (1-1j) + -0.0} has an
+     * imaginary {@code -1.0}, not {@code -1.0 + 0.0}), and negates it for the swapped subtraction.
      */
     static PyObject complexSlot(BinaryOp op, PyObject left, PyObject right) {
         if (!isNumber(left) || !isNumber(right)) {
             return PyNotImplemented.INSTANCE;
         }
-        return complexOp(op, asComplex(left), asComplex(right));
+        boolean leftComplex = left instanceof PyComplex;
+        boolean rightComplex = right instanceof PyComplex;
+        if (rightComplex) {
+            PyComplex b = (PyComplex) right;
+            if (leftComplex) {
+                return complexPair(op, (PyComplex) left, b);
+            }
+            return complexCr(op, realPart(left), b);
+        }
+        if (!leftComplex) {
+            return PyNotImplemented.INSTANCE;
+        }
+        return complexRc(op, (PyComplex) left, realPart(right));
+    }
+
+    /** {@code real_to_double}: a float or an integer as the real number the complex family reads. */
+    private static double realPart(PyObject value) {
+        if (value instanceof PyFloat f) {
+            return f.getValue();
+        }
+        return integerAsDouble(Numbers.asInteger(value));
+    }
+
+    private static PyObject complexPair(BinaryOp op, PyComplex a, PyComplex b) {
+        double ar = a.real();
+        double ai = a.imaginary();
+        double br = b.real();
+        double bi = b.imaginary();
+        return switch (op) {
+            case ADD -> PyComplex.of(ar + br, ai + bi);
+            case SUB -> PyComplex.of(ar - br, ai - bi);
+            case MUL -> {
+                double[] p = product(ar, ai, br, bi);
+                yield PyComplex.of(p[0], p[1]);
+            }
+            case TRUEDIV -> {
+                double[] q = quotient(ar, ai, br, bi);
+                yield PyComplex.of(q[0], q[1]);
+            }
+            case POW -> complexPow(a, b);
+            case FLOORDIV, MOD, AND, OR, XOR, LSHIFT, RSHIFT, MATMUL -> PyNotImplemented.INSTANCE;
+        };
+    }
+
+    /** {@code _Py_rc_*} over a real left and a complex right: {@code 2 - (1+2j)} is {@code (1-2j)}. */
+    private static PyObject complexCr(BinaryOp op, double ar, PyComplex b) {
+        double br = b.real();
+        double bi = b.imaginary();
+        return switch (op) {
+            case ADD -> PyComplex.of(ar + br, bi);
+            case SUB -> PyComplex.of(ar - br, -bi);
+            case MUL -> PyComplex.of(ar * br, ar * bi);
+            case TRUEDIV -> {
+                double[] q = realQuotient(ar, br, bi);
+                yield PyComplex.of(q[0], q[1]);
+            }
+            case POW -> complexPow(PyComplex.of(ar, 0.0), b);
+            case FLOORDIV, MOD, AND, OR, XOR, LSHIFT, RSHIFT, MATMUL -> PyNotImplemented.INSTANCE;
+        };
+    }
+
+    /** {@code _Py_cr_*} over a complex left and a real right: {@code (1+2j) - 2} is {@code (-1+2j)}. */
+    private static PyObject complexRc(BinaryOp op, PyComplex a, double br) {
+        double ar = a.real();
+        double ai = a.imaginary();
+        return switch (op) {
+            case ADD -> PyComplex.of(ar + br, ai);
+            case SUB -> PyComplex.of(ar - br, ai);
+            case MUL -> PyComplex.of(ar * br, ai * br);
+            case TRUEDIV -> {
+                if (br == 0.0) {
+                    throw Slots.zeroDivision("division by zero");
+                }
+                yield PyComplex.of(ar / br, ai / br);
+            }
+            case POW -> complexPow(a, PyComplex.of(br, 0.0));
+            case FLOORDIV, MOD, AND, OR, XOR, LSHIFT, RSHIFT, MATMUL -> PyNotImplemented.INSTANCE;
+        };
     }
 
     /** {@code complex_pow}: the modulus arrives as the one {@code ValueError} of this family. */
@@ -773,19 +949,13 @@ final class Numeric {
     /**
      * The value as a double, refusing the way CPython does when an integer has no double form.
      *
-     * Only numbers reach this, and a complex is handled by {@link #asComplex} before it.
+     * Only numbers reach this, and a complex never does: the complex family reads its real and
+     * imaginary parts through {@link #realPart} instead.
      */
     static double asDouble(PyObject value) {
         if (value instanceof PyFloat f) {
             return f.getValue();
         }
         return integerAsDouble(Numbers.asInteger(value));
-    }
-
-    static PyComplex asComplex(PyObject value) {
-        if (value instanceof PyComplex c) {
-            return c;
-        }
-        return PyComplex.of(asDouble(value), 0.0);
     }
 }

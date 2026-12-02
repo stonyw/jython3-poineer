@@ -98,19 +98,41 @@ final class PyIntSubclass extends PyInt {
     @Override
     public PyObject binaryOp(BinaryOp op, PyObject other) {
         PyObject answer = Specials.invoke(this, op.dunder(), other);
-        return Slots.declined(answer) ? super.binaryOp(op, other) : answer;
+        if (!Slots.declined(answer)) {
+            return answer;
+        }
+        // A subclass that writes its own dunder replaced the int slot, so its NotImplemented is the
+        // final word: `class I(int): __truediv__ = lambda *a: NotImplemented` makes `I(1) / I(1)` a
+        // TypeError rather than falling back to int arithmetic.
+        return writes(op.dunder()) ? PyNotImplemented.INSTANCE : super.binaryOp(op, other);
     }
 
     @Override
     public PyObject reflectedOp(BinaryOp op, PyObject other) {
         PyObject answer = Specials.invoke(this, op.reflectedDunder(), other);
-        return Slots.declined(answer) ? super.reflectedOp(op, other) : answer;
+        if (!Slots.declined(answer)) {
+            return answer;
+        }
+        return writes(op.reflectedDunder())
+                ? PyNotImplemented.INSTANCE
+                : super.reflectedOp(op, other);
     }
 
     @Override
     public PyObject inplaceOp(BinaryOp op, PyObject other) {
         PyObject answer = Specials.invoke(this, op.inPlaceDunder(), other);
-        return Slots.declined(answer) ? super.inplaceOp(op, other) : answer;
+        if (!Slots.declined(answer)) {
+            return answer;
+        }
+        return writes(op.inPlaceDunder())
+                ? PyNotImplemented.INSTANCE
+                : super.inplaceOp(op, other);
+    }
+
+    /** Whether this subclass declares {@code name} itself rather than inheriting {@code int}'s. */
+    private boolean writes(String name) {
+        PyObject own = Specials.member(getType(), name);
+        return own != null && own != Specials.member(PyType.INT, name);
     }
 
     @Override

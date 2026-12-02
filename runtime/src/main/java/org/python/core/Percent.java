@@ -363,6 +363,15 @@ final class Percent {
      * none, {@code "%#.1g"} being {@code '1.'} where Java's own alternate flag is not accepted.
      */
     private static String forcedPoint(String body) {
+        // `PyOS_double_to_string`'s ALT flag marks a digit run with a point; an infinity or a NaN has
+        // no digit run, and `'%#e' % INF` is "inf" rather than "inf.".
+        String unsigned = body.startsWith("-") || body.startsWith("+")
+                ? body.substring(1)
+                : body;
+        if (unsigned.regionMatches(true, 0, "inf", 0, 3)
+                || unsigned.regionMatches(true, 0, "nan", 0, 3)) {
+            return body;
+        }
         if (body.indexOf('.') >= 0) {
             return body;
         }

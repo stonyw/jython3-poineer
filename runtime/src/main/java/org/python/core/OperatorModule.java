@@ -78,7 +78,7 @@ final class OperatorModule {
         module.set("xor", binary("xor", BinaryOp.XOR));
 
         // Sequence operations.
-        module.set("concat", binary("concat", BinaryOp.ADD));
+        module.set("concat", pair("concat", OperatorModule::concat));
         module.set("contains", pair("contains", (container, item) -> PyBool.of(Slots.contains(container, item))));
         module.set("countOf", pair("countOf", OperatorModule::countOf));
         module.set("indexOf", pair("indexOf", OperatorModule::indexOf));
@@ -91,7 +91,7 @@ final class OperatorModule {
         // In-place variants, which fall back to the plain pair for an immutable answer.
         module.set("iadd", inplace("iadd", BinaryOp.ADD));
         module.set("iand", inplace("iand", BinaryOp.AND));
-        module.set("iconcat", inplace("iconcat", BinaryOp.ADD));
+        module.set("iconcat", pair("iconcat", OperatorModule::iconcat));
         module.set("ifloordiv", inplace("ifloordiv", BinaryOp.FLOORDIV));
         module.set("ilshift", inplace("ilshift", BinaryOp.LSHIFT));
         module.set("imatmul", inplace("imatmul", BinaryOp.MATMUL));
@@ -105,6 +105,13 @@ final class OperatorModule {
         module.set("ixor", inplace("ixor", BinaryOp.XOR));
 
         module.set("_compare_digest", pair("_compare_digest", OperatorModule::compareDigest));
+        // `PyModule_AddFunctions`: the module that holds a function is its `__self__`, and its name
+        // becomes what `__module__` reads — which is how `test___all__` recognises the rows as ours.
+        for (PyObject entry : module.dictionary().getItems().values()) {
+            if (entry instanceof PyNativeFunction function) {
+                function.belongingTo(module);
+            }
+        }
         return module;
     }
 
@@ -168,17 +175,47 @@ final class OperatorModule {
     }
 
     private static PyObject indexOf(PyObject container, PyObject item) {
-        List<PyObject> elements = Constructors.materialise(container);
-        for (int i = 0; i < elements.size(); i++) {
-            if (same(elements.get(i), item)) {
-                return PyInt.of(i);
+        // The walk stops at the match rather than draining the container: `operator.indexOf(iter, x)`
+        // leaves the iterator at exactly the position after the match.
+        PyIterator iterator = Slots.iterator(container);
+        int index = 0;
+        for (PyObject element = iterator.nextOrNull(); element != null; element = iterator.nextOrNull()) {
+            if (same(element, item)) {
+                return PyInt.of(index);
             }
+            index++;
         }
         throw Slots.valueError("%s is not in %s", Slots.repr(item), container.getType().filedName());
     }
 
     private static boolean same(PyObject left, PyObject right) {
-        return Slots.truth(Slots.compare(CompareOp.EQ, left, right));
+        // `PyObject_RichCompareBool`'s identity fast path: a NaN is equal to itself here, which is why
+        // `operator.indexOf([nan], nan)` is 0 while `nan == nan` is false.
+        return left == right || Slots.truth(Slots.compare(CompareOp.EQ, left, right));
+    }
+
+    /**
+     * {@code PySequence_Concat}: the pair's {@code __add__} only when both sides really are sequences.
+     *
+     * <p>An int carries {@code nb_add} but no sequence slot, so {@code concat(13, 29)} is a
+     * {@code TypeError} rather than 42; a class that writes only {@code __getitem__} is a sequence and
+     * its {@code __add__} answers.
+     */
+    private static PyObject concat(PyObject left, PyObject right) {
+        if (!Sequences.isSequence(left) || !Sequences.isSequence(right)) {
+            throw Slots.typeError(
+                    "'%s' object can't be concatenated", left.getType().filedName());
+        }
+        return Slots.binary(BinaryOp.ADD, left, right);
+    }
+
+    /** {@code PySequence_InPlaceConcat}: the in-place half, with the same sequence gate. */
+    private static PyObject iconcat(PyObject left, PyObject right) {
+        if (!Sequences.isSequence(left) || !Sequences.isSequence(right)) {
+            throw Slots.typeError(
+                    "'%s' object can't be concatenated", left.getType().filedName());
+        }
+        return Slots.augmented(BinaryOp.ADD, left, right, true);
     }
 
     private static PyNativeFunction lengthHint() {

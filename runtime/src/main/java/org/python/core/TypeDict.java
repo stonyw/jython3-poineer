@@ -3542,7 +3542,13 @@ final class TypeDict {
     /** {@code float_new} over a {@code tp_new} reached through the dictionary: the class gates first. */
     private static PyObject floatsNew(PyObject[] args, String[] kwNames, String qualified) {
         PyType subtype = declaredClass(PyType.FLOAT, args, kwNames);
-        PyFloat made = (PyFloat) Constructors.floating(tail(args, kwNames), kwNames);
+        // `float_new` refuses keywords only when the class has no `__init__` of its own; otherwise they
+        // belong to that `__init__` and the positional prefix is all this call reads.
+        boolean initTakesKeywords = subtype != PyType.FLOAT
+                && Specials.member(subtype, "__init__") != null
+                && Specials.member(subtype, "__init__") != Specials.member(PyType.FLOAT, "__init__");
+        PyFloat made = (PyFloat) Constructors.floating(
+                tail(args, kwNames), initTakesKeywords ? null : kwNames);
         if (subtype == PyType.FLOAT || made.getType() == subtype) {
             return made;
         }
@@ -5879,6 +5885,21 @@ final class TypeDict {
                 CALL_DOC,
                 (args, kwNames, qualified) ->
                         args[0].call(tail(args, kwNames), PyBoundMethod.keywordTuple(kwNames)));
+        // `func.__get__(obj[, owner])` is `function`'s own descriptor slot: `inspect.signature(cls)`
+        // reaches for it through `getattr_static`, binding the class's `__init__` to the class so the
+        // receiver drops out of the signature it prints.
+        table.wrapper(
+                "__get__",
+                DESCR_GET_DOC,
+                (args, kwNames, qualified) -> {
+                    PyFunction function = (PyFunction) args[0];
+                    PyObject obj = args.length > 1 ? args[1] : PyNone.INSTANCE;
+                    if (obj == PyNone.INSTANCE) {
+                        return function;
+                    }
+                    PyObject owner = args.length > 2 ? args[2] : obj.getType();
+                    return function.asAttribute(obj, owner);
+                });
     }
 
     /**

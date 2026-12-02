@@ -276,6 +276,11 @@ public final class PyList extends PyObject {
         if (!(other instanceof PyList list)) {
             return PyNotImplemented.INSTANCE;
         }
+        // For == and != a length mismatch settles the answer before any element is read, which is
+        // what keeps two lists that contain one another from recursing forever in the unequal case.
+        if ((cmp == CompareOp.EQ || cmp == CompareOp.NE) && items.size() != list.items.size()) {
+            return PyBool.of(cmp == CompareOp.NE);
+        }
         int i = 0;
         while (i < items.size() && i < list.items.size()) {
             PyObject left = items.get(i);
@@ -310,6 +315,9 @@ public final class PyList extends PyObject {
     @Override
     public boolean eq(PyObject other) {
         if (!(other instanceof PyList list)) {
+            return false;
+        }
+        if (items.size() != list.items.size()) {
             return false;
         }
         // CPython's list_richcompare re-reads both sizes and both items on every step, because a

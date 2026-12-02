@@ -913,8 +913,7 @@ public class PyType extends PyObject {
     public static final PyType INCREMENTAL_NEWLINE_DECODER =
             declare("IncrementalNewlineDecoder", OBJECT)
                     .filedUnder("_io.IncrementalNewlineDecoder")
-                    .documented(INCREMENTAL_NEWLINE_DECODER_DOC)
-                    .withoutNew();
+                    .documented(INCREMENTAL_NEWLINE_DECODER_DOC);
 
     /**
      * {@code _tokenize.TokenizerIter}: the tokenizer {@code tokenize.py} drives since 3.14.

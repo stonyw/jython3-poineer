@@ -29,6 +29,8 @@ final class MathModule {
 
     private static final BigInteger ZERO = BigInteger.ZERO;
     private static final BigInteger ONE = BigInteger.ONE;
+    private static final BigInteger LONG_MAX = BigInteger.valueOf(Long.MAX_VALUE);
+    private static final BigInteger LONG_MIN = BigInteger.valueOf(Long.MIN_VALUE);
 
     private MathModule() {
     }
@@ -54,8 +56,8 @@ final class MathModule {
         module.set("exp2", unary("exp2", x -> Math.pow(2, x)));
         module.set("expm1", unary("expm1", Math::expm1));
         module.set("log", logarithmlike());
-        module.set("log2", unary("log2", x -> positiveLog(x, Math.log(x) / Math.log(2))));
-        module.set("log10", log10());
+        module.set("log2", logOne("log2", x -> Math.log(x) / Math.log(2)));
+        module.set("log10", logOne("log10", Math::log10));
         module.set("log1p", unary("log1p", x -> {
             if (x <= -1) {
                 throw Slots.valueError("expected argument value > -1, got %s",
@@ -72,7 +74,7 @@ final class MathModule {
         module.set("sinh", unary("sinh", Math::sinh));
         module.set("cosh", unary("cosh", Math::cosh));
         module.set("tanh", unary("tanh", Math::tanh));
-        module.set("asinh", unary("asinh", x -> Math.log(x + Math.sqrt(x * x + 1))));
+        module.set("asinh", unary("asinh", MathModule::inverseHyperbolicSine));
         module.set("acosh", unary("acosh", x -> {
             if (x < 1) {
                 throw Slots.valueError("expected argument value not less than 1, got %s",
@@ -93,7 +95,7 @@ final class MathModule {
         module.set("cbrt", unary("cbrt", Math::cbrt));
         module.set("floor", integral("floor", Math::floor));
         module.set("ceil", integral("ceil", Math::ceil));
-        module.set("trunc", integral("trunc", x -> x < 0 ? Math.ceil(x) : Math.floor(x)));
+        module.set("trunc", truncating());
 
         module.set("isinf", predicate("isinf", Double::isInfinite));
         module.set("isnan", predicate("isnan", Double::isNaN));
@@ -102,24 +104,30 @@ final class MathModule {
         module.set("atan2", binary("atan2", Math::atan2));
         module.set("copysign", binary("copysign", Math::copySign));
         module.set("fmod", binary("fmod", (x, y) -> {
+            // A NaN operand propagates before the zero check: `fmod(nan, 0)` is NaN, not a domain error.
+            if (Double.isNaN(x) || Double.isNaN(y)) {
+                return Double.NaN;
+            }
             if (y == 0 || (Double.isInfinite(x) && Double.isFinite(y))) {
                 throw domain();
             }
             double answer = x % y;
-            if (Double.isNaN(answer) && !Double.isNaN(x) && !Double.isNaN(y)) {
+            if (Double.isNaN(answer)) {
                 throw domain();
             }
             return answer;
         }));
         module.set("remainder", binary("remainder", (x, y) -> {
+            if (Double.isNaN(x)) {
+                return x;
+            }
+            if (Double.isNaN(y)) {
+                return y;
+            }
             if (y == 0 || (Double.isInfinite(x) && Double.isFinite(y))) {
                 throw domain();
             }
-            double answer = Math.IEEEremainder(x, y);
-            if (Double.isNaN(answer) && !Double.isNaN(x) && !Double.isNaN(y)) {
-                throw domain();
-            }
-            return answer;
+            return Math.IEEEremainder(x, y);
         }));
         module.set("pow", binary("pow", MathModule::power));
         module.set("nextafter", taking("nextafter", 2, (x, y) -> Math.nextAfter(x, y)));
@@ -130,8 +138,27 @@ final class MathModule {
         module.set("ldexp", new PyNativeFunction("ldexp", (args, kwNames) -> {
             Arguments.between("ldexp", args, kwNames, 2, 2);
             double x = real(args[0]);
-            int exponent = Numbers.asIndex(args[1]).intValueExact();
-            double answer = Math.scalb(x, exponent);
+            // A C long that does not fit saturates, as `PyLong_AsLongAndOverflow` makes it: the
+            // exponent may be `10**40` and the answer is still defined for zeros and infinities.
+            BigInteger given = Numbers.asIndex(args[1]);
+            long exponent;
+            if (given.compareTo(LONG_MAX) > 0) {
+                exponent = Long.MAX_VALUE;
+            } else if (given.compareTo(LONG_MIN) < 0) {
+                exponent = Long.MIN_VALUE;
+            } else {
+                exponent = given.longValueExact();
+            }
+            double answer;
+            if (x == 0.0 || !Double.isFinite(x)) {
+                answer = x;
+            } else if (exponent > Integer.MAX_VALUE) {
+                answer = Math.copySign(Double.POSITIVE_INFINITY, x);
+            } else if (exponent < Integer.MIN_VALUE) {
+                answer = Math.copySign(0.0, x);
+            } else {
+                answer = Math.scalb(x, (int) exponent);
+            }
             if (Double.isInfinite(answer) && Double.isFinite(x)) {
                 throw Slots.overflowError("math range error");
             }
@@ -167,19 +194,12 @@ final class MathModule {
         module.set("ulp", unary("ulp", MathModule::ulp));
         module.set("gamma", unary("gamma", MathModule::gamma));
         module.set("lgamma", unary("lgamma", MathModule::logGamma));
+        module.set("erf", unary("erf", MathModule::errorFunction));
         module.set("erfc", unary("erfc", MathModule::complementaryError));
 
         module.set("factorial", new PyNativeFunction("factorial", (args, kwNames) -> {
             Arguments.exactlyOne("math.factorial()", args, kwNames);
-            BigInteger n = Numbers.asIndex(args[0]);
-            if (n.signum() < 0) {
-                throw Slots.valueError("factorial() not defined for negative values");
-            }
-            BigInteger answer = ONE;
-            for (BigInteger i = BigInteger.valueOf(2); i.compareTo(n) <= 0; i = i.add(ONE)) {
-                answer = answer.multiply(i);
-            }
-            return PyInt.of(answer);
+            return PyInt.of(factorial(Numbers.asIndex(args[0])));
         }));
         module.set("isqrt", new PyNativeFunction("isqrt", (args, kwNames) -> {
             Arguments.exactlyOne("math.isqrt()", args, kwNames);
@@ -200,6 +220,10 @@ final class MathModule {
         module.set("perm", new PyNativeFunction("perm", (args, kwNames) -> {
             Arguments.between("perm", args, kwNames, 1, 2);
             BigInteger n = Numbers.asIndex(args[0]);
+            // `perm(n, None)` is `factorial(n)`, the reference's own shortcut.
+            if (args.length > 1 && args[1] == PyNone.INSTANCE) {
+                return PyInt.of(factorial(n));
+            }
             BigInteger k = args.length > 1 ? Numbers.asIndex(args[1]) : n;
             nonNegative("n", n);
             nonNegative("k", k);
@@ -216,14 +240,18 @@ final class MathModule {
         module.set("lcm", new PyNativeFunction("lcm", (args, kwNames) -> {
             refuseKeywords("lcm", kwNames);
             BigInteger answer = ONE;
+            boolean zero = false;
             for (PyObject arg : args) {
+                // Every argument is indexed even after a zero has been seen: `lcm(120, 0, 84.0)`
+                // still refuses the float, which is what the reference's loop checks on each turn.
                 BigInteger value = Numbers.asIndex(arg).abs();
                 if (value.signum() == 0) {
-                    return PyInt.of(0);
+                    zero = true;
+                } else if (!zero) {
+                    answer = answer.divide(answer.gcd(value)).multiply(value);
                 }
-                answer = answer.divide(answer.gcd(value)).multiply(value);
             }
-            return PyInt.of(answer);
+            return PyInt.of(zero ? ZERO : answer);
         }));
         module.set("prod", prod());
         module.set("fsum", fsum());
@@ -297,6 +325,34 @@ final class MathModule {
      * would lose every digit of a small {@code erfc}. The two expansions switch at {@code x² = 1.5}, where
      * the series below and the continued fraction above both converge in a few dozen terms.
      */
+    /** {@code asinh}: the odd extension, with the stable form for arguments near zero. */
+    private static double inverseHyperbolicSine(double x) {
+        if (Double.isNaN(x) || Double.isInfinite(x) || x == 0.0) {
+            return x;
+        }
+        double magnitude = Math.abs(x);
+        double answer = Math.log1p(magnitude + magnitude * magnitude / (1.0 + Math.sqrt(1.0 + magnitude * magnitude)));
+        return x < 0 ? -answer : answer;
+    }
+
+    /**
+     * {@code erf(x)}: {@code sign(x) * P(1/2, x²)}, the series {@code erfc} is the complement of.
+     *
+     * <p>Taking {@code 1 - erfc(x)} would lose every digit near the top of the range, where
+     * {@code erf} is within a few ulp of one; the lower incomplete gamma is computed directly.
+     */
+    private static double errorFunction(double x) {
+        if (Double.isNaN(x)) {
+            return x;
+        }
+        if (Double.isInfinite(x)) {
+            return x > 0 ? 1.0 : -1.0;
+        }
+        double z = x * x;
+        double lower = z < 1.5 ? gammaSeries(0.5, z) : 1.0 - gammaContinuedFraction(0.5, z);
+        return x < 0 ? -lower : lower;
+    }
+
     private static double complementaryError(double x) {
         if (Double.isNaN(x)) {
             return x;
@@ -400,39 +456,60 @@ final class MathModule {
         return answer;
     }
 
-    private static double positiveLog(double x, double answer) {
-        if (x <= 0) {
-            throw Slots.valueError("expected a positive input");
-        }
-        return answer;
-    }
-
     /**
-     * {@code math.log10}: an integer is measured without becoming a float first.
+     * {@code loghelper}: an integer is measured without becoming a float first.
      *
-     * <p>{@code math.log10(10**1000)} is 1000.0 in the reference, while converting that integer to a
+     * <p>{@code math.log2(10**1000)} is 3321.9 in the reference, while converting that integer to a
      * double overflows long before the logarithm is asked for. CPython's {@code loghelper} takes the
-     * integer apart with {@code _PyLong_Frexp} instead — {@code n = m * 2**e} with {@code 0.5 <= m < 1}
-     * — and {@code log10(m) + e*log10(2)} carries the answer without the detour.
+     * integer apart as {@code m * 2**e} with {@code 0.5 <= m < 1} — and {@code log(m) + e*log(2)}
+     * carries the answer without the detour. A negative integer is refused without quoting its value,
+     * because that value may be arbitrarily large.
      */
-    private static PyNativeFunction log10() {
-        return new PyNativeFunction("log10", (args, kwNames) -> {
-            Arguments.exactlyOne("math.log10()", args, kwNames);
-            if (args[0] instanceof PyInt integer) {
-                BigInteger n = integer.getValue();
-                if (n.signum() <= 0) {
-                    throw Slots.valueError("expected a positive input");
-                }
-                if (n.bitLength() <= 1023) {
-                    return PyFloat.of(Math.log10(n.doubleValue()));
-                }
+    private static double loghelper(PyObject arg, java.util.function.DoubleUnaryOperator function) {
+        if (arg instanceof PyInt integer) {
+            BigInteger n = integer.getValue();
+            if (n.signum() <= 0) {
+                throw Slots.valueError("expected a positive input");
+            }
+            double x = n.doubleValue();
+            if (Double.isInfinite(x)) {
                 int bits = n.bitLength();
                 double mantissa =
                         new BigDecimal(n.shiftRight(bits - 53)).doubleValue() / Math.pow(2.0, 53);
-                return PyFloat.of(Math.log10(mantissa) + bits * Math.log10(2.0));
+                return function.applyAsDouble(mantissa) + function.applyAsDouble(2.0) * bits;
             }
-            double x = real(args[0]);
-            return PyFloat.of(errno("log10", x, positiveLog(x, Math.log10(x))));
+            return function.applyAsDouble(x);
+        }
+        double x = real(arg);
+        // The message quotes the double, as `PyOS_double_to_string(x, 'r', ...)` does: a Decimal
+        // or a Fraction is named by the value it converted to.
+        if (x <= 0) {
+            throw Slots.valueError("expected a positive input, got %s", PyFloat.of(x).repr());
+        }
+        return function.applyAsDouble(x);
+    }
+
+    private static PyNativeFunction logOne(
+            String name, java.util.function.DoubleUnaryOperator function) {
+        return new PyNativeFunction(name, (args, kwNames) -> {
+            Arguments.exactlyOne("math." + name + "()", args, kwNames);
+            return PyFloat.of(loghelper(args[0], function));
+        });
+    }
+
+    /** {@code math.log(x[, base])}. */
+    private static PyNativeFunction logarithmlike() {
+        return new PyNativeFunction("log", (args, kwNames) -> {
+            Arguments.between("log", args, kwNames, 1, 2);
+            double x = loghelper(args[0], Math::log);
+            if (args.length == 1) {
+                return PyFloat.of(x);
+            }
+            double base = loghelper(args[1], Math::log);
+            if (base == 0) {
+                throw Slots.zeroDivision("division by zero");
+            }
+            return PyFloat.of(x / base);
         });
     }
 
@@ -478,7 +555,9 @@ final class MathModule {
             if (value instanceof PyInt) {
                 return value;
             }
-            if (!(value instanceof PyFloat) && !(value instanceof PyBool)) {
+            if (value.getType() != PyType.FLOAT) {
+                // Only an exact float goes straight to the double: a float subclass with its own
+                // `__ceil__` must answer through it, which is `FloatCeil()` in the reference tests.
                 PyObject answer = Specials.invoke(value, "__" + name + "__");
                 if (!Slots.declined(answer)) {
                     return answer;
@@ -491,7 +570,33 @@ final class MathModule {
             if (Double.isInfinite(x)) {
                 throw Slots.overflowError("cannot convert float infinity to integer");
             }
-            return PyInt.of(BigInteger.valueOf((long) operation.applyAsDouble(x)));
+            // The double may be far outside the long range — `math.floor(1e300)` is a 300-digit
+            // integer — so the exact value is taken rather than a cast.
+            return Numeric.longFromDouble(operation.applyAsDouble(x));
+        });
+    }
+
+    /**
+     * {@code math.trunc}: only an exact float takes the double path, and every other value must write
+     * {@code __trunc__} — 3.14 no longer accepts an object that merely converts through
+     * {@code __float__}, which is why {@code math.trunc(FloatLike(23.5))} is a {@code TypeError}.
+     */
+    private static PyNativeFunction truncating() {
+        return new PyNativeFunction("trunc", (args, kwNames) -> {
+            Arguments.exactlyOne("math.trunc()", args, kwNames);
+            PyObject value = args[0];
+            if (value instanceof PyInt) {
+                return value;
+            }
+            if (value.getType() == PyType.FLOAT) {
+                return Numeric.longFromDouble(real(value));
+            }
+            PyObject answer = Specials.invoke(value, "__trunc__");
+            if (!Slots.declined(answer)) {
+                return answer;
+            }
+            throw Slots.typeError(
+                    "type %s doesn't define __trunc__ method", value.getType().name());
         });
     }
 
@@ -509,8 +614,23 @@ final class MathModule {
             Arguments.between(name, args, kwNames, 2, 2);
             double x = real(args[0]);
             double y = real(args[1]);
-            return PyFloat.of(errno(name, x, operation.applyAsDouble(x, y)));
+            return PyFloat.of(errno2(name, x, y, operation.applyAsDouble(x, y)));
         });
+    }
+
+    /**
+     * {@code math_2}'s error test: both operands count, so {@code atan2(0., nan)},
+     * {@code fmod(1., nan)} and {@code remainder(nan, 1.)} are the NaN they compute rather than a
+     * domain error.
+     */
+    private static double errno2(String name, double x, double y, double answer) {
+        if (Double.isNaN(answer) && !Double.isNaN(x) && !Double.isNaN(y)) {
+            throw domain();
+        }
+        if (Double.isInfinite(answer) && Double.isFinite(x) && Double.isFinite(y)) {
+            throw Slots.overflowError("math range error");
+        }
+        return answer;
     }
 
     /** A one-argument function that answers with a pair instead of a float. */
@@ -531,44 +651,50 @@ final class MathModule {
         });
     }
 
-    /** {@code math.pow}: the domain cases the C function reports as errno rather than as a result. */
+    /** {@code math.pow}: the IEEE specials, then the domain and overflow reports. */
     private static double power(double x, double y) {
-        if (x == 0 && y < 0) {
-            throw domain();
-        }
-        if (Double.isNaN(x) || Double.isNaN(y)) {
-            return Double.NaN;
+        if (!Double.isFinite(x) || !Double.isFinite(y)) {
+            // CPython carries these cases itself because libm platforms disagree about them.
+            if (Double.isNaN(x)) {
+                return y == 0.0 ? 1.0 : x; // NaN**0 = 1
+            }
+            if (Double.isNaN(y)) {
+                return x == 1.0 ? 1.0 : y; // 1**NaN = 1
+            }
+            if (Double.isInfinite(x)) {
+                boolean oddY = Double.isFinite(y) && Math.abs(y % 2.0) == 1.0;
+                if (y > 0) {
+                    return oddY ? x : Math.abs(x);
+                }
+                if (y == 0) {
+                    return 1.0;
+                }
+                return oddY ? Math.copySign(0.0, x) : 0.0;
+            }
+            double magnitude = Math.abs(x);
+            if (magnitude == 1.0) {
+                return 1.0;
+            }
+            if (y > 0 && magnitude > 1.0) {
+                return y;
+            }
+            if (y < 0 && magnitude < 1.0) {
+                return -y;
+            }
+            return 0.0;
         }
         double answer = Math.pow(x, y);
         if (Double.isNaN(answer)) {
+            // Only a negative base with a non-integral exponent lands here.
             throw domain();
         }
-        if (Double.isInfinite(answer) && Double.isFinite(x) && Double.isFinite(y)) {
+        if (Double.isInfinite(answer)) {
+            if (x == 0.0) {
+                throw domain();
+            }
             throw Slots.overflowError("math range error");
         }
         return answer;
-    }
-
-    /** {@code math.log(x[, base])}. */
-    private static PyNativeFunction logarithmlike() {
-        return new PyNativeFunction("log", (args, kwNames) -> {
-            Arguments.atMost("log", args, kwNames, 2);
-            double x = real(args[0]);
-            if (x <= 0) {
-                throw Slots.valueError("expected a positive input");
-            }
-            if (args.length == 1) {
-                return PyFloat.of(Math.log(x));
-            }
-            double base = real(args[1]);
-            if (base <= 0) {
-                throw Slots.valueError("expected a positive input");
-            }
-            if (base == 1) {
-                throw Slots.zeroDivision("division by zero");
-            }
-            return PyFloat.of(Math.log(x) / Math.log(base));
-        });
     }
 
     /** {@code math.frexp(x) -> (m, e)}. */
@@ -593,7 +719,7 @@ final class MathModule {
             return PyTuple.of(PyFloat.of(Double.NaN), PyFloat.of(Double.NaN));
         }
         if (Double.isInfinite(x)) {
-            return PyTuple.of(PyFloat.of(0.0 * x), PyFloat.of(x));
+            return PyTuple.of(PyFloat.of(Math.copySign(0.0, x)), PyFloat.of(x));
         }
         double whole = Math.copySign(Math.floor(Math.abs(x)), x);
         return PyTuple.of(PyFloat.of(x - whole), PyFloat.of(whole));
@@ -670,6 +796,11 @@ final class MathModule {
             return Double.POSITIVE_INFINITY;
         }
         double magnitude = Math.abs(x);
+        if (magnitude == Double.MAX_VALUE) {
+            // The next float up is infinite, which cannot be the distance; the gap below the
+            // largest finite double is the answer the reference reports.
+            return magnitude - Math.nextDown(magnitude);
+        }
         return magnitude == 0 ? Double.MIN_VALUE : Math.nextUp(magnitude) - magnitude;
     }
 
@@ -832,12 +963,36 @@ final class MathModule {
         }
     }
 
+    /** {@code math_factorial}'s refusal and loop, shared with {@code perm(n, None)}. */
+    private static BigInteger factorial(BigInteger n) {
+        if (n.signum() < 0) {
+            throw Slots.valueError("factorial() not defined for negative values");
+        }
+        // The argument is read as a C long and refused past it before computing; the loop below
+        // must not start for `factorial(10**100)`.
+        if (n.compareTo(LONG_MAX) > 0) {
+            throw Slots.overflowError(
+                    "factorial() argument should not exceed %d", Long.MAX_VALUE);
+        }
+        BigInteger answer = ONE;
+        for (BigInteger i = BigInteger.valueOf(2); i.compareTo(n) <= 0; i = i.add(ONE)) {
+            answer = answer.multiply(i);
+        }
+        return answer;
+    }
+
     private static BigInteger combinations(BigInteger n, BigInteger k) {
         if (k.compareTo(n) > 0) {
             return ZERO;
         }
         if (k.compareTo(n.subtract(k)) > 0) {
             k = n.subtract(k);
+        }
+        // `math_comb_impl` refuses before the loop when the reduction still exceeds a C long, which
+        // is why `comb(2**1000, 2**999)` is an OverflowError rather than an endless walk.
+        if (k.compareTo(LONG_MAX) > 0) {
+            throw Slots.overflowError(
+                    "min(n - k, k) must not exceed %d", Long.MAX_VALUE);
         }
         BigInteger answer = ONE;
         for (BigInteger i = ONE; i.compareTo(k) <= 0; i = i.add(ONE)) {
@@ -849,6 +1004,9 @@ final class MathModule {
     private static BigInteger permutations(BigInteger n, BigInteger k) {
         if (k.compareTo(n) > 0) {
             return ZERO;
+        }
+        if (k.compareTo(LONG_MAX) > 0) {
+            throw Slots.overflowError("k must not exceed %d", Long.MAX_VALUE);
         }
         BigInteger answer = ONE;
         for (BigInteger i = ZERO; i.compareTo(k) < 0; i = i.add(ONE)) {

@@ -117,17 +117,49 @@ public abstract class PyObject {
     /**
      * {@code self cmp other}, with {@code cmp} one of CPython's six rich-comparison slots.
      *
-     * Equality is answered from {@link #eq}, which every value already has to define for hashing's
-     * sake; ordering defaults to a refusal, so {@code "a" < 1} reaches {@code Slots} and becomes a
-     * {@code TypeError} naming both types.
+     * <p>{@code object_richcompare} answers equality only between a value and itself and declines
+     * everything else, so {@code lambda: None == ALWAYS_EQ} reaches {@code ALWAYS_EQ.__eq__}; a value
+     * class that gives {@link #eq} content of its own keeps answering through it, since its CPython
+     * counterpart writes a {@code tp_richcompare} of its own.
      */
     public PyObject richCompare(CompareOp cmp, PyObject other) {
-        return switch (cmp) {
-            case EQ -> PyBool.of(eq(other));
-            case NE -> PyBool.of(!eq(other));
-            default -> PyNotImplemented.INSTANCE;
-        };
+        switch (cmp) {
+            case EQ:
+                if (this == other) {
+                    return PyBool.TRUE;
+                }
+                return identityEq()
+                        ? PyNotImplemented.INSTANCE
+                        : PyBool.of(eq(other));
+            case NE:
+                if (this == other) {
+                    return PyBool.FALSE;
+                }
+                return identityEq()
+                        ? PyNotImplemented.INSTANCE
+                        : PyBool.of(!eq(other));
+            default:
+                return PyNotImplemented.INSTANCE;
+        }
     }
+
+    /** Whether this value class leaves {@link #eq} as the identity it starts as. */
+    private boolean identityEq() {
+        return IDENTITY_EQ.get(getClass());
+    }
+
+    private static final ClassValue<Boolean> IDENTITY_EQ =
+            new ClassValue<>() {
+                @Override
+                protected Boolean computeValue(Class<?> type) {
+                    try {
+                        return type.getMethod("eq", PyObject.class).getDeclaringClass()
+                                == PyObject.class;
+                    } catch (NoSuchMethodException missing) {
+                        return Boolean.FALSE;
+                    }
+                }
+            };
 
     /**
      * {@code self cmp other} for a type that can put its values in a total order.

@@ -663,9 +663,22 @@ final class Builtins {
         if (!Slots.declined(answer)) {
             return answer;
         }
-        return PyTuple.of(
-                Slots.binary(BinaryOp.FLOORDIV, left, right),
-                Slots.binary(BinaryOp.MOD, left, right));
+        try {
+            return PyTuple.of(
+                    Slots.binary(BinaryOp.FLOORDIV, left, right),
+                    Slots.binary(BinaryOp.MOD, left, right));
+        } catch (PyRaise failure) {
+            // CPython's slot refusal names the operator it was asked for: `//` here would be the
+            // wrong sentence, because the caller asked for `divmod()`.
+            PyBaseException error = failure.value();
+            if (error.exceptionType().matches(ExceptionTypes.TYPE_ERROR)
+                    && error.str().startsWith("unsupported operand type(s) for ")) {
+                throw Slots.typeError(
+                        "unsupported operand type(s) for divmod(): '%s' and '%s'",
+                        left.getType().name(), right.getType().name());
+            }
+            throw failure;
+        }
     }
 
     /** A builtin of exactly two positional arguments, in {@code isinstance}'s legacy family. */
@@ -2070,12 +2083,9 @@ final class Builtins {
         PyObject exponent = given[1];
         PyObject modulus = given[2];
         if (modulus == null || modulus == PyNone.INSTANCE) {
-            if (!isNumber(base) || !isNumber(exponent)) {
-                throw Slots.typeError(
-                        "unsupported operand type(s) for ** or pow(): '%s' and '%s'",
-                        base.getType().name(), exponent.getType().name());
-            }
-            return Slots.binary(BinaryOp.POW, base, exponent);
+            // The two-argument form is the operator's slot, asked of both operands, and a class need
+            // not register as a number to write `__pow__` — Fraction is the one the tests exercise.
+            return Slots.powerBinary(base, exponent);
         }
         PyObject answered = Slots.power(base, exponent, modulus);
         if (!Slots.declined(answered)) {

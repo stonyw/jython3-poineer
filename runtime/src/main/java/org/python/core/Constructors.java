@@ -412,6 +412,9 @@ final class Constructors {
             // which is the same `reinitialize` the text layer of `_io.open` is built by.
             return PyStream.textWrapper(args, keywordNames);
         }
+        if (type == PyType.INCREMENTAL_NEWLINE_DECODER) {
+            return PyIncrementalNewlineDecoder.newRow(type, args, keywordNames);
+        }
         if (IoBases.owns(type)) {
             return IoBases.instantiate(type, args, kwNames);
         }
@@ -687,7 +690,19 @@ final class Constructors {
             throw Slots.typeError("int() missing string argument");
         }
         BigInteger radix = base == null ? null : readBase(base);
+        if (radix == null && Numbers.hasNumberConversion(value)) {
+            // `PyNumber_Long` asks `nb_int` and then `nb_index` before it considers text, which is
+            // what lets a str subclass with `__int__` answer for itself.
+            return integerFromNumber(value);
+        }
         PyBytes octets = octetsOf(value);
+        if (octets == null && radix == null) {
+            // Anything else the buffer protocol can read is a literal too — a memoryview, an array.
+            byte[] buffered = PyMemoryView.bufferIfAny(value);
+            if (buffered != null) {
+                octets = PyBytes.wrap(buffered);
+            }
+        }
         if (octets != null) {
             return parseOctets(octets, radix);
         }
@@ -731,8 +746,9 @@ final class Constructors {
             // PyNumber_Long hands the int it was given back rather than rebuilding it, which is
             // what makes `int(x) is x` hold for a value too big for the small-int cache. A subclass is
             // not that int: `int(IntEnum.S)` is the exact type and not the enum member, because the
-            // number a subclass carries is the whole of what `int()` promises.
-            return i.getType() == PyType.INT ? i : PyInt.of(i.getValue());
+            // number a subclass carries is the whole of what `int()` promises — unless the class
+            // writes its own `__int__`, which `nb_int` then reads.
+            return i.getType() == PyType.INT ? i : PyInt.of(Numbers.longOf(i));
         }
         BigInteger converted = Numbers.longOf(value);
         if (converted == null) {
@@ -832,6 +848,7 @@ final class Constructors {
             at++;
         }
         int actual = radix;
+        boolean prefixed = false;
         if (at + 1 < end && literal.charAt(at) == '0') {
             char prefix = Character.toLowerCase(literal.charAt(at + 1));
             if (radix == 0) {
@@ -847,9 +864,11 @@ final class Constructors {
                 }
                 if (actual != 10) {
                     at += 2;
+                    prefixed = true;
                 }
             } else if (prefix == matchedBy(radix)) {
                 at += 2;
+                prefixed = true;
             }
         } else if (radix == 0) {
             actual = 10;
@@ -857,37 +876,56 @@ final class Constructors {
         if (actual < 2 || actual > 36) {
             return null;
         }
-        BigInteger out = BigInteger.ZERO;
-        BigInteger baseValue = BigInteger.valueOf(actual);
-        int digits = 0;
+        // `0` followed by decimal digits is an old-style octal spelling in base zero, and CPython
+        // refuses it when any digit is not a zero: `int('010', 0)` fails while `int('000', 0)` is 0.
+        boolean oldStyleOctal = radix == 0 && !prefixed && signEnd(literal) < end
+                && literal.charAt(signEnd(literal)) == '0';
+        // One underscore is legal right after a base prefix, as in the literals `0x_f` and `0b_0`.
+        boolean mayFollowPrefix = prefixed;
         boolean any = false;
         boolean previousUnderscore = false;
-        while (at < end) {
-            char c = literal.charAt(at++);
+        StringBuilder plain = new StringBuilder(end);
+        for (; at < end; at++) {
+            char c = literal.charAt(at);
             if (c == '_') {
-                // A separator has to sit between two digits: not leading, not trailing, not doubled.
-                if (!any || previousUnderscore || at >= end) {
+                boolean allowed = (any || mayFollowPrefix) && !previousUnderscore && at + 1 < end;
+                if (!allowed) {
                     return null;
                 }
+                mayFollowPrefix = false;
                 previousUnderscore = true;
                 continue;
             }
             int digit = Character.digit(c, actual);
-            if (digit < 0) {
+            if (digit < 0 || (oldStyleOctal && digit != 0)) {
                 return null;
             }
-            out = out.multiply(baseValue).add(BigInteger.valueOf(digit));
+            plain.append(c);
             any = true;
-            digits++;
             previousUnderscore = false;
+            mayFollowPrefix = false;
         }
         if (!any) {
             return null;
         }
-        // The literal has validated, so the digit limit is asked now, in the same place the reference
-        // asks it: a bad literal is still an invalid literal however many digits it has.
-        Numbers.checkParsedDigits(actual, digits);
+        // The literal has validated, so the digit limit is asked now, before any of the quadratic
+        // work: a bad literal is still an invalid literal however many digits it has.
+        Numbers.checkParsedDigits(actual, plain.length());
+        BigInteger out = BigInteger.ZERO;
+        BigInteger baseValue = BigInteger.valueOf(actual);
+        for (int i = 0; i < plain.length(); i++) {
+            out = out.multiply(baseValue)
+                    .add(BigInteger.valueOf(Character.digit(plain.charAt(i), actual)));
+        }
         return negative ? out.negate() : out;
+    }
+
+    /** The index of the first character after an optional sign. */
+    private static int signEnd(String literal) {
+        if (!literal.isEmpty() && (literal.charAt(0) == '-' || literal.charAt(0) == '+')) {
+            return 1;
+        }
+        return 0;
     }
 
     /** The prefix letter an explicit radix accepts, or a letter no radix spells a prefix with. */
@@ -929,26 +967,43 @@ final class Constructors {
         if (args.length == 0) {
             return PyFloat.of(0.0);
         }
-        String literal = textual(args[0]);
+        PyObject argument = args[0];
+        if (argument instanceof PyFloat number) {
+            // `float(x)` copies a float subclass to an exact float, and answers an exact float as
+            // itself; a subclass that writes its own `__float__` is asked it first.
+            if (number.getType() == PyType.FLOAT) {
+                return number;
+            }
+            Double converted = Numbers.floatOf(number);
+            if (converted != null) {
+                return PyFloat.of(converted);
+            }
+        } else if (Numbers.hasFloatOrIndex(argument)) {
+            // `PyNumber_Float` asks `nb_float` and then `nb_index` before it reads text, so a str
+            // subclass with `__float__` answers 9.0 for `float(FooStr('8'))` rather than parsing 8.
+            Double converted = Numbers.floatOf(argument);
+            if (converted != null) {
+                return PyFloat.of(converted);
+            }
+        }
+        String literal = textual(argument);
+        if (literal == null && !(argument instanceof PyStr)) {
+            byte[] buffered = PyMemoryView.bufferIfAny(argument);
+            if (buffered != null) {
+                literal = new String(buffered, java.nio.charset.StandardCharsets.UTF_8);
+            }
+        }
         if (literal != null) {
             Double parsed = decodeFloat(literal.strip());
             if (parsed == null) {
                 throw Slots.valueError(
-                        "could not convert string to float: %s", args[0].repr());
+                        "could not convert string to float: %s", argument.repr());
             }
             return PyFloat.of(parsed);
         }
-        if (args[0] instanceof PyFloat number) {
-            // `float(x)` copies a float subclass to an exact float, and answers an exact float as itself.
-            return number.getType() == PyType.FLOAT ? number : PyFloat.of(number.getValue());
-        }
-        Double converted = Numbers.floatOf(args[0]);
-        if (converted == null) {
-            throw Slots.typeError(
-                    "float() argument must be a string or a real number, not '%s'",
-                    args[0].getType().name());
-        }
-        return PyFloat.of(converted);
+        throw Slots.typeError(
+                "float() argument must be a string or a real number, not '%s'",
+                argument.getType().name());
     }
 
     /**
@@ -1033,19 +1088,17 @@ final class Constructors {
             throw Slots.typeError("complex() takes at most 2 arguments (%d given)", given);
         }
         int positional = Arguments.positional(args, kwNames);
-        PyObject real = positional > 0
-                ? args[0]
-                : keywordOr(kwNames, args, positional, "real", PyInt.ZERO);
-        // The constructor is two stages in CPython: `actual_complex_new` settles a call of one positional
-        // value and no name — a lone complex handed back as it came (`complex(z) is z`), a string parsed —
-        // and only what it cannot settle reaches the clinic half, where every argument is gated in its own
-        // named words and a string is simply the wrong kind of number. A keyword is what sends a call to
-        // that half even when only one value was given, which is why `complex(real="1+2j")` refuses while
-        // `complex("1+2j")` is 1+2j.
+        // `actual_complex_new` splits the two roles: one positional and no name is a conversion — an
+        // exact complex returned as it came, a string parsed, a `__complex__` asked, a number lifted —
+        // and everything else is the clinic half, where every argument is gated in its own named words.
         boolean parts = positional > 1 || kwNames != null;
         if (!parts) {
-            // `complex(z) is z` only for an exact complex: a subclass is copied into a plain one by
-            // `PyComplex_FromCComplex`, exactly as `long___pos__` collapses an int subclass.
+            if (positional == 0) {
+                return PyComplex.of(0.0, 0.0);
+            }
+            PyObject real = args[0];
+            // `complex(z) is z` only for an exact complex: a subclass goes through `__complex__` first,
+            // then falls back to a copy of its two parts.
             if (real instanceof PyComplex taken && taken.getType() == PyType.COMPLEX) {
                 return taken;
             }
@@ -1056,33 +1109,107 @@ final class Constructors {
                 }
                 return parsed;
             }
-            if (!Numbers.hasRealForm(real)) {
-                throw Slots.typeError(
-                        "complex() argument must be a string or a number, not %s",
-                        real.getType().name());
+            PyComplex special = complexSpecial(real);
+            if (special != null) {
+                return PyComplex.of(special.real(), special.imaginary());
             }
+            if (real instanceof PyComplex taken) {
+                return PyComplex.of(taken.real(), taken.imaginary());
+            }
+            if (Numbers.hasRealForm(real)) {
+                return PyComplex.of(Numbers.floatOf(real), 0.0);
+            }
+            throw Slots.typeError(
+                    "complex() argument must be a string or a number, not %s",
+                    real.getType().name());
         }
+        PyObject real = positional > 0
+                ? args[0]
+                : keywordOr(kwNames, args, positional, "real", PyInt.ZERO);
         PyObject imag = positional > 1 ? args[1] : keywordOr(kwNames, args, positional, "imag", PyInt.ZERO);
+        PyObject origReal = real;
+        // The deprecated first step of `complex_new_impl`: a `__complex__` on "real" is honoured even
+        // when the class files no float slot at all, and that shape is warned about.
+        PyComplex special = complexSpecial(real);
+        if (special != null) {
+            // The warning is about a value that files no float slot at all — a complex included,
+            // since `complex` has no `nb_float`; a class with both `__complex__` and `__float__`
+            // is honoured silently.
+            if (real instanceof PyComplex || !Numbers.hasFloatOrIndex(real)) {
+                PyRuntime.warn(
+                        "complex() argument 'real' must be a real number, not "
+                                + origReal.getType().name(),
+                        "DeprecationWarning");
+            }
+            real = special;
+        }
         // Both gates are read before either part is converted, which is why complex(Bad(), Nothing())
         // complains about the second argument and not about what the first one's __float__ raised.
         refuseNonReal("real", real);
         refuseNonReal("imag", imag);
         boolean hasImag = positional > 1 || keyword(kwNames, args, positional, "imag") != null;
-        double realPart = real instanceof PyComplex taken ? taken.real() : Numbers.floatOf(real);
-        double imagPart = hasImag
-                ? (imag instanceof PyComplex taken ? taken.real() : Numbers.floatOf(imag))
-                : (real instanceof PyComplex taken ? taken.imaginary() : 0.0);
+        boolean crIsComplex = real instanceof PyComplex;
+        boolean ciIsComplex = hasImag && imag instanceof PyComplex;
+        if (ciIsComplex) {
+            PyRuntime.warn(
+                    "complex() argument 'imag' must be a real number, not "
+                            + imag.getType().name(),
+                    "DeprecationWarning");
+        }
+        double realPart = crIsComplex ? ((PyComplex) real).real() : Numbers.floatOf(real);
+        double imagPart;
+        if (!hasImag) {
+            imagPart = crIsComplex ? ((PyComplex) real).imaginary() : 0.0;
+        } else if (ciIsComplex) {
+            imagPart = ((PyComplex) imag).real();
+        } else {
+            imagPart = Numbers.floatOf(imag);
+        }
         // A part that is itself a complex crosses over rather than being taken at face value:
         // complex(1, 2j) is 1 + 2j*i, which is -1, because CPython multiplies the second argument by i.
-        // The crossing happens only for the part that really is complex, which is what keeps
-        // complex(2.0, -0.0) a negative zero instead of adding 0.0 to it.
-        if (imag instanceof PyComplex crossed) {
-            realPart -= crossed.imaginary();
+        if (ciIsComplex) {
+            realPart -= ((PyComplex) imag).imaginary();
         }
-        if (hasImag && real instanceof PyComplex crossed) {
-            imagPart += crossed.imaginary();
+        if (crIsComplex && hasImag) {
+            imagPart += ((PyComplex) real).imaginary();
         }
         return PyComplex.of(realPart, imagPart);
+    }
+
+    /**
+     * {@code try_complex_special_method}: the value's own {@code __complex__}, or null when it files none.
+     *
+     * <p>The answer has to be a complex; an exact one is taken as it is, and a strict subclass of it is
+     * taken too with the deprecation warning CPython 3.13 added, because the ability to return one is
+     * slated for removal. Anything else is the {@code TypeError} naming the answer's type.
+     */
+    private static PyComplex complexSpecial(PyObject value) {
+        if (Specials.member(value.getType(), "__complex__") == null) {
+            return null;
+        }
+        PyObject answer = Specials.invoke(value, "__complex__");
+        if (Slots.declined(answer)) {
+            // A complex subclass inherits `complex.__complex__` from the static type's table, which
+            // `Specials.invoke` only walks through Python classes; the copy is the same answer.
+            if (value instanceof PyComplex z) {
+                return z.getType() == PyType.COMPLEX ? z : PyComplex.of(z.real(), z.imaginary());
+            }
+            return null;
+        }
+        if (answer instanceof PyComplex converted) {
+            if (converted.getType() != PyType.COMPLEX) {
+                PyRuntime.warn(
+                        "__complex__ returned non-complex (type "
+                                + converted.getType().name()
+                                + ").  The ability to return an instance of a strict subclass of"
+                                + " complex is deprecated, and may be removed in a future version of"
+                                + " Python.",
+                        "DeprecationWarning");
+            }
+            return converted;
+        }
+        throw Slots.typeError(
+                "__complex__ returned non-complex (type %s)", answer.getType().name());
     }
 
     /**
@@ -1100,88 +1227,188 @@ final class Constructors {
     }
 
     /**
-     * {@code complex(text)}: an optional real part, an optional sign, an imaginary part ending in
-     * {@code j}, or either part alone.
+     * {@code complex_from_string_inner}: an optional real part, an optional sign, an imaginary part
+     * ending in {@code j}, or either part alone.
      *
-     * Whitespace inside the number is refused, so {@code "1 - 2j"} is malformed while
-     * {@code " 1+2j "} is not — CPython strips the ends and then parses without skipping.
+     * <p>Whitespace is skipped where the C parser skips it — around the parentheses, before the first
+     * number, and before the closing bracket — and nowhere else, so {@code "( +4.25-J )"} is accepted
+     * while {@code "1 - 2j"} is malformed. The two parts are read with the same longest-prefix grammar
+     * {@code strtod} uses, which is why {@code "1e1ej"} stops after the first {@code 1} and is refused.
      */
     private static PyComplex decodeComplex(String text) {
-        String literal = text.strip();
-        if (literal.length() >= 2
-                && literal.charAt(0) == '('
-                && literal.charAt(literal.length() - 1) == ')') {
-            literal = literal.substring(1, literal.length() - 1).strip();
+        Cursor cursor = new Cursor(text);
+        cursor.skipSpace();
+        boolean gotBracket = false;
+        if (cursor.peek() == '(') {
+            gotBracket = true;
+            cursor.at++;
+            cursor.skipSpace();
         }
-        if (literal.isEmpty() || containsInnerSpace(literal)) {
-            return null;
-        }
-        int split = lastSign(literal);
-        if (split < 0) {
-            if (!literal.endsWith("j") && !literal.endsWith("J")) {
-                Double alone = decodeFloat(literal);
-                return alone == null ? null : PyComplex.of(alone, 0.0);
+        double x = 0.0;
+        double y = 0.0;
+        double[] first = cursor.number();
+        if (first != null) {
+            cursor.at = (int) first[1];
+            char next = cursor.peek();
+            if (next == '+' || next == '-') {
+                x = first[0];
+                double[] second = cursor.number();
+                if (second != null) {
+                    y = second[0];
+                    cursor.at = (int) second[1];
+                } else {
+                    y = next == '+' ? 1.0 : -1.0;
+                    cursor.at++;
+                }
+                if (!cursor.takeImaginary()) {
+                    return null;
+                }
+            } else if (cursor.takeImaginary()) {
+                y = first[0];
+            } else {
+                x = first[0];
             }
-            return imaginaryOnly(literal);
-        }
-        String head = literal.substring(0, split);
-        String tail = literal.substring(split);
-        if (!tail.endsWith("j") && !tail.endsWith("J")) {
-            return null;
-        }
-        Double real = decodeFloat(head);
-        Double imaginary = decodeFloat(tail.substring(0, tail.length() - 1));
-        if (real == null || imaginary == null) {
-            return null;
-        }
-        return PyComplex.of(real, imaginary);
-    }
-
-    /** A literal whose whole content is the imaginary part, where an empty or bare sign means one. */
-    private static PyComplex imaginaryOnly(String literal) {
-        String body = literal.substring(0, literal.length() - 1);
-        double value = 1.0;
-        boolean negative = false;
-        if (!body.isEmpty() && (body.charAt(0) == '-' || body.charAt(0) == '+')) {
-            negative = body.charAt(0) == '-';
-            if (body.length() == 1) {
-                return PyComplex.of(0.0, negative ? -1.0 : 1.0);
+        } else {
+            char sign = cursor.peek();
+            if (sign == '+' || sign == '-') {
+                y = sign == '+' ? 1.0 : -1.0;
+                cursor.at++;
+            } else {
+                y = 1.0;
             }
-            body = body.substring(1);
-        }
-        if (body.isEmpty()) {
-            // A bare `j` or `-j` is one times the imaginary unit, which is why `complex('j')` is 1j.
-            return PyComplex.of(0.0, negative ? -1.0 : 1.0);
-        }
-        Double parsed = decodeFloat(body);
-        if (parsed == null) {
-            return null;
-        }
-        return PyComplex.of(0.0, negative ? -parsed : parsed);
-    }
-
-    /** Where the imaginary part starts: the last sign that is not an exponent's and not the first. */
-    private static int lastSign(String literal) {
-        for (int i = literal.length() - 1; i > 0; i--) {
-            char c = literal.charAt(i);
-            if ((c == '+' || c == '-') && !isExponent(literal.charAt(i - 1))) {
-                return i;
+            if (!cursor.takeImaginary()) {
+                return null;
             }
         }
-        return -1;
+        cursor.skipSpace();
+        if (gotBracket) {
+            if (cursor.peek() != ')') {
+                return null;
+            }
+            cursor.at++;
+            cursor.skipSpace();
+        }
+        return cursor.at == cursor.length() ? PyComplex.of(x, y) : null;
     }
 
-    private static boolean isExponent(char before) {
-        return before == 'e' || before == 'E';
-    }
+    /** The parser state of {@link #decodeComplex}, with the prefix grammar {@code strtod} has. */
+    private static final class Cursor {
+        final String text;
+        int at;
 
-    private static boolean containsInnerSpace(String text) {
-        for (int i = 0; i < text.length(); i++) {
-            if (Character.isWhitespace(text.charAt(i))) {
+        Cursor(String text) {
+            this.text = text;
+        }
+
+        int length() {
+            return text.length();
+        }
+
+        char peek() {
+            return at < text.length() ? text.charAt(at) : '\0';
+        }
+
+        boolean takeImaginary() {
+            char c = peek();
+            if (c == 'j' || c == 'J') {
+                at++;
                 return true;
             }
+            return false;
         }
-        return false;
+
+        void skipSpace() {
+            while (at < text.length() && isSpace(text.charAt(at))) {
+                at++;
+            }
+        }
+
+        private static boolean isSpace(char c) {
+            return Character.isWhitespace(c) || Character.isSpaceChar(c) || c == '\u000b';
+        }
+
+        /**
+         * {@code PyOS_string_to_double} over the longest prefix at {@link #at}.
+         *
+         * <p>Returns the value and the index just past it, or null when no float starts here. The scan
+         * admits what CPython's {@code float} admits — a sign, Unicode decimal digits, one point, one
+         * exponent, and the three words {@code inf}/{@code infinity}/{@code nan} in either case — and
+         * the conversion itself is {@link #decodeFloat}, so underscores and digit normalisation are
+         * shared with the {@code float} constructor.
+         */
+        double[] number() {
+            int i = at;
+            while (i < text.length() && isSpace(text.charAt(i))) {
+                i++;
+            }
+            int begin = i;
+            if (i < text.length() && (text.charAt(i) == '+' || text.charAt(i) == '-')) {
+                i++;
+            }
+            int word = specialWord(i);
+            if (word >= 0) {
+                int end = i + word;
+                Double value = decodeFloat(text.substring(begin, end));
+                return value == null ? null : new double[] {value, end};
+            }
+            int digits = 0;
+            while (i < text.length() && isDecimalDigit(text.charAt(i), digits)) {
+                i++;
+                digits++;
+            }
+            if (i < text.length() && text.charAt(i) == '.') {
+                i++;
+                while (i < text.length() && isDecimalDigit(text.charAt(i), digits)) {
+                    i++;
+                    digits++;
+                }
+            }
+            if (digits == 0) {
+                return null;
+            }
+            int mantissa = i;
+            if (i < text.length() && (text.charAt(i) == 'e' || text.charAt(i) == 'E')) {
+                int exponent = i + 1;
+                if (exponent < text.length()
+                        && (text.charAt(exponent) == '+' || text.charAt(exponent) == '-')) {
+                    exponent++;
+                }
+                int exponentDigits = 0;
+                while (exponent < text.length()
+                        && isDecimalDigit(text.charAt(exponent), exponentDigits)) {
+                    exponent++;
+                    exponentDigits++;
+                }
+                if (exponentDigits > 0) {
+                    i = exponent;
+                } else {
+                    i = mantissa;
+                }
+            }
+            Double value = decodeFloat(text.substring(begin, i));
+            return value == null ? null : new double[] {value, i};
+        }
+
+        /** The length of {@code inf}, {@code infinity} or {@code nan} at {@code i}, or -1. */
+        private int specialWord(int i) {
+            int remaining = text.length() - i;
+            if (remaining >= 8 && text.regionMatches(true, i, "infinity", 0, 8)) {
+                return 8;
+            }
+            if (remaining >= 3 && text.regionMatches(true, i, "inf", 0, 3)) {
+                return 3;
+            }
+            if (remaining >= 3 && text.regionMatches(true, i, "nan", 0, 3)) {
+                return 3;
+            }
+            return -1;
+        }
+
+        private static boolean isDecimalDigit(char c, int seen) {
+            // Underscores are let through here and policed by `decodeFloat`, which knows that one is
+            // only legal between two digits; `seen` keeps a bare "_" from counting as a number.
+            return Character.isDigit(c) || (c == '_' && seen > 0);
+        }
     }
 
     // --- sequences and mappings ------------------------------------------------------------

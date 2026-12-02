@@ -1808,7 +1808,19 @@ final class Classes {
             return new PyComplexSubclass(made.real(), made.imaginary(), kind);
         }
         if (kind.matches(PyType.FLOAT)) {
-            PyFloat made = (PyFloat) Constructors.floating(args, names);
+            // `float_new`'s clinic wrapper keeps keywords only when the class writes its own
+            // initialiser: `subclass(2.5, newarg=3)` hands `newarg` to `__init__` afterwards, while
+            // `subclass(x=0)` still has no `x` to bind and complains about the keywords.
+            PyObject[] given = args;
+            String[] passed = names;
+            if (names != null
+                    && names.length > 0
+                    && kind instanceof PyClass subclass
+                    && !inheritsOnlyObjectInit(subclass)) {
+                given = Arrays.copyOf(args, Arguments.positional(args, names));
+                passed = null;
+            }
+            PyFloat made = (PyFloat) Constructors.floating(given, passed);
             return new PyFloatSubclass(made.getValue(), kind);
         }
         if (kind.matches(PyType.BYTES)) {

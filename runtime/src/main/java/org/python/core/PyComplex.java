@@ -54,6 +54,36 @@ public class PyComplex extends PyObject {
     }
 
     /**
+     * {@code complex_richcompare}: equality against the rest of the tower, and a decline for anything
+     * else so the other operand — or the operator — gets its say.
+     *
+     * <p>Only {@code int}, {@code float} and {@code complex} are read here, exactly as the C
+     * {@code COMPLEX_BINOP} gate reads them: {@code (2+0j) == Cmp(2.0)} declines, and it is
+     * {@code Cmp.__eq__} that answers. An integer is compared through the float of the real part so a
+     * number too wide for a double still compares exactly.
+     */
+    @Override
+    public PyObject richCompare(CompareOp cmp, PyObject other) {
+        if (cmp != CompareOp.EQ && cmp != CompareOp.NE) {
+            return PyNotImplemented.INSTANCE;
+        }
+        boolean equal;
+        if (other instanceof PyComplex part) {
+            equal = real == part.real && imaginary == part.imaginary;
+        } else if (other instanceof PyFloat f) {
+            equal = imaginary == 0.0 && real == f.getValue();
+        } else if (other instanceof PyInt || other instanceof PyBool) {
+            if (imaginary != 0.0) {
+                return PyBool.of(cmp == CompareOp.NE);
+            }
+            return PyFloat.of(real).richCompare(cmp, other);
+        } else {
+            return PyNotImplemented.INSTANCE;
+        }
+        return PyBool.of(cmp == CompareOp.EQ ? equal : !equal);
+    }
+
+    /**
      * A complex is false only when both parts are zero.
      *
      * Ordering is not here because it is not a slot of {@code complex} in CPython either: the base
@@ -123,9 +153,13 @@ public class PyComplex extends PyObject {
         return PyComplex.of(z.real(), -z.imaginary());
     }
 
-    /** {@code complex___complex___impl}: the value itself, since nothing under it needs converting. */
+    /** {@code complex___complex___impl}: the value itself if exact, else an exact copy of the pair. */
     private static PyObject exactly(PyObject self) {
-        return self;
+        PyComplex z = (PyComplex) self;
+        if (z.getType() == PyType.COMPLEX) {
+            return z;
+        }
+        return PyComplex.of(z.real, z.imaginary);
     }
 
     /** {@code complex___getnewargs___impl}: the two doubles {@code __new__} was built from. */
@@ -134,13 +168,7 @@ public class PyComplex extends PyObject {
         return PyTuple.of(PyFloat.of(z.real()), PyFloat.of(z.imaginary()));
     }
 
-    /**
-     * {@code complex.__format__} over the one spec this runtime reads.
-     *
-     * <p>With nothing between the braces CPython asks for {@code str(self)} and so answers the repr; the
-     * float-shaped specs are the writer's own half, which the plan names as the next of this type's
-     * readings. The refusal of a spec that is not text is the clinic's, and names itself bare.
-     */
+    /** {@code complex.__format__}: {@code str(self)} for no spec, else the complex writer's reading. */
     private static PyObject formatted(PyObject self, PyObject spec) {
         if (!(spec instanceof PyStr text)) {
             throw Slots.typeError(
@@ -149,29 +177,35 @@ public class PyComplex extends PyObject {
         if (text.getValue().isEmpty()) {
             return PyStr.of(self.str());
         }
-        throw Slots.typeError(
-                "unsupported format string passed to %s.__format__", self.getType().name());
+        PyComplex z = (PyComplex) self;
+        return PyStr.of(
+                Formats.complex(
+                        z.real(), z.imaginary(), text.getValue(), self.getType().name()));
     }
 
     /**
      * {@code complex_from_number}: the number read as the pair it stands for.
      *
-     * <p>A complex passes straight through — {@code complex.from_number(z) is z} — because
-     * {@code _PyNumber_ConvertRealToDouble} is not what this row calls; anything else real becomes the
-     * float it converts to with nothing in the imaginary direction, and the refusal of a string or a
-     * {@code None} is the conversion's own, naming no caller.
+     * <p>An exact complex asked of the exact type passes straight through — {@code
+     * complex.from_number(z) is z} — while anything else is converted by {@code PyComplex_AsCComplex},
+     * which is why a complex subclass is copied and a class with {@code __complex__} is asked it.
+     * On a subclass the answer is built with the plain pair and wrapped by calling the class, as
+     * {@code PyObject_CallOneArg((PyObject *)type, result)} does.
      */
     private static PyObject fromNumber(PyObject type, PyObject[] args, String[] kwNames) {
         Arguments.exactlyOne("complex.from_number()", args, kwNames);
-        if (args[0] instanceof PyComplex taken) {
+        PyObject number = args[0];
+        if (number instanceof PyComplex taken
+                && taken.getType() == PyType.COMPLEX
+                && type == PyType.COMPLEX) {
             return taken;
         }
-        Double real = Numeric.doubleOf(args[0]);
-        if (real == null) {
-            throw Slots.typeError(
-                    "must be real number, not %s", args[0].getType().filedName());
+        PyComplex converted = Numbers.complexOf(number);
+        PyObject result = PyComplex.of(converted.real(), converted.imaginary());
+        if (type != PyType.COMPLEX) {
+            return Slots.call(type, new PyObject[] {result}, null);
         }
-        return PyComplex.of(real, 0.0);
+        return result;
     }
 
     @Override

@@ -228,15 +228,22 @@ public class PyFloat extends PyObject {
      */
     private static PyObject fromNumber(PyObject type, PyObject[] args, String[] kwNames) {
         Arguments.exactlyOne("float.from_number()", args, kwNames);
-        if (args[0] instanceof PyFloat value) {
+        PyObject number = args[0];
+        if (number instanceof PyFloat value
+                && value.getType() == PyType.FLOAT
+                && type == PyType.FLOAT) {
             return value;
         }
-        Double real = Numeric.doubleOf(args[0]);
+        Double real = Numbers.floatOf(number);
         if (real == null) {
             throw Slots.typeError(
-                    "must be real number, not %s", args[0].getType().filedName());
+                    "must be real number, not %s", number.getType().filedName());
         }
-        return PyFloat.of(real);
+        PyObject result = PyFloat.of(real);
+        if (type != PyType.FLOAT) {
+            return Slots.call(type, new PyObject[] {result}, null);
+        }
+        return result;
     }
 
     /**
@@ -316,7 +323,12 @@ public class PyFloat extends PyObject {
             // no hexadecimal anything: it is the one CPython keeps for a built-in handed the wrong kind.
             throw Slots.typeError("bad argument type for built-in operation");
         }
-        return PyFloat.of(parseHexFloat(text.getValue()));
+        PyObject result = PyFloat.of(parseHexFloat(text.getValue()));
+        // `float_fromhex` hands a non-`float` class the plain value to construct, so `F.fromhex` is an F.
+        if (type != PyType.FLOAT) {
+            return Slots.call(type, new PyObject[] {result}, null);
+        }
+        return result;
     }
 
     /**
@@ -704,6 +716,11 @@ public class PyFloat extends PyObject {
 
     @Override
     public long hash() {
+        if (Double.isNaN(value)) {
+            // `_Py_HashDouble` has no value to work with for a NaN and falls back to
+            // `PyObject_GenericHash`, which hashes the object rather than its number.
+            return identityHash();
+        }
         return PyHash.floatHash(value);
     }
 
