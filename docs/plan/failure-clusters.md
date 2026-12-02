@@ -267,9 +267,10 @@
 7. **数值/比较/哈希语义（切片 5 已收口 7/10）**：复数槽与 `__format__`、int/float/complex 子类
    转换与弃用告警、`int()` 旧式八进制、rich compare 同一性/decline、列表长度短路、`math` 的
    `trunc/ceil/floor`、`loghelper`、`ldexp`、`comb/perm/factorial`、`pow/fmod/remainder` NaN 传播
-   已落地。余下三面均为具名硬墙，宜按独立特性切片推进：siphash13 + `PYTHONHASHSEED` 随机化与
-   datetime 字节哈希（`test_hash`）、`_pylong` mock 内部委派（`test_int`）、
-   `fma`/`hypot`/`sumprod`/`log2` 精确值/`nextafter(steps=)`/`mtestfile`（`test_math`）。
+   已落地。余下三面按独立特性切片推进：siphash13 + `PYTHONHASHSEED` 随机化与 datetime 字节哈希
+   （`test_hash`）、`_pylong` mock 内部委派（`test_int`）、
+   `fma`/`hypot`/`sumprod`/`log2` 精确值/`nextafter(steps=)`/`mtestfile`（`test_math`，切片 9
+   已收口，见第 10 条）。
 8. **容器/迭代/序列协议（切片 6 已扫）**：`strftime` 的 C99/BSD 指令（`%C/%F/%G/%g/%V/%D/%T/%R/%r/%k/%l`）
    与 `%Y` 四位补零、`time.tzset()` 按 `TZ` 切换 IANA 与 POSIX 规则串（含 `Mm.w.d`/`Jn`/`n`
    与 `/time`）已落地，`test_datetime` 2311→17；另补 `islice` 耗尽释放源迭代器、`set`/`frozenset`
@@ -285,3 +286,11 @@
      修正通用换行下每个 CRLF 少算一字节。`test_io`/`test_fileio` 的 tell/seek 面未新增失败。
    - `test_warnings` 余 3 为具名硬墙：子进程 stderr 的终结期 `__del__` 与未关闭文件
      `ResourceWarning` 依赖引用计数时序，JVM 无法在解释器退出时复现。
+10. **数值面（M6-r 切片 9，`test_math` 已 OK）**：参考的 `math` 不是 libm 的薄包装，它自带
+    Lanczos 的 `m_tgamma`/`m_lgamma`、`vector_norm`、`tl_fma` 三长累加与 `m_sinpi`。照抄这些
+    实现后，`test_testfile`/`test_mtestfile` 的数据行（`erf(-0.0)`、次正规 `lgamma`、`gamma`
+    溢出边界、`hypot`/`log2`/`atanh`）与 `test_sumprod_stress` 一并转绿。要点：`atanh` 用
+    `log1p(x)-log1p(-x)` 取代会舍入成 -1 的商式；`sumprod` 的浮点快路径遇到任一非精确数就
+    永久关闭（`finalize_flt_path`）；`gamma`/`lgamma` 的 `absx>200` 与 `140` 分支决定符号零
+    和边缘溢出；`fma`/`nextafter(steps=)`/`log2` 各自的拒绝消息与精确分支按参考补齐。
+    `test_math` 整体 OK。

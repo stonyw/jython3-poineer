@@ -7479,3 +7479,36 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     或对未关闭文件发 `ResourceWarning`，记为具名硬墙（refcount/终结时序），不再投入。
   - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
 
+- M6-r 切片 9（数值面：`test_math`，2026-12-02）：
+  - `fma`：`Math.fma` 之上补参考 `math_fma_impl` 的两条拒绝——非 NaN 操作数得到 NaN 报
+    `ValueError: invalid operation in fma`，有限输入溢出报 `OverflowError: overflow in fma`；
+    NaN 参与时按 IEEE 返回 NaN。`nextafter` 落成带仅关键字 `steps` 的 `PyNativeFunction`
+    （`math_nextafter_impl` 的无符号原始位逐位走法，含 ±0、次正规与 `steps<0` 反向）。
+  - `log2`：精确 2 的幂直接读出指数，次正规用 `-1074 + numberOfTrailingZeros`，其余走
+    `Math.log(x)/ln2` 的补偿式（参考的 `loghelper` 形状），不再被 `log(x)/log(2)` 的两次舍入
+    拖出 1 ulp。
+  - `hypot`/`dist`：换成参考的 `vector_norm`——最大值扫描（NaN 优先）、`dl_mul` 用 `Math.fma`
+    保留双长乘积、`dl_fast_sum` 求和、最大值落在次正规区时按 `DBL_MIN` 递归缩放。`dist` 复用
+    同一函数，参数两两相减。
+  - `fsum`：去掉 `MathContext(17)` 的中间舍入（它把正确舍入的最后一位改掉），结果无穷时报
+    `OverflowError: intermediate overflow in fsum`（参考的 `ERANGE`）。
+  - `sumprod`：浮点路径改成参考的 triple-length 累加器（`tl_fma`/`tl_to_d`：每次乘加在 3 个
+    double 上做误差补偿），且严格只在两侧都是精确 float/int/bool 时启用；一旦出现任一其他
+    类型（子类、复数、对象）就按 `finalize_flt_path` 永久关闭浮点路径，改走对象协议。整数
+    快路径同样只认 `getClass()==PyInt.class`，bool 与 int 子类不再假装精确。
+  - 双曲与反双曲：`acosh` 大于 1e154 走 `log+ln2`、否则 `log1p(diff+sqrt(diff*(x+1)))`；
+    `asinh` 大参数走对数分支；`atanh` 改 `0.5*(log1p(x)-log1p(-x))`——`2x/(1-x)` 在
+    x = -0.9999999999999999 时商舍入成 -1，会给出 -inf 而不是 -18.714973875118524。
+  - `erf`/`erfc`/`gamma`/`lgamma`：|x|<1e-4 的级数前补 `if (x == 0.0) return x;`，保住
+    `erf(-0.0) == -0.0`；`gamma`/`lgamma` 不再用「exp(lgamma) + 反射」，改为逐行移植参考
+    `m_tgamma`/`m_lgamma` 的 Lanczos 近似（N=13、g=6.02468004077673、`lanczos_sum` 的两种
+    求值次序、`m_sinpi` 的象限化简、`absx>200` 的下溢 0 与 `140` 处的平方根拆分），因此
+    `gamma(-200.5)` 的符号零、`lgamma` 恰在 DBL_MAX 边缘的两个用例与 `erfc` 的大参数分支都
+    与参考同解；`erfc` 保留原有级数展开。
+  - 度量：`test_testfile` 1 → **OK**，`test_mtestfile` 数十条 → **OK**（含 `erf(-0.0)`、
+    次正规 `lgamma`、`gamma`/`lgamma` 溢出边界、`hypot`/`log2`/`atanh` 数据行），
+    `testFsum`/`testSumProd`/`testHypotAccuracy`/`test_nextafter`/`test_sumprod_accuracy`/
+    `test_sumprod_extended_precision_accuracy` 全绿，`test_sumprod_stress` 端到端通过。
+    **`test_math` 整体 OK**。
+  - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
+
