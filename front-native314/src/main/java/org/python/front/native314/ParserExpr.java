@@ -64,9 +64,15 @@ abstract class ParserExpr extends Peg {
                 advance();
                 Ast test = disjunction();
                 if (!eatWord("else")) {
-                    // `invalid_expression`: the reference names the missing 'else' rather than
-                    // reporting a bare syntax error.
-                    throw error("SyntaxError", "expected 'else' after 'if' expression", tok());
+                    if (isOp(":")) {
+                        // `invalid_expression` guards its message with !('else'|':'); a colon here
+                        // (e.g. a suite header inside an open call) is a plain syntax error.
+                        throw error("SyntaxError", "invalid syntax", tok());
+                    }
+                    // `invalid_expression`: the reference names the missing 'else' and points at the
+                    // expression before `if`.
+                    throw errorAt(body, "SyntaxError",
+                            "expected 'else' after 'if' expression");
                 }
                 if (startsStatement()) {
                     throw error("SyntaxError",
@@ -1018,7 +1024,7 @@ abstract class ParserExpr extends Peg {
             if (!eatWord("for")) {
                 break;
             }
-            Ast target = starTargets();
+            Ast target = comprehensionTarget(mark());
             expectWord("in");
             Ast iter = disjunction();
             List<Object> ifs = new ArrayList<>();
@@ -1038,6 +1044,61 @@ abstract class ParserExpr extends Peg {
         return generators;
     }
 
+    /**
+     * {@code for_if_clause}'s target. {@code invalid_for_target}/{@code invalid_for_if_clause}
+     * re-parse a clause that is not followed by {@code in} as an expression, so `for x() in a`
+     * names the function call and `for x if c` names the missing `in`.
+     */
+    private Ast comprehensionTarget(int start) {
+        try {
+            Ast target = starTargets();
+            if (isName("in")) {
+                return target;
+            }
+            if (isName("if")) {
+                throw error("SyntaxError", "'in' expected after for-loop variables", tok());
+            }
+        } catch (Fail fail) {
+            // Not a target list; fall through to the expression scan below.
+        }
+        reset(start);
+        Ast expression = bitwiseOrSequence();
+        if (isName("if")) {
+            // The clause stopped at its first filter, so the reference reports the missing `in`
+            // even when an element of the scanned target is itself invalid.
+            throw error("SyntaxError", "'in' expected after for-loop variables", tok());
+        }
+        Ast invalid = Parser.invalidForTarget(expression);
+        if (invalid != null) {
+            throw errorAt(invalid, "SyntaxError",
+                    "cannot assign to " + Parser.exprName(invalid));
+        }
+        throw Fail.INSTANCE;
+    }
+
+    /**
+     * {@code bitwise_or (',' bitwise_or)* [',']}: the target shape {@code invalid_for_if_clause}
+     * scans, which deliberately stops below the conditional expression so a trailing `if` is
+     * reported as a missing `in` rather than as a conditional without `else`.
+     */
+    private Ast bitwiseOrSequence() {
+        int start = mark();
+        List<Object> elts = new ArrayList<>();
+        elts.add(bitwiseOr());
+        boolean tuple = false;
+        while (eatOp(",")) {
+            tuple = true;
+            if (isName("if") || isName("in") || isOp(")") || isOp("]") || isOp("}")) {
+                break;
+            }
+            elts.add(bitwiseOr());
+        }
+        if (!tuple) {
+            return (Ast) elts.get(0);
+        }
+        return at(Ast.node("Tuple", "elts", elts, "ctx", Ast.node("Load")), start);
+    }
+
     // ----------------------------------------------------------------- literals
 
     protected Ast strings() {
@@ -1055,8 +1116,28 @@ abstract class ParserExpr extends Peg {
             if (parts.isEmpty()) {
                 throw Fail.INSTANCE;
             }
+            if (isIdentifier() && stringAheadOnLine()) {
+                // `invalid_expression`: a name wedged between two strings almost always means the
+                // user forgot a quote or comma; the reference says so instead of "invalid syntax".
+                throw error("SyntaxError",
+                        "invalid syntax. Is this intended to be part of the string?", tok());
+            }
             return concatenate(parts, start);
         });
+    }
+
+    /** Whether another STRING token appears ahead on this logical line. */
+    private boolean stringAheadOnLine() {
+        for (int i = pos; i < toks.length; i++) {
+            int type = toks[i].type();
+            if (type == Tokens.NEWLINE || type == Tokens.ENDMARKER || type == Tokens.DEDENT) {
+                return false;
+            }
+            if (type == Tokens.STRING) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private Ast stringConstant() {
@@ -2448,43 +2529,81 @@ abstract class ParserExpr extends Peg {
             }
         }
         reset(start);
-        diagnoseParameterOrder(lambda);
+        diagnoseParameters(lambda);
         throw Fail.INSTANCE;
     }
 
     /**
-     * {@code invalid_parameters}: a positional parameter without a default after one with a
-     * default. The five shapes above already refuse the input; this names the reason, scanning
-     * only the positional region (a bare {@code *} starts a keyword-only section where the
-     * ordering is free).
+     * {@code invalid_parameters}, {@code invalid_star_etc} and {@code invalid_kwds}: the five
+     * shapes above refuse the input, and this scan names the first rule the reference would report.
      */
-    private void diagnoseParameterOrder(boolean lambda) {
+    private void diagnoseParameters(boolean lambda) {
         int start = mark();
         boolean sawDefault = false;
+        boolean sawSlash = false;
+        boolean sawStar = false;
         try {
+            if (isOp("/")) {
+                throw error("SyntaxError", "at least one argument must precede /", tok());
+            }
             for (;;) {
+                if (isOp(")") || isOp(":") || isOp("->") || type() == Tokens.ENDMARKER) {
+                    break;
+                }
+                if (isOp(",")) {
+                    advance();
+                    continue;
+                }
+                if (isOp("/")) {
+                    if (sawStar) {
+                        throw error("SyntaxError", "/ must be ahead of *", tok());
+                    }
+                    if (sawSlash) {
+                        throw error("SyntaxError", "/ may appear only once", tok());
+                    }
+                    sawSlash = true;
+                    advance();
+                    continue;
+                }
+                if (isOp("*") || isOp("**")) {
+                    boolean keyword = isOp("**");
+                    advance();
+                    sawStar = true;
+                    int equals = topLevelEqualsAhead();
+                    if (equals >= 0) {
+                        throw error("SyntaxError", keyword
+                                ? "var-keyword argument cannot have default value"
+                                : "var-positional argument cannot have default value",
+                                tokenAt(equals));
+                    }
+                    int saved = mark();
+                    try {
+                        param(lambda, ParamKind.MAYBE_DEFAULT, null);
+                    } catch (Fail fail) {
+                        reset(saved);
+                        // Skip the malformed parameter so a later slash still gets its own rule.
+                        while (!isOp(",") && !isOp(")") && !isOp(":") && !isOp("->")
+                                && type() != Tokens.ENDMARKER) {
+                            advance();
+                        }
+                    }
+                    continue;
+                }
                 int saved = mark();
                 Token name = tok();
                 try {
-                    param(lambda, ParamKind.WITH_DEFAULT, new ArrayList<>());
+                    param(lambda, ParamKind.WITH_DEFAULT, null);
                     sawDefault = true;
                 } catch (Fail withDefault) {
                     reset(saved);
                     try {
-                        param(lambda, ParamKind.NO_DEFAULT, new ArrayList<>());
+                        param(lambda, ParamKind.NO_DEFAULT, null);
                         if (sawDefault) {
                             throw errorSpan("SyntaxError",
                                     "parameter without a default follows parameter with a default",
                                     name, name);
                         }
                     } catch (Fail withoutDefault) {
-                        // A slash ends the positional-only section and is not a parameter.
-                        if (eatOp("/")) {
-                            if (!eatOp(",")) {
-                                break;
-                            }
-                            continue;
-                        }
                         break;
                     }
                 }
@@ -2492,6 +2611,38 @@ abstract class ParserExpr extends Peg {
         } finally {
             reset(start);
         }
+    }
+
+    /** The index of a top-level {@code =} before the next comma or closing delimiter, or -1. */
+    private int topLevelEqualsAhead() {
+        int depth = 0;
+        for (int i = pos; i < toks.length; i++) {
+            String text = toks[i].string();
+            switch (toks[i].type()) {
+                case Tokens.OP -> {
+                    if (text.equals("(") || text.equals("[") || text.equals("{")) {
+                        depth++;
+                    } else if (text.equals(")") || text.equals("]") || text.equals("}")) {
+                        if (depth == 0) {
+                            return -1;
+                        }
+                        depth--;
+                    } else if (depth == 0 && text.equals(",")) {
+                        return -1;
+                    } else if (depth == 0 && text.equals("=")) {
+                        return i;
+                    }
+                }
+                case Tokens.NEWLINE, Tokens.ENDMARKER, Tokens.DEDENT -> {
+                    if (depth == 0) {
+                        return -1;
+                    }
+                }
+                default -> {
+                }
+            }
+        }
+        return -1;
     }
 
     private Ast parametersAlternative(int alternative, boolean lambda) {

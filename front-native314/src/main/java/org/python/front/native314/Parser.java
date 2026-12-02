@@ -648,7 +648,7 @@ public final class Parser extends ParserExpr {
     private Ast forStmt(boolean async, int start) {
         int forToken = mark();
         expectWord("for");
-        Ast target = starTargets();
+        Ast target = forTargets(mark());
         expectWord("in");
         Ast iter = starExpressions();
         expectColon();
@@ -730,10 +730,57 @@ public final class Parser extends ParserExpr {
         Ast optional = null;
         if (isName("as")) {
             advance();
-            optional = starTarget();
+            optional = withTarget();
         }
         return at(Ast.node("withitem", "context_expr", context, "optional_vars", optional),
                 itemStart);
+    }
+
+    /** {@code star_target} after `as`; `invalid_with_item` names the bad element on fallback. */
+    private Ast withTarget() {
+        int start = mark();
+        try {
+            Ast target = starTarget();
+            if (type() == Tokens.NEWLINE || type() == Tokens.ENDMARKER
+                    || isOp(",") || isOp(")") || isOp(":")) {
+                return target;
+            }
+        } catch (Fail fail) {
+            // Fall through to the expression scan.
+        }
+        reset(start);
+        Ast expression = expression();
+        Ast invalid = invalidTarget(expression);
+        if (invalid != null) {
+            throw cannotAssignError(exprName(invalid), invalid);
+        }
+        throw Fail.INSTANCE;
+    }
+
+    /**
+     * {@code for}'s target list. When it is not followed by `in`, `invalid_for_target` re-parses
+     * the clause as an expression and names the first element that cannot be stored into.
+     */
+    private Ast forTargets(int start) {
+        try {
+            Ast target = starTargets();
+            if (isName("in")) {
+                return target;
+            }
+        } catch (Fail fail) {
+            // Not a target list; the expression scan below names the offending element.
+        }
+        if (isName("if")) {
+            // `for x if y:` is a bare syntax error, not the comprehension-only `in` message.
+            throw Fail.INSTANCE;
+        }
+        reset(start);
+        Ast expression = starExpressions();
+        Ast invalid = invalidForTarget(expression);
+        if (invalid != null) {
+            throw cannotAssignError(exprName(invalid), invalid);
+        }
+        throw Fail.INSTANCE;
     }
 
     private Ast tryStmt() {
@@ -1141,12 +1188,14 @@ public final class Parser extends ParserExpr {
             reset(saved);
             throw Fail.INSTANCE;
         }
+        int valueStart = mark();
         Ast value = annotatedRhs();
         if (isOp("=")) {
             // The grammar stopped collecting targets because the part just parsed as the value is
             // not a target (`x = y = True = z = 3`, `x = y = yield = 1`). The reference reports the
             // first such target, not a bare syntax error.
-            ParseError refusal = invalidChainedTarget(value);
+            ParseError refusal = invalidChainedTarget(value,
+                    toks[valueStart].string().equals("yield"));
             if (refusal != null) {
                 throw refusal;
             }
@@ -1156,11 +1205,13 @@ public final class Parser extends ParserExpr {
     }
 
     /** The refusal for a chained-assignment element that cannot be stored into, if any. */
-    private ParseError invalidChainedTarget(Ast value) {
+    private ParseError invalidChainedTarget(Ast value, boolean bareYield) {
         if (value.kind().equals("Yield") || value.kind().equals("YieldFrom")) {
-            // `invalid_assignment`: the chained spelling names the refusal differently from a bare
-            // `yield = 1`, whose message is "assignment to yield expression not possible".
-            return locatedError("SyntaxError", "cannot assign to yield expression", value);
+            // `invalid_assignment` names a bare `yield` differently from a parenthesized one:
+            // rule `yield_expr '='` says "not possible", while `(yield)` is just an invalid target.
+            return locatedError("SyntaxError", bareYield
+                    ? "assignment to yield expression not possible"
+                    : "cannot assign to yield expression", value);
         }
         Ast leaf = invalidTarget(value);
         return leaf == null ? null : cannotAssignError(exprName(leaf), leaf);
@@ -1457,7 +1508,7 @@ public final class Parser extends ParserExpr {
     }
 
     /** {@code _PyPegen_get_invalid_target} for a star-target list: its first non-target leaf. */
-    private static Ast invalidTarget(Ast expression) {
+    static Ast invalidTarget(Ast expression) {
         switch (expression.kind()) {
             case "Name", "Attribute", "Subscript" -> {
                 return null;
@@ -1482,8 +1533,44 @@ public final class Parser extends ParserExpr {
         }
     }
 
+    /**
+     * The same check for {@code for} targets: `a in b` parses as a comparison, so the left side of
+     * a leading `in` is what gets inspected (any other comparison is not a target error).
+     */
+    static Ast invalidForTarget(Ast expression) {
+        switch (expression.kind()) {
+            case "Name", "Attribute", "Subscript" -> {
+                return null;
+            }
+            case "Starred" -> {
+                return invalidForTarget((Ast) expression.field("value"));
+            }
+            case "List", "Tuple" -> {
+                if (expression.field("elts") instanceof List<?> elts) {
+                    for (Object element : elts) {
+                        Ast invalid = invalidForTarget((Ast) element);
+                        if (invalid != null) {
+                            return invalid;
+                        }
+                    }
+                }
+                return null;
+            }
+            case "Compare" -> {
+                if (expression.field("ops") instanceof List<?> ops && !ops.isEmpty()
+                        && ops.get(0) instanceof Ast op && op.kind().equals("In")) {
+                    return invalidForTarget((Ast) expression.field("left"));
+                }
+                return null;
+            }
+            default -> {
+                return expression;
+            }
+        }
+    }
+
     /** {@code _PyPegen_get_expr_name}: the noun CPython puts in "cannot assign to ...". */
-    private static String exprName(Ast expression) {
+    static String exprName(Ast expression) {
         switch (expression.kind()) {
             case "Attribute":
                 return "attribute";

@@ -7430,7 +7430,17 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 解析器补齐专用文案：链式赋值里的 `yield` 报 `cannot assign to yield expression`（裸
     `yield = 1` 仍是 `assignment to yield expression not possible`）、`from x import y,` 报
     `trailing comma not allowed without surrounding parentheses`、条件表达式缺 `else` 报
-    `expected 'else' after 'if' expression`。
+    `expected 'else' after 'if' expression`（后随 `:` 时退回普通 `invalid syntax`）。
+  - 继续收口第 1 簇的语法文案：`for`/`with`/推导式目标按 `invalid_for_target`/
+    `invalid_for_if_clause`/`invalid_with_item` 重扫表达式后命名首枚非法叶子（`a()`→function
+    call、`c+1`→expression、`a in b` 的 `in` 左侧）；推导式目标停在 `if` 时报
+    `'in' expected after for-loop variables`。参数面补齐 `at least one argument must precede /`、
+    `/ may appear only once`、`/ must be ahead of *`、`var-positional/var-keyword argument cannot
+    have default value`。字符串后紧邻名字再接字符串报
+    `invalid syntax. Is this intended to be part of the string?`。链式赋值区分裸 `yield`
+    （`assignment to yield expression not possible`）与括号化 `(yield)`（`cannot assign to
+    yield expression`）。`test_syntax` 的失配示例 186→144（套数仍 1）；`test_eof` 的尾反斜杠
+    caret 差异（1 块）落在 traceback 显示层，另记。
   - `compile(..., optimize=...)` 的整型转换从 `asIndex` 改为 `cInteger`：`2**40` 与参考同报
     `OverflowError`，`True`/`-2`/`2.5` 的接受/拒绝面不变。
   - 编译期告警按 (行号, 文案) 去重：参考在预处理阶段对每个 AST 节点只发一次，而代码生成会为
