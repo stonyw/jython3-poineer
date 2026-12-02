@@ -53,6 +53,19 @@ final class Monitoring {
     /** The largest mask a tool may set: every bit through {@link #BRANCH}. */
     private static final int ALL_EVENTS = (BRANCH << 1) - 1;
 
+    /** The names {@code _all_events()} reports, in the order {@code sys.monitoring.events} declares. */
+    private static final String[] EVENT_NAMES = {
+        "PY_START", "PY_RESUME", "PY_RETURN", "PY_YIELD", "CALL", "LINE", "INSTRUCTION",
+        "JUMP", "BRANCH_LEFT", "BRANCH_RIGHT", "STOP_ITERATION", "RAISE",
+        "EXCEPTION_HANDLED", "PY_UNWIND", "PY_THROW", "RERAISE", "C_RETURN", "C_RAISE",
+    };
+
+    private static final int[] EVENT_BITS = {
+        PY_START, PY_RESUME, PY_RETURN, PY_YIELD, CALL, LINE, INSTRUCTION,
+        JUMP, BRANCH_LEFT, BRANCH_RIGHT, STOP_ITERATION, RAISE,
+        EXCEPTION_HANDLED, PY_UNWIND, PY_THROW, RERAISE, C_RETURN, C_RAISE,
+    };
+
     /**
      * {@code DISABLE}: what a callback returns to have this site not reported again.
      *
@@ -108,6 +121,9 @@ final class Monitoring {
         module.set("set_local_events", plain("set_local_events", Monitoring::setLocalEvents));
         module.set("get_local_events", plain("get_local_events", Monitoring::getLocalEvents));
         module.set("restart_events", none("restart_events", args -> PyNone.INSTANCE));
+        // The stdlib's own test reads this private table: event name -> bit mask of the tools that set
+        // it. It is not in the public docs but it is the only way tests can see cross-tool state.
+        module.set("_all_events", plain("_all_events", Monitoring::allEvents));
         return module;
     }
 
@@ -224,9 +240,40 @@ final class Monitoring {
             throw Slots.valueError("invalid event set 0x%s", Integer.toHexString(mask));
         }
         requireInUse(tool);
+        mask = withoutCallReturns(mask);
         events[tool] = expandBranch(mask);
         refresh();
         return PyNone.INSTANCE;
+    }
+
+    /** {@code _all_events()}: event name -> bit set of the tools that enabled it. */
+    private static PyObject allEvents(PyObject[] args) {
+        Arguments.exactly("_all_events", args, null, 0);
+        PyDict filed = PyDict.empty();
+        for (int event = 0; event < EVENT_BITS.length; event++) {
+            int tools = 0;
+            for (int tool = 0; tool < TOOLS; tool++) {
+                if ((events[tool] & EVENT_BITS[event]) != 0) {
+                    tools |= 1 << tool;
+                }
+            }
+            if (tools != 0) {
+                filed.put(PyStr.of(EVENT_NAMES[event]), PyInt.of(tools));
+            }
+        }
+        return filed;
+    }
+
+    /**
+     * {@code C_RETURN}/{@code C_RAISE} cannot be enabled on their own; the reference refuses such a set
+     * and strips the two bits from a set that also has {@code CALL} (Python/instrumentation.c:2331).
+     */
+    private static int withoutCallReturns(int mask) {
+        int callReturns = C_RETURN | C_RAISE;
+        if ((mask & callReturns) != 0 && (mask & CALL) == 0) {
+            throw Slots.valueError("cannot set C_RETURN or C_RAISE events independently");
+        }
+        return mask & ~callReturns;
     }
 
     /** {@code get_events(tool)}: the tool's global mask, or {@code 0} when nothing is registered. */
@@ -250,6 +297,7 @@ final class Monitoring {
         if ((mask & ~ALL_EVENTS) != 0) {
             throw Slots.valueError("invalid event set 0x%s", Integer.toHexString(mask));
         }
+        mask = withoutCallReturns(mask);
         Map<PyObject, Integer> filed = localEvents[tool];
         if (filed == null) {
             filed = new IdentityHashMap<>();

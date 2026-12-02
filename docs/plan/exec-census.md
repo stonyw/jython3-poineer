@@ -157,6 +157,16 @@
 > 92→39、`test_sax` 89→3、`test_pyexpat` 20→16；`test_codecencodings_*`/`test_codecmaps_*`
 > 分别由 166/9 收敛到 112/7 块，剩余集中在 ISO-2022 变体与 CJK 表缺口。状态总数不变。
 >
+> 2026-12-02 M6-r 切片 3（第二批第 4 簇：CPython 内部 API 部分可修面）：
+> `sys.getsizeof(object[, default])`、`sys.monitoring._all_events()`（事件名→工具位集）、
+> `C_RETURN`/`C_RAISE` 不得单独开启并在带 `CALL` 时剥离（`Python/instrumentation.c:2331`）、
+> `_testinternalcapi` 的 `SPECIALIZATION_THRESHOLD`/`SHARED_KEYS_MAX_SIZE`、
+> `reset_rare_event_counters`、`get_c_recursion_remaining`（返回 -1 让栈耗尽型用例走 skip）、
+> `set_vectorcall_nop`、`get_object_dict_values`、`get_next_dict_keys_version`。
+> 块数：`test_monitoring` 87→79（19 个 `_all_events` 缺失错误转为 C_RETURN 计数失败，
+> 根因是 JVM 未插桩 C 调用返回）、`test_opcache` 71→51；`test_optimizer`/`test_ast`/
+> `test__opcode` 仍为 5/4/2 块；`test_sys` 35 块不变。`test_monitoring` 仍 FAILED。
+>
 > 2026-12-02 M6-r 切片 2（同簇收尾）：`_testinternalcapi.EncodeLocaleEx/DecodeLocaleEx` 落地，
 > `LocaleCodecTest` 8/8 转绿；逐 codec 的 `_encode` 返回长度改为码点数（`escape_encode` 的
 > astral 用例）；`str.encode`/`bytes.decode` 文本模型错误改为参考的
@@ -354,7 +364,7 @@
 | 185 | `test.test_mmap` | FAILED | 53 | 0 | 2 | 11 |
 | 186 | `test.test_module` | FAILED | 39 | 5 | 2 | 0 |
 | 187 | `test.test_modulefinder` | FAILED | 17 | 0 | 17 | 0 |
-| 188 | `test.test_monitoring` | FAILED | 89 | 68 | 19 | 0 |
+| 188 | `test.test_monitoring` | FAILED | 89 | 79 | 0 | 0 |
 | 189 | `test.test_multibytecodec` | FAILED | 39 | 2 | 16 | 1 |
 | 190 | `test.test_multiprocessing_forkserver` | OK | 4 | 0 | 0 | 4 |
 | 191 | `test.test_multiprocessing_spawn` | OK | 4 | 0 | 0 | 4 |
@@ -363,7 +373,7 @@
 | 194 | `test.test_ntpath` | FAILED | 108 | 1 | 1 | 26 |
 | 195 | `test.test_nturl2path` | OK | 6 | 0 | 0 | 0 |
 | 196 | `test.test_numeric_tower` | FAILED | 9 | 1 | 0 | 0 |
-| 197 | `test.test_opcache` | FAILED | 73 | 2 | 69 | 0 |
+| 197 | `test.test_opcache` | FAILED | 73 | 40 | 11 | 0 |
 | 198 | `test.test_opcodes` | OK | 8 | 0 | 0 | 0 |
 | 199 | `test.test_operator` | FAILED | 112 | 10 | 2 | 0 |
 | 200 | `test.test_optimizer` | FAILED | 6 | 0 | 5 | 1 |

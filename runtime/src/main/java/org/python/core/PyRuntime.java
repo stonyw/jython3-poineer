@@ -2616,6 +2616,44 @@ public final class PyRuntime {
                         + "The JVM keeps no reference counts.  Only objects this runtime keeps for\n"
                         + "the process lifetime are answered, with the reference's immortal\n"
                         + "sentinel; every other object is refused with NotImplementedError."));
+        // The monitoring tests use this only to make a C call; the numbers follow CPython's per-type
+        // overheads closely enough for the cases programs actually look at, and an unsupported type
+        // answers the optional default the way the reference does.
+        sys.set("getsizeof", new PyNativeFunction(
+                        "getsizeof",
+                        (args, kwNames) -> {
+                            Arguments.between("getsizeof", args, kwNames, 1, 2);
+                            PyObject value = args[0];
+                            long size;
+                            if (value instanceof PyBytes bytes) {
+                                size = 33 + bytes.getValue().length;
+                            } else if (value instanceof PyStr text) {
+                                size = 49 + (long) text.getValue().length() * 2;
+                            } else if (value instanceof PyInt) {
+                                size = 28;
+                            } else if (value instanceof PyFloat) {
+                                size = 24;
+                            } else if (value instanceof PyList list) {
+                                size = 56 + 8L * list.size();
+                            } else if (value instanceof PyTuple tuple) {
+                                size = 40 + 8L * tuple.getArray().length;
+                            } else if (value instanceof PyDict dict) {
+                                size = 64 + 24L * dict.size();
+                            } else if (value instanceof PySet set) {
+                                size = 216 + 24L * set.size();
+                            } else if (args.length > 1) {
+                                return args[1];
+                            } else {
+                                throw Slots.typeError(
+                                        "object of type '%s' has no len()",
+                                        value.getType().filedName());
+                            }
+                            return PyInt.of(size);
+                        })
+                .documented("getsizeof($module, object, default=None, /)\n"
+                        + "--\n"
+                        + "\n"
+                        + "Return the size of object in bytes."));
         // `inspect.unwrap` reads this while `dataclasses` builds a class, which is the first thing
         // `unittest` imports that asks. The interpreter's stack is Java's, so the number is bookkeeping:
         // a program that raises it may still overflow where the reference would not, and the milestone

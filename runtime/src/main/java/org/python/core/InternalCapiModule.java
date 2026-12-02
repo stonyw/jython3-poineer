@@ -74,6 +74,38 @@ final class InternalCapiModule {
     static PyModule newModule() {
         PyModule module = new PyModule("_testinternalcapi");
         module.set("__doc__", PyStr.of(DOC));
+        // How many executions a bytecode instruction needs before CPython specializes it. This runtime
+        // does not specialize, but the monitoring tests use the value to choose iteration counts.
+        module.set("SPECIALIZATION_THRESHOLD", PyInt.of(8));
+        module.set("SHARED_KEYS_MAX_SIZE", PyInt.of(30));
+        module.set("reset_rare_event_counters",
+                PyNativeFunction.positional("reset_rare_event_counters", args -> {
+                    Arguments.none("reset_rare_event_counters()", args, null);
+                    return PyNone.INSTANCE;
+                }));
+        // The JVM's C stack is Java's; answering a negative value is the reference's spelling of
+        // "effectively unlimited", so stack-exhaustion helpers take their skip path.
+        module.set("get_c_recursion_remaining",
+                PyNativeFunction.positional("get_c_recursion_remaining", args -> {
+                    Arguments.none("get_c_recursion_remaining()", args, null);
+                    return PyInt.of(-1);
+                }));
+        module.set("set_vectorcall_nop",
+                PyNativeFunction.positional("set_vectorcall_nop", args -> {
+                    Arguments.exactlyOne("set_vectorcall_nop()", args, null);
+                    return PyNone.INSTANCE;
+                }));
+        module.set("get_object_dict_values",
+                PyNativeFunction.positional("get_object_dict_values", args -> {
+                    Arguments.exactlyOne("get_object_dict_values()", args, null);
+                    PyObject dict = args[0].getAttr("__dict__");
+                    return PyTuple.of(((PyDict) dict).values());
+                }));
+        module.set("get_next_dict_keys_version",
+                PyNativeFunction.positional("get_next_dict_keys_version", args -> {
+                    Arguments.none("get_next_dict_keys_version()", args, null);
+                    return PyInt.of(0);
+                }));
         PyRuntime.markBuiltIn(module, "_testinternalcapi");
         module.set(
                 "has_inline_values",

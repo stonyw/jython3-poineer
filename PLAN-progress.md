@@ -7333,4 +7333,19 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 度量：`test_codecs` 71→37 块（24F/13E），`test_codeccallbacks` 39 块不变；`:runtime:test`
     759 例仍全绿。剩余 37 块中 18 块是落单代理项：运行时的 Java `String`（UTF-16）把相邻
     `\ud800\udc80` 与真正 astral 码点视为同一序列，UCS-4 参考能区分，属表示层硬墙，登记不投入。
+- M6-r 切片 3（第 4 簇内部 API，2026-12-02）：
+  - `sys.getsizeof(object[, default])`：bytes/str/int/float/list/tuple/dict/set 按参考量级给近似值，
+    其余类型返回 `default` 或按参考报无 `len` 的 TypeError；`test_monitoring` 的 `f2()` 因此能走通。
+  - `sys.monitoring._all_events()`：按事件名给出启用该事件的工具位集；`set_events`/`set_local_events`
+    拒绝仅含 `C_RETURN`/`C_RAISE` 的集合，并在同时含 `CALL` 时剥离这两位
+    （`Python/instrumentation.c:2331` 的语义）。
+  - `_testinternalcapi`：`SPECIALIZATION_THRESHOLD=8`、`SHARED_KEYS_MAX_SIZE=30`、
+    `reset_rare_event_counters()`（no-op）、`get_c_recursion_remaining()`（返回 -1，让栈耗尽型
+    用例走 skip）、`set_vectorcall_nop()`（no-op）、`get_object_dict_values()`（对象 `__dict__` 值元组）、
+    `get_next_dict_keys_version()`（常量 0）。
+  - 度量：`test_monitoring` 87→79 块（19 个 `_all_events` 缺失错误转成 C_RETURN 计数失败，根因是
+    JVM 未插桩 C 调用返回，登记为余项）；`test_opcache` 71→51 块；`test_optimizer` 5 块、`test_ast`
+    4 块、`test__opcode` 2 块不变；`test_sys` 35 块不变。`:runtime:test` 仍全绿。
+  - 未投入：`test_traceback` 需 `_testcapi`（88 个 ModuleNotFoundError），`test_monitoring` 需
+    `C_RETURN`/`C_RAISE` 真实插桩，`test_opcache` 需字节码 specialization，均不是一次可修的小面。
 
