@@ -483,7 +483,9 @@ final class Itertools {
 
     /** {@code islice(iterable, stop[, step])}: the indices already validated, walked as a slice does. */
     static final class Islice extends Cursor {
-        private final PyIterator source;
+        // Not final: an exhausted islice drops the wrapped iterator, as the reference's
+        // `islice_next` does, so a program holding only the slice does not keep the source alive.
+        private PyIterator source;
         private final BigInteger stop;
         private final BigInteger step;
         private BigInteger index = BigInteger.ZERO;
@@ -499,20 +501,23 @@ final class Itertools {
 
         @Override
         public PyObject nextOrNull() {
+            if (source == null) {
+                return null;
+            }
             // The skip runs before the stop is consulted: `islice(it, 3, 3)` still consumes three, and
             // `islice(it, 5, 3)` five, which is what the reference leaves the wrapped iterator at.
             while (index.compareTo(next) < 0) {
                 if (source.nextOrNull() == null) {
-                    return null;
+                    return exhausted();
                 }
                 index = index.add(ONE);
             }
             if (stop != null && index.compareTo(stop) >= 0) {
-                return null;
+                return exhausted();
             }
             PyObject item = source.nextOrNull();
             if (item == null) {
-                return null;
+                return exhausted();
             }
             index = index.add(ONE);
             BigInteger before = next;
@@ -523,6 +528,12 @@ final class Itertools {
                 next = stop;
             }
             return item;
+        }
+
+        /** The end of the slice: hand the source back and remember that there is nothing more. */
+        private PyObject exhausted() {
+            source = null;
+            return null;
         }
     }
 

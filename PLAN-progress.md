@@ -7393,4 +7393,23 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     与 `test_pow` 7 无回归。余量为具名硬墙：`test_int` 3F（`_pylong` mock）、`test_math` 89 例 52F
     （`fma`/`hypot`/`sumprod`/`log2` 精确值/`nextafter(steps=)`/`mtestfile`）、`test_hash` 10F/3E
     （siphash13 + `PYTHONHASHSEED` 与 datetime 字节哈希）。
+- M6-r 切片 6（第 2 簇：容器/迭代/序列协议，2026-12-02）：
+  - `time.strftime` 补齐 macOS 的 C99/BSD 指令：`%C` 世纪、`%F` 日期、`%G/%g/%V` ISO 周年/周、
+    `%D/%T/%R/%r/%k/%l`，`%Y` 四位补零（负数 `-001`），未知指令按参考去掉 `%`。ISO 周年/周用
+    `java.time.IsoFields` 计算，`Jn`/`n` 的闰年差异按 POSIX 处理。
+  - `time.tzset()` 实装：从 `os.environ['TZ']` 读取并切换时区；IANA 名称走 JVM tzdata，其余按
+    POSIX `std offset [dst [offset] [,start[/time],end[/time]]]` 解析（`Mm.w.d`/`Jn`/`n` 日期、
+    可选 `/time`），用 `ZoneRules.of` 物化 1600–3000 的过渡表；同时更新
+    `time.timezone/altzone/daylight/tzname`，`localtime`/`mktime`/`strftime` 全部改用该时区。
+  - 表驱动收口：`islice` 耗尽后释放源迭代器（`test_islice` 的 weakref 检查）、`set`/`frozenset`
+    子类 `__slots__` 的 reduce 状态改用 `TypeDict.stateOf`、`_testinternalcapi.dict_getitem_knownhash`、
+    元组 gh-139951 惰性 `gc.is_tracked`（只含原子值的元组不跟踪，子类恒跟踪）。
+  - 度量：`test_datetime` 2311 块 → 17F（3614 例，54S；`-k strftime` 58 例全 OK，
+    `test_system_transitions` 748→12），`test_time` 3F→2F（`tzset` 转 OK），`test_tuple` 5F→1F；
+    `test_shelve`、`test_defaultdict`、`test_iterlen`、`test_dictviews`、`test_contains`、
+    `test_range`、`test_userdict` 已 OK，`test_datetime` 外其余套件无回归。
+  - 余量（均为具名硬墙）：JVM tzdata 与系统 ZoneInfo 版本差（Inuvik 2026 永久 DST、Dublin 负 DST、
+    Tehran/Bogota/Winnipeg 历史换时，12）、`_datetime` 扩展模块卸载/子解释器（5）、
+    `sys.getsizeof`/GC 计数/`__del__` 确定时点（refcount 边界：`free_after_iterating`、`sort`
+    键析构、dict 迭代中变更）、迭代器结果元组按引用计数复用（分配伪影，6）。
 

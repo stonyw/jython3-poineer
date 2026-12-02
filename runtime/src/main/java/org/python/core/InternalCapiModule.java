@@ -106,6 +106,22 @@ final class InternalCapiModule {
                     Arguments.none("get_next_dict_keys_version()", args, null);
                     return PyInt.of(0);
                 }));
+        // `_PyDict_GetItem_KnownHash`'s probe: the third argument is the hash the caller already
+        // computed, which this runtime's table re-computes because its keys are Java objects. The
+        // answer and the two refusals are the reference's: SystemError for a non-dict, KeyError for a
+        // key that is not there, and the lookup's own exception for an `__eq__` that raises.
+        module.set("dict_getitem_knownhash",
+                PyNativeFunction.positional("dict_getitem_knownhash", args -> {
+                    Arguments.exactly("dict_getitem_knownhash()", args, null, 3);
+                    if (!(args[0] instanceof PyDict dict)) {
+                        throw Slots.systemError("dict_getitem_knownhash: not a dict");
+                    }
+                    PyObject found = dict.get(args[1]);
+                    if (found == null) {
+                        throw Slots.keyError(args[1]);
+                    }
+                    return found;
+                }));
         PyRuntime.markBuiltIn(module, "_testinternalcapi");
         module.set(
                 "has_inline_values",

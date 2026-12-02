@@ -199,6 +199,19 @@
 > `_pylong` mock 实现细节硬墙；`test_math` 89 例 52F 为 `fma`/`hypot` 精度/`sumprod` 扩展精度/
 > `log2` 精确值/`nextafter(steps=)`/`mtestfile` 的算法硬墙；`test_hash` 10F/3E 为 siphash13 +
 > `PYTHONHASHSEED` 随机化与 datetime 字节哈希缺口的硬墙。
+>
+> 2026-12-02 M6-r 切片 6（第二批第 2 簇：容器/迭代/序列协议）：`time.strftime` 补齐 C99/BSD
+> 指令（`%C/%F/%G/%g/%V/%D/%T/%R/%r/%k/%l`、`%Y` 四位补零与负数 `-001`，未知指令按 macOS
+> 去掉 `%`）；`time.tzset()` 实装：按 `TZ` 切换 IANA 名称与 POSIX `std offset [dst [offset]
+> [,start[/time],end[/time]]]` 规则串（`Mm.w.d`/`Jn`/`n` 日期、可选过渡时刻），并同步
+> `time.timezone/altzone/daylight/tzname`，`localtime`/`mktime`/`strftime` 改用该时区。
+> `test_datetime` 2311 块 → 17F（`-k strftime` 58 例全 OK、`test_system_transitions` 748→12）。
+> 另修：`islice` 耗尽后释放源迭代器、`set`/`frozenset` 子类 `__slots__` 的 reduce 状态、
+> `_testinternalcapi.dict_getitem_knownhash`、元组 gh-139951 惰性跟踪（`gc.is_tracked`）。
+> 余量全部为具名硬墙：JVM 自带 tzdata 与系统 ZoneInfo 版本差（Inuvik 2026 永久 DST、Dublin
+> 负 DST、Tehran/Bogota/Winnipeg 历史换时，12）、`_datetime` 扩展模块卸载/子解释器（5）、
+> `sys.getsizeof`/GC 计数/`__del__` 确定时点（refcount 边界，含 `free_after_iterating`、
+> `sort` 键析构、dict 迭代中变更）、迭代器结果元组按引用计数复用（分配伪影，6）。
 
 | # | 套件 | 状态 | ran | F | E | S |
 |---|---|---|---|---|---|---|
@@ -279,7 +292,7 @@
 | 75 | `test.test_cprofile` | FAILED | 27 | 2 | 0 | 0 |
 | 76 | `test.test_csv` | OK | 134 | 0 | 0 | 4 |
 | 77 | `test.test_dataclasses` | FAILED | 280 | 30 | 3 | 1 |
-| 78 | `test.test_datetime` | FAILED | 3614 | 811 | 1500 | 54 |
+| 78 | `test.test_datetime` | FAILED | 3614 | 17 | 0 | 54 |
 | 79 | `test.test_dbm` | OK | 18 | 0 | 0 | 3 |
 | 80 | `test.test_dbm_dumb` | OK | 27 | 0 | 0 | 0 |
 | 81 | `test.test_decimal` | OK | 584 | 0 | 0 | 201 |
@@ -365,7 +378,7 @@
 | 161 | `test.test_isinstance` | FAILED | 23 | 0 | 14 | 0 |
 | 162 | `test.test_iter` | FAILED | 57 | 8 | 8 | 0 |
 | 163 | `test.test_iterlen` | FAILED | 22 | 4 | 1 | 0 |
-| 164 | `test.test_itertools` | FAILED | 136 | 10 | 46 | 4 |
+| 164 | `test.test_itertools` | FAILED | 136 | 7 | 4 | 4 |
 | 165 | `test.test_json` | OK | 225 | 0 | 0 | 1 |
 | 166 | `test.test_keyword` | OK | 11 | 0 | 0 | 0 |
 | 167 | `test.test_keywordonlyarg` | FAILED | 11 | 1 | 0 | 0 |
@@ -501,7 +514,7 @@
 | 297 | `test.test_threadedtempfile` | OK | 1 | 0 | 0 | 1 |
 | 298 | `test.test_threading` | FAILED | 230 | 15 | 11 | 26 |
 | 299 | `test.test_threading_local` | FAILED | 22 | 1 | 1 | 2 |
-| 300 | `test.test_time` | FAILED | 64 | 3 | 0 | 17 |
+| 300 | `test.test_time` | FAILED | 64 | 2 | 0 | 17 |
 | 301 | `test.test_timeit` | OK | 41 | 0 | 0 | 0 |
 | 302 | `test.test_timeout` | OK | 14 | 0 | 0 | 1 |
 | 303 | `test.test_tokenize` | OK | 132 | 0 | 0 | 0 |

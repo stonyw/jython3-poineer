@@ -31,7 +31,7 @@
 | 排名 | 簇 | 规模 | 占 FAILED | 代表套件（失败块数） | 根因 |
 |---|---|---|---|---|---|
 | 1 | 编译期诊断/警告面 | 20 | 9% | `test_compile`（69）、`test_patma`（66）、`test_source_encoding`（46） | `SyntaxWarning`/`DeprecationWarning` 不触发、`SyntaxError` 缺失或文案不符（t-string 混用、位置参数、pattern matching、`type_comments`、源码编码） |
-| 2 | 容器/迭代/序列协议 | 16 | 7% | `test_datetime`（2311）、`test_itertools`（24）、`test_dict`（6） | `array.array` 缺 C 序列槽（`bisect` 报 “not a sequence”）、迭代器缺 `__iter__`、容器变更检测与 `__contains__`/`sort` 语义；`test_datetime` 的其余块是 `ZoneInfoTest` 历史时区偏移与 `strftime` 差异（与 time-locale 簇同源） |
+| 2 | 容器/迭代/序列协议（切片 6 已扫） | 16 | 7% | `test_datetime`（17）、`test_itertools`（11）、`test_set`（8） | `test_datetime` 从 2311 块降到 17：`strftime` 补 `%C/%F/%G/%g/%V/%D/%T/%R/%r/%k/%l` 与 `%Y` 四位补零，`time.tzset()` 按 `TZ` 切换 IANA 与 POSIX 规则字符串；余 12 块为 JVM 自带 tzdata 与系统 ZoneInfo 的版本差（Inuvik 2026 永久 DST、Dublin 负 DST、Tehran/Bogota/Winnipeg 历史换时）+ 5 块 `_datetime` 扩展模块卸载/子解释器内部。`test_itertools` 余 `sys.getsizeof` 布局与元组分配复用（引用计数伪影），`test_set`/`test_dict`/`test_list`/`test_tuple` 余 `__del__` 确定时点与内存布局。已转 OK：`test_shelve`、`test_defaultdict`、`test_iterlen`、`test_dictviews`、`test_contains`、`test_range`、`test_userdict` |
 | 3 | codec 注册表与编码表 | 3 | 1% | `test_codecs`（37）、`test_codeccallbacks`（39）、`test_sax`（3） | 注册表/错误回调（M6-r 切片 1/2）、ISO-2022 全变体与 CJK 码表（切片 4）均已落地，10 个 CJK/ISO-2022/codecmaps 套件转 OK；余量为 UnicodeError 构造接受 bytearray、落单代理项 UCS-2 表示硬墙与少量 surrogatepass 语义 |
 | 4 | CPython 私有/内部 API 不可见 | 11 | 5% | `test_traceback`（144）、`test_monitoring`（79）、`test_opcache`（51） | `_testcapi`/`_testbuffer` 未提供，`_opcode.stack_effect`、C 调用返回插桩、子解释器 `_interpreters` 无对应实现；切片 3 已补 `sys.getsizeof`、`_all_events` 与 `_testinternalcapi` 的若干表/计数探针 |
 | 5 | 数值/比较/哈希语义（切片 5 已收口 7/10 套） | 10 | 5% | `test_hash`（13）、`test_int`（3）、`test_math`（52） | 余量为具名硬墙：siphash13 + `PYTHONHASHSEED` 随机化与 datetime 字节哈希（`test_hash`）、`_pylong` mock 实现细节（`test_int`）、`fma`/`hypot` 精度与 `sumprod` 扩展精度/`log2` 精确值/`nextafter(steps=)`/`mtestfile`（`test_math`） |
@@ -207,7 +207,7 @@
 按上表顺序；括号内为该套件的失败块数（unittest 汇总的 `FAIL:` + `ERROR:` 条数，与台账的 F/E 列口径不同：同一方法的多条 `subTest` 会分别计数）。
 
 1. **编译期诊断/警告面（20）**：`test_compile`(69)、`test_patma`(66)、`test_source_encoding`(46)、`test_syntax`(26)、`test_grammar`(19)、`test_type_comments`(14)、`test_codeop`(13)、`test_named_expressions`(8)、`test_warnings`(6)、`test_string_literals`(5)、`test_flufl`(4)、`test_positional_only_arg`(4)、`test_eof`(3)、`test_bool`(1)、`test_future_stmt`(1)、`test_index`(1)、`test_keywordonlyarg`(1)、`test_univnewlines`(1)、`test_utf8source`(1)、`test_tstring`(未解析)
-2. **容器/迭代/序列协议（16）**：`test_datetime`(2311)、`test_itertools`(24)、`test_dict`(6)、`test_shelve`(12)、`test_defaultdict`(10)、`test_set`(10)、`test_tuple`(7)、`test_iterlen`(5)、`test_list`(3)、`test_dictviews`(2)、`test_contains`(1)、`test_deque`(1)、`test_range`(1)、`test_sort`(1)、`test_userdict`(1)、`test_userlist`(1)
+2. **容器/迭代/序列协议（16，切片 6 后余 7 套）**：`test_datetime`(17)、`test_itertools`(11)、`test_set`(8)、`test_dict`(3)、`test_tuple`(1)、`test_list`(1)、`test_deque`(1)、`test_sort`(1)、`test_userlist`(1)；`test_shelve`、`test_defaultdict`、`test_iterlen`、`test_dictviews`、`test_contains`、`test_range`、`test_userdict` 已转 OK
 3. **codec 注册表与编码表（3）**：`test_codecs`(37)、`test_codeccallbacks`(39)、`test_sax`(3)（M6-r 切片 4 后；`test_codecencodings_{iso2022,jp,cn,kr,hk,tw}`、`test_multibytecodec`、`test_codecmaps_{jp,cn,tw}` 已转 OK）
 4. **CPython 私有/内部 API 不可见（11）**：`test_traceback`(144)、`test_monitoring`(87)、`test_opcache`(71)、`test_concurrent_futures`(9)、`test_compiler_codegen`(5)、`test_optimizer`(5)、`test_compiler_assemble`(3)、`test__opcode`(2)、`test_ast`(2)、`test_capi`(2)、`test_fileutils`(未解析)
 5. **数值/比较/哈希语义（10，切片 5 后余 3）**：`test_hash`(13)、`test_int`(3)、`test_math`(52)；`test_complex`、`test_operator`、`test_float`、`test_fractions`、`test_compare`、`test_numeric_tower`、`test_richcmp` 已转 OK
@@ -270,3 +270,10 @@
    已落地。余下三面均为具名硬墙，宜按独立特性切片推进：siphash13 + `PYTHONHASHSEED` 随机化与
    datetime 字节哈希（`test_hash`）、`_pylong` mock 内部委派（`test_int`）、
    `fma`/`hypot`/`sumprod`/`log2` 精确值/`nextafter(steps=)`/`mtestfile`（`test_math`）。
+8. **容器/迭代/序列协议（切片 6 已扫）**：`strftime` 的 C99/BSD 指令（`%C/%F/%G/%g/%V/%D/%T/%R/%r/%k/%l`）
+   与 `%Y` 四位补零、`time.tzset()` 按 `TZ` 切换 IANA 与 POSIX 规则串（含 `Mm.w.d`/`Jn`/`n`
+   与 `/time`）已落地，`test_datetime` 2311→17；另补 `islice` 耗尽释放源迭代器、`set`/`frozenset`
+   子类 `__slots__` 的 reduce 状态、`_testinternalcapi.dict_getitem_knownhash`、元组的
+   gh-139951 惰性跟踪（`gc.is_tracked`）。余量全部为具名硬墙：JVM tzdata 与系统 ZoneInfo 的版本差
+   （12）、`_datetime` 扩展模块卸载/子解释器（5）、`sys.getsizeof`/GC 计数与 `__del__` 确定时点
+   （refcount 边界）、迭代器结果元组按引用计数复用（分配伪影）。

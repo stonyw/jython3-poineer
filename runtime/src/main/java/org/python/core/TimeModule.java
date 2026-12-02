@@ -3,11 +3,19 @@ package org.python.core;
 import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadMXBean;
 import java.math.BigInteger;
+import java.time.DayOfWeek;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
-import java.time.ZonedDateTime;
+import java.time.temporal.IsoFields;
+import java.time.zone.ZoneRules;
+import java.time.zone.ZoneOffsetTransition;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Locale;
 import java.util.TimeZone;
 
@@ -57,6 +65,12 @@ final class TimeModule {
 
     private static final ThreadMXBean THREADS = ManagementFactory.getThreadMXBean();
 
+    /** The zone the JVM started in; {@code tzset()} with no {@code TZ} returns to it. */
+    private static final ZoneId STARTUP_ZONE = ZoneId.systemDefault();
+
+    /** What {@code tzset()} last found, or the startup zone before the first call. */
+    private static Zone zone = Zone.named(STARTUP_ZONE);
+
     private TimeModule() {
     }
 
@@ -74,10 +88,10 @@ final class TimeModule {
         module.set("CLOCK_UPTIME_RAW", PyInt.of(CLOCK_UPTIME_RAW));
         module.set("CLOCK_UPTIME_RAW_APPROX", PyInt.of(CLOCK_UPTIME_RAW_APPROX));
 
-        module.set("timezone", PyInt.of(timezone()));
-        module.set("altzone", PyInt.of(timezone()));
-        module.set("daylight", PyInt.of(0));
-        module.set("tzname", PyTuple.of(PyStr.of(zoneName()), PyStr.of(zoneName())));
+        module.set("timezone", PyInt.of(zone.standardWest));
+        module.set("altzone", PyInt.of(zone.daylightWest));
+        module.set("daylight", PyInt.of(zone.daylightName.equals(zone.standardName) ? 0 : 1));
+        module.set("tzname", PyTuple.of(PyStr.of(zone.standardName), PyStr.of(zone.daylightName)));
         module.set("_STRUCT_TM_ITEMS", PyInt.of(11));
         module.set("struct_time", PyType.STRUCT_TIME);
 
@@ -103,8 +117,9 @@ final class TimeModule {
 
         module.set("sleep", PyNativeFunction.positional("sleep", TimeModule::sleep));
         module.set("gmtime", PyNativeFunction.positional(
-                "gmtime", args -> structural(instant(optionalSeconds(args)).atZone(ZoneOffset.UTC),
-                        "UTC", 0)));
+                "gmtime", args -> structural(
+                        LocalDateTime.ofInstant(instant(optionalSeconds(args)), ZoneOffset.UTC),
+                        "UTC", 0, 0)));
         module.set("localtime", PyNativeFunction.positional(
                 "localtime", args -> local(instant(optionalSeconds(args)))));
         module.set("mktime", PyNativeFunction.positional("mktime",
@@ -170,7 +185,11 @@ final class TimeModule {
             return PyInt.of(1000);
         }));
         module.set("tzset",
-                PyNativeFunction.positional("tzset", args -> PyNone.INSTANCE));
+                PyNativeFunction.positional("tzset", args -> {
+                    Arguments.none("tzset()", args, null);
+                    apply(module, fromEnvironment());
+                    return PyNone.INSTANCE;
+                }));
         return module;
     }
 
@@ -318,23 +337,26 @@ final class TimeModule {
     }
 
     private static PyObject local(Instant when) {
-        ZonedDateTime zoned = when.atZone(ZoneId.systemDefault());
-        int offset = zoned.getOffset().getTotalSeconds();
-        return structural(zoned, zoneName(), offset);
+        ZoneOffset offset = zone.rules.getOffset(when);
+        LocalDateTime local = LocalDateTime.ofEpochSecond(
+                when.getEpochSecond(), when.getNano(), offset);
+        boolean dst = zone.rules.isDaylightSavings(when);
+        return structural(local, dst ? zone.daylightName : zone.standardName,
+                offset.getTotalSeconds(), dst ? 1 : 0);
     }
 
     /** The nine items plus {@code tm_zone} and {@code tm_gmtoff}, as {@link PyStructTime} wants them. */
-    private static PyStructTime structural(ZonedDateTime zoned, String zone, int offset) {
-        int isdst = zoned.getZone().getRules().isDaylightSavings(zoned.toInstant()) ? 1 : 0;
+    private static PyStructTime structural(
+            LocalDateTime moment, String zone, int offset, int isdst) {
         PyObject[] items = {
-            PyInt.of(zoned.getYear()),
-            PyInt.of(zoned.getMonthValue()),
-            PyInt.of(zoned.getDayOfMonth()),
-            PyInt.of(zoned.getHour()),
-            PyInt.of(zoned.getMinute()),
-            PyInt.of(zoned.getSecond()),
-            PyInt.of(zoned.getDayOfWeek().getValue() - 1),
-            PyInt.of(zoned.getDayOfYear()),
+            PyInt.of(moment.getYear()),
+            PyInt.of(moment.getMonthValue()),
+            PyInt.of(moment.getDayOfMonth()),
+            PyInt.of(moment.getHour()),
+            PyInt.of(moment.getMinute()),
+            PyInt.of(moment.getSecond()),
+            PyInt.of(moment.getDayOfWeek().getValue() - 1),
+            PyInt.of(moment.getDayOfYear()),
             PyInt.of(isdst)
         };
         return PyStructTime.of(items, PyStr.of(zone), PyInt.of(offset));
@@ -399,7 +421,7 @@ final class TimeModule {
     private static double mktime(int[] f) {
         try {
             LocalDateTime local = LocalDateTime.of(f[0], f[1], f[2], f[3], f[4], f[5]);
-            return local.atZone(ZoneId.systemDefault()).toEpochSecond();
+            return local.toEpochSecond(zone.rules.getOffset(local));
         } catch (RuntimeException outOfRange) {
             throw Slots.valueError("mktime argument out of range");
         }
@@ -462,12 +484,13 @@ final class TimeModule {
 
     private static String strftime(String format, int[] f, PyStructTime given) {
         checkTimeTuple(f);
-        String zone = zoneName();
-        long offset = localOffset();
+        boolean dst = f[8] > 0;
+        String zoneText = dst ? zone.daylightName : zone.standardName;
+        long offset = -(dst ? zone.daylightWest : zone.standardWest);
         if (given != null) {
             PyObject givenZone = given.getAttr("tm_zone");
             if (givenZone instanceof PyStr text) {
-                zone = text.getValue();
+                zoneText = text.getValue();
             }
             PyObject givenOffset = given.getAttr("tm_gmtoff");
             if (givenOffset instanceof PyInt number) {
@@ -485,7 +508,7 @@ final class TimeModule {
                 out.append('%');
                 break;
             }
-            directive(out, format.charAt(i), f, zone, offset);
+            directive(out, format.charAt(i), f, zoneText, offset);
         }
         return out.toString();
     }
@@ -494,8 +517,23 @@ final class TimeModule {
             StringBuilder out, char c, int[] f, String zone, long offset) {
         int weekday = Math.floorMod(f[6], 7);
         switch (c) {
-            case 'Y' -> out.append(f[0]);
+            // `%Y` is zero-padded to four digits, sign first: the reference writes `0001`, `0099` and
+            // `-001`, which is also what `_Test4dYear` in `test_time` measures.
+            case 'Y' -> year(out, f[0]);
             case 'y' -> pad(out, f[0] % 100, 2);
+            // The C99 directives macOS' `strftime` answers, which `_pydatetime` relies on: `%F` is
+            // `%Y-%m-%d`, `%C` the century, and `%G`/`%g`/`%V` the ISO 8601 week-based year and week.
+            case 'F' -> {
+                year(out, f[0]);
+                out.append('-');
+                pad(out, f[1], 2);
+                out.append('-');
+                pad(out, f[2], 2);
+            }
+            case 'C' -> pad(out, f[0] / 100, 2);
+            case 'G' -> pad(out, isoYear(f), 4);
+            case 'g' -> pad(out, Math.floorMod(isoYear(f), 100), 2);
+            case 'V' -> pad(out, isoWeek(f), 2);
             case 'm' -> pad(out, f[1], 2);
             case 'd' -> pad(out, f[2], 2);
             case 'e' -> out.append(f[2] < 10 ? " " + f[2] : Integer.toString(f[2]));
@@ -540,10 +578,44 @@ final class TimeModule {
             }
             case 'U' -> out.append(sundayWeeks(f));
             case 'W' -> out.append(mondayWeeks(f));
+            // The BSD/C99 shorthands, which macOS' `strftime` expands and this runtime has to match
+            // because `_pydatetime` hands every directive except `%f`/`%z`/`%Z` to it.
+            case 'D' -> {
+                pad(out, f[1], 2);
+                out.append('/');
+                pad(out, f[2], 2);
+                out.append('/');
+                pad(out, f[0] % 100, 2);
+            }
+            case 'T' -> {
+                pad(out, f[3], 2);
+                out.append(':');
+                pad(out, f[4], 2);
+                out.append(':');
+                pad(out, f[5], 2);
+            }
+            case 'R' -> {
+                pad(out, f[3], 2);
+                out.append(':');
+                pad(out, f[4], 2);
+            }
+            case 'r' -> {
+                pad(out, twelveHour(f[3]), 2);
+                out.append(':');
+                pad(out, f[4], 2);
+                out.append(':');
+                pad(out, f[5], 2);
+                out.append(f[3] < 12 ? " AM" : " PM");
+            }
+            case 'k' -> spacePad(out, f[3], 2);
+            case 'l' -> spacePad(out, twelveHour(f[3]), 2);
             case 'n' -> out.append('\n');
             case 't' -> out.append('\t');
             case '%' -> out.append('%');
-            default -> out.append('%').append(c);
+            // An unknown directive is copied without its `%`, which is what macOS' `strftime` does:
+            // `time.strftime('%Q')` is `'Q'`, and `%P` (a glibc-only spelling) is `'P'` rather than
+            // the am/pm marker the reference's `datetime` threads never reach.
+            default -> out.append(c);
         }
     }
 
@@ -558,6 +630,43 @@ final class TimeModule {
             out.append('0');
         }
         out.append(value < 0 ? "-" + text : text);
+    }
+
+    /** {@code %Y}: at least four digits, with the sign in front of the zeros ({@code -001}). */
+    private static void year(StringBuilder out, int value) {
+        String digits = Integer.toString(Math.abs(value));
+        // The width counts the sign, which is why `-1` is `-001` and not `-0001`.
+        int width = value < 0 ? 3 : 4;
+        if (value < 0) {
+            out.append('-');
+        }
+        for (int i = digits.length(); i < width; i++) {
+            out.append('0');
+        }
+        out.append(digits);
+    }
+
+    /** {@code %k}/{@code %l}: a blank in front of a one-digit hour, as the C library writes it. */
+    private static void spacePad(StringBuilder out, int value, int width) {
+        String text = Integer.toString(value);
+        for (int i = text.length(); i < width; i++) {
+            out.append(' ');
+        }
+        out.append(text);
+    }
+
+    /** The ISO 8601 week-based year {@code %G} names: the year of the Thursday of this date's week. */
+    private static int isoYear(int[] f) {
+        return dateOf(f).get(IsoFields.WEEK_BASED_YEAR);
+    }
+
+    /** The ISO 8601 week {@code %V} names, one-based within {@link #isoYear}. */
+    private static int isoWeek(int[] f) {
+        return dateOf(f).get(IsoFields.WEEK_OF_WEEK_BASED_YEAR);
+    }
+
+    private static LocalDate dateOf(int[] f) {
+        return LocalDate.of(f[0], f[1], f[2]);
     }
 
     private static void appendOffset(StringBuilder out, long offset) {
@@ -585,25 +694,324 @@ final class TimeModule {
 
     // --- the local zone ------------------------------------------------------------------------------
 
-    private static String zoneName() {
+    /** The zone in force: the rules, the two names and the two offsets {@code time.timezone} reports. */
+    private static final class Zone {
+        final ZoneRules rules;
+        final String standardName;
+        final String daylightName;
+        /** Seconds west of UTC, the sign {@code time.timezone} uses. */
+        final int standardWest;
+        final int daylightWest;
+
+        Zone(ZoneRules rules, String standardName, String daylightName,
+                int standardWest, int daylightWest) {
+            this.rules = rules;
+            this.standardName = standardName;
+            this.daylightName = daylightName;
+            this.standardWest = standardWest;
+            this.daylightWest = daylightWest;
+        }
+
+        /** An IANA zone, read through the JVM's own tables. */
+        static Zone named(ZoneId id) {
+            TimeZone tz = TimeZone.getTimeZone(id);
+            int standardWest = -tz.getRawOffset() / 1000;
+            int savings = tz.getDSTSavings() / 1000;
+            String standard = abbreviation(tz, false);
+            return new Zone(id.getRules(), standard,
+                    savings == 0 ? standard : abbreviation(tz, true),
+                    standardWest, standardWest - savings);
+        }
+    }
+
+    /** The zone {@code TZ} names, falling back to the one the JVM started in. */
+    private static Zone fromEnvironment() {
+        String value = PosixModule.environmentText("TZ");
+        if (value == null || value.isEmpty()) {
+            return Zone.named(STARTUP_ZONE);
+        }
+        return parseZone(value);
+    }
+
+    private static void apply(PyModule module, Zone found) {
+        zone = found;
+        module.set("timezone", PyInt.of(found.standardWest));
+        module.set("altzone", PyInt.of(found.daylightWest));
+        module.set("daylight",
+                PyInt.of(found.daylightName.equals(found.standardName) ? 0 : 1));
+        module.set("tzname",
+                PyTuple.of(PyStr.of(found.standardName), PyStr.of(found.daylightName)));
+    }
+
+    private static String abbreviation(TimeZone tz, boolean dst) {
         // `java.util.TimeZone` files the same abbreviation the reference reads out of the C library —
         // "CST" — where `ZoneId`'s CLDR short name would say "CT".
-        TimeZone zone = TimeZone.getDefault();
-        String name = zone.getDisplayName(zone.inDaylightTime(new java.util.Date()), TimeZone.SHORT);
-        // A fixed zone reports itself as "GMT+08:00"; the reference files an abbreviation instead.
+        String name = tz.getDisplayName(dst, TimeZone.SHORT);
+        // A zone without an alphabetic abbreviation reports itself as "GMT+08:00"; tzdata spells the
+        // same information "+0800", and a zero offset as "UTC".
         if (name.startsWith("GMT") || name.startsWith("UTC")) {
-            return "UTC";
+            int east = tz.getRawOffset() / 1000 + (dst ? tz.getDSTSavings() / 1000 : 0);
+            return east == 0 ? "UTC" : offsetName(east);
         }
         return name;
     }
 
-    private static long localOffset() {
-        return ZoneId.systemDefault().getRules().getOffset(Instant.now()).getTotalSeconds();
+    /** The {@code "+0330"} spelling tzdata uses for a zone that has no abbreviated name. */
+    private static String offsetName(int east) {
+        int magnitude = Math.abs(east);
+        return String.format("%c%02d%02d", east < 0 ? '-' : '+',
+                magnitude / 3600, magnitude % 3600 / 60);
     }
 
-    /** {@code timezone}: seconds west of UTC, the sign the module has always used. */
-    private static int timezone() {
-        int millis = TimeZone.getDefault().getRawOffset();
-        return -millis / 1000;
+    /**
+     * A {@code TZ} value: an IANA name where the JVM knows one, otherwise the POSIX
+     * {@code std offset [dst [offset] [,start[/time],end[/time]]]} form the C library parses.
+     *
+     * <p>This is what makes {@code os.environ['TZ'] = ...; time.tzset()} observable: the tests switch to
+     * {@code Asia/Tehran} for historical transitions and to rule strings such as
+     * {@code EST+05EDT,M3.2.0,M11.1.0} for DST behaviour.
+     */
+    private static Zone parseZone(String value) {
+        String text = value.startsWith(":") ? value.substring(1) : value;
+        try {
+            return Zone.named(ZoneId.of(text));
+        } catch (java.time.DateTimeException notIana) {
+            // Not a zone name the JVM knows: the POSIX spelling follows.
+        }
+        return Posix.parse(text);
+    }
+
+    /** A parsed POSIX {@code TZ} value. */
+    private static final class Posix {
+        /** One transition date: {@code Mm.w.d}, {@code Jn} or the zero-based {@code n}. */
+        static final class Rule {
+            final int julian;          // -1 for the month form
+            final boolean leapCounts;  // the zero-based `n` form counts February 29
+            final int month;
+            final int week;            // 1..5, 5 meaning "the last one"
+            final DayOfWeek weekday;
+            final LocalTime time;
+
+            Rule(int julian, boolean leapCounts, int month, int week, DayOfWeek weekday,
+                    LocalTime time) {
+                this.julian = julian;
+                this.leapCounts = leapCounts;
+                this.month = month;
+                this.week = week;
+                this.weekday = weekday;
+                this.time = time;
+            }
+
+            /** The date this rule names in {@code year}. */
+            LocalDate dateIn(int year) {
+                if (julian >= 0) {
+                    LocalDate januaryFirst = LocalDate.of(year, 1, 1);
+                    if (leapCounts) {
+                        return januaryFirst.plusDays(julian);
+                    }
+                    // `Jn` never counts February 29, so a leap year shifts the days after it.
+                    LocalDate day = januaryFirst.plusDays(julian - 1L);
+                    return day.isLeapYear() && julian >= 60 ? day.plusDays(1) : day;
+                }
+                LocalDate first = LocalDate.of(year, month, 1);
+                if (week == 5) {
+                    LocalDate last = LocalDate.of(year, month, first.lengthOfMonth());
+                    int back = (last.getDayOfWeek().getValue() - weekday.getValue() + 7) % 7;
+                    return last.minusDays(back);
+                }
+                int forward = (weekday.getValue() - first.getDayOfWeek().getValue() + 7) % 7;
+                return first.plusDays(forward + (week - 1L) * 7);
+            }
+        }
+
+        private final String standardName;
+        private final String daylightName;
+        private final int standardWest;
+        private final int daylightWest;
+        private final Rule start;
+        private final Rule end;
+
+        private Posix(String standardName, String daylightName, int standardWest,
+                int daylightWest, Rule start, Rule end) {
+            this.standardName = standardName;
+            this.daylightName = daylightName;
+            this.standardWest = standardWest;
+            this.daylightWest = daylightWest;
+            this.start = start;
+            this.end = end;
+        }
+
+        static Zone parse(String text) {
+            Scanner scanner = new Scanner(text);
+            String standardName = scanner.name();
+            int standardWest = scanner.offset();
+            if (scanner.done()) {
+                return new Zone(ZoneOffset.ofTotalSeconds(-standardWest).getRules(),
+                        standardName, standardName, standardWest, standardWest);
+            }
+            String daylightName = scanner.name();
+            // POSIX says a missing DST offset is one hour ahead of standard time.
+            int daylightWest = scanner.offsetOr(standardWest - 3600);
+            scanner.expect(',');
+            Rule start = scanner.rule();
+            scanner.expect(',');
+            Rule end = scanner.rule();
+            if (!scanner.done()) {
+                throw new IllegalArgumentException("trailing characters in TZ");
+            }
+            return new Zone(rules(standardWest, daylightWest, start, end),
+                    standardName, daylightName, standardWest, daylightWest);
+        }
+
+        /**
+         * The two yearly rules as a {@link ZoneRules}.
+         *
+         * <p>`ZoneRules.of` only answers from a transition list, so the rules are materialised for the
+         * years the calendar can reach; outside that span the standard offset applies, which is also
+         * what a C library's synthetic rule would answer for a year it cannot represent.
+         */
+        private static ZoneRules rules(int standardWest, int daylightWest, Rule start, Rule end) {
+            ZoneOffset standard = ZoneOffset.ofTotalSeconds(-standardWest);
+            ZoneOffset daylight = ZoneOffset.ofTotalSeconds(-daylightWest);
+            List<ZoneOffsetTransition> transitions = new ArrayList<>();
+            for (int year = 1600; year <= 3000; year++) {
+                transitions.add(ZoneOffsetTransition.of(
+                        LocalDateTime.of(start.dateIn(year), start.time), standard, daylight));
+                transitions.add(ZoneOffsetTransition.of(
+                        LocalDateTime.of(end.dateIn(year), end.time), daylight, standard));
+            }
+            transitions.sort(Comparator.comparing(ZoneOffsetTransition::getInstant));
+            return ZoneRules.of(standard, standard, List.of(), transitions, List.of());
+        }
+
+        /** The little scanner the POSIX grammar needs; every failure is an invalid {@code TZ}. */
+        private static final class Scanner {
+            private final String text;
+            private int at;
+
+            Scanner(String text) {
+                this.text = text;
+            }
+
+            boolean done() {
+                return at >= text.length();
+            }
+
+            private char peek() {
+                if (done()) {
+                    throw new IllegalArgumentException("truncated TZ");
+                }
+                return text.charAt(at);
+            }
+
+            void expect(char c) {
+                if (peek() != c) {
+                    throw new IllegalArgumentException("expected '" + c + "' in TZ");
+                }
+                at++;
+            }
+
+            /** A zone abbreviation: letters, or the quoted {@code <...>} form. */
+            String name() {
+                if (!done() && peek() == '<') {
+                    int close = text.indexOf('>', at);
+                    if (close < 0) {
+                        throw new IllegalArgumentException("unterminated zone name");
+                    }
+                    String name = text.substring(at + 1, close);
+                    at = close + 1;
+                    return name;
+                }
+                int begin = at;
+                while (!done() && Character.isLetter(text.charAt(at))) {
+                    at++;
+                }
+                if (begin == at) {
+                    throw new IllegalArgumentException("missing zone name");
+                }
+                return text.substring(begin, at);
+            }
+
+            /** {@code [+-]hh[:mm[:ss]]}, in POSIX seconds west of UTC. */
+            int offset() {
+                return offsetOr(Integer.MIN_VALUE);
+            }
+
+            int offsetOr(int fallback) {
+                if (done() || !(peek() == '+' || peek() == '-' || Character.isDigit(peek()))) {
+                    if (fallback == Integer.MIN_VALUE) {
+                        throw new IllegalArgumentException("missing offset");
+                    }
+                    return fallback;
+                }
+                boolean positive = true;
+                if (peek() == '+' || peek() == '-') {
+                    positive = text.charAt(at) == '+';
+                    at++;
+                }
+                int seconds = hours();
+                return positive ? seconds : -seconds;
+            }
+
+            /** The offset's {@code hh[:mm[:ss]]} part, and the same shape a rule's {@code /time}. */
+            private int hours() {
+                int hours = number();
+                int minutes = 0;
+                int seconds = 0;
+                if (!done() && peek() == ':') {
+                    at++;
+                    minutes = number();
+                    if (!done() && peek() == ':') {
+                        at++;
+                        seconds = number();
+                    }
+                }
+                return hours * 3600 + minutes * 60 + seconds;
+            }
+
+            private int number() {
+                int begin = at;
+                while (!done() && Character.isDigit(text.charAt(at))) {
+                    at++;
+                }
+                if (begin == at) {
+                    throw new IllegalArgumentException("missing number in TZ");
+                }
+                return Integer.parseInt(text.substring(begin, at));
+            }
+
+            Rule rule() {
+                Rule date;
+                char c = peek();
+                if (c == 'J') {
+                    at++;
+                    date = new Rule(number(), false, 0, 0, null, LocalTime.of(2, 0));
+                } else if (c == 'M') {
+                    at++;
+                    int month = number();
+                    expect('.');
+                    int week = number();
+                    expect('.');
+                    int weekday = number();
+                    date = new Rule(-1, false, month, week,
+                            DayOfWeek.of(weekday == 0 ? 7 : weekday), LocalTime.of(2, 0));
+                } else {
+                    date = new Rule(number(), true, 0, 0, null, LocalTime.of(2, 0));
+                }
+                if (done() || peek() != '/') {
+                    return date;
+                }
+                at++;
+                boolean negative = false;
+                if (peek() == '+' || peek() == '-') {
+                    negative = text.charAt(at) == '-';
+                    at++;
+                }
+                int seconds = hours();
+                int wrapped = Math.floorMod(negative ? -seconds : seconds, 24 * 3600);
+                return new Rule(date.julian, date.leapCounts, date.month, date.week, date.weekday,
+                        LocalTime.ofSecondOfDay(wrapped));
+            }
+        }
     }
 }

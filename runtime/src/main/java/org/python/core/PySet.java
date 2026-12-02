@@ -485,12 +485,10 @@ public class PySet extends PyObject {
      * dropping it would make {@code pickle.loads(pickle.dumps(x))} a copy that is not one.
      */
     private PyObject reduced() {
-        PyObject state = PyNone.INSTANCE;
-        PyObject found = Slots.findAttr(this, "__dict__");
-        if (found instanceof PyDict held && held.size() > 0) {
-            state = held;
-        }
-        return PyTuple.of(getType(), PyTuple.of(PyList.of(elements())), state);
+        // The state is the same one every other value's reduction carries: the instance dictionary,
+        // and for a class that declares `__slots__` the filled slots beside it. A subclass pickled
+        // through `__dict__` alone would come back without the attributes its slots hold.
+        return PyTuple.of(getType(), PyTuple.of(PyList.of(elements())), TypeDict.stateOf(this));
     }
 
     /** The elements as an array, for a walk that must not see a mutation. */

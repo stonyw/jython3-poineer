@@ -223,10 +223,19 @@ final class GcModule {
      */
     private static boolean tracked(PyObject value) {
         if (value instanceof PyTuple tuple) {
-            // A tuple is tracked while it is being built and may be untracked by a collection once
-            // every element is untracked — the reference's `untrack_tuples`. A non-empty tuple is the
-            // answer before that pass, an empty one is never tracked at all.
-            return tuple.size() > 0;
+            // gh-139951: a tuple is tracked only when an element of it could be, and the answer is
+            // recomputed as the elements are read. An empty tuple or one of numbers and strings is
+            // therefore not tracked, while a tuple holding a list or an instance with a dictionary is.
+            // A tuple *subclass* is always tracked: its instances may grow attributes of their own.
+            if (tuple.getType() != PyType.TUPLE) {
+                return true;
+            }
+            for (int i = 0; i < tuple.size(); i++) {
+                if (tracked(tuple.at(i))) {
+                    return true;
+                }
+            }
+            return false;
         }
         if (value instanceof PyInstance instance) {
             // `object()` is the one instance whose type is not a GC type; every class Python wrote is.

@@ -1650,6 +1650,19 @@ final class PosixModule {
         return environ;
     }
 
+    /**
+     * One environment variable as text, or {@code null} when it is not set.
+     *
+     * <p>Read through {@code os.environ}'s own storage, so a value a program assigned in Python is what
+     * a module reading the environment sees — {@code time.tzset} is the caller that matters.
+     */
+    static String environmentText(String name) {
+        PyObject found = environ().get(PyBytes.of(name.getBytes(StandardCharsets.UTF_8)));
+        return found instanceof PyBytes bytes
+                ? new String(PyBytes.octets(bytes), StandardCharsets.UTF_8)
+                : null;
+    }
+
     static FsPath fsPath(PyObject value, String function) {
         return fsPath(value, function, true, "path");
     }
