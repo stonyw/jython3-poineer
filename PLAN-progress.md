@@ -7512,3 +7512,21 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     **`test_math` 整体 OK**。
   - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
 
+- M6-r 切片 10（`_pylong` 委派：`test_int`，2026-12-02）：
+  - 参考在 `WITH_PYLONG_MODULE` 下有三处把大整数运算交给纯 Python 的 `_pylong`，动机是
+    「渐近更快」而不是「JVM 缺能力」；`test_int` 的 `PyLongModuleTests` 用 mock 断言这三处
+    真的经过模块函数，不委派就整块失败。
+  - 字符串 → int：`_PyLong_FromString` 判定十进制且有效数字超过 6000 位后调用
+    `_pylong.int_from_string`。委派点在 `Constructors.decodeInteger` 的校验与位数上限检查
+    之后，因此坏字面量与 `int_max_str_digits` 的报错次序不变。
+  - int → 字符串：`long_to_decimal_string_internal` 先按参考的 30 位 digit 估算做上限检查，
+    再在 `sizeA > 1000` 时调用 `_pylong.int_to_decimal_string`；返回非 `str` 时报
+    `_pylong.int_to_decimal_string did not return a str`（参考对模块返回值做边界检查）。
+  - 除法：`l_divmod` 的切换到 `_pylong.int_divmod` 的条件是除数的 30 位 digit 数 `sizeW > 300`
+    且 `sizeV - sizeW > 150`（参考 `Tools/scripts/divmod_threshold.py` 实测的阈值），返回
+    必须是长度 2 的二元组且两项都是 `int`，否则分别报
+    `tuple of length 2 is required from int_divmod()` 与 `tuple of int is required from int_divmod()`。
+  - 度量：`test_int` **52 例全过**（3 个 `PyLongModuleTests` 转绿），余 5 个 skip 是
+    `_testcapi`/`_decimal` 可选模块缺失；`test_int` 整体 OK。
+  - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
+

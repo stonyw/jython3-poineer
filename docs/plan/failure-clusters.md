@@ -268,7 +268,7 @@
    转换与弃用告警、`int()` 旧式八进制、rich compare 同一性/decline、列表长度短路、`math` 的
    `trunc/ceil/floor`、`loghelper`、`ldexp`、`comb/perm/factorial`、`pow/fmod/remainder` NaN 传播
    已落地。余下三面按独立特性切片推进：siphash13 + `PYTHONHASHSEED` 随机化与 datetime 字节哈希
-   （`test_hash`）、`_pylong` mock 内部委派（`test_int`）、
+   （`test_hash`）、`_pylong` mock 内部委派（`test_int`，切片 10 已收口，见第 11 条）、
    `fma`/`hypot`/`sumprod`/`log2` 精确值/`nextafter(steps=)`/`mtestfile`（`test_math`，切片 9
    已收口，见第 10 条）。
 8. **容器/迭代/序列协议（切片 6 已扫）**：`strftime` 的 C99/BSD 指令（`%C/%F/%G/%g/%V/%D/%T/%R/%r/%k/%l`）
@@ -294,3 +294,9 @@
     永久关闭（`finalize_flt_path`）；`gamma`/`lgamma` 的 `absx>200` 与 `140` 分支决定符号零
     和边缘溢出；`fma`/`nextafter(steps=)`/`log2` 各自的拒绝消息与精确分支按参考补齐。
     `test_math` 整体 OK。
+11. **`_pylong` 委派（M6-r 切片 10，`test_int` 已 OK）**：`PyLongModuleTests` 用 mock 替换
+    `_pylong.int_from_string`/`int_to_decimal_string`/`int_divmod`，断言参考确实经过模块函数。
+    三处阈值照抄：十进制字面量 > 6000 位读、30 位 digit 数 > 1000 的十进制写法、除数
+    `sizeW > 300 && sizeV - sizeW > 150` 的除法。委派发生在字面量校验与位数上限检查之后，
+    模块返回值按参考做类型边界检查（`str`、`int`、长度 2 的二元组），错误消息逐字照抄。
+    `test_int` 余 5 skip 是可选 C 模块缺失，非缺陷。

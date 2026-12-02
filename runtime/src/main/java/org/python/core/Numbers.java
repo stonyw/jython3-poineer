@@ -636,20 +636,56 @@ final class Numbers {
     /** {@code long_to_decimal_string_internal}'s decimal spelling of a value, bounded by the limit. */
     static String decimal(BigInteger value) {
         int max = maxStrDigits;
+        long sizeA = (value.abs().bitLength() + 29) / 30;
         if (max > 0 && value.signum() != 0) {
             // `long_to_decimal_string_internal` bounds the work before it starts: 30 bits per internal
             // digit, and a check that is deliberately a little fuzzy so it can run in constant time.
-            long sizeA = (value.abs().bitLength() + 29) / 30;
             long limit = 10L * max / (3 * 30) + 2;
             if (sizeA >= limit && max / (3 * 30) <= (sizeA - 11) / 10) {
                 throw tooManyDigitsToStr(max);
             }
+        }
+        if (sizeA > 1000) {
+            // `WITH_PYLONG_MODULE`: past a thousand 30-bit digits the reference hands the conversion
+            // to the pure-Python `_pylong.int_to_decimal_string`, which is asymptotically faster and
+            // checks the answer's type before trusting it. The digit limit above is already settled,
+            // so the delegated text needs no second bound.
+            return pylongDecimal(value);
         }
         String text = value.toString();
         if (max > 0 && value.signum() != 0 && text.length() - (value.signum() < 0 ? 1 : 0) > max) {
             throw tooManyDigitsToStr(max);
         }
         return text;
+    }
+
+    /** {@code pylong_int_to_decimal_string}: the module's answer, which must be a {@code str}. */
+    private static String pylongDecimal(BigInteger value) {
+        PyObject function = Slots.getAttr(
+                PyRuntime.importModule("_pylong"), "int_to_decimal_string");
+        PyObject answer = Slots.call(function, new PyObject[] {PyInt.of(value)}, null);
+        if (!(answer instanceof PyStr text)) {
+            throw Slots.typeError("_pylong.int_to_decimal_string did not return a str");
+        }
+        return text.getValue();
+    }
+
+    /**
+     * {@code pylong_int_from_string}: the asymptotically faster reader the reference uses for a
+     * decimal literal longer than 6000 digits.
+     *
+     * <p>The module answers an {@code int}, and the reference refuses anything else with a
+     * {@code TypeError} that names the function — the answer comes from Python, so its type is a
+     * boundary check rather than a promise.
+     */
+    static BigInteger pylongIntFromString(String digits) {
+        PyObject function = Slots.getAttr(
+                PyRuntime.importModule("_pylong"), "int_from_string");
+        PyObject answer = Slots.call(function, new PyObject[] {PyStr.of(digits)}, null);
+        if (!(answer instanceof PyInt value)) {
+            throw Slots.typeError("_pylong.int_from_string did not return an int");
+        }
+        return value.getValue();
     }
 
     /**

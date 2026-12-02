@@ -169,12 +169,44 @@ final class Numeric {
         if (y.signum() == 0) {
             throw Slots.zeroDivision("division by zero");
         }
+        if (usesPylongDivision(x, y)) {
+            // `l_divmod`'s `WITH_PYLONG_MODULE` branch: a quotient large enough to make schoolbook
+            // division quadratic is handed to `_pylong.int_divmod`. The pair it answers is checked,
+            // because a module can be replaced: two items, and both of them ints.
+            PyObject function = Slots.getAttr(
+                    PyRuntime.importModule("_pylong"), "int_divmod");
+            PyObject answer = Slots.call(
+                    function, new PyObject[] {PyInt.of(x), PyInt.of(y)}, null);
+            if (!(answer instanceof PyTuple pair) || pair.size() != 2) {
+                throw Slots.valueError("tuple of length 2 is required from int_divmod()");
+            }
+            PyObject quotient = pair.at(0);
+            PyObject remainder = pair.at(1);
+            if (!(quotient instanceof PyInt left) || !(remainder instanceof PyInt right)) {
+                throw Slots.valueError("tuple of int is required from int_divmod()");
+            }
+            return new BigInteger[] {left.getValue(), right.getValue()};
+        }
         BigInteger[] both = x.divideAndRemainder(y);
         if (both[1].signum() != 0 && both[1].signum() != y.signum()) {
             both[0] = both[0].subtract(ONE);
             both[1] = both[1].add(y);
         }
         return both;
+    }
+
+    /**
+     * {@code l_divmod}'s switch to {@code _pylong.int_divmod}: a denominator over 300 digits and a
+     * quotient over 150 digits.
+     *
+     * <p>Both counts are the reference's 30-bit digits. The second half of the test keeps a small
+     * quotient on the schoolbook path, where division is already linear; these thresholds are the
+     * reference's own, measured with {@code Tools/scripts/divmod_threshold.py}.
+     */
+    private static boolean usesPylongDivision(BigInteger x, BigInteger y) {
+        long sizeW = (y.abs().bitLength() + 29) / 30;
+        long sizeV = (x.abs().bitLength() + 29) / 30;
+        return sizeW > 300 && sizeV - sizeW > 150;
     }
 
     /**

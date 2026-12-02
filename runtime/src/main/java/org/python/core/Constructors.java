@@ -911,6 +911,12 @@ final class Constructors {
         // The literal has validated, so the digit limit is asked now, before any of the quadratic
         // work: a bad literal is still an invalid literal however many digits it has.
         Numbers.checkParsedDigits(actual, plain.length());
+        // `WITH_PYLONG_MODULE`: more than 6000 decimal digits switch to `_pylong.int_from_string`,
+        // which is asymptotically faster than the schoolbook loop below.
+        if (actual == 10 && plain.length() > 6000) {
+            BigInteger out = Numbers.pylongIntFromString(plain.toString());
+            return negative ? out.negate() : out;
+        }
         BigInteger out = BigInteger.ZERO;
         BigInteger baseValue = BigInteger.valueOf(actual);
         for (int i = 0; i < plain.length(); i++) {
