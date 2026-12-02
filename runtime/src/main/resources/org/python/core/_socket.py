@@ -87,7 +87,7 @@ has_ipv6 = True
 class socket:
     """A socket, described by a file descriptor this runtime hands out."""
 
-    __slots__ = ("_fd", "_family", "_type", "_proto", "_timeout")
+    __slots__ = ("_fd", "_family", "_type", "_proto", "_timeout", "_finalizer")
 
     def __init__(self, family=-1, type=-1, proto=-1, fileno=None):
         if fileno is None:
@@ -106,6 +106,14 @@ class socket:
         self._type = type
         self._proto = proto
         self._timeout = getdefaulttimeout()
+        # CPython's sock_dealloc closes the descriptor when the last reference goes. A JVM has no
+        # such moment, so the Java side guards this wrapper and closes the descriptor when the
+        # wrapper is collected; close() and detach() cancel the guard before they hand the
+        # descriptor away. See Finalization in org.python.core.
+        previous = getattr(self, "_finalizer", None)
+        if previous is not None:
+            _jy3_cancel_finalize(previous)
+        self._finalizer = _jy3_finalize(self, fd)
 
     @property
     def family(self):
@@ -130,6 +138,10 @@ class socket:
         fd = self._fd
         if fd >= 0:
             self._fd = -1
+            finalizer = getattr(self, "_finalizer", None)
+            self._finalizer = None
+            if finalizer is not None:
+                _jy3_cancel_finalize(finalizer)
             _jy3_close(fd)
 
     def detach(self):
@@ -137,6 +149,10 @@ class socket:
         if fd < 0:
             raise OSError(9, "Bad file descriptor")
         self._fd = -1
+        finalizer = getattr(self, "_finalizer", None)
+        self._finalizer = None
+        if finalizer is not None:
+            _jy3_cancel_finalize(finalizer)
         return fd
 
     def bind(self, address):

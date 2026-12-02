@@ -142,6 +142,11 @@
 > ③重复 `connect` 先 `finishConnect()`，把内核在第二次 connect 时给的拒绝/完成如实报出。
 > 另把 `_SSLObject._WRITE_UNIT` 提到 64 KiB（回环对 256 KiB 可容纳四条满记录），
 > SSL 相关用例省约 9s。
+>
+> 2026-12-02 M6-q 切片 1：资源释放改用 phantom guard（socket/file 在 GC 时关，做法与余项见
+> [m6-q-resource-release.md](m6-q-resource-release.md)）。`test_httpservers` 由 timeout 转
+> **FAILED**：93 例 0F/1E/4S（1E 为无关的 `os.geteuid` 缺失），旧挂起来自临时 `HTTPResponse`
+> 丢弃后其 socket 永不关闭、keep-alive handler 线程等不到 EOF。该行改记实测值。
 
 | # | 套件 | 状态 | ran | F | E | S |
 |---|---|---|---|---|---|---|
@@ -295,7 +300,7 @@
 | 148 | `test.test_http_cookiejar` | OK | 81 | 0 | 0 | 0 |
 | 149 | `test.test_http_cookies` | FAILED | 33 | 0 | 2 | 0 |
 | 150 | `test.test_httplib` | FAILED | 148 | 3 | 2 | 1 |
-| 151 | `test.test_httpservers` | timeout | 0 | 0 | 0 | 0 |
+| 151 | `test.test_httpservers` | FAILED | 93 | 0 | 1 | 4 |
 | 152 | `test.test_imaplib` | FAILED | 234 | 2 | 53 | 0 |
 | 153 | `test.test_importlib` | OK | 335 | 0 | 0 | 38 |
 | 154 | `test.test_index` | FAILED | 55 | 1 | 0 | 0 |

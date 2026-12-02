@@ -776,8 +776,11 @@ final class ThreadModule {
                 if (milliseconds < 0) {
                     // The slice lets a signal aimed at the main thread in from a worker; a program
                     // that never asks for one pays one comparison per slice.
+                    long started = System.nanoTime();
+                    boolean nudged = false;
                     while (waiting.isAlive() && !holdsInterrupt()) {
                         waiting.join(10);
+                        nudged = nudgeAfterWaiting(started, nudged);
                     }
                 } else {
                     long deadline = System.nanoTime() + milliseconds * 1_000_000L;
@@ -795,6 +798,25 @@ final class ThreadModule {
                 Gil.resume(holds);
             }
             deliverPending();
+        }
+
+        /**
+         * Give a resource guard one chance to run when a wait has not finished promptly.
+         *
+         * <p>A join is how a program waits for a worker that may itself be blocked on a socket or a
+         * pipe whose close was owed to a collection. The worker allocates nothing while blocked, so
+         * the JVM has no reason to collect the object that owned the descriptor, and the join has no
+         * reason to end. This is the boundary where one collection — and only one — turns that into
+         * the answer reference counting would have given. The guard set is empty for a program that
+         * owns no such resource, in which case nothing is collected.
+         *
+         * @return whether the nudge has now been spent
+         */
+        private static boolean nudgeAfterWaiting(long started, boolean nudged) {
+            if (!nudged && System.nanoTime() - started >= 20_000_000L) {
+                return Finalization.collect();
+            }
+            return nudged;
         }
 
         private PyObject join(PyObject[] args, String[] kwNames) {
@@ -992,7 +1014,25 @@ final class ThreadModule {
             } else if (timeout < 0) {
                 int holds = Gil.suspend();
                 try {
-                    gate.acquireUninterruptibly();
+                    if (!Finalization.hasLive()) {
+                        gate.acquireUninterruptibly();
+                    } else {
+                        long started = System.nanoTime();
+                        boolean nudged = false;
+                        while (true) {
+                            try {
+                                if (gate.tryAcquire(10, TimeUnit.MILLISECONDS)) {
+                                    break;
+                                }
+                            } catch (InterruptedException interrupted) {
+                                // A lock wait is not interruptible in the reference;
+                                // acquireUninterruptibly ignores the flag the same way.
+                            }
+                            if (!nudged && System.nanoTime() - started >= 20_000_000L) {
+                                nudged = Finalization.collect();
+                            }
+                        }
+                    }
                 } finally {
                     Gil.resume(holds);
                 }

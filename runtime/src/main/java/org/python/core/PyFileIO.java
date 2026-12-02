@@ -7,6 +7,7 @@ import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.util.Arrays;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * {@code sys.stdin.buffer.raw}: the descriptor itself, which is the one object of the three that owns a
@@ -73,6 +74,25 @@ public final class PyFileIO extends PyIOStream {
 
     /** {@code closefd}, which is False for the three streams the interpreter builds itself. */
     private final boolean closefd;
+
+    /**
+     * The descriptor number {@link #fileno()} filed, readable by the guard after this object is gone.
+     *
+     * <p>The number is assigned late — a stream {@code open()} made has none until {@code fileno()}
+     * is asked — so the guard reads it through this holder rather than through a copy taken when the
+     * guard was made.
+     */
+    private final AtomicInteger cleanupFd = new AtomicInteger(-1);
+
+    /**
+     * The guard that closes this descriptor if the object is collected without {@code close()}, or
+     * null when the descriptor is not this object's to close.
+     *
+     * <p>CPython closes the descriptor in {@code fileio_dealloc}; this is the JVM's stand-in. The
+     * cleanup captures the streams and the number, never this object, so the guard does not keep
+     * the descriptor alive.
+     */
+    private Finalization.Registration finalizer;
 
     /** The name the stream reports, and the path a late descriptor entry is filed under. */
     private final String name;
@@ -165,6 +185,9 @@ public final class PyFileIO extends PyIOStream {
         this.out = sink;
         this.file = file;
         this.fd = fd;
+        // A constructor handed a number (io.open(fd), a pipe half) already files its handle with the
+        // descriptor table, so the guard must close through that entry rather than the stream.
+        cleanupFd.set(fd);
         this.name = name;
         this.closefd = closefd;
         this.readable = readable;
@@ -174,6 +197,42 @@ public final class PyFileIO extends PyIOStream {
         // The constructor files the name in the dictionary rather than in a slot, which is where a read
         // of `raw.name` and every repr above this one look for it.
         attributeStore().put(PyStr.interned("name"), PyStr.of(name));
+        if (closefd) {
+            finalizer = Finalization.register(
+                    this, release(source, sink, file, cleanupFd));
+        }
+    }
+
+    /**
+     * The cleanup a dropped descriptor runs: close the stream or the number it filed, whichever the
+     * stream actually reaches the file system through.
+     *
+     * <p>The holder is read at collection time because {@code fileno()} may have filed a number
+     * after the guard was made. Once a number exists the descriptor table owns the handle, and
+     * dropping the number closes it; before then the stream owns it directly.
+     */
+    private static Runnable release(
+            InputStream source,
+            OutputStream sink,
+            RandomAccessFile file,
+            AtomicInteger number) {
+        return () -> {
+            try {
+                int filed = number.get();
+                if (filed >= 0) {
+                    // A descriptor table entry owns the handle once fileno() has filed it.
+                    Fds.closeQuietly(filed);
+                } else if (file != null) {
+                    file.close();
+                } else if (sink != null) {
+                    sink.close();
+                } else if (source != null) {
+                    source.close();
+                }
+            } catch (IOException ignored) {
+                // The owner is gone; a descriptor the JVM already lost has nobody to report to.
+            }
+        };
     }
 
     @Override
@@ -431,6 +490,13 @@ public final class PyFileIO extends PyIOStream {
      */
     @Override
     public PyObject close() {
+        // Cancelling first means a concurrent collection cannot also close what this call is about
+        // to close; the guard and close() claim the same descriptor.
+        Finalization.Registration guard = finalizer;
+        finalizer = null;
+        if (guard != null) {
+            guard.cancel();
+        }
         // The base class's body flushes first and re-raises a failure — but the descriptor still has to
         // be let go and `closed` still has to become true, which is what the reference's close does.
         PyRaise flushFailure = null;
@@ -572,6 +638,7 @@ public final class PyFileIO extends PyIOStream {
             // The first ask files the handle in the descriptor table, so that `os.fstat(fp.fileno())`
             // and `os.read(fp.fileno(), n)` see the same position as the stream itself.
             fd = Fds.register(file, PosixModule.resolve(name), writable, appending);
+            cleanupFd.set(fd);
         }
         return PyInt.of(fd);
     }

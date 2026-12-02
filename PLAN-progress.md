@@ -7255,4 +7255,26 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - `test_asyncio` 首次打印汇总：`Ran 2587 tests in 227.711s`，72F/49E/94S（余 90s 的慢 socket
     用例是参考实现同样存在的 `_HAS_SENDMSG=False` 退化路径，需 `socket.sendmsg` 才能转绿，
     记为能力缺口而非切片阻塞）。台账该行由 timeout 改 FAILED（2587/72/49/94）。
+- M6-q 切片 1（资源释放：没有引用计数的 JVM 上怎么关，2026-12-02）：
+  - 影响面普查与做法成文于 [m6-q-resource-release.md](docs/plan/m6-q-resource-release.md)：按
+    「资源 / `__del__` / 弱引用回调 / 生成器收尾」四类列出依赖 refcount 的清理点；结论是资源侧
+    可以用 phantom guard 兑现，`__del__` 仍不运行（硬墙 §2）。
+  - 新增 `Finalization`：`PhantomReference` + `ReferenceQueue` + daemon reaper；`register` 返回
+    可取消的 `Registration`，`gc.collect()` 末尾同步 `drainDeaths()`；cleanup 只捕获资源、
+    不捕获 owner。
+  - `_socket.socket` 的 `__slots__` 增加 `_finalizer`，`__init__` 注册 `_jy3_finalize(self, fd)`；
+    `close()`/`detach()` 先 `_jy3_cancel_finalize`；`SocketModule` 新增幂等的 `closeFdQuietly`。
+    `dup`/`accept`/`socketpair` 经构造器自动注册，`detach` 后旧 guard 已取消。
+  - `PyFileIO` 在 `closefd=True` 时注册 guard（`fileno()` 迟到的编号经 `AtomicInteger` 共享），
+    `close()` 先取消；`closefd=False` 的标准流不注册。
+  - `ThreadHandle.await()` 与 `Lock.acquire()` 的无界等待超过 20ms 且仍有 guard 时请求一次
+    `Finalization.collect()`（100ms 全局冷却，最多每个窗口一次全 GC），把「worker 阻塞、
+    主线程空等、JVM 不回收」的死角打开。
+  - 度量：`test_httpservers` 由 timeout 转 **FAILED**（93 例 1E/4S，52.7s；1E 为 `os.geteuid`
+    缺失）；`RequestHandlerLoggingTestCase.test_get` 挂起→OK（0.11s）；`socketpair` 丢弃一端 +
+    `gc.collect()` 后对端 `recv b''`；`detach`/`dup` 探针通过；`test_socket`（749/8F/23E/505S）、
+    `test_fileio`（100/13F/4E/3S）、`test_gc`（59/34F/7E/7S）与本轮前逐项相同，无回归。
+  - 已知偏差：`__del__` 的确定性终结仍未做（资源 guard 不复活对象，Java `finalize()`/`Cleaner`
+    不承诺时机且后者不能复活）；缓冲写流被 GC 时只关 fd 不 flush；`os.open` 的 Fds 槽、`mmap`、
+    `select`、`subprocess` 管道待复用 guard。
 

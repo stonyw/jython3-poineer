@@ -187,6 +187,9 @@ final class GcModule {
         Weakref.drainDeaths();
         // An async generator's finalizer is owed the same way, and for the same reason.
         PyAsyncGenerator.drainDeaths();
+        // A descriptor or socket guard is the resource half of the same promise: a program that
+        // asks for a collection expects a dropped handle to be closed by the time it returns.
+        Finalization.drainDeaths();
         return PyInt.of(0);
     }
 

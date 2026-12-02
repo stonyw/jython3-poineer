@@ -34,6 +34,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * {@code _socket}: the descriptor half of the socket module, over {@code java.nio.channels}.
@@ -107,6 +108,18 @@ final class SocketModule {
     private static final Map<Integer, Handle> HANDLES = new ConcurrentHashMap<>();
     private static final AtomicInteger NEXT = new AtomicInteger(100);
 
+    /**
+     * The resource guards held by Python socket wrappers, by the token the wrapper keeps in its
+     * {@code _finalizer} slot.
+     *
+     * <p>The map is the strong half of the guard and the reason {@link Finalization} can run it: the
+     * phantom reference alone would be collected before its owner, taking the cleanup with it. A
+     * wrapper that closes or detaches cancels its entry, so the descriptor it handed over is not
+     * closed a second time by a later collection.
+     */
+    private static final Map<Long, Finalization.Registration> FINALIZERS = new ConcurrentHashMap<>();
+    private static final AtomicLong TOKENS = new AtomicLong();
+
     private static PyModule module;
 
     private SocketModule() {
@@ -131,6 +144,10 @@ final class SocketModule {
         nativeFunction(globals, "_index", "index", SocketModule::index);
         nativeFunction(globals, "_as_double", "as_double", SocketModule::asDouble);
         nativeFunction(globals, "_close", "close", SocketModule::close);
+        nativeFunction(globals, "_finalize", "socket.__finalize__", SocketModule::registerFinalizer);
+        nativeFunction(
+                globals, "_cancel_finalize", "socket.__cancel_finalize__",
+                SocketModule::cancelFinalizer);
         nativeFunction(globals, "_dup", "dup", SocketModule::dup);
         nativeFunction(globals, "_bind", "bind", SocketModule::bind);
         nativeFunction(globals, "_listen", "listen", SocketModule::listen);
@@ -398,6 +415,43 @@ final class SocketModule {
                 PyInt.of(found.family), PyInt.of(found.type), PyInt.of(found.proto));
     }
 
+    /**
+     * {@code _jy3_finalize(self, fd)}: guard the wrapper so that a dropped socket still closes its
+     * descriptor.
+     *
+     * <p>CPython closes the descriptor in {@code sock_dealloc}, which runs the instant the program
+     * drops the last reference. This runtime has no such instant, so the wrapper registers a guard
+     * that the JVM runs when it collects the wrapper; the cleanup captures the descriptor number,
+     * never the wrapper, so holding the guard does not keep the socket alive. {@code close()} and
+     * {@code detach()} cancel the guard before doing their work, so a descriptor that moved to
+     * another wrapper is not closed by the old one's collection.
+     *
+     * @return the token the wrapper stores in {@code _finalizer}
+     */
+    private static PyObject registerFinalizer(PyObject[] args) {
+        Arguments.exactly("socket.__finalize__", args, null, 2);
+        PyObject owner = args[0];
+        int fd = slot(args[1]);
+        long token = TOKENS.getAndIncrement();
+        Finalization.Registration registration = Finalization.register(owner, () -> {
+            FINALIZERS.remove(token);
+            closeFdQuietly(fd);
+        });
+        FINALIZERS.put(token, registration);
+        return PyInt.of(token);
+    }
+
+    /** {@code _jy3_cancel_finalize(token)}: {@code close()} and {@code detach()} retire the guard. */
+    private static PyObject cancelFinalizer(PyObject[] args) {
+        Arguments.exactly("socket.__cancel_finalize__", args, null, 1);
+        Finalization.Registration registration =
+                FINALIZERS.remove(Numbers.asIndex(args[0]).longValue());
+        if (registration != null) {
+            registration.cancel();
+        }
+        return PyNone.INSTANCE;
+    }
+
     private static PyObject close(PyObject[] args) {
         Arguments.exactly("close", args, null, 1);
         closeFd(slot(args[0]));
@@ -417,6 +471,23 @@ final class SocketModule {
         if (found == null) {
             throw badFileDescriptor();
         }
+        release(found);
+    }
+
+    /**
+     * The same close from a resource guard, where a number that is already gone is not an error.
+     *
+     * <p>A guard may run after {@code os.close(fd)} or after another duplicate of the same handle
+     * closed the last channel; either way the work it was going to do has already been done.
+     */
+    static void closeFdQuietly(int fd) {
+        Handle found = HANDLES.remove(fd);
+        if (found != null) {
+            release(found);
+        }
+    }
+
+    private static void release(Handle found) {
         if (found.refs > 1) {
             found.refs--;
             return;
