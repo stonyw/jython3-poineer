@@ -7348,4 +7348,28 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     4 块、`test__opcode` 2 块不变；`test_sys` 35 块不变。`:runtime:test` 仍全绿。
   - 未投入：`test_traceback` 需 `_testcapi`（88 个 ModuleNotFoundError），`test_monitoring` 需
     `C_RETURN`/`C_RAISE` 真实插桩，`test_opcache` 需字节码 specialization，均不是一次可修的小面。
+- M6-r 切片 4（第 3 簇 CJK 与 ISO-2022 收尾，2026-12-02）：
+  - 码表改用参考 3.14 现场生成：新增 `runtime/tools/gen_cjk_tables.py`，对 gb2312/gbk/gb18030/
+    big5hkscs/shift_jis/cp932/euc_jp/shift_jis_2004|jisx0213/euc_jis_2004|jisx0213/euc_kr/cp949/
+    johab/big5/cp950 逐序列探测，产出 `runtime/src/main/resources/org/python/core/cjk-tables.txt.gz`
+    （约 2.3MB gz，48 万行）；新增 `CjkTables` 一次性加载并给出解码表、规范编码、pair 表与
+    gb18030 四字节段。JDK 自带 charset 的映射差异（cp932 的 0x5C/0x7E、JIS X 0213 的 2000/2004
+    修订、Big5-HKSCS 增补）因此消失。
+  - ISO-2022 全变体：`iso2022_jp_1/2/2004/3/ext` 的转义集、G2（ISO-8859-1/7）、SS2 与成对修饰符、
+    `iso2022_jp_2004` 的 plane 1 组合全部走表；JP 的 `esc` 扫描按参考的 `MAX_ESCSEQLEN` 与
+    `IS_ESCEND` 收口（`ESC` 后未知字节输出字面 ESC、小写前缀转 incomplete、大写未知转 illegal）。
+  - `iso2022_kr` 重写为参考的 G0/G1 指定状态机：`ESC $ C`/`ESC $ ( C`/`ESC $ ) C`、`ESC ( B`/
+    `ESC ) B`，SO/SI 与 LF 清 shift，`ESC` 后未知字节字面透传并进入 escape-throughout；未完成的
+    转义跨调用保留（incremental/streamreader 的 1 字节切分不再误报），错误跨度按参考
+    （incomplete→到输入尾，illegal→转义长度或 2 字节）。`getstate`/`setstate` 的 c[0]/c[1]/c[4]
+    与参考一致；`codec.decode` 的初始 mode 改由 `initialMode` 提供。
+  - `MultibyteStreamReader`/incremental decoder 的暂存量按码点切分，非 BMP 字符不再被 UTF-16
+    拆成孤立代理项（`test_codecencodings_{jp,hk}` 的最后 3 处错误消失）；euc_kr 补 KS X 1001:1998
+    的 `A4 D4 A4 .. A4 .. A4 ..` 合成音节解码（strict 非法时按 1 字节恢复）。
+  - 度量：`test_codecencodings_iso2022` 95 例 OK（1 skip）、`jp` 133 OK、`kr` 57 OK、`cn` 76 OK
+    （2 skip）、`hk` 19 OK、`tw` 19 OK，`test_multibytecodec` 39 OK（1 skip），
+    `test_codecmaps_jp/cn/tw` 15/9/6 OK（`kr/hk` 原 OK）。`test_codecs`/`test_codeccallbacks`/
+    `test_sax` 未动。
+  - 余项：`test_codecs`/`test_codeccallbacks` 的 UnicodeError 构造接受 bytearray、落单代理项的
+    UCS-2 表示硬墙、部分 surrogatepass 语义，仍按原登记处理。
 

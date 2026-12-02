@@ -24,7 +24,7 @@
   C 内部 API 11、typing 对象模型 7、Java 宿主对象 6）合计 33 套；其余 15 簇 112 套
   是需要逐项对齐的实现面。可修项的具体落点见 §8。
 
-## 2. FAILED 失败簇排名（222 套）
+## 2. FAILED 失败簇排名（212 套；M6-r 切片 4 后有 10 个 CJK/ISO-2022 套件转 OK，其余行的占比仍按原 222 套基准，仅第 3 簇按 3/212 修正）
 
 排名按**套件数**；括号内是该套件的失败块数，两者口径不同（一个套件可贡献上千块）。
 
@@ -32,7 +32,7 @@
 |---|---|---|---|---|---|
 | 1 | 编译期诊断/警告面 | 20 | 9% | `test_compile`（69）、`test_patma`（66）、`test_source_encoding`（46） | `SyntaxWarning`/`DeprecationWarning` 不触发、`SyntaxError` 缺失或文案不符（t-string 混用、位置参数、pattern matching、`type_comments`、源码编码） |
 | 2 | 容器/迭代/序列协议 | 16 | 7% | `test_datetime`（2311）、`test_itertools`（24）、`test_dict`（6） | `array.array` 缺 C 序列槽（`bisect` 报 “not a sequence”）、迭代器缺 `__iter__`、容器变更检测与 `__contains__`/`sort` 语义；`test_datetime` 的其余块是 `ZoneInfoTest` 历史时区偏移与 `strftime` 差异（与 time-locale 簇同源） |
-| 3 | codec 注册表与编码表 | 13 | 6% | `test_codecs`（37）、`test_codeccallbacks`（39）、`test_sax`（3） | 注册表已改为先问搜索函数（M6-r 切片 1/2），`CodecInfo.streamreader/streamwriter`、自定义 error handler 与 locale 探针已落地；余量集中在 ISO-2022 变体、CJK 多字节表与落单代理项表示硬墙 |
+| 3 | codec 注册表与编码表 | 3 | 1% | `test_codecs`（37）、`test_codeccallbacks`（39）、`test_sax`（3） | 注册表/错误回调（M6-r 切片 1/2）、ISO-2022 全变体与 CJK 码表（切片 4）均已落地，10 个 CJK/ISO-2022/codecmaps 套件转 OK；余量为 UnicodeError 构造接受 bytearray、落单代理项 UCS-2 表示硬墙与少量 surrogatepass 语义 |
 | 4 | CPython 私有/内部 API 不可见 | 11 | 5% | `test_traceback`（144）、`test_monitoring`（79）、`test_opcache`（51） | `_testcapi`/`_testbuffer` 未提供，`_opcode.stack_effect`、C 调用返回插桩、子解释器 `_interpreters` 无对应实现；切片 3 已补 `sys.getsizeof`、`_all_events` 与 `_testinternalcapi` 的若干表/计数探针 |
 | 5 | 数值/比较/哈希语义 | 10 | 5% | `test_complex`（24）、`test_hash`（14）、`test_int`（12） | int/float/complex/fractions/math 的边界与类型转换（`int(memoryview)`）、`hash` 已知值表、rich comparison 递归 |
 | 6 | POSIX/os 运行时 API 缺口 | 9 | 4% | `test_posix`（25）、`test_os`（22）、`test_file_eintr`（18） | `os.spawnv`/`device_encoding`/`reload_environ`/`truncate`、`select.poll`、`os.dup2`、`signal.raise_signal`、`os.times_result`、`_path_splitroot_ex` 等未实现 |
@@ -208,7 +208,7 @@
 
 1. **编译期诊断/警告面（20）**：`test_compile`(69)、`test_patma`(66)、`test_source_encoding`(46)、`test_syntax`(26)、`test_grammar`(19)、`test_type_comments`(14)、`test_codeop`(13)、`test_named_expressions`(8)、`test_warnings`(6)、`test_string_literals`(5)、`test_flufl`(4)、`test_positional_only_arg`(4)、`test_eof`(3)、`test_bool`(1)、`test_future_stmt`(1)、`test_index`(1)、`test_keywordonlyarg`(1)、`test_univnewlines`(1)、`test_utf8source`(1)、`test_tstring`(未解析)
 2. **容器/迭代/序列协议（16）**：`test_datetime`(2311)、`test_itertools`(24)、`test_dict`(6)、`test_shelve`(12)、`test_defaultdict`(10)、`test_set`(10)、`test_tuple`(7)、`test_iterlen`(5)、`test_list`(3)、`test_dictviews`(2)、`test_contains`(1)、`test_deque`(1)、`test_range`(1)、`test_sort`(1)、`test_userdict`(1)、`test_userlist`(1)
-3. **codec 注册表与编码表（13）**：`test_codecs`(37)、`test_codeccallbacks`(39)、`test_sax`(3)、`test_codecencodings_iso2022`(52)、`test_codecencodings_jp`(30)、`test_codecencodings_cn`(10)、`test_multibytecodec`(18)、`test_codecencodings_kr`(11)、`test_codecencodings_hk`(6)、`test_codecmaps_jp`(6)、`test_codecencodings_tw`(2)、`test_codecmaps_cn`(2)、`test_codecmaps_tw`(1)（M6-r 切片 2 后）
+3. **codec 注册表与编码表（3）**：`test_codecs`(37)、`test_codeccallbacks`(39)、`test_sax`(3)（M6-r 切片 4 后；`test_codecencodings_{iso2022,jp,cn,kr,hk,tw}`、`test_multibytecodec`、`test_codecmaps_{jp,cn,tw}` 已转 OK）
 4. **CPython 私有/内部 API 不可见（11）**：`test_traceback`(144)、`test_monitoring`(87)、`test_opcache`(71)、`test_concurrent_futures`(9)、`test_compiler_codegen`(5)、`test_optimizer`(5)、`test_compiler_assemble`(3)、`test__opcode`(2)、`test_ast`(2)、`test_capi`(2)、`test_fileutils`(未解析)
 5. **数值/比较/哈希语义（10）**：`test_complex`(24)、`test_hash`(14)、`test_int`(12)、`test_operator`(12)、`test_float`(9)、`test_fractions`(6)、`test_compare`(4)、`test_math`(1)、`test_numeric_tower`(1)、`test_richcmp`(1)
 6. **POSIX/os 运行时 API 缺口（9）**：`test_posix`(25)、`test_os`(22)、`test_file_eintr`(18)、`test_structseq`(13)、`test_signal`(12)、`test__osx_support`(3)、`test_posixpath`(3)、`test_select`(3)、`test_selectors`(2)
@@ -235,7 +235,7 @@
 26. **残余（29）**：`test_argparse`(145)、`test_dataclasses`(36)、`test_functools`(36)、`test_re`(33)、`test_binascii`(24)、`test_funcattrs`(16)、`test_isinstance`(14)、`test_enum`(10)、`test_call`(9)、`test_doctest`(9)、`test_property`(7)、`test_generators`(6)、`test_random`(6)、`test_pprint`(5)、`test_unparse`(6)、`test_reprlib`(1)、`test_zlib`(5)、`test_apple`(4)、`test_mailbox`(4)、`test_logging`(7)、`test_gzip`(1)、`test_lzma`(2)、`test_threading_local`(2)、`test_genexps`(1)、`test_htmlparser`(1)、`test_pep646_syntax`(1)、`test_unpack_ex`(1)、`test_yield_from`(1)、`test_http_cookies`(未解析)
 
 > 此外 13 套由 timeout/crash 转来的 FAILED 尚未归簇（清单见 §3 开头，切片 12 加入 `test_ssl`），
-> 合计 181 个簇内套件 + 29 残余 + 13 未归簇 = 223 FAILED（切片 12 后）。
+> 合计 171 个簇内套件 + 29 残余 + 13 未归簇 = 213 FAILED（M6-r 切片 4 后）。
 
 
 ## 7. 采集与复核说明
@@ -251,8 +251,9 @@
 
 ## 8. 建议的优先修复顺序（按簇规模 × 可修性）
 
-1. **codecs（13）**：已由 M6-r 切片 1 落地注册表/错误回调（`test_codecs` 317→71、
-   `test_codeccallbacks` 92→39、`test_sax` 89→3）；余量转 ISO-2022 变体与 CJK 表。
+1. **codecs（3）**：M6-r 切片 1/2 落地注册表/错误回调（`test_codecs` 317→37、
+   `test_codeccallbacks` 92→39、`test_sax` 89→3）；切片 4 用参考生成的 CJK 码表补齐
+   ISO-2022 全变体，10 个编码/码表套件全部转 OK；余量为 UnicodeError 构造与代理项表示硬墙。
 2. **`sys` 内省面（9）**：`sys.getsizeof`、`int_info`、`orig_argv`、`_git` 是纯数据面，
    补齐后 `array`/`dict`/`itertools`/`io`/`platform`/`sysconfig` 的阻塞点一起消失。
 3. **`%`-format 整数精度（2 套、6336 条）**：`'%.d' % 1234` 的精度为空/零时按参考输出，

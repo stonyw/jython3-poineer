@@ -174,6 +174,16 @@
 > 解码表的 U+FFFE 不再原样输出，改走注册 error handler（`surrogateescape` 在 iso-8859-3 等
 > 表上生效）。`test_codecs` 71→37 块（24F/13E），余量为 18 个落单代理项（UTF-16/32 的 UCS-2
 > 表示硬墙）、ISO-2022 变体与少量转义告警。
+>
+> 2026-12-02 M6-r 切片 4（第二批第 3 簇：CJK 码表与 ISO-2022 收尾）：新增
+> `runtime/tools/gen_cjk_tables.py`，用参考 3.14 现场生成 `cjk-tables.txt.gz`，运行期以
+> `CjkTables` 表驱动替换 JDK charset（cp932 的 0x5C/0x7E、JIS X 0213 2000/2004、Big5-HKSCS
+> 增补均按参考）；补 `iso2022_jp_1/2/2004/3/ext` 的转义集与 G2，`iso2022_kr` 重写为 G0/G1
+> 指定状态机与参考的 ESC 扫描/错误跨度；stream reader/incremental decoder 按码点切分（非 BMP
+> 不再裂成孤立代理项），euc_kr 补 KS X 1001:1998 合成音节解码。11 个套件全部转 OK：
+> `test_codecencodings_iso2022` 95、`jp` 133、`kr` 57、`cn` 76（2S）、`hk` 19、`tw` 19、
+> `test_multibytecodec` 39（1S）、`test_codecmaps_jp` 15、`cn` 9、`tw` 6（`kr/hk` 原 OK）。
+> `test_codecs`/`test_codeccallbacks`/`test_sax` 未动。
 
 | # | 套件 | 状态 | ran | F | E | S |
 |---|---|---|---|---|---|---|
@@ -222,17 +232,17 @@
 | 43 | `test.test_code` | FAILED | 37 | 10 | 143 | 5 |
 | 44 | `test.test_code_module` | OK | 18 | 0 | 0 | 0 |
 | 45 | `test.test_codeccallbacks` | FAILED | 44 | 16 | 23 | 0 |
-| 46 | `test.test_codecencodings_cn` | FAILED | 76 | 6 | 4 | 2 |
-| 47 | `test.test_codecencodings_hk` | FAILED | 19 | 1 | 5 | 0 |
-| 48 | `test.test_codecencodings_iso2022` | FAILED | 95 | 11 | 41 | 1 |
-| 49 | `test.test_codecencodings_jp` | FAILED | 133 | 12 | 18 | 0 |
-| 50 | `test.test_codecencodings_kr` | FAILED | 57 | 7 | 4 | 0 |
-| 51 | `test.test_codecencodings_tw` | FAILED | 19 | 1 | 1 | 0 |
-| 52 | `test.test_codecmaps_cn` | FAILED | 9 | 1 | 1 | 0 |
+| 46 | `test.test_codecencodings_cn` | OK | 76 | 0 | 0 | 2 |
+| 47 | `test.test_codecencodings_hk` | OK | 19 | 0 | 0 | 0 |
+| 48 | `test.test_codecencodings_iso2022` | OK | 95 | 0 | 0 | 1 |
+| 49 | `test.test_codecencodings_jp` | OK | 133 | 0 | 0 | 0 |
+| 50 | `test.test_codecencodings_kr` | OK | 57 | 0 | 0 | 0 |
+| 51 | `test.test_codecencodings_tw` | OK | 19 | 0 | 0 | 0 |
+| 52 | `test.test_codecmaps_cn` | OK | 9 | 0 | 0 | 0 |
 | 53 | `test.test_codecmaps_hk` | OK | 3 | 0 | 0 | 0 |
-| 54 | `test.test_codecmaps_jp` | FAILED | 15 | 1 | 5 | 0 |
+| 54 | `test.test_codecmaps_jp` | OK | 15 | 0 | 0 | 0 |
 | 55 | `test.test_codecmaps_kr` | OK | 9 | 0 | 0 | 0 |
-| 56 | `test.test_codecmaps_tw` | FAILED | 6 | 0 | 1 | 0 |
+| 56 | `test.test_codecmaps_tw` | OK | 6 | 0 | 0 | 0 |
 | 57 | `test.test_codecs` | FAILED | 288 | 24 | 13 | 14 |
 | 58 | `test.test_codeop` | FAILED | 13 | 8 | 5 | 0 |
 | 59 | `test.test_collections` | FAILED | 116 | 2 | 7 | 0 |
@@ -365,7 +375,7 @@
 | 186 | `test.test_module` | FAILED | 39 | 5 | 2 | 0 |
 | 187 | `test.test_modulefinder` | FAILED | 17 | 0 | 17 | 0 |
 | 188 | `test.test_monitoring` | FAILED | 89 | 79 | 0 | 0 |
-| 189 | `test.test_multibytecodec` | FAILED | 39 | 2 | 16 | 1 |
+| 189 | `test.test_multibytecodec` | OK | 39 | 0 | 0 | 1 |
 | 190 | `test.test_multiprocessing_forkserver` | OK | 4 | 0 | 0 | 4 |
 | 191 | `test.test_multiprocessing_spawn` | OK | 4 | 0 | 0 | 4 |
 | 192 | `test.test_named_expressions` | FAILED | 74 | 8 | 0 | 0 |

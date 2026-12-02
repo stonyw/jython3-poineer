@@ -3,12 +3,9 @@ package org.python.core;
 import java.io.ByteArrayOutputStream;
 import java.math.BigInteger;
 import java.nio.ByteBuffer;
-import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
 import java.nio.charset.CharsetDecoder;
-import java.nio.charset.CharsetEncoder;
-import java.nio.charset.CoderResult;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -21,24 +18,17 @@ import java.util.Map;
  * codecs with it.
  *
  * <p>In the reference these are C codecs with hand-written tables ({@code Modules/cjkcodecs}). This
- * runtime has no such tables, but the JVM does have the character sets themselves, so every codec whose
- * character set the JDK ships is built on {@link Charset}: the mapping between bytes and characters is
- * the JDK's, the walk over sequences, the error ranges and the handler protocol are written here to match
- * {@code multibytecodec.c}. The four JIS X 0213 codecs use the JDK's {@code x-SJIS_0213} and
- * {@code x-eucJP-Open} tables; those tables carry the 2004 revision, so the reference's 2000-revision
- * spellings ({@code shift_jisx0213}, {@code euc_jisx0213}) differ on the handful of code points revised
- * in 2004. Where a codec has no JDK character set ({@code iso2022_jp_1}, {@code iso2022_jp_2004},
- * {@code iso2022_jp_3} and {@code iso2022_jp_ext}) {@code getcodec} answers the reference's own refusal —
- * {@code LookupError: no such codec is supported.} — and the gap is named in PLAN.md rather than papered
- * over.
+ * runtime carries the same maps as a generated resource ({@link CjkTables}, produced from the
+ * reference's own codecs by {@code runtime/tools/gen_cjk_tables.py}), so every byte sequence and
+ * canonical encoding is the reference's — including cp932's 0x5C/0x7E and the 2000/2004 split of the
+ * JIS X 0213 codecs. The walk over sequences, the error ranges and the handler protocol are written
+ * here to match {@code multibytecodec.c}.
  *
- * <p>Three families are stateful and cannot be a flat table lookup. {@code hz}, {@code iso2022_jp} and
- * {@code iso2022_kr} are written as small state machines over the JDK's GB2312, EUC-JP and EUC-KR tables,
- * because their incremental encoders and decoders must carry shift state across calls — the reference's
+ * <p>Three families are stateful and cannot be a flat table lookup. {@code hz}, the six
+ * {@code iso2022_jp} variants and {@code iso2022_kr} are written as small state machines, because
+ * their incremental encoders and decoders must carry shift state across calls — the reference's
  * {@code IncrementalEncoder('iso2022_jp').encode('あ')} is {@code b'\x1b$B$"'} with no return to ASCII,
- * and it keeps that state until the next call or the final flush. {@code iso2022_jp_2} is delegated to
- * the JDK's own {@code ISO-2022-JP-2} encoder and decoder; its incremental state is not carried between
- * calls, which is the one named deviation of that codec.
+ * and it keeps that state until the next call or the final flush.
  *
  * <p>The four types in {@code _multibytecodec} are ordinary classes rather than C types: the codec is a
  * class with {@code encode}/{@code decode} methods, and the incremental and stream classes are bases the
@@ -56,11 +46,11 @@ final class MultibyteCodecModule {
             MULTIBYTECODEC, "_codecs_cn", "_codecs_hk", "_codecs_jp", "_codecs_kr", "_codecs_tw",
             "_codecs_iso2022");
 
-    /** How a codec reaches its characters: a flat table, or one of the four state machines. */
-    private enum Kind { STATELESS, HZ, ISO2022_JP, ISO2022_KR, ISO2022_JP2 }
+    /** How a codec reaches its characters: the generated tables, or one of the state machines. */
+    private enum Kind { STATELESS, HZ, ISO2022_JP, ISO2022_KR }
 
-    /** One codec: the name the reference reports, the JDK character set behind it, and its shape. */
-    private record Spec(String name, String charset, Kind kind) {}
+    /** One codec: the name the reference reports, its shape, and the ISO-2022 profile it follows. */
+    private record Spec(String name, Kind kind, String profile) {}
 
     private static final Map<String, Spec> SPECS = new HashMap<>();
 
@@ -68,26 +58,30 @@ final class MultibyteCodecModule {
     private static final Map<String, List<String>> EXPORTS = new HashMap<>();
 
     static {
-        add(new Spec("gb2312", "GB2312", Kind.STATELESS));
-        add(new Spec("gbk", "GBK", Kind.STATELESS));
-        add(new Spec("gb18030", "GB18030", Kind.STATELESS));
-        add(new Spec("hz", null, Kind.HZ));
-        add(new Spec("big5hkscs", "Big5-HKSCS", Kind.STATELESS));
-        add(new Spec("shift_jis", "Shift_JIS", Kind.STATELESS));
-        add(new Spec("cp932", "windows-31j", Kind.STATELESS));
-        add(new Spec("euc_jp", "EUC-JP", Kind.STATELESS));
-        add(new Spec("shift_jis_2004", "x-SJIS_0213", Kind.STATELESS));
-        add(new Spec("shift_jisx0213", "x-SJIS_0213", Kind.STATELESS));
-        add(new Spec("euc_jis_2004", "x-eucJP-Open", Kind.STATELESS));
-        add(new Spec("euc_jisx0213", "x-eucJP-Open", Kind.STATELESS));
-        add(new Spec("euc_kr", "EUC-KR", Kind.STATELESS));
-        add(new Spec("cp949", "x-windows-949", Kind.STATELESS));
-        add(new Spec("johab", "x-Johab", Kind.STATELESS));
-        add(new Spec("big5", "Big5", Kind.STATELESS));
-        add(new Spec("cp950", "Big5", Kind.STATELESS));
-        add(new Spec("iso2022_kr", "EUC-KR", Kind.ISO2022_KR));
-        add(new Spec("iso2022_jp", "EUC-JP", Kind.ISO2022_JP));
-        add(new Spec("iso2022_jp_2", "ISO-2022-JP-2", Kind.ISO2022_JP2));
+        add(new Spec("gb2312", Kind.STATELESS, null));
+        add(new Spec("gbk", Kind.STATELESS, null));
+        add(new Spec("gb18030", Kind.STATELESS, null));
+        add(new Spec("hz", Kind.HZ, null));
+        add(new Spec("big5hkscs", Kind.STATELESS, null));
+        add(new Spec("shift_jis", Kind.STATELESS, null));
+        add(new Spec("cp932", Kind.STATELESS, null));
+        add(new Spec("euc_jp", Kind.STATELESS, null));
+        add(new Spec("shift_jis_2004", Kind.STATELESS, null));
+        add(new Spec("shift_jisx0213", Kind.STATELESS, null));
+        add(new Spec("euc_jis_2004", Kind.STATELESS, null));
+        add(new Spec("euc_jisx0213", Kind.STATELESS, null));
+        add(new Spec("euc_kr", Kind.STATELESS, null));
+        add(new Spec("cp949", Kind.STATELESS, null));
+        add(new Spec("johab", Kind.STATELESS, null));
+        add(new Spec("big5", Kind.STATELESS, null));
+        add(new Spec("cp950", Kind.STATELESS, null));
+        add(new Spec("iso2022_kr", Kind.ISO2022_KR, "kr"));
+        add(new Spec("iso2022_jp", Kind.ISO2022_JP, "jp"));
+        add(new Spec("iso2022_jp_1", Kind.ISO2022_JP, "jp_1"));
+        add(new Spec("iso2022_jp_2", Kind.ISO2022_JP, "jp_2"));
+        add(new Spec("iso2022_jp_2004", Kind.ISO2022_JP, "jp_2004"));
+        add(new Spec("iso2022_jp_3", Kind.ISO2022_JP, "jp_3"));
+        add(new Spec("iso2022_jp_ext", Kind.ISO2022_JP, "jp_ext"));
 
         EXPORTS.put("_codecs_cn", List.of("gb2312", "gbk", "gb18030", "hz"));
         EXPORTS.put("_codecs_hk", List.of("big5hkscs"));
@@ -191,6 +185,7 @@ final class MultibyteCodecModule {
     private static PyClass incrementalEncoderType() {
         if (incrementalEncoderType == null) {
             PyDict namespace = baseNamespace("MultibyteIncrementalEncoder");
+            namespace.put(PyStr.interned("errors"), errorsDescriptor());
             namespace.put(PyStr.interned("__init__"),
                     PyNativeFunction.method("__init__", MultibyteCodecModule::encoderInit));
             namespace.put(PyStr.interned("encode"),
@@ -224,6 +219,7 @@ final class MultibyteCodecModule {
     private static PyClass incrementalDecoderType() {
         if (incrementalDecoderType == null) {
             PyDict namespace = baseNamespace("MultibyteIncrementalDecoder");
+            namespace.put(PyStr.interned("errors"), errorsDescriptor());
             namespace.put(PyStr.interned("__init__"),
                     PyNativeFunction.method("__init__", MultibyteCodecModule::decoderInit));
             namespace.put(PyStr.interned("decode"),
@@ -272,22 +268,15 @@ final class MultibyteCodecModule {
                         Slots.setAttr(args[0], "_empty_charbuffer", PyStr.of(""));
                         Slots.setAttr(args[0], "charbuffer", PyStr.of(""));
                         Slots.setAttr(args[0], "linebuffer", PyNone.INSTANCE);
+                        Spec spec = specOfIncremental(args[0]);
+                        Slots.setAttr(args[0], "_state", PyInt.of(initialState(spec, false)));
+                        Slots.setAttr(args[0], "_pending", PyBytes.of(EMPTY));
                         return PyNone.INSTANCE;
                     }));
-            // CPython's MultibyteStreamReader.read takes None to mean "everything"; the inherited
-            // codecs.StreamReader.read does not, and the stdlib's own multibytecodec test calls it that
-            // way.  The rest of the reading is left to codecs.StreamReader in the MRO.
-            namespace.put(PyStr.interned("read"), PyNativeFunction.method("read", (args, kwNames) -> {
-                PyObject self = args[0];
-                PyObject size = args.length > 1 ? args[1] : PyNone.INSTANCE;
-                if (args.length > 2) {
-                    throw Slots.typeError("read() takes at most 1 argument (2 given)");
-                }
-                if (size == PyNone.INSTANCE) {
-                    size = PyInt.of(-1);
-                }
-                return Slots.call(inherited(self, "read"), new PyObject[] {size}, null);
-            }));
+            // The C stream reader owns its decoder: bytes that end in the middle of a sequence stay
+            // pending until the next read, which is what makes `read(1)` work on a two-byte codec.
+            namespace.put(PyStr.interned("read"),
+                    PyNativeFunction.method("read", MultibyteCodecModule::streamRead));
             streamReaderType = Classes.declare("MultibyteStreamReader",
                     PyTuple.of(PyType.OBJECT), namespace, PyType.TYPE, new PyObject[0], null);
         }
@@ -304,6 +293,24 @@ final class MultibyteCodecModule {
                         requireCodec(args[0]);
                         Slots.setAttr(args[0], "stream", call[0]);
                         Slots.setAttr(args[0], "errors", call[1]);
+                        Spec spec = specOfIncremental(args[0]);
+                        Slots.setAttr(args[0], "_state", PyInt.of(initialState(spec, true)));
+                        Slots.setAttr(args[0], "_pending", PyBytes.of(EMPTY));
+                        return PyNone.INSTANCE;
+                    }));
+            // Likewise the writer keeps its encoder, so a shift state or a base/modifier pair
+            // carries across writes instead of being flushed after every chunk.
+            namespace.put(PyStr.interned("write"),
+                    PyNativeFunction.method("write", MultibyteCodecModule::streamWrite));
+            namespace.put(PyStr.interned("reset"),
+                    PyNativeFunction.method("reset", (args, kwNames) -> {
+                        Arguments.none("MultibyteStreamWriter.reset()", own(args), kwNames);
+                        PyObject self = args[0];
+                        Spec spec = specOfIncremental(self);
+                        byte[] tail = encodeWithState(self, spec, "", errorsOf(self), true);
+                        if (tail.length > 0) {
+                            writeToStream(self, tail);
+                        }
                         return PyNone.INSTANCE;
                     }));
             streamWriterType = Classes.declare("MultibyteStreamWriter",
@@ -312,38 +319,124 @@ final class MultibyteCodecModule {
         return streamWriterType;
     }
 
-    /**
-     * The next {@code name} in {@code self}'s order after the multibyte base, bound to {@code self}.
-     *
-     * <p>A method declared on {@link #streamReaderType()} has to reach past itself to the
-     * {@code codecs.StreamReader} the concrete encoding modules also inherit; walking the MRO by hand
-     * starts at the first type after this one so the lookup cannot come back to this method.
-     */
-    private static PyObject inherited(PyObject self, String name) {
-        PyType type = self.getType();
-        boolean after = false;
-        for (PyType candidate : type.mro()) {
-            if (candidate == streamReaderType) {
-                after = true;
-                continue;
-            }
-            if (!after) {
-                continue;
-            }
-            PyObject member = Specials.declared(candidate, name);
-            if (member != null) {
-                return Descriptors.get(member, self, candidate);
+    /** {@code MultibyteStreamReader.read(size=-1, chars=-1, firstline=False)}. */
+    private static PyObject streamRead(PyObject[] args, String[] kwNames) {
+        PyObject self = args[0];
+        int positional = Arguments.positional(args, kwNames);
+        int given = positional - 1;
+        int keywords = kwNames == null ? 0 : kwNames.length;
+        if (given > 2) {
+            throw Slots.typeError("read() takes at most 2 arguments (%d given)", given);
+        }
+        PyObject sizeArg = given >= 1 ? args[1] : null;
+        PyObject charsArg = given >= 2 ? args[2] : null;
+        PyObject firstlineArg = null;
+        for (int at = 0; at < keywords; at++) {
+            String key = kwNames[at];
+            PyObject value = args[positional + at];
+            switch (key) {
+                case "size" -> sizeArg = value;
+                case "chars" -> charsArg = value;
+                case "firstline" -> firstlineArg = value;
+                default -> throw Slots.typeError(
+                        "read() got an unexpected keyword argument '%s'", key);
             }
         }
-        throw Slots.attributeError("'%s' object has no attribute '%s'",
-                type.name(), name);
+        long size = readCount("read", sizeArg);
+        long chars = readCount("read", charsArg);
+        if (chars < 0) {
+            chars = size;
+        }
+        PyObject stream = Slots.findAttr(self, "stream");
+        Spec spec = specOfIncremental(self);
+        String errors = errorsOf(self);
+        StringBuilder held = new StringBuilder();
+        PyObject buffered = Slots.findAttr(self, "charbuffer");
+        if (buffered instanceof PyStr text) {
+            held.append(text.getValue());
+        }
+        while (chars < 0 || held.codePointCount(0, held.length()) < chars) {
+            PyObject data = size < 0
+                    ? Slots.call(Slots.findAttr(stream, "read"), new PyObject[0], null)
+                    : Slots.call(Slots.findAttr(stream, "read"),
+                            new PyObject[] {PyInt.of(size)}, null);
+            byte[] octets = octets(data);
+            if (octets.length == 0) {
+                held.append(incrementalDecode(self, spec, EMPTY, errors, true));
+                break;
+            }
+            held.append(incrementalDecode(self, spec, octets, errors, false));
+        }
+        String all = held.toString();
+        String answer;
+        if (chars < 0) {
+            answer = all;
+            all = "";
+        } else {
+            long available = all.codePointCount(0, all.length());
+            int limit = available <= chars
+                    ? all.length()
+                    : all.offsetByCodePoints(0, (int) chars);
+            answer = all.substring(0, limit);
+            all = all.substring(limit);
+        }
+        Slots.setAttr(self, "charbuffer", PyStr.of(all));
+        Slots.setAttr(self, "bytebuffer", PyBytes.of(EMPTY));
+        return PyStr.of(answer);
     }
+
+    /** {@code MultibyteStreamWriter.write(object)}: encode with the writer's carried state. */
+    private static PyObject streamWrite(PyObject[] args, String[] kwNames) {
+        PyObject[] call = callArguments("write", "", args, kwNames);
+        PyObject self = args[0];
+        Spec spec = specOfIncremental(self);
+        String text = textOf(call[0]);
+        byte[] encoded = encodeWithState(self, spec, text, errorsOf(self), false);
+        writeToStream(self, encoded);
+        return PyInt.of(text.codePointCount(0, text.length()));
+    }
+
+    private static void writeToStream(PyObject self, byte[] data) {
+        if (data.length == 0) {
+            return;
+        }
+        PyObject stream = Slots.findAttr(self, "stream");
+        Slots.call(Slots.findAttr(stream, "write"), new PyObject[] {PyBytes.of(data)}, null);
+    }
+
+    private static long readCount(String owner, PyObject value) {
+        if (value == null || value == PyNone.INSTANCE) {
+            return -1;
+        }
+        return Numbers.asIndex(value).longValue();
+    }
+
 
     private static PyDict baseNamespace(String name) {
         PyDict namespace = PyDict.empty();
         namespace.put(PyStr.interned("__module__"), PyStr.of(MULTIBYTECODEC));
         namespace.put(PyStr.interned("__qualname__"), PyStr.of(name));
         return namespace;
+    }
+
+    /**
+     * The incremental types' {@code errors} attribute. {@code multibytecodec.c} declares it as a
+     * getset with a setter and no deleter, so {@code del e.errors} raises {@code AttributeError}
+     * while reading and assigning keep working.
+     */
+    private static PyProperty errorsDescriptor() {
+        PyObject getter = PyNativeFunction.method("errors", (args, kwNames) -> {
+            PyObject value = Slots.findAttr(args[0], "_errors");
+            return value == null ? PyStr.of("strict") : value;
+        });
+        PyObject setter = PyNativeFunction.method("errors", (args, kwNames) -> {
+            if (args.length < 2) {
+                throw Slots.typeError("errors() takes exactly 1 argument (0 given)");
+            }
+            Slots.setAttr(args[0], "_errors", args[1]);
+            return PyNone.INSTANCE;
+        });
+        return new PyProperty(getter, setter, null, PyStr.of(""));
     }
 
     /** A codec instance: state lives in the instance dictionary under {@code _name}. */
@@ -387,7 +480,7 @@ final class MultibyteCodecModule {
         String text = textOf(call[0]);
         String errors = codecErrors("encode", call[1]);
         Spec spec = specOf(args[0]);
-        byte[] encoded = encode(spec, text, errors, new int[] {0}, true);
+        byte[] encoded = encode(spec, text, errors, new int[] {initialMode(spec)}, true);
         return PyTuple.of(PyBytes.of(encoded), PyInt.of(text.length()));
     }
 
@@ -397,7 +490,7 @@ final class MultibyteCodecModule {
         String errors = codecErrors("decode", call[1]);
         Spec spec = specOf(args[0]);
         StringBuilder text = new StringBuilder(data.length);
-        decodeInto(spec, data, errors, true, new int[] {0}, text);
+        decodeInto(spec, data, errors, true, new int[] {initialMode(spec)}, text);
         return PyTuple.of(PyStr.of(text.toString()), PyInt.of(data.length));
     }
 
@@ -405,7 +498,7 @@ final class MultibyteCodecModule {
 
     private static PyObject encoderInit(PyObject[] args, String[] kwNames) {
         requireCodec(args[0]);
-        Slots.setAttr(args[0], "errors", incrementalErrors("IncrementalEncoder", args, kwNames));
+        Slots.setAttr(args[0], "_errors", incrementalErrors("IncrementalEncoder", args, kwNames));
         Slots.setAttr(args[0], "_state", PyInt.of(initialState(specOfIncremental(args[0]), true)));
         Slots.setAttr(args[0], "_pending", PyBytes.of(EMPTY));
         return PyNone.INSTANCE;
@@ -416,22 +509,37 @@ final class MultibyteCodecModule {
         boolean last = call[1] != null && Slots.truth(call[1]);
         PyObject self = args[0];
         Spec spec = specOfIncremental(self);
-        String text = textOf(call[0]);
+        return PyBytes.of(encodeWithState(self, spec, textOf(call[0]), errorsOf(self), last));
+    }
+
+    /**
+     * Encode with the state (and, for the pair-modifier codecs, the base character) the object
+     * carried in from an earlier call, and put what is left back afterwards.
+     */
+    private static byte[] encodeWithState(
+            PyObject self, Spec spec, String text, String errors, boolean last) {
         byte[] pending = pendingOf(self).getValue();
-        if (pending.length > 0) {
-            // What `setstate` left behind is encoded first, exactly as the reference prepends it.
-            text = new String(pending, StandardCharsets.UTF_8) + text;
-            Slots.setAttr(self, "_pending", PyBytes.of(EMPTY));
-        }
+        String combined = pending.length == 0
+                ? text
+                : new String(pending, StandardCharsets.UTF_8) + text;
         int[] state = {modeOf(spec, self)};
-        byte[] encoded = encode(spec, text, errorsOf(self), state, last);
+        String[] leftover = {null};
+        byte[] encoded = switch (spec.kind()) {
+            case STATELESS -> encodeTable(spec, combined, errors, last, leftover);
+            case HZ -> encodeHz(spec, combined, errors, state, last);
+            case ISO2022_JP -> encodeIso2022(spec, combined, errors, state, last, leftover);
+            case ISO2022_KR -> encodeIso2022Kr(spec, combined, errors, state, last);
+        };
         storeMode(spec, self, state[0]);
-        return PyBytes.of(encoded);
+        Slots.setAttr(self, "_pending", PyBytes.of(leftover[0] == null
+                ? EMPTY
+                : leftover[0].getBytes(StandardCharsets.UTF_8)));
+        return encoded;
     }
 
     private static PyObject decoderInit(PyObject[] args, String[] kwNames) {
         requireCodec(args[0]);
-        Slots.setAttr(args[0], "errors", incrementalErrors("IncrementalDecoder", args, kwNames));
+        Slots.setAttr(args[0], "_errors", incrementalErrors("IncrementalDecoder", args, kwNames));
         Slots.setAttr(args[0], "_state", PyInt.of(initialState(specOfIncremental(args[0]), false)));
         Slots.setAttr(args[0], "_pending", PyBytes.of(EMPTY));
         return PyNone.INSTANCE;
@@ -442,18 +550,23 @@ final class MultibyteCodecModule {
         boolean last = call[1] != null && Slots.truth(call[1]);
         PyObject self = args[0];
         Spec spec = specOfIncremental(self);
+        return PyStr.of(incrementalDecode(self, spec, octets(call[0]), errorsOf(self), last));
+    }
+
+    /** Decode bytes carried over from earlier calls plus {@code more}; keep the unfinished tail. */
+    private static String incrementalDecode(
+            PyObject self, Spec spec, byte[] more, String errors, boolean last) {
         byte[] pending = pendingOf(self).getValue();
-        byte[] more = octets(call[0]);
         byte[] all = new byte[pending.length + more.length];
         System.arraycopy(pending, 0, all, 0, pending.length);
         System.arraycopy(more, 0, all, pending.length, more.length);
         int[] state = {modeOf(spec, self)};
         StringBuilder text = new StringBuilder(all.length);
-        int cut = decodeInto(spec, all, errorsOf(self), last, state, text);
+        int cut = decodeInto(spec, all, errors, last, state, text);
         storeMode(spec, self, state[0]);
-        Slots.setAttr(self, "_pending",
-                PyBytes.of(cut < 0 ? EMPTY : Arrays.copyOfRange(all, cut, all.length)));
-        return PyStr.of(text.toString());
+        Slots.setAttr(self, "_pending", PyBytes.of(
+                cut < 0 ? EMPTY : Arrays.copyOfRange(all, cut, all.length)));
+        return text.toString();
     }
 
     // --- reading a call's optional arguments -------------------------------------------------
@@ -658,46 +771,54 @@ final class MultibyteCodecModule {
      * <p>{@code iso2022_jp} keeps its current G0 designation in {@code state.c[0]}: {@code 'B'} is
      * ASCII, {@code 'J'} is JIS X 0201 Roman, {@code 'B'|0x80} is JIS X 0208 reached by {@code ESC $ B}
      * and {@code '@'|0x80} the same plane reached by {@code ESC $ @}, and any other byte is the
-     * invalid designation {@code setstate} can install. {@code iso2022_kr} keeps its designation in
-     * {@code state.c[1]} ({@code 'C'|0x80} once {@code ESC $ ) C} has been seen) and its SO/SI shift in
-     * the low bit of {@code state.c[4]}.
+     * invalid designation {@code setstate} can install. {@code iso2022_kr} keeps its two designations
+     * in {@code state.c[0]} (G0) and {@code state.c[1]} (G1), each {@code 'B'} for ASCII or
+     * {@code 'C'|0x80} once KSC 5601 has been designated, and packs its SO/SI shift and its
+     * escape-throughout flag into the two low bits of {@code state.c[4]}.
      */
+    /** The engine's starting mode: every codec starts at zero except the KR designations. */
+    private static int initialMode(Spec spec) {
+        return spec.kind() == Kind.ISO2022_KR ? 0x42 | (0x42 << 8) : 0;
+    }
+
     private static int modeOf(Spec spec, PyObject self) {
         byte[] c = stateBytes(self);
         return switch (spec.kind()) {
-            case STATELESS, ISO2022_JP2 -> 0;
+            case STATELESS -> 0;
             case HZ -> c[0] & 0xff;
             case ISO2022_JP -> {
-                int g0 = c[0] & 0xff;
-                if (g0 == 0x42) {
-                    yield 0;
-                }
-                if (g0 == 0x4a) {
-                    yield 2;
-                }
-                if (g0 == 0xc2) {
-                    yield 1;
-                }
-                if (g0 == 0xc0) {
-                    // `ESC $ @`: the same JIS X 0208 plane, designated the other way. The reference
-                    // keeps the byte it saw, so `getstate` tells the two apart.
-                    yield 4;
-                }
-                yield 3;
+                int g0 = switch (c[0] & 0xff) {
+                    case 0x42 -> 0;   // ESC ( B, ASCII
+                    case 0x4a -> 2;   // ESC ( J, JIS X 0201 Roman
+                    case 0xc2 -> 1;   // ESC $ B, JIS X 0208
+                    case 0xc0 -> 4;   // ESC $ @, the same plane the other way
+                    case 0xc4 -> 5;   // ESC $ ( D, JIS X 0212
+                    case 0xc3 -> 6;   // ESC $ ( C, KSC 5601
+                    case 0xc1 -> 7;   // ESC $ ( A, GB 2312
+                    case 0xcf -> 8;   // ESC $ ( O, JIS X 0213:2000 plane 1
+                    case 0xd1 -> 9;   // ESC $ ( Q, JIS X 0213:2004 plane 1
+                    case 0xd0 -> 10;  // ESC $ ( P, JIS X 0213 plane 2
+                    case 0x49 -> 11;  // ESC ( I, JIS X 0201 Kana
+                    default -> 3;
+                };
+                int g2 = switch (c[1] & 0xff) {
+                    case 0x41 -> 1;   // ESC . A, ISO-8859-1
+                    case 0x46 -> 2;   // ESC . F, ISO-8859-7
+                    case 0x4a -> 3;   // ESC . J, refused when used
+                    default -> 0;     // the default identity half
+                };
+                yield g0 | (g2 << 8);
             }
             case ISO2022_KR -> {
                 int g0 = c[0] & 0xff;
                 int g1 = c[1] & 0xff;
                 int flags = c[4] & 0xff;
-                int mode = 0;
-                if (g0 != 0x42 || (g1 != 0x42 && g1 != 0xc3)) {
-                    mode |= 4;
-                }
-                if (g1 == 0xc3) {
-                    mode |= 1;
-                }
+                int mode = g0 | (g1 << 8);
                 if ((flags & 1) != 0) {
-                    mode |= 2;
+                    mode |= KR_SHIFTED;
+                }
+                if ((flags & 2) != 0) {
+                    mode |= KR_ESCTHROUGH;
                 }
                 yield mode;
             }
@@ -708,7 +829,7 @@ final class MultibyteCodecModule {
     private static void storeMode(Spec spec, PyObject self, int mode) {
         byte[] c = stateBytes(self);
         switch (spec.kind()) {
-            case STATELESS, ISO2022_JP2 -> {
+            case STATELESS -> {
                 return;
             }
             case HZ -> {
@@ -722,26 +843,41 @@ final class MultibyteCodecModule {
                 c[7] = 0;
             }
             case ISO2022_JP -> {
-                c[0] = (byte) switch (mode) {
+                c[0] = (byte) switch (mode & 0xff) {
                     case 1 -> 0xc2;
                     case 2 -> 0x4a;
                     case 3 -> 0xff;
                     case 4 -> 0xc0;
+                    case 5 -> 0xc4;
+                    case 6 -> 0xc3;
+                    case 7 -> 0xc1;
+                    case 8 -> 0xcf;
+                    case 9 -> 0xd1;
+                    case 10 -> 0xd0;
+                    case 11 -> 0x49;
                     default -> 0x42;
                 };
-                // G1 and G2 are left as they were: the reference's init sets both to 'B' for the
-                // decoder and to 'B'/0 for the encoder, and nothing in this codec ever rewrites
-                // them, so `getstate` keeps whichever of the two the instance started with.
+                if ("jp_2".equals(spec.profile())) {
+                    c[1] = (byte) switch (mode >>> 8) {
+                        case 1 -> 0x41;
+                        case 2 -> 0x46;
+                        case 3 -> 0x4a;
+                        default -> 0x42;
+                    };
+                }
+                // For the other profiles G1 and G2 are left as they were: the reference's init sets
+                // both to 'B', and nothing in them ever rewrites the pair, so `getstate` keeps them.
             }
             case ISO2022_KR -> {
-                c[0] = 0x42;
-                c[1] = (byte) ((mode & 1) != 0 ? 0xc3 : 0x42);
-                c[2] = (mode & 4) != 0 ? (byte) 0xff : (byte) 0x42;
+                c[0] = (byte) (mode & 0xff);
+                c[1] = (byte) ((mode >>> 8) & 0xff);
                 c[3] = 0;
-                c[4] = (byte) ((mode & 2) != 0 ? 1 : 0);
+                c[4] = (byte) (((mode & KR_SHIFTED) != 0 ? 1 : 0)
+                        | ((mode & KR_ESCTHROUGH) != 0 ? 2 : 0));
                 c[5] = 0;
                 c[6] = 0;
                 c[7] = 0;
+                // c[2] is G2: neither this codec's encoder nor its decoder ever rewrites it.
             }
         }
         setStateValue(self, packLe(c));
@@ -751,7 +887,7 @@ final class MultibyteCodecModule {
     private static BigInteger initialState(Spec spec, boolean encoder) {
         byte[] c = new byte[8];
         switch (spec.kind()) {
-            case STATELESS, ISO2022_JP2 -> {
+            case STATELESS -> {
             }
             case HZ -> {
             }
@@ -896,82 +1032,32 @@ final class MultibyteCodecModule {
 
     private static byte[] encode(Spec spec, String text, String errors, int[] state, boolean last) {
         return switch (spec.kind()) {
-            case STATELESS -> encodeStateless(spec, text, errors);
+            case STATELESS -> encodeTable(spec, text, errors, last, null);
             case HZ -> encodeHz(spec, text, errors, state, last);
-            case ISO2022_JP -> encodeIso2022Jp(spec, text, errors, state, last);
+            case ISO2022_JP -> encodeIso2022(spec, text, errors, state, last, null);
             case ISO2022_KR -> encodeIso2022Kr(spec, text, errors, state, last);
-            case ISO2022_JP2 -> encodeStreaming(spec, text, errors);
         };
     }
 
-    /**
-     * The flat-table encoders, one code point at a time.
-     *
-     * <p>The reference's CJK encoders answer {@code 1} at the first character they cannot write, so an
-     * error covers exactly one character rather than a run — which is why the walk here hands the handler
-     * a range of one and resumes where the handler says.
-     */
-    private static byte[] encodeStateless(Spec spec, String text, String errors) {
-        Charset charset = Charset.forName(spec.charset());
-        CharsetEncoder probe = charset.newEncoder();
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        StringBuilder run = new StringBuilder();
-        int at = 0;
-        while (at < text.length()) {
-            int codePoint = text.codePointAt(at);
-            int width = Character.charCount(codePoint);
-            String one = text.substring(at, at + width);
-            if (probe.canEncode(one)) {
-                run.append(one);
-                at += width;
-                continue;
-            }
-            flushRun(run, charset, out);
-            EncodeReply reply = encodeError(spec, text, at, at + width, errors, charset);
-            if (reply.text() != null) {
-                byte[] bytes = encodeQuietly(reply.text(), charset);
-                out.write(bytes, 0, bytes.length);
-            } else {
-                out.write(reply.raw(), 0, reply.raw().length);
-            }
-            at = reply.resume();
-        }
-        flushRun(run, charset, out);
-        return out.toByteArray();
-    }
-
-    private static void flushRun(StringBuilder run, Charset charset, ByteArrayOutputStream out) {
-        if (run.length() == 0) {
-            return;
-        }
-        byte[] bytes = run.toString().getBytes(charset);
-        out.write(bytes, 0, bytes.length);
-        run.setLength(0);
-    }
-
-    private static byte[] encodeQuietly(String text, Charset charset) {
-        return text.getBytes(charset);
-    }
-
-    /** {@code hz}: ASCII outside {@code ~{...~}}, GB2312 in two-byte pairs between them. */
+    /** {@code hz}: ASCII outside {@code ~{...~}}, GB 2312 in seven-bit pairs between them. */
     private static byte[] encodeHz(Spec spec, String text, String errors, int[] state, boolean last) {
-        Charset gb = Charset.forName("GB2312");
-        CharsetEncoder probe = gb.newEncoder();
+        CjkTables.Codec gb = CjkTables.get("gb2312");
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         boolean[] gbMode = {state[0] == 1};
         int at = 0;
         while (at < text.length()) {
             int codePoint = text.codePointAt(at);
             int width = Character.charCount(codePoint);
-            String one = text.substring(at, at + width);
-            if (codePoint < 0x80 || probe.canEncode(one)) {
-                hzPut(out, one, gbMode, gb, probe);
+            byte[] bytes = gb.encode(codePoint);
+            boolean usable = codePoint < 0x80 || (bytes != null && bytes.length == 2);
+            if (usable) {
+                hzPut(out, text.substring(at, at + width), gbMode, gb);
                 at += width;
                 continue;
             }
-            EncodeReply reply = encodeError(spec, text, at, at + width, errors, gb);
+            EncodeReply reply = encodeError(spec, text, at, at + width, errors, null);
             if (reply.text() != null) {
-                hzPut(out, reply.text(), gbMode, gb, probe);
+                hzPut(out, reply.text(), gbMode, gb);
             } else {
                 out.write(reply.raw(), 0, reply.raw().length);
             }
@@ -987,11 +1073,10 @@ final class MultibyteCodecModule {
     }
 
     private static void hzPut(
-            ByteArrayOutputStream out, String text, boolean[] gbMode, Charset gb, CharsetEncoder probe) {
+            ByteArrayOutputStream out, String text, boolean[] gbMode, CjkTables.Codec gb) {
         for (int at = 0; at < text.length(); ) {
             int codePoint = text.codePointAt(at);
             int width = Character.charCount(codePoint);
-            String one = text.substring(at, at + width);
             if (codePoint < 0x80) {
                 if (gbMode[0]) {
                     out.write('~');
@@ -1002,82 +1087,17 @@ final class MultibyteCodecModule {
                     out.write('~');
                 }
                 out.write(codePoint);
-            } else if (probe.canEncode(one)) {
-                if (!gbMode[0]) {
-                    out.write('~');
-                    out.write('{');
-                    gbMode[0] = true;
-                }
-                byte[] bytes = one.getBytes(gb);
-                // HZ carries GB2312 in seven bits: each octet is the GB2312 octet minus 0x80.
-                out.write((bytes[0] & 0xff) - 0x80);
-                out.write((bytes[1] & 0xff) - 0x80);
             } else {
-                out.write('?');
-            }
-            at += width;
-        }
-    }
-
-    /**
-     * {@code iso2022_jp}: ASCII, JIS X 0201 Roman and JIS X 0208, with {@code ESC ( B} / {@code
-     * ESC ( J} / {@code ESC $ B} between them.
-     */
-    private static byte[] encodeIso2022Jp(Spec spec, String text, String errors, int[] state, boolean last) {
-        Charset euc = Charset.forName("EUC-JP");
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        int[] g0 = {state[0]};
-        int at = 0;
-        while (at < text.length()) {
-            int codePoint = text.codePointAt(at);
-            int width = Character.charCount(codePoint);
-            String one = text.substring(at, at + width);
-            if (codePoint < 0x80 || codePoint == 0xa5 || codePoint == 0x203e
-                    || jisBytes(one, euc) != null) {
-                jpPut(out, one, g0, euc);
-                at += width;
-                continue;
-            }
-            EncodeReply reply = encodeError(spec, text, at, at + width, errors, euc);
-            if (reply.text() != null) {
-                jpPut(out, reply.text(), g0, euc);
-            } else {
-                out.write(reply.raw(), 0, reply.raw().length);
-            }
-            at = reply.resume();
-        }
-        if (g0[0] != 0 && last) {
-            jpDesignate(out, 0, g0);
-        }
-        state[0] = g0[0];
-        return out.toByteArray();
-    }
-
-    /** The two JIS X 0208 bytes of one character, or null when the character is not in that set. */
-    private static byte[] jisBytes(String one, Charset euc) {
-        byte[] bytes = one.getBytes(euc);
-        return bytes.length == 2 && (bytes[0] & 0xff) >= 0xa1 ? bytes : null;
-    }
-
-    private static void jpPut(ByteArrayOutputStream out, String text, int[] g0, Charset euc) {
-        for (int at = 0; at < text.length(); ) {
-            int codePoint = text.codePointAt(at);
-            int width = Character.charCount(codePoint);
-            String one = text.substring(at, at + width);
-            if (codePoint == 0xa5 || codePoint == 0x203e) {
-                // JIS X 0201 Roman: the two graphics that differ from ASCII, which the reference
-                // reaches through its own designation rather than through ISO 8859-1.
-                jpDesignate(out, 2, g0);
-                out.write(codePoint == 0xa5 ? 0x5c : 0x7e);
-            } else if (codePoint < 0x80) {
-                jpDesignate(out, 0, g0);
-                out.write(codePoint);
-            } else {
-                byte[] bytes = jisBytes(one, euc);
-                if (bytes == null) {
+                byte[] bytes = gb.encode(codePoint);
+                if (bytes == null || bytes.length != 2) {
                     out.write('?');
                 } else {
-                    jpDesignate(out, 1, g0);
+                    if (!gbMode[0]) {
+                        out.write('~');
+                        out.write('{');
+                        gbMode[0] = true;
+                    }
+                    // HZ carries GB 2312 in seven bits: each octet is the GB 2312 octet minus 0x80.
                     out.write((bytes[0] & 0xff) - 0x80);
                     out.write((bytes[1] & 0xff) - 0x80);
                 }
@@ -1086,52 +1106,24 @@ final class MultibyteCodecModule {
         }
     }
 
-    /** Move G0 to {@code want}, writing the escape only when the state is not already there. */
-    private static void jpDesignate(ByteArrayOutputStream out, int want, int[] g0) {
-        if (g0[0] == want) {
-            return;
-        }
-        switch (want) {
-            case 0 -> {
-                out.write(0x1b);
-                out.write('(');
-                out.write('B');
-            }
-            case 1 -> {
-                out.write(0x1b);
-                out.write('$');
-                out.write('B');
-            }
-            case 2 -> {
-                out.write(0x1b);
-                out.write('(');
-                out.write('J');
-            }
-            default -> {
-                return;
-            }
-        }
-        g0[0] = want;
-    }
-
     /** {@code iso2022_kr}: ASCII, and KSC 5601 designated once and shifted in with SO/SI. */
     private static byte[] encodeIso2022Kr(Spec spec, String text, String errors, int[] state, boolean last) {
-        Charset euc = Charset.forName("EUC-KR");
+        CjkTables.Codec euc = CjkTables.get("euc_kr");
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        boolean[] designated = {(state[0] & 1) != 0};
-        boolean[] shifted = {(state[0] & 2) != 0};
+        boolean[] designated = {((state[0] >>> 8) & 0xff) == 0xc3};
+        boolean[] shifted = {(state[0] & KR_SHIFTED) != 0};
         int at = 0;
         while (at < text.length()) {
             int codePoint = text.codePointAt(at);
             int width = Character.charCount(codePoint);
             String one = text.substring(at, at + width);
-            byte[] bytes = codePoint < 0x80 ? null : krBytes(one, euc);
+            byte[] bytes = codePoint < 0x80 ? null : krBytes(codePoint, euc);
             if (codePoint < 0x80 || bytes != null) {
                 krPut(out, one, designated, shifted, euc);
                 at += width;
                 continue;
             }
-            EncodeReply reply = encodeError(spec, text, at, at + width, errors, euc);
+            EncodeReply reply = encodeError(spec, text, at, at + width, errors, null);
             if (reply.text() != null) {
                 krPut(out, reply.text(), designated, shifted, euc);
             } else {
@@ -1143,13 +1135,13 @@ final class MultibyteCodecModule {
             out.write(0x0f);
             shifted[0] = false;
         }
-        state[0] = (designated[0] ? 1 : 0) | (shifted[0] ? 2 : 0);
+        state[0] = 0x42 | ((designated[0] ? 0xc3 : 0x42) << 8) | (shifted[0] ? KR_SHIFTED : 0);
         return out.toByteArray();
     }
 
-    private static byte[] krBytes(String one, Charset euc) {
-        byte[] bytes = one.getBytes(euc);
-        return bytes.length == 2 && (bytes[0] & 0xff) >= 0xa1 ? bytes : null;
+    private static byte[] krBytes(int codePoint, CjkTables.Codec euc) {
+        byte[] bytes = euc.encode(codePoint);
+        return bytes != null && bytes.length == 2 && (bytes[0] & 0xff) >= 0xa1 ? bytes : null;
     }
 
     private static void krPut(
@@ -1157,11 +1149,10 @@ final class MultibyteCodecModule {
             String text,
             boolean[] designated,
             boolean[] shifted,
-            Charset euc) {
+            CjkTables.Codec euc) {
         for (int at = 0; at < text.length(); ) {
             int codePoint = text.codePointAt(at);
             int width = Character.charCount(codePoint);
-            String one = text.substring(at, at + width);
             if (codePoint < 0x80) {
                 if (shifted[0]) {
                     out.write(0x0f);
@@ -1169,7 +1160,7 @@ final class MultibyteCodecModule {
                 }
                 out.write(codePoint);
             } else {
-                byte[] bytes = krBytes(one, euc);
+                byte[] bytes = krBytes(codePoint, euc);
                 if (bytes == null) {
                     out.write('?');
                 } else {
@@ -1189,92 +1180,6 @@ final class MultibyteCodecModule {
                 }
             }
             at += width;
-        }
-    }
-
-    /** {@code iso2022_jp_2}: delegated to the JDK's own encoder, one call per whole string. */
-    private static byte[] encodeStreaming(Spec spec, String text, String errors) {
-        Charset charset = Charset.forName(spec.charset());
-        CharsetEncoder probe = charset.newEncoder();
-        CharsetEncoder encoder = charset.newEncoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT);
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        StringBuilder run = new StringBuilder();
-        int at = 0;
-        while (at < text.length()) {
-            int codePoint = text.codePointAt(at);
-            int width = Character.charCount(codePoint);
-            String one = text.substring(at, at + width);
-            if (probe.canEncode(one)) {
-                run.append(one);
-                at += width;
-                continue;
-            }
-            feed(encoder, run, out);
-            run.setLength(0);
-            EncodeReply reply = encodeError(spec, text, at, at + width, errors, charset);
-            if (reply.text() != null) {
-                feed(encoder, new StringBuilder(reply.text()), out);
-            } else {
-                out.write(reply.raw(), 0, reply.raw().length);
-            }
-            at = reply.resume();
-        }
-        feed(encoder, run, out);
-        finishEncoder(encoder, out);
-        return out.toByteArray();
-    }
-
-    private static void finishEncoder(CharsetEncoder encoder, ByteArrayOutputStream out) {
-        while (true) {
-            ByteBuffer buffer = ByteBuffer.allocate(64);
-            CoderResult result = encoder.encode(CharBuffer.allocate(0), buffer, true);
-            buffer.flip();
-            byte[] chunk = new byte[buffer.remaining()];
-            buffer.get(chunk);
-            out.write(chunk, 0, chunk.length);
-            if (!result.isOverflow()) {
-                break;
-            }
-        }
-        flushEncoder(encoder, out);
-    }
-
-    private static void feed(
-            CharsetEncoder encoder, CharSequence text, ByteArrayOutputStream out) {
-        if (text.length() == 0) {
-            return;
-        }
-        CharBuffer in = CharBuffer.wrap(text);
-        while (true) {
-            ByteBuffer buffer = ByteBuffer.allocate(Math.max(32, in.remaining() * 8 + 32));
-            CoderResult result = encoder.encode(in, buffer, false);
-            buffer.flip();
-            byte[] chunk = new byte[buffer.remaining()];
-            buffer.get(chunk);
-            out.write(chunk, 0, chunk.length);
-            if (result.isUnderflow()) {
-                return;
-            }
-            if (!result.isOverflow()) {
-                encoder.reset();
-                return;
-            }
-        }
-    }
-
-    private static void flushEncoder(CharsetEncoder encoder, ByteArrayOutputStream out) {
-        while (true) {
-            ByteBuffer buffer = ByteBuffer.allocate(64);
-            CoderResult result = encoder.flush(buffer);
-            buffer.flip();
-            byte[] chunk = new byte[buffer.remaining()];
-            buffer.get(chunk);
-            out.write(chunk, 0, chunk.length);
-            if (!result.isOverflow()) {
-                return;
-            }
         }
     }
 
@@ -1316,29 +1221,69 @@ final class MultibyteCodecModule {
         return switch (spec.kind()) {
             case STATELESS -> decodeStateless(spec, data, errors, last, text);
             case HZ -> decodeHz(spec, data, errors, last, state, text);
-            case ISO2022_JP -> decodeIso2022Jp(spec, data, errors, last, state, text);
+            case ISO2022_JP -> decodeIso2022(spec, data, errors, last, state, text);
             case ISO2022_KR -> decodeIso2022Kr(spec, data, errors, last, state, text);
-            case ISO2022_JP2 -> decodeStreaming(spec, data, errors, last, text);
         };
     }
 
     private static int decodeStateless(
             Spec spec, byte[] data, String errors, boolean last, StringBuilder text) {
-        Charset charset = Charset.forName(spec.charset());
+        CjkTables.Codec codec = CjkTables.get(spec.name());
         int size = data.length;
         int at = 0;
         while (at < size) {
             int octet = data[at] & 0xff;
-            int need = unitLength(spec.name(), data, at, size);
-            if (need == 0) {
-                String one = decodeExact(charset, data, at, 1);
-                if (one != null) {
-                    text.append(one);
-                    at += 1;
+            if ("euc_kr".equals(spec.name()) && octet == 0xa4 && size - at >= 2
+                    && (data[at + 1] & 0xff) == 0xd4) {
+                // KS X 1001:1998's make-up sequence for a syllable outside the coded set:
+                // A4 D4 A4 <choseong> A4 <jungseong> A4 <jongseong>.
+                if (size - at < 8) {
+                    if (!last) {
+                        return at;
+                    }
+                    at = decodeError(spec, data, at, size,
+                            "incomplete multibyte sequence", errors, text);
                     continue;
                 }
-                at = decodeError(spec, data, at, at + 1, "illegal multibyte sequence", errors, text);
+                String made = eucKrMakeup(data, at);
+                if (made == null) {
+                    at = decodeError(spec, data, at, at + 1,
+                            "illegal multibyte sequence", errors, text);
+                } else {
+                    text.append(made);
+                    at += 8;
+                }
                 continue;
+            }
+            if (codec.isSingle(octet)) {
+                String one = codec.decode(data, at, 1);
+                text.append(one);
+                at += 1;
+                continue;
+            }
+            int need = codec.isThree(octet) ? 3 : 2;
+            if (codec.isGbLead(octet)) {
+                // GB18030's four-byte form: a lead octet followed by a digit octet.
+                if (size - at >= 2 && (data[at + 1] & 0xff) >= 0x30
+                        && (data[at + 1] & 0xff) <= 0x39) {
+                    if (size - at < 4) {
+                        if (!last) {
+                            return at;
+                        }
+                        at = decodeError(spec, data, at, size,
+                                "incomplete multibyte sequence", errors, text);
+                        continue;
+                    }
+                    String one = codec.gbDecode(data, at);
+                    if (one != null) {
+                        text.append(one);
+                        at += 4;
+                    } else {
+                        at = decodeError(spec, data, at, at + 1,
+                                "illegal multibyte sequence", errors, text);
+                    }
+                    continue;
+                }
             }
             if (size - at < need) {
                 if (!last) {
@@ -1347,73 +1292,65 @@ final class MultibyteCodecModule {
                 at = decodeError(spec, data, at, size, "incomplete multibyte sequence", errors, text);
                 continue;
             }
-            String one = decodeExact(charset, data, at, need);
+            String one = codec.decode(data, at, need);
             if (one != null) {
                 text.append(one);
                 at += need;
-                continue;
+            } else {
+                at = decodeError(spec, data, at, at + 1, "illegal multibyte sequence", errors, text);
             }
-            at = decodeError(spec, data, at, at + 1, "illegal multibyte sequence", errors, text);
         }
         return -1;
     }
 
+    /** {@code hz} decoding: ASCII, {@code ~{...~}} GB mode, {@code ~~} for a literal tilde. */
     /**
-     * How many octets the sequence starting at {@code at} wants: 0 for a character that stands alone,
-     * otherwise the width of its lead — with the three shapes that are not simply two.
-     *
-     * <p>A high octet that no table starts is still given width 2, because the reference's decoders test
-     * the remaining length before they test the octet, so a lone illegal octet at the end of the input is
-     * reported as {@code incomplete} rather than {@code illegal}.
+     * KS X 1001's syllable make-up sequence, the four 0xA4-led pairs the reference's {@code euc_kr}
+     * decoder accepts for Hangul syllables the coded set itself does not carry.
      */
-    private static int unitLength(String codec, byte[] data, int at, int size) {
-        int octet = data[at] & 0xff;
-        if (octet < 0x80) {
-            return 0;
-        }
-        switch (codec) {
-            case "shift_jis":
-                if (octet >= 0xa1 && octet <= 0xdf) {
-                    return 0;
-                }
-                if (octet == 0x80 || octet == 0xa0 || octet >= 0xfd) {
-                    return 1;
-                }
-                return 2;
-            case "cp932":
-                if (octet == 0x80 || octet == 0xa0 || (octet >= 0xa1 && octet <= 0xdf) || octet >= 0xfd) {
-                    return 0;
-                }
-                return 2;
-            case "euc_jp":
-                return octet == 0x8f ? 3 : 2;
-            case "gb18030":
-                if (at + 1 < size && data[at + 1] >= 0x30 && data[at + 1] <= 0x39) {
-                    return 4;
-                }
-                return 2;
-            default:
-                return 2;
-        }
-    }
-
-    /** One sequence through the JDK's decoder, or null when it does not decode. */
-    private static String decodeExact(Charset charset, byte[] data, int at, int length) {
-        CharsetDecoder decoder = charset.newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT);
-        try {
-            CharBuffer decoded = decoder.decode(ByteBuffer.wrap(data, at, length));
-            return decoded.toString();
-        } catch (CharacterCodingException refused) {
+    private static String eucKrMakeup(byte[] data, int at) {
+        if ((data[at + 2] & 0xff) != 0xa4
+                || (data[at + 4] & 0xff) != 0xa4
+                || (data[at + 6] & 0xff) != 0xa4) {
             return null;
         }
+        int cho = makeUpIndex(EUCKR_CHOSEONG, data[at + 3] & 0xff);
+        int jungByte = data[at + 5] & 0xff;
+        int jung = jungByte >= 0xbf && jungByte <= 0xd3 ? jungByte - 0xbf : -1;
+        int jong;
+        if ((data[at + 7] & 0xff) == 0xd4) {
+            jong = 0;
+        } else {
+            jong = makeUpIndex(EUCKR_JONGSEONG, data[at + 7] & 0xff);
+        }
+        if (cho < 0 || jung < 0 || jong < 0) {
+            return null;
+        }
+        return new String(Character.toChars(0xac00 + cho * 588 + jung * 28 + jong));
     }
 
-    /** {@code hz} decoding: ASCII, {@code ~{...~}} GB mode, {@code ~~} for a literal tilde. */
+    private static int makeUpIndex(int[] table, int octet) {
+        if (octet < 0xa1 || octet > 0xbe || table[octet - 0xa1] < 0) {
+            return -1;
+        }
+        return table[octet - 0xa1];
+    }
+
+    /** {@code cgk2u_choseong}, indexed by {@code octet - 0xA1}. */
+    private static final int[] EUCKR_CHOSEONG = {
+        0, 1, -1, 2, -1, -1, 3, 4, 5, -1, -1, -1, -1, -1, -1, -1,
+        6, 7, 8, -1, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
+    };
+
+    /** {@code cgk2u_jongseong}, indexed by {@code octet - 0xA1}. */
+    private static final int[] EUCKR_JONGSEONG = {
+        1, 2, 3, 4, 5, 6, 7, -1, 8, 9, 10, 11, 12, 13, 14, 15,
+        16, 17, -1, 18, 19, 20, 21, 22, -1, 23, 24, 25, 26, 27,
+    };
+
     private static int decodeHz(
             Spec spec, byte[] data, String errors, boolean last, int[] state, StringBuilder text) {
-        Charset gb = Charset.forName("GB2312");
+        CjkTables.Codec gb = CjkTables.get("gb2312");
         boolean gbMode = state[0] == 1;
         int size = data.length;
         int at = 0;
@@ -1429,6 +1366,17 @@ final class MultibyteCodecModule {
                     continue;
                 }
                 int next = data[at + 1] & 0xff;
+                if (gbMode) {
+                    // Inside the shifted state only `~}` is a sequence; `~~`, `~\n` and nested `~{`
+                    // are refused as one illegal octet, the tilde.
+                    if (next == '}') {
+                        gbMode = false;
+                        at += 2;
+                    } else {
+                        at = decodeError(spec, data, at, at + 1, "illegal multibyte sequence", errors, text);
+                    }
+                    continue;
+                }
                 if (next == '~') {
                     text.append('~');
                     at += 2;
@@ -1436,9 +1384,6 @@ final class MultibyteCodecModule {
                     at += 2;
                 } else if (next == '{') {
                     gbMode = true;
-                    at += 2;
-                } else if (next == '}') {
-                    gbMode = false;
                     at += 2;
                 } else {
                     at = decodeError(spec, data, at, at + 1, "illegal multibyte sequence", errors, text);
@@ -1467,7 +1412,7 @@ final class MultibyteCodecModule {
             int second = data[at + 1] & 0xff;
             if (first >= 0x21 && first <= 0x7e && second >= 0x21 && second <= 0x7e) {
                 byte[] pair = {(byte) (first + 0x80), (byte) (second + 0x80)};
-                one = decodeExact(gb, pair, 0, 2);
+                one = gb.decode(pair, 0, 2);
             }
             if (one != null) {
                 text.append(one);
@@ -1480,159 +1425,132 @@ final class MultibyteCodecModule {
         return -1;
     }
 
-    /** {@code iso2022_jp} decoding: ASCII, JIS X 0201 Roman and JIS X 0208, and the escapes between. */
-    private static int decodeIso2022Jp(
-            Spec spec, byte[] data, String errors, boolean last, int[] state, StringBuilder text) {
-        Charset euc = Charset.forName("EUC-JP");
-        int mode = state[0];
-        int size = data.length;
-        int at = 0;
-        while (at < size) {
-            int octet = data[at] & 0xff;
-            if (octet == 0x1b) {
-                if (at + 1 >= size) {
-                    if (!last) {
-                        state[0] = mode;
-                        return at;
-                    }
-                    at = decodeError(spec, data, at, size, "incomplete multibyte sequence", errors, text);
-                    continue;
-                }
-                int second = data[at + 1] & 0xff;
-                int third = at + 2 < size ? data[at + 2] & 0xff : -1;
-                if (second == '$') {
-                    if (third < 0) {
-                        if (!last) {
-                            state[0] = mode;
-                            return at;
-                        }
-                        at = decodeError(
-                                spec, data, at, size, "incomplete multibyte sequence", errors, text);
-                        continue;
-                    }
-                    if (third == 'B' || third == '@') {
-                        // `ESC $ B` and `ESC $ @` name the same plane; the byte seen is what the
-                        // state keeps, which is how the reference reports them differently.
-                        mode = third == 'B' ? 1 : 4;
-                        at += 3;
-                    } else {
-                        at = decodeError(
-                                spec, data, at, at + 1, "illegal multibyte sequence", errors, text);
-                    }
-                    continue;
-                }
-                if (second == '(') {
-                    if (third < 0) {
-                        if (!last) {
-                            state[0] = mode;
-                            return at;
-                        }
-                        at = decodeError(
-                                spec, data, at, size, "incomplete multibyte sequence", errors, text);
-                        continue;
-                    }
-                    if (third == 'B') {
-                        mode = 0;
-                        at += 3;
-                    } else if (third == 'J') {
-                        mode = 2;
-                        at += 3;
-                    } else {
-                        at = decodeError(
-                                spec, data, at, at + 1, "illegal multibyte sequence", errors, text);
-                    }
-                    continue;
-                }
-                at = decodeError(spec, data, at, at + 1, "illegal multibyte sequence", errors, text);
-                continue;
-            }
-            if (mode == 3) {
-                // A designation `setstate` installed that names no charset: every graphic octet is
-                // refused one by one, which is what the reference's own decoder does with it.
-                at = decodeError(spec, data, at, at + 1, "illegal multibyte sequence", errors, text);
-                continue;
-            }
-            if (mode == 1 || mode == 4) {
-                if (size - at < 2) {
-                    if (!last) {
-                        state[0] = mode;
-                        return at;
-                    }
-                    at = decodeError(spec, data, at, size, "incomplete multibyte sequence", errors, text);
-                    continue;
-                }
-                int first = octet;
-                int second = data[at + 1] & 0xff;
-                if (first >= 0x21 && first <= 0x7e && second >= 0x21 && second <= 0x7e) {
-                    byte[] pair = {(byte) (first + 0x80), (byte) (second + 0x80)};
-                    String one = decodeExact(euc, pair, 0, 2);
-                    if (one != null) {
-                        text.append(one);
-                        at += 2;
-                        continue;
-                    }
-                }
-                at = decodeError(spec, data, at, at + 1, "illegal multibyte sequence", errors, text);
-                continue;
-            }
-            if (octet >= 0x80) {
-                at = decodeError(spec, data, at, at + 1, "illegal multibyte sequence", errors, text);
-                continue;
-            }
-            if (mode == 2) {
-                if (octet == 0x5c) {
-                    text.append('\u00a5');
-                } else if (octet == 0x7e) {
-                    text.append('\u203e');
-                } else {
-                    text.append((char) octet);
-                }
-            } else {
-                text.append((char) octet);
-            }
-            at += 1;
-        }
-        state[0] = mode;
-        return -1;
+    /** The escape sequence length the reference scans for before giving up: {@code MAX_ESCSEQLEN}. */
+    private static final int MAX_ESCSEQLEN = 16;
+
+    /** Whether an octet ends an escape sequence: {@code A-Z} or {@code @}. */
+    private static boolean isEscEnd(int octet) {
+        return (octet >= 'A' && octet <= 'Z') || octet == '@';
     }
 
-    /** {@code iso2022_kr} decoding: 7-bit KSC 5601 shifts, with {@code ESC $ ) C} designating it. */
+    /** Whether an octet can open a CJK ISO-2022 escape sequence, as {@code IS_ISO2022ESC}. */
+    private static boolean isIso2022Header(int octet) {
+        return octet == '(' || octet == ')' || octet == '$' || octet == '.' || octet == '&';
+    }
+
+    /** The state bits {@code iso2022_kr} packs alongside its two designations. */
+    private static final int KR_SHIFTED = 1 << 16;
+    private static final int KR_ESCTHROUGH = 1 << 17;
+
+    /**
+     * {@code iso2022_kr} decoding: 7-bit KSC 5601, designated into G0 or G1 and shifted in with
+     * SO/SI. The escape walk, the byte classes and the error spans follow {@code iso2022processesc}
+     * in the reference: an escape runs up to the first {@code A-Z}/{@code @}, a truncated one waits
+     * for more input (or is one incomplete error when final), and an octet after ESC that cannot
+     * begin an escape is the ESC itself, with following bytes passed through as Latin-1 until an
+     * escape terminator shows up.
+     */
     private static int decodeIso2022Kr(
             Spec spec, byte[] data, String errors, boolean last, int[] state, StringBuilder text) {
-        Charset euc = Charset.forName("EUC-KR");
-        boolean designated = (state[0] & 1) != 0;
-        boolean shifted = (state[0] & 2) != 0;
-        boolean invalid = (state[0] & 4) != 0;
+        CjkTables.Codec euc = CjkTables.get("euc_kr");
+        int g0 = state[0] & 0xff;
+        int g1 = (state[0] >>> 8) & 0xff;
+        boolean shifted = (state[0] & KR_SHIFTED) != 0;
+        boolean through = (state[0] & KR_ESCTHROUGH) != 0;
         int size = data.length;
         int at = 0;
         while (at < size) {
             int octet = data[at] & 0xff;
+            if (through) {
+                text.append((char) octet);
+                at += 1;
+                if (isEscEnd(octet)) {
+                    through = false;
+                }
+                continue;
+            }
             if (octet == 0x1b) {
-                if (size - at < 2) {
+                int start = at;
+                if (start + 1 >= size) {
                     if (!last) {
-                        state[0] = (designated ? 1 : 0) | (shifted ? 2 : 0);
-                        return at;
+                        state[0] = g0 | (g1 << 8) | (shifted ? KR_SHIFTED : 0)
+                                | (through ? KR_ESCTHROUGH : 0);
+                        return start;
                     }
-                    at = decodeError(spec, data, at, size, "incomplete multibyte sequence", errors, text);
+                    at = decodeError(spec, data, at, size,
+                            "incomplete multibyte sequence", errors, text);
                     continue;
                 }
-                if (data[at + 1] == '$') {
-                    if (size - at < 4) {
-                        if (!last) {
-                            state[0] = (designated ? 1 : 0) | (shifted ? 2 : 0);
-                            return at;
-                        }
-                        at = decodeError(
-                                spec, data, at, size, "incomplete multibyte sequence", errors, text);
-                        continue;
+                int second = data[start + 1] & 0xff;
+                if (!isIso2022Header(second)) {
+                    // Not an ISO-2022 escape: the ESC stands alone and the octets after it are
+                    // passed through as they are until an escape terminator.
+                    text.append('\u001b');
+                    through = true;
+                    at += 1;
+                    continue;
+                }
+                int escLen = 0;
+                boolean truncated = false;
+                for (int i = 1; i < MAX_ESCSEQLEN; i++) {
+                    if (start + i >= size) {
+                        truncated = true;
+                        break;
                     }
-                    if (data[at + 2] == ')' && data[at + 3] == 'C') {
-                        designated = true;
-                        at += 4;
-                        continue;
+                    if (isEscEnd(data[start + i] & 0xff)) {
+                        escLen = i + 1;
+                        break;
                     }
                 }
-                at = decodeError(spec, data, at, at + 1, "illegal multibyte sequence", errors, text);
+                if (truncated) {
+                    if (!last) {
+                        state[0] = g0 | (g1 << 8) | (shifted ? KR_SHIFTED : 0)
+                                | (through ? KR_ESCTHROUGH : 0);
+                        return start;
+                    }
+                    at = decodeError(spec, data, at, size,
+                            "incomplete multibyte sequence", errors, text);
+                    continue;
+                }
+                if (escLen == 0) {
+                    at = decodeError(spec, data, at, at + 1,
+                            "illegal multibyte sequence", errors, text);
+                    continue;
+                }
+                int charset = -1;
+                int designation = -1;
+                if (escLen == 3) {
+                    if (second == '$') {
+                        charset = (data[start + 2] & 0xff) | 0x80;
+                        designation = 0;
+                    } else {
+                        charset = data[start + 2] & 0xff;
+                        if (second == '(') {
+                            designation = 0;
+                        } else if (second == ')') {
+                            designation = 1;
+                        }
+                    }
+                } else if (escLen == 4 && second == '$') {
+                    int third = data[start + 2] & 0xff;
+                    charset = (data[start + 3] & 0xff) | 0x80;
+                    if (third == '(') {
+                        designation = 0;
+                    } else if (third == ')') {
+                        designation = 1;
+                    }
+                }
+                if (designation < 0 || (charset != 0x42 && charset != 0xc3)) {
+                    at = decodeError(spec, data, at, at + escLen,
+                            "illegal multibyte sequence", errors, text);
+                    continue;
+                }
+                if (designation == 0) {
+                    g0 = charset;
+                } else {
+                    g1 = charset;
+                }
+                at += escLen;
                 continue;
             }
             if (octet == 0x0e) {
@@ -1645,80 +1563,60 @@ final class MultibyteCodecModule {
                 at += 1;
                 continue;
             }
-            if (invalid) {
-                at = decodeError(spec, data, at, at + 1, "illegal multibyte sequence", errors, text);
+            if (octet == '\n') {
+                shifted = false;
+                text.append('\n');
+                at += 1;
                 continue;
             }
-            if (!shifted) {
-                if (octet < 0x80) {
+            if (octet < 0x20) {
+                text.append((char) octet);
+                at += 1;
+                continue;
+            }
+            if (octet >= 0x80) {
+                at = decodeError(spec, data, at, at + 1,
+                        "illegal multibyte sequence", errors, text);
+                continue;
+            }
+            int charset = shifted ? g1 : g0;
+            if (charset != 0xc3) {
+                if (charset == 0x42) {
                     text.append((char) octet);
                     at += 1;
                 } else {
-                    at = decodeError(spec, data, at, at + 1, "illegal multibyte sequence", errors, text);
+                    at = decodeError(spec, data, at, at + 1,
+                            "illegal multibyte sequence", errors, text);
                 }
                 continue;
             }
             if (size - at < 2) {
                 if (!last) {
-                    state[0] = (designated ? 1 : 0) | (shifted ? 2 : 0);
+                    state[0] = g0 | (g1 << 8) | (shifted ? KR_SHIFTED : 0)
+                            | (through ? KR_ESCTHROUGH : 0);
                     return at;
                 }
-                at = decodeError(spec, data, at, size, "incomplete multibyte sequence", errors, text);
+                at = decodeError(spec, data, at, size,
+                        "incomplete multibyte sequence", errors, text);
                 continue;
             }
             int first = octet;
-            int second = data[at + 1] & 0xff;
-            if (first >= 0x21 && first <= 0x7e && second >= 0x21 && second <= 0x7e) {
-                byte[] pair = {(byte) (first + 0x80), (byte) (second + 0x80)};
-                String one = decodeExact(euc, pair, 0, 2);
-                if (one != null) {
-                    text.append(one);
-                    at += 2;
-                    continue;
-                }
+            int pairSecond = data[at + 1] & 0xff;
+            String one = null;
+            if (first >= 0x21 && first <= 0x7e && pairSecond >= 0x21 && pairSecond <= 0x7e) {
+                byte[] pair = {(byte) (first + 0x80), (byte) (pairSecond + 0x80)};
+                one = euc.decode(pair, 0, 2);
             }
-            at = decodeError(spec, data, at, at + 1, "illegal multibyte sequence", errors, text);
+            if (one != null) {
+                text.append(one);
+                at += 2;
+            } else {
+                at = decodeError(spec, data, at, at + 2,
+                        "illegal multibyte sequence", errors, text);
+            }
         }
-        state[0] = (designated ? 1 : 0) | (shifted ? 2 : 0);
+        state[0] = g0 | (g1 << 8) | (shifted ? KR_SHIFTED : 0) | (through ? KR_ESCTHROUGH : 0);
         return -1;
-    }
-
-    /** {@code iso2022_jp_2}: delegated to the JDK's own decoder. */
-    private static int decodeStreaming(
-            Spec spec, byte[] data, String errors, boolean last, StringBuilder text) {
-        Charset charset = Charset.forName(spec.charset());
-        CharsetDecoder decoder = charset.newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT);
-        ByteBuffer in = ByteBuffer.wrap(data);
-        while (true) {
-            CharBuffer buffer = CharBuffer.allocate(Math.max(32, in.remaining() * 2 + 32));
-            CoderResult result = decoder.decode(in, buffer, last);
-            buffer.flip();
-            text.append(buffer);
-            if (result.isUnderflow()) {
-                if (last) {
-                    while (true) {
-                        CharBuffer tail = CharBuffer.allocate(16);
-                        CoderResult flushed = decoder.flush(tail);
-                        tail.flip();
-                        text.append(tail);
-                        if (!flushed.isOverflow()) {
-                            break;
-                        }
-                    }
-                }
-                break;
-            }
-            if (result.isOverflow()) {
-                continue;
-            }
-            int start = in.position();
-            int resume = decodeError(spec, data, start, Math.min(start + 1, data.length),
-                    "illegal multibyte sequence", errors, text);
-            in.position(resume);
-        }
-        return !last && in.hasRemaining() ? in.position() : -1;
     }
 
     /**
@@ -1765,5 +1663,633 @@ final class MultibyteCodecModule {
             throw Slots.indexError("position %s from error handler out of bounds", answer);
         }
         return resume.intValueExact();
+    }
+
+    // --- table-driven stateless codecs -------------------------------------------------------
+
+    /**
+     * One flat codec: each code point's canonical bytes come from the table, and the JIS X 0213 and
+     * Big5-HKSCS families may hold a base character back until the next character shows whether it
+     * forms a base/modifier pair.
+     */
+    private static byte[] encodeTable(
+            Spec spec, String text, String errors, boolean last, String[] leftover) {
+        CjkTables.Codec codec = CjkTables.get(spec.name());
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        String buffer = null;
+        int at = 0;
+        while (at < text.length()) {
+            int codePoint = text.codePointAt(at);
+            int width = Character.charCount(codePoint);
+            if (buffer != null) {
+                int held = buffer.codePointAt(0);
+                byte[] pair = codec.pair(held, codePoint);
+                if (pair != null) {
+                    out.write(pair, 0, pair.length);
+                    buffer = null;
+                    at += width;
+                    continue;
+                }
+                byte[] heldBytes = codec.encode(held);
+                boolean currentOk = codec.encode(codePoint) != null
+                        || (codePoint >= 0x80 && codec.isPairBase(codePoint));
+                if (!currentOk) {
+                    // The reference raises while the base character is still buffered.
+                    EncodeReply reply = encodeError(spec, text, at, at + width, errors, null);
+                    out.write(heldBytes, 0, heldBytes.length);
+                    buffer = null;
+                    appendReplacement(codec, out, reply);
+                    at = reply.resume();
+                    continue;
+                }
+                out.write(heldBytes, 0, heldBytes.length);
+                buffer = null;
+                continue;
+            }
+            if (codePoint >= 0x80 && codec.isPairBase(codePoint) && codec.encode(codePoint) != null) {
+                buffer = text.substring(at, at + width);
+                at += width;
+                continue;
+            }
+            byte[] bytes = codec.encode(codePoint);
+            if (bytes != null) {
+                out.write(bytes, 0, bytes.length);
+                at += width;
+                continue;
+            }
+            EncodeReply reply = encodeError(spec, text, at, at + width, errors, null);
+            appendReplacement(codec, out, reply);
+            at = reply.resume();
+        }
+        if (last && buffer != null) {
+            byte[] bytes = codec.encode(buffer.codePointAt(0));
+            out.write(bytes, 0, bytes.length);
+            buffer = null;
+        }
+        if (leftover != null) {
+            leftover[0] = buffer;
+        }
+        return out.toByteArray();
+    }
+
+    /** Route an encode handler's answer back through the same codec, '?' for what it cannot hold. */
+    private static void appendReplacement(
+            CjkTables.Codec codec, ByteArrayOutputStream out, EncodeReply reply) {
+        if (reply.text() == null) {
+            out.write(reply.raw(), 0, reply.raw().length);
+            return;
+        }
+        String text = reply.text();
+        for (int at = 0; at < text.length(); ) {
+            int codePoint = text.codePointAt(at);
+            byte[] bytes = codec.encode(codePoint);
+            if (bytes == null) {
+                out.write('?');
+            } else {
+                out.write(bytes, 0, bytes.length);
+            }
+            at += Character.charCount(codePoint);
+        }
+    }
+
+    // --- ISO-2022 ----------------------------------------------------------------------------
+
+    /** The planes an ISO-2022 profile can reach, in encoder preference order. */
+    private static final int PLANE_ASCII = 0;
+    private static final int PLANE_0208 = 1;
+    private static final int PLANE_ROMAN = 2;
+    private static final int PLANE_0212 = 5;
+    private static final int PLANE_KSC = 6;
+    private static final int PLANE_GB = 7;
+    private static final int PLANE_P1_2000 = 8;
+    private static final int PLANE_P1_2004 = 9;
+    private static final int PLANE_P2 = 10;
+    private static final int PLANE_KANA = 11;
+
+    /** One wide plane: its designation, the table behind it, and whether it uses the 0x8F form. */
+    private record IsoPlane(int id, String table, boolean triple) {}
+
+    private static List<IsoPlane> isoPlanes(Spec spec) {
+        List<IsoPlane> planes = new java.util.ArrayList<>();
+        planes.add(new IsoPlane(PLANE_0208, "euc_jp", false));
+        switch (spec.profile()) {
+            case "jp_1" -> planes.add(new IsoPlane(PLANE_0212, "euc_jp", true));
+            case "jp_2" -> {
+                planes.add(new IsoPlane(PLANE_0212, "euc_jp", true));
+                planes.add(new IsoPlane(PLANE_KSC, "euc_kr", false));
+                planes.add(new IsoPlane(PLANE_GB, "gb2312", false));
+            }
+            case "jp_3" -> {
+                planes.add(new IsoPlane(PLANE_P1_2000, "euc_jisx0213", false));
+                planes.add(new IsoPlane(PLANE_P2, "euc_jisx0213", true));
+            }
+            case "jp_2004" -> {
+                planes.add(new IsoPlane(PLANE_P1_2004, "euc_jis_2004", false));
+                planes.add(new IsoPlane(PLANE_P2, "euc_jis_2004", true));
+            }
+            case "jp_ext" -> planes.add(new IsoPlane(PLANE_0212, "euc_jp", true));
+            default -> {
+            }
+        }
+        return planes;
+    }
+
+    private static boolean isoRoman(Spec spec) {
+        return switch (spec.profile()) {
+            case "jp_3", "jp_2004" -> false;
+            default -> true;
+        };
+    }
+
+    private static boolean isoKana(Spec spec) {
+        return "jp_ext".equals(spec.profile());
+    }
+
+    /** The codec whose pair table the JIS X 0213 profiles combine, or null. */
+    private static CjkTables.Codec isoPairCodec(Spec spec) {
+        return switch (spec.profile()) {
+            case "jp_3" -> CjkTables.get("euc_jisx0213");
+            case "jp_2004" -> CjkTables.get("euc_jis_2004");
+            default -> null;
+        };
+    }
+
+    private static byte[] isoEscape(int plane) {
+        return switch (plane) {
+            case PLANE_ROMAN -> new byte[] {0x1b, '(', 'J'};
+            case PLANE_KANA -> new byte[] {0x1b, '(', 'I'};
+            case PLANE_0208 -> new byte[] {0x1b, '$', 'B'};
+            case PLANE_0212 -> new byte[] {0x1b, '$', '(', 'D'};
+            case PLANE_KSC -> new byte[] {0x1b, '$', '(', 'C'};
+            case PLANE_GB -> new byte[] {0x1b, '$', '(', 'A'};
+            case PLANE_P1_2000 -> new byte[] {0x1b, '$', '(', 'O'};
+            case PLANE_P1_2004 -> new byte[] {0x1b, '$', '(', 'Q'};
+            case PLANE_P2 -> new byte[] {0x1b, '$', '(', 'P'};
+            default -> new byte[] {0x1b, '(', 'B'};
+        };
+    }
+
+    /** Move G0 to {@code want}, writing the escape only when the state is not already there. */
+    private static void isoDesignate(ByteArrayOutputStream out, int want, int[] mode) {
+        if (mode[0] == want) {
+            return;
+        }
+        byte[] escape = isoEscape(want);
+        out.write(escape, 0, escape.length);
+        mode[0] = want;
+    }
+
+    /** The seven-bit form of one character in one plane, or null when the plane lacks it. */
+    private static byte[] isoBytes(CjkTables.Codec codec, boolean triple, int codePoint) {
+        byte[] bytes = codec.encode(codePoint);
+        if (bytes == null) {
+            return null;
+        }
+        if (triple) {
+            if (bytes.length == 3 && (bytes[0] & 0xff) == 0x8f) {
+                return new byte[] {(byte) ((bytes[1] & 0xff) - 0x80),
+                        (byte) ((bytes[2] & 0xff) - 0x80)};
+            }
+            return null;
+        }
+        if (bytes.length == 2 && (bytes[0] & 0xff) >= 0xa1) {
+            return new byte[] {(byte) ((bytes[0] & 0xff) - 0x80),
+                    (byte) ((bytes[1] & 0xff) - 0x80)};
+        }
+        return null;
+    }
+
+    /** One character through the current G0; false when no supported plane has it. */
+    private static boolean isoWrite(Spec spec, ByteArrayOutputStream out, int codePoint, int[] mode) {
+        if (codePoint < 0x80) {
+            isoDesignate(out, PLANE_ASCII, mode);
+            out.write(codePoint);
+            return true;
+        }
+        if (isoRoman(spec) && (codePoint == 0xa5 || codePoint == 0x203e)) {
+            isoDesignate(out, PLANE_ROMAN, mode);
+            out.write(codePoint == 0xa5 ? 0x5c : 0x7e);
+            return true;
+        }
+        if (isoKana(spec) && codePoint >= 0xff61 && codePoint <= 0xff9f) {
+            isoDesignate(out, PLANE_KANA, mode);
+            out.write(codePoint - 0xff40);
+            return true;
+        }
+        for (IsoPlane plane : isoPlanes(spec)) {
+            byte[] bytes = isoBytes(CjkTables.get(plane.table()), plane.triple(), codePoint);
+            if (bytes != null) {
+                isoDesignate(out, plane.id(), mode);
+                out.write(bytes[0]);
+                out.write(bytes[1]);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isoHasPair(Spec spec, int first, int second) {
+        CjkTables.Codec pairs = isoPairCodec(spec);
+        return pairs != null && pairs.pair(first, second) != null;
+    }
+
+    private static boolean isoEncodable(Spec spec, int codePoint) {
+        if (codePoint < 0x80 || (isoRoman(spec)
+                && (codePoint == 0xa5 || codePoint == 0x203e))
+                || (isoKana(spec) && codePoint >= 0xff61 && codePoint <= 0xff9f)) {
+            return true;
+        }
+        for (IsoPlane plane : isoPlanes(spec)) {
+            if (isoBytes(CjkTables.get(plane.table()), plane.triple(), codePoint) != null) {
+                return true;
+            }
+        }
+        CjkTables.Codec pairs = isoPairCodec(spec);
+        return pairs != null && pairs.isPairBase(codePoint);
+    }
+
+    private static void isoWritePair(
+            Spec spec, ByteArrayOutputStream out, byte[] euc, int[] mode) {
+        boolean triple = euc.length == 3 && (euc[0] & 0xff) == 0x8f;
+        int plane = triple
+                ? PLANE_P2
+                : "jp_3".equals(spec.profile()) ? PLANE_P1_2000 : PLANE_P1_2004;
+        isoDesignate(out, plane, mode);
+        int first = triple ? 1 : 0;
+        out.write((euc[first] & 0xff) - 0x80);
+        out.write((euc[first + 1] & 0xff) - 0x80);
+    }
+
+    private static byte[] encodeIso2022(
+            Spec spec, String text, String errors, int[] state, boolean last, String[] leftover) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        int[] mode = {state[0]};
+        String buffer = null;
+        int at = 0;
+        while (at < text.length()) {
+            int codePoint = text.codePointAt(at);
+            int width = Character.charCount(codePoint);
+            if (buffer != null) {
+                int held = buffer.codePointAt(0);
+                byte[] pair = isoPairCodec(spec) == null
+                        ? null
+                        : isoPairCodec(spec).pair(held, codePoint);
+                if (pair != null) {
+                    isoWritePair(spec, out, pair, mode);
+                    buffer = null;
+                    at += width;
+                    continue;
+                }
+                boolean currentOk = isoEncodable(spec, codePoint);
+                if (!currentOk) {
+                    EncodeReply reply = encodeError(spec, text, at, at + width, errors, null);
+                    isoWrite(spec, out, held, mode);
+                    buffer = null;
+                    appendIsoReplacement(spec, out, mode, reply);
+                    at = reply.resume();
+                    continue;
+                }
+                isoWrite(spec, out, held, mode);
+                buffer = null;
+                continue;
+            }
+            CjkTables.Codec pairs = isoPairCodec(spec);
+            if (pairs != null && codePoint >= 0x80 && pairs.isPairBase(codePoint)
+                    && isoEncodable(spec, codePoint)) {
+                buffer = text.substring(at, at + width);
+                at += width;
+                continue;
+            }
+            if (isoWrite(spec, out, codePoint, mode)) {
+                at += width;
+                continue;
+            }
+            EncodeReply reply = encodeError(spec, text, at, at + width, errors, null);
+            appendIsoReplacement(spec, out, mode, reply);
+            at = reply.resume();
+        }
+        if (last && buffer != null) {
+            isoWrite(spec, out, buffer.codePointAt(0), mode);
+            buffer = null;
+        }
+        if (last && mode[0] != PLANE_ASCII) {
+            isoDesignate(out, PLANE_ASCII, mode);
+        }
+        if (leftover != null) {
+            leftover[0] = buffer;
+        }
+        state[0] = mode[0];
+        return out.toByteArray();
+    }
+
+    private static void appendIsoReplacement(
+            Spec spec, ByteArrayOutputStream out, int[] mode, EncodeReply reply) {
+        if (reply.text() == null) {
+            out.write(reply.raw(), 0, reply.raw().length);
+            return;
+        }
+        String text = reply.text();
+        for (int at = 0; at < text.length(); ) {
+            int codePoint = text.codePointAt(at);
+            if (!isoWrite(spec, out, codePoint, mode)) {
+                out.write('?');
+            }
+            at += Character.charCount(codePoint);
+        }
+    }
+
+    /** Which plane a designation names, or -1 for an unknown one. */
+    private static int isoSmallDesignation(Spec spec, int designator) {
+        if (designator == 'B') {
+            return PLANE_ASCII;
+        }
+        if (designator == 'J' && isoRoman(spec)) {
+            return PLANE_ROMAN;
+        }
+        if (designator == 'I' && isoKana(spec)) {
+            return PLANE_KANA;
+        }
+        return -1;
+    }
+
+    /** Which wide plane one of the {@code ESC $ ...} finals names, or -1. */
+    private static int isoWideDesignation(Spec spec, int designator) {
+        String profile = spec.profile();
+        switch (designator) {
+            case 'B' -> {
+                return PLANE_0208;
+            }
+            case '@' -> {
+                return "jp_2004".equals(profile) || "jp_3".equals(profile) ? -1 : PLANE_0208;
+            }
+            case 'D' -> {
+                return switch (profile) {
+                    case "jp_1", "jp_2", "jp_ext" -> PLANE_0212;
+                    default -> -1;
+                };
+            }
+            case 'C' -> {
+                return "jp_2".equals(profile) ? PLANE_KSC : -1;
+            }
+            case 'A' -> {
+                return "jp_2".equals(profile) ? PLANE_GB : -1;
+            }
+            case 'O' -> {
+                return "jp_3".equals(profile) ? PLANE_P1_2000 : -1;
+            }
+            case 'Q' -> {
+                return "jp_2004".equals(profile) ? PLANE_P1_2004 : -1;
+            }
+            case 'P' -> {
+                return switch (profile) {
+                    case "jp_3", "jp_2004" -> PLANE_P2;
+                    default -> -1;
+                };
+            }
+            default -> {
+                return -1;
+            }
+        }
+    }
+
+    private static IsoPlane isoWidePlane(Spec spec, int id) {
+        for (IsoPlane plane : isoPlanes(spec)) {
+            if (plane.id() == id) {
+                return plane;
+            }
+        }
+        return switch (id) {
+            case PLANE_0212 -> new IsoPlane(PLANE_0212, "euc_jp", true);
+            case PLANE_KSC -> new IsoPlane(PLANE_KSC, "euc_kr", false);
+            case PLANE_GB -> new IsoPlane(PLANE_GB, "gb2312", false);
+            case PLANE_P1_2000 -> new IsoPlane(PLANE_P1_2000, "euc_jisx0213", false);
+            case PLANE_P1_2004 -> new IsoPlane(PLANE_P1_2004, "euc_jis_2004", false);
+            case PLANE_P2 -> new IsoPlane(PLANE_P2,
+                    "jp_3".equals(spec.profile()) ? "euc_jisx0213" : "euc_jis_2004", true);
+            default -> new IsoPlane(PLANE_0208, "euc_jp", false);
+        };
+    }
+
+    private static String isoLookup(IsoPlane plane, int first, int second) {
+        CjkTables.Codec codec = CjkTables.get(plane.table());
+        if (plane.triple()) {
+            byte[] key = {(byte) 0x8f, (byte) (first + 0x80), (byte) (second + 0x80)};
+            return codec.decode(key, 0, 3);
+        }
+        byte[] key = {(byte) (first + 0x80), (byte) (second + 0x80)};
+        return codec.decode(key, 0, 2);
+    }
+
+    /** One SS2 byte through ISO-2022-JP-2's G2, named by its designator. */
+    private static String isoG2(int g2, int octet) {
+        if (g2 == 3 || octet < 0x20 || octet > 0x7f) {
+            return null;
+        }
+        if (g2 == 1) {
+            return new String(new char[] {(char) (octet + 0x80)});
+        }
+        if (g2 == 2) {
+            int codePoint = CjkTables.latin7()[octet - 0x20];
+            return codePoint == 0 ? null : new String(Character.toChars(codePoint));
+        }
+        // The default half is the identity, which is what `ESC N d` decodes to when G2 was never
+        // designated.
+        return new String(new char[] {(char) octet});
+    }
+
+    private static int decodeIso2022(
+            Spec spec, byte[] data, String errors, boolean last, int[] state, StringBuilder text) {
+        int mode = state[0];
+        int g0 = mode & 0xff;
+        int g2 = mode >>> 8;
+        int size = data.length;
+        int at = 0;
+        while (at < size) {
+            int octet = data[at] & 0xff;
+            if (octet == 0x1b) {
+                int[] held = {g0 | (g2 << 8)};
+                int next = isoEscapeAt(spec, data, errors, last, text, at, held);
+                if (next < 0) {
+                    state[0] = held[0];
+                    return at;
+                }
+                g0 = held[0] & 0xff;
+                g2 = held[0] >>> 8;
+                at = next;
+                continue;
+            }
+            if (g0 == 3) {
+                at = decodeError(spec, data, at, at + 1, "illegal multibyte sequence", errors, text);
+                continue;
+            }
+            if (g0 == PLANE_ASCII || g0 == PLANE_ROMAN || g0 == PLANE_KANA) {
+                if (octet >= 0x80) {
+                    at = decodeError(spec, data, at, at + 1, "illegal multibyte sequence", errors, text);
+                    continue;
+                }
+                if (g0 == PLANE_ROMAN && octet == 0x5c) {
+                    text.append('\u00a5');
+                } else if (g0 == PLANE_ROMAN && octet == 0x7e) {
+                    text.append('\u203e');
+                } else if (g0 == PLANE_KANA && octet >= 0x21 && octet <= 0x5f) {
+                    text.append((char) (0xff61 + octet - 0x21));
+                } else {
+                    text.append((char) octet);
+                }
+                at += 1;
+                continue;
+            }
+            if (octet >= 0x80) {
+                at = decodeError(spec, data, at, at + 1, "illegal multibyte sequence", errors, text);
+                continue;
+            }
+            if (size - at < 2) {
+                if (!last) {
+                    state[0] = g0 | (g2 << 8);
+                    return at;
+                }
+                at = decodeError(spec, data, at, size, "incomplete multibyte sequence", errors, text);
+                continue;
+            }
+            int first = octet;
+            int second = data[at + 1] & 0xff;
+            if (first < 0x21 || first > 0x7e || second < 0x21 || second > 0x7e) {
+                at = decodeError(spec, data, at, at + 2, "illegal multibyte sequence", errors, text);
+                continue;
+            }
+            String one = isoLookup(isoWidePlane(spec, g0), first, second);
+            if (one != null) {
+                text.append(one);
+                at += 2;
+            } else {
+                at = decodeError(spec, data, at, at + 2, "illegal multibyte sequence", errors, text);
+            }
+        }
+        state[0] = g0 | (g2 << 8);
+        return -1;
+    }
+
+    /**
+     * Handle the escape at {@code at}; answer the next offset, or -1 when the escape is cut short
+     * and the whole tail has to wait for more input.
+     */
+    private static int isoEscapeAt(
+            Spec spec, byte[] data, String errors, boolean last, StringBuilder text,
+            int at, int[] held) {
+        int size = data.length;
+        if (at + 1 >= size) {
+            if (!last) {
+                return -1;
+            }
+            decodeError(spec, data, at, size, "incomplete multibyte sequence", errors, text);
+            return size;
+        }
+        int second = data[at + 1] & 0xff;
+        if (second == '(') {
+            if (at + 2 >= size) {
+                if (!last) {
+                    return -1;
+                }
+                decodeError(spec, data, at, size, "incomplete multibyte sequence", errors, text);
+                return size;
+            }
+            int id = isoSmallDesignation(spec, data[at + 2] & 0xff);
+            if (id >= 0) {
+                held[0] = id | (held[0] & ~0xff);
+                return at + 3;
+            }
+            return decodeError(spec, data, at, at + 3, "illegal multibyte sequence", errors, text);
+        }
+        if (second == '$') {
+            if (at + 2 >= size) {
+                if (!last) {
+                    return -1;
+                }
+                decodeError(spec, data, at, size, "incomplete multibyte sequence", errors, text);
+                return size;
+            }
+            int third = data[at + 2] & 0xff;
+            if (third == '(') {
+                if (at + 3 >= size) {
+                    if (!last) {
+                        return -1;
+                    }
+                    decodeError(spec, data, at, size, "incomplete multibyte sequence", errors, text);
+                    return size;
+                }
+                int fourth = data[at + 3] & 0xff;
+                int id = isoWideDesignation(spec, fourth);
+                if (id >= 0) {
+                    held[0] = id | (held[0] & ~0xff);
+                    return at + 4;
+                }
+                return decodeError(spec, data, at, at + 4, "illegal multibyte sequence", errors, text);
+            }
+            int id = isoWideDesignation(spec, third);
+            if (id >= 0) {
+                held[0] = id | (held[0] & ~0xff);
+                return at + 3;
+            }
+            if ((third >= 'A' && third <= 'Z') || third == '@') {
+                return decodeError(spec, data, at, at + 3, "illegal multibyte sequence", errors, text);
+            }
+            if (!last) {
+                return -1;
+            }
+            decodeError(spec, data, at, size, "incomplete multibyte sequence", errors, text);
+            return size;
+        }
+        boolean jp2 = "jp_2".equals(spec.profile());
+        if (second == '.' && jp2) {
+            if (at + 2 >= size) {
+                if (!last) {
+                    return -1;
+                }
+                decodeError(spec, data, at, size, "incomplete multibyte sequence", errors, text);
+                return size;
+            }
+            int id = switch (data[at + 2] & 0xff) {
+                case 'A' -> 1;
+                case 'F' -> 2;
+                case 'J' -> 3;
+                case 'B' -> 0;
+                default -> -1;
+            };
+            if (id >= 0) {
+                held[0] = (held[0] & 0xff) | (id << 8);
+                return at + 3;
+            }
+            return decodeError(spec, data, at, at + 3, "illegal multibyte sequence", errors, text);
+        }
+        if (second == 'N' && jp2) {
+            if (at + 2 >= size) {
+                if (!last) {
+                    return -1;
+                }
+                decodeError(spec, data, at, size, "incomplete multibyte sequence", errors, text);
+                return size;
+            }
+            String one = isoG2(held[0] >>> 8, data[at + 2] & 0xff);
+            if (one == null) {
+                return decodeError(spec, data, at + 2, at + 3,
+                        "illegal multibyte sequence", errors, text);
+            }
+            text.append(one);
+            return at + 3;
+        }
+        if (second == '.') {
+            if (at + 2 >= size) {
+                if (!last) {
+                    return -1;
+                }
+                decodeError(spec, data, at, size, "incomplete multibyte sequence", errors, text);
+                return size;
+            }
+            return decodeError(spec, data, at, at + 3, "illegal multibyte sequence", errors, text);
+        }
+        // Any other octet after ESC is not a designation: the ESC stands alone and the octet is
+        // decoded normally next time round.
+        text.append('\u001b');
+        return at + 1;
     }
 }
