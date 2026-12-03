@@ -46,6 +46,24 @@ listOf("installDist", "distZip", "distTar").forEach { name ->
 }
 
 /*
+ * `lib/python3.14/build-details.json` is the installed tree's own description, which CPython's
+ * installer writes beside the standard library. Gradle assembles the tree, so the installed launcher
+ * writes the file once `installDist` has copied `Lib/`; the values then come from the runtime the
+ * tree contains, which keeps the file consistent with `sys.version_info` and `sys.implementation`.
+ */
+val writeBuildDetails by tasks.registering(Exec::class) {
+    group = "build"
+    description = "Write build-details.json beside the installed standard library."
+    mustRunAfter(tasks.named("installDist"))
+    val launcher = layout.buildDirectory.file("install/jy3/bin/jy3").get().asFile
+    val script = layout.projectDirectory.file("tools/build_details.py").asFile
+    commandLine(launcher.absolutePath, script.absolutePath)
+}
+tasks.named("installDist") {
+    finalizedBy(writeBuildDetails)
+}
+
+/*
  * `sys.executable` is the absolute path of the program that started the run, and the launcher is the
  * only thing that knows it. Gradle writes the start script, so the path is spliced in there rather
  * than guessed by the runtime: `$APP_HOME` is the installed prefix, and the script is the file the
@@ -115,6 +133,7 @@ tasks.named<org.gradle.jvm.application.tasks.CreateStartScripts>("startScripts")
  */
 tasks.test {
     dependsOn("installDist")
+    dependsOn(writeBuildDetails)
     systemProperty(
             "jy3.launcher",
             layout.buildDirectory.file("install/jy3/bin/jy3").get().asFile.absolutePath

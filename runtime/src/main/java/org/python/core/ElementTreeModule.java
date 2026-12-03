@@ -154,6 +154,8 @@ final class ElementTreeModule {
                     PyNativeFunction.method("remove", ElementTreeModule::elementRemove));
             namespace.put(PyStr.interned("iter"),
                     PyNativeFunction.method("iter", ElementTreeModule::elementIter));
+            namespace.put(PyStr.interned("__sizeof__"),
+                    PyNativeFunction.method("__sizeof__", ElementTreeModule::elementSizeof));
             elementType = Classes.declare("Element", PyTuple.of(baseElement), namespace, PyType.TYPE,
                     new PyObject[0], null);
             elementType.immutable();
@@ -208,6 +210,39 @@ final class ElementTreeModule {
         Slots.setAttr(self, "tail", PyNone.INSTANCE);
         Slots.setAttr(self, "_children", PyList.empty());
         return PyNone.INSTANCE;
+    }
+
+    /**
+     * {@code Element.__sizeof__}: the size {@code _elementtree.c}'s {@code element_sizeof} reports.
+     *
+     * <p>{@code ElementObject} is a header plus five pointers ({@code 56} bytes without the
+     * collector's header, which {@code sys.getsizeof} adds back), and the lazily allocated
+     * {@code ElementObjectExtra} adds {@code 64} as soon as the element has attributes or children.
+     * The reference keeps the first four children in that struct; past four, {@code element_resize}'s
+     * list growth allocates a separate array and its whole allocation is counted. Text and tail live
+     * in the main struct and add nothing.
+     */
+    private static PyObject elementSizeof(PyObject[] args, String[] kwNames) {
+        if (args.length != 1) {
+            throw Slots.typeError("Element.__sizeof__() takes no arguments (%d given)",
+                    args.length - 1);
+        }
+        PyObject self = args[0];
+        int attributes = Slots.getAttr(self, "attrib") instanceof PyDict dict ? dict.size() : 0;
+        int children = Slots.getAttr(self, "_children") instanceof PyList list ? list.size() : 0;
+        int result = 56;
+        if (attributes > 0 || children > 0) {
+            result += 64;
+        }
+        if (children > 4) {
+            int allocated = 4;
+            while (allocated < children) {
+                int length = allocated + 1;
+                allocated = length + (length >> 3) + (length < 9 ? 3 : 6);
+            }
+            result += allocated * 8;
+        }
+        return PyInt.of(result);
     }
 
     /**

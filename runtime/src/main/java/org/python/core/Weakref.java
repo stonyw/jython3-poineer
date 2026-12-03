@@ -142,7 +142,10 @@ final class Weakref {
                 // Every `_io` type carries a weak list in the reference — the four abstract bases too —
                 // which is what lets `gzip.GzipFile`, whose base is `io.BufferedIOBase`, be the target
                 // of the `weakref` `_WriteBufferStream` takes of it.
-                || value instanceof IoBases.Value;
+                || value instanceof IoBases.Value
+                // `array.array` carries a weak list in the reference (its `tp_weaklistoffset` is set),
+                // which is what `test_array`'s proxy takes of one before dropping the strong reference.
+                || value instanceof PyArray;
     }
 
     /** The rows, in the order {@code _weakref.__dict__} lists them in the reference. */

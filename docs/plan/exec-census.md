@@ -275,6 +275,19 @@
 > `test_audit` 22F、`test_cprofile` 2F、`test_venv` 1E 不变。故 OK +3、FAILED −3。余量：
 > `test_c_locale_coercion` 的 locale 强制转换还需真实的 `setlocale`/`_bootlocale` 语义，
 > `test_cmd_line`/`test_support`/`test_audit` 留给后续。
+>
+> 2026-12-03 M6-r 切片 16（第二批第 9 簇：`sys`/`platform` 与构建元数据，续）：
+> 安装树补 `lib/python3.14/build-details.json`（CPython 的安装器由
+> `Tools/build/generate-build-details.py` 写这份描述；Gradle 组装的 jy3 没有对应步骤，改由
+> `installDist` 之后运行已安装的启动器执行 `embedding/tools/build_details.py` 生成，值取自
+> 运行中的 `sys.version_info`/`sys.implementation`/`sysconfig.get_platform()`，因此与实际安装
+> 一致），`test_build_details` 17 例 **OK**（10S）。`_elementtree.Element` 补
+> `__sizeof__`：`56` 基础 + `ElementObjectExtra` 的 `64` + 超过四个孩子后按
+> `element_resize` 的增长策略计入孩子数组分配，`test_xml_etree_c` 250 例 **OK**（8S）。
+> `array.array` 加入 `Weakref.isWeakrefable`（参考的 `tp_weaklistoffset` 非零），
+> `test_array` 的 14 个 `test_weakref` 全部转绿，余 14F 均为
+> `test_free_after_iterating`（迭代耗尽后 `__del__` 的确定时点，引用计数硬墙）。
+> 故 OK +2、FAILED −2（`test_array` 记 14F/0E）。
 
 | # | 套件 | 状态 | ran | F | E | S |
 |---|---|---|---|---|---|---|
@@ -288,7 +301,7 @@
 | 8 | `test.test_annotationlib` | FAILED | 118 | 38 | 34 | 0 |
 | 9 | `test.test_apple` | FAILED | 12 | 4 | 0 | 0 |
 | 10 | `test.test_argparse` | FAILED | 1654 | 145 | 0 | 1 |
-| 11 | `test.test_array` | FAILED | 893 | 14 | 14 | 14 |
+| 11 | `test.test_array` | FAILED | 893 | 14 | 0 | 14 |
 | 12 | `test.test_ast` | FAILED | 217 | 1 | 0 | 4 |
 | 13 | `test.test_asyncgen` | FAILED | 85 | 13 | 15 | 0 |
 | 14 | `test.test_asyncio` | FAILED | 2587 | 72 | 49 | 94 |
@@ -306,7 +319,7 @@
 | 26 | `test.test_bool` | FAILED | 31 | 1 | 0 | 0 |
 | 27 | `test.test_buffer` | FAILED | 95 | 3 | 6 | 80 |
 | 28 | `test.test_bufio` | OK | 4 | 0 | 0 | 0 |
-| 29 | `test.test_build_details` | FAILED | 17 | 1 | 10 | 6 |
+| 29 | `test.test_build_details` | OK | 17 | 0 | 0 | 10 |
 | 30 | `test.test_builtin` | FAILED | 147 | 7 | 161 | 8 |
 | 31 | `test.test_bz2` | OK | 102 | 0 | 0 | 1 |
 | 32 | `test.test_c_locale_coercion` | FAILED | 8 | 52 | 0 | 0 |
@@ -630,7 +643,7 @@
 | 350 | `test.test_xml_dom_minicompat` | FAILED | 11 | 0 | 2 | 0 |
 | 351 | `test.test_xml_dom_xmlbuilder` | FAILED | 4 | 0 | 2 | 0 |
 | 352 | `test.test_xml_etree` | OK | 233 | 0 | 0 | 7 |
-| 353 | `test.test_xml_etree_c` | FAILED | 250 | 0 | 3 | 7 |
+| 353 | `test.test_xml_etree_c` | OK | 250 | 0 | 0 | 8 |
 | 354 | `test.test_xmlrpc` | OK | 94 | 0 | 0 | 0 |
 | 355 | `test.test_xpickle` | FAILED | 928 | 0 | 176 | 58 |
 | 356 | `test.test_yield_from` | FAILED | 43 | 0 | 1 | 0 |

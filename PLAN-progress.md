@@ -7650,3 +7650,24 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `test_cmd_line`/`test_support`/`test_audit` 待下一片。
   - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
 
+- M6-r 切片 16（第 9 簇：`sys`/`platform` 与构建元数据，2026-12-03）：
+  - 安装树补 `lib/python3.14/build-details.json`。CPython 的安装器由
+    `Tools/build/generate-build-details.py` 写这份描述，Gradle 组装的 jy3 没有对应步骤；
+    新增 `embedding/tools/build_details.py`，由 `installDist` 的 `writeBuildDetails` 任务在
+    拷贝完 `Lib/` 后运行已安装的启动器生成，值取自运行中的 `sys.version_info`、
+    `sys.implementation`、`sys.hexversion` 与 `sysconfig.get_platform()`，因此与实际安装一致
+    （`base_interpreter`/`c_api` 在重定位安装上按参考跳过校验）。`test_build_details`
+    1F/10E→**OK**（17 例，10S）。
+  - `_elementtree.Element` 补 `__sizeof__`：`56` 字节主结构（不含 `sys.getsizeof` 补的 GC 头）
+    + 存在属性或孩子时 `ElementObjectExtra` 的 `64` + 孩子超过四个后按 `element_resize` 的
+    列表增长策略计入孩子数组分配；文本/尾文本在主结构内不计。`test_xml_etree_c`
+    3E→**OK**（250 例，8S）。
+  - `array.array` 加入 `Weakref.isWeakrefable`（参考的 `tp_weaklistoffset` 非零），
+    `test_array` 的 14 个 `test_weakref` 全部转绿；余 14F 是 `test_free_after_iterating`
+    依赖「迭代耗尽即触发 `__del__`」的引用计数硬墙。
+  - 度量：`test_array` 28→14 块（14F/0E），`test_build_details`、`test_xml_etree_c` 转 **OK**；
+    台账 OK +2、FAILED −2。第 9 簇余量均为硬墙或环境基线：`test_sys`/`test_str`/`test_descr`
+    的 `getsizeof` 结构尺寸、frame/trace、`__del__` 时序；`test_platform` 的 `os.fork`；
+    `test_sysconfig`/`test_site` 在本环境的参考安装自身也分别失败 2/3 项，以匹配参考为准。
+  - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
+
