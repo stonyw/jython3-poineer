@@ -1949,7 +1949,8 @@ public class PyType extends PyObject {
      * <p>Its module is {@code builtins} because that is where the reference files the C type; asking it
      * for an instance answers the sentinel itself rather than building a second one.
      */
-    public static final PyType NO_DEFAULT_TYPE = builtin("NoDefaultType");
+    public static final PyType NO_DEFAULT_TYPE = builtin("NoDefaultType")
+            .documented("NoDefault is a marker object to indicate that a parameter has no default.");
 
     /** {@code zlib.Compress}: the state a program feeds through {@code compressobj}. */
     public static final PyType ZLIB_COMPRESS =
@@ -2540,7 +2541,10 @@ public class PyType extends PyObject {
                 || this == LOCAL
                 // `partialobject.c` gives the type a weak list, which is what `test_functools`'s
                 // `test_weakref` takes a reference through.
-                || this == PARTIAL;
+                || this == PARTIAL
+                // `types.GenericAlias` carries a managed weak list, which a Python subclass inherits —
+                // `_collections_abc._CallableGenericAlias` is weak-referenceable because of it.
+                || this == GENERIC_ALIAS;
     }
 
     /**
@@ -2991,12 +2995,23 @@ public class PyType extends PyObject {
 
     @Override
     public String repr() {
+        return directRepr();
+    }
+
+    /**
+     * The class sentence without asking the metatype. {@code type.__repr__} uses this directly, because
+     * {@code type_repr} formats the class rather than dispatching to the receiver's {@code __repr__} — a
+     * metaclass that overrides {@code __repr__} (typing's {@code _AnyMeta}) would otherwise recurse.
+     */
+    String directRepr() {
         // CPython writes `<class 'module.name'>` for anything whose module is not `builtins`, and takes
         // `tp_name` for a built-in — the two answers are the same string for a named sequence, whose
         // module is the half of its written-down name before the dot.
         if (enumeration) {
             return "<enum '" + name + "'>";
         }
-        return "<class '" + filedName + "'>";
+        // A class Python wrote carries `<module>.<qualname>` (with `<locals>` where it was defined
+        // inside a function); a built-in is named by the string it was filed under.
+        return "<class '" + (this instanceof PyClass ? qualifiedName() : filedName) + "'>";
     }
 }

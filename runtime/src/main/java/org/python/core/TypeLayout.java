@@ -79,7 +79,11 @@ final class TypeLayout {
                     Map.entry("classmethod", 21762L),
                     Map.entry("super", 21762L),
                     Map.entry("ExceptionGroup", 1073763848L),
-                    Map.entry("_local", 22272L));
+                    Map.entry("_local", 22272L),
+                    // `_typing`'s `Generic` is built with `PyType_FromSpec`, so the reference sees a
+                    // heap type (HEAPTYPE|BASETYPE|HAVE_GC|READY). `copyreg._reduce_ex` walks the MRO to
+                    // the first non-heap base and steps over it only because of that bit.
+                    Map.entry("Generic", 22016L));
 
     /**
      * {@code tp_basicsize} for the compiled-in types a class may be built over.

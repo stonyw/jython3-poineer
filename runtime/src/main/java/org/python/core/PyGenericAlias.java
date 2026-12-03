@@ -167,8 +167,36 @@ public final class PyGenericAlias extends PyObject {
      */
     @Override
     public PyObject getItem(PyObject key) {
+        // A Python class under the alias may spell its own subscript — `_CallableGenericAlias` does, so
+        // that substituting `Callable[P, ...]` keeps the subclass and flattens the parameter list.
+        if (type != PyType.GENERIC_ALIAS) {
+            for (PyType owner : type.mro()) {
+                if (owner == PyType.GENERIC_ALIAS) {
+                    break;
+                }
+                PyObject declared = Specials.declared(owner, "__getitem__");
+                if (declared != null) {
+                    PyObject bound = Descriptors.binds(declared)
+                            ? Descriptors.get(declared, this, type)
+                            : declared;
+                    return Slots.call(bound, new PyObject[] {key}, null);
+                }
+            }
+        }
+        return rawSubscript(key);
+    }
+
+    /**
+     * {@code ga_getitem} itself, without the Python-subclass dispatch: this is what
+     * {@code super().__getitem__} reaches from {@code _CallableGenericAlias}.
+     */
+    PyObject rawSubscript(PyObject key) {
         PyObject[] newArguments = substitute(this, arguments, parameters(), key);
-        return new PyGenericAlias(origin, newArguments);
+        PyGenericAlias result = new PyGenericAlias(origin, newArguments);
+        // `ga_getitem` keeps the star: substituting `*tuple[T2, ...]` has to answer a starred alias, or
+        // `C[T1, *tuple[T2, ...]][int, str]` would print and compare as the unstarred tuple.
+        result.starred = starred;
+        return result;
     }
 
     /**
@@ -444,7 +472,18 @@ public final class PyGenericAlias extends PyObject {
      */
     @Override
     public PyObject call(PyObject[] args, PyTuple kwNames) {
-        return Slots.call(origin, args, kwNames);
+        // `ga_call`/`ga_vectorcall`: build through the origin and then file `__orig_class__` on the value,
+        // quietly skipping a value that will not take the attribute (a builtin instance).
+        PyObject built = Slots.call(origin, args, kwNames);
+        try {
+            Slots.setAttr(built, "__orig_class__", this);
+        } catch (PyRaise refusal) {
+            if (!refusal.value().matches(ExceptionTypes.ATTRIBUTE_ERROR)
+                    && !refusal.value().matches(ExceptionTypes.TYPE_ERROR)) {
+                throw refusal;
+            }
+        }
+        return built;
     }
 
     /** {@code callable(list[int])}: true, because the origin is what a call of this value reaches. */
@@ -465,6 +504,19 @@ public final class PyGenericAlias extends PyObject {
 
     @Override
     public PyObject getAttr(String attribute) {
+        // `ga_getattro` only claims its own names before the usual type lookup, so a Python class under
+        // the alias — `_collections_abc._CallableGenericAlias` and its `__reduce__` — keeps its override.
+        if (type != PyType.GENERIC_ALIAS) {
+            for (PyType owner : type.mro()) {
+                if (owner == PyType.GENERIC_ALIAS) {
+                    break;
+                }
+                PyObject declared = Specials.declared(owner, attribute);
+                if (declared != null) {
+                    return Descriptors.binds(declared) ? Descriptors.get(declared, this, type) : declared;
+                }
+            }
+        }
         if (OWN.contains(attribute)) {
             return switch (attribute) {
                 case "__origin__" -> origin;
@@ -546,7 +598,7 @@ public final class PyGenericAlias extends PyObject {
             return false;
         }
         for (int i = 0; i < arguments.length; i++) {
-            if (!arguments[i].eq(alias.arguments[i])) {
+            if (!Slots.compareTrue(CompareOp.EQ, arguments[i], alias.arguments[i])) {
                 return false;
             }
         }
@@ -562,6 +614,30 @@ public final class PyGenericAlias extends PyObject {
 
     @Override
     public String repr() {
+        // A Python class under the alias may spell its own repr — `_CallableGenericAlias` does, so that
+        // `Callable[[int, str], str]` keeps its argument list rather than printing the flattened one.
+        if (type != PyType.GENERIC_ALIAS) {
+            for (PyType owner : type.mro()) {
+                if (owner == PyType.GENERIC_ALIAS) {
+                    break;
+                }
+                PyObject declared = Specials.declared(owner, "__repr__");
+                if (declared != null) {
+                    PyObject bound = Descriptors.binds(declared)
+                            ? Descriptors.get(declared, this, type)
+                            : declared;
+                    PyObject rendered = Slots.call(bound, new PyObject[0], null);
+                    if (rendered instanceof PyStr text) {
+                        return text.getValue();
+                    }
+                }
+            }
+        }
+        return baseRepr();
+    }
+
+    /** {@code ga_repr}: the origin and the arguments, which is what {@code super().__repr__()} calls. */
+    String baseRepr() {
         StringBuilder out = new StringBuilder();
         if (starred) {
             out.append('*');

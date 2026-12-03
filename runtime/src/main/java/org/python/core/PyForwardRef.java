@@ -74,10 +74,16 @@ final class PyForwardRef extends PyObject {
         this.unresolved = unresolved;
     }
 
-    /** The reference a missing name becomes under {@code FORWARDREF}. */
-    static PyForwardRef unresolved(String name) {
+    /** The reference a missing name becomes under {@code FORWARDREF}, carrying the owner it belongs to. */
+    static PyForwardRef unresolved(String name, PyObject owner) {
         return new PyForwardRef(
-                PyStr.of(name), PyNone.INSTANCE, PyNone.INSTANCE, false, false, true);
+                PyStr.of(name), PyNone.INSTANCE,
+                owner == null ? PyNone.INSTANCE : owner, false, false, true);
+    }
+
+    /** The text this reference stands for, which is what {@code __resolved_str__} answers. */
+    String resolvedText() {
+        return argument.getValue();
     }
 
     /** {@code ForwardRef(arg, *, module=None, owner=None, is_argument=True, is_class=False)}. */
@@ -102,7 +108,7 @@ final class PyForwardRef extends PyObject {
     @Override
     public PyObject getAttr(String attribute) {
         return switch (attribute) {
-            case "__forward_arg__", "__arg__", "__resolved_str_cache__" -> argument;
+            case "__forward_arg__", "__arg__", "__resolved_str_cache__", "__resolved_str__" -> argument;
             case "__forward_module__" -> module;
             case "__forward_is_argument__" -> PyBool.of(isArgument);
             case "__forward_is_class__" -> PyBool.of(isClass);
@@ -116,7 +122,7 @@ final class PyForwardRef extends PyObject {
             case "__or__" -> new PyNativeFunction("__or__", this::orRow);
             case "__ror__" -> new PyNativeFunction("__ror__", this::rorRow);
             default -> unresolved
-                    ? unresolved(argument.getValue() + "." + attribute)
+                    ? unresolved(argument.getValue() + "." + attribute, owner)
                     : Slots.DECLINED;
         };
     }
@@ -127,7 +133,7 @@ final class PyForwardRef extends PyObject {
         if (!unresolved) {
             return super.getItem(key);
         }
-        return unresolved(argument.getValue() + "[" + subscriptText(key) + "]");
+        return unresolved(argument.getValue() + "[" + subscriptText(key) + "]", owner);
     }
 
     /** The text a subscript's key spells: a tuple spreads, a string keeps its quotes. */
@@ -151,26 +157,51 @@ final class PyForwardRef extends PyObject {
         return key.str();
     }
 
-    /** {@code ForwardRef.__or__}: {@code types.UnionType[self, other]}, which is the checked builder. */
+    /** {@code ForwardRef.__or__}: a union for a plain reference, a wider reference while unresolved. */
     private PyObject orRow(PyObject[] args, String[] kwNames) {
         Arguments.exactlyOne("__or__", args, kwNames);
-        return PyUnionType.fromTuple(new PyObject[] {this, args[0]});
+        return unionWith(args[0]);
     }
 
     /** {@code ForwardRef.__ror__}: the same union with the reference written second. */
     private PyObject rorRow(PyObject[] args, String[] kwNames) {
         Arguments.exactlyOne("__ror__", args, kwNames);
-        return PyUnionType.fromTuple(new PyObject[] {args[0], this});
+        return reverseUnionWith(args[0]);
     }
 
     @Override
     public PyObject binaryOp(BinaryOp op, PyObject other) {
-        return op == BinaryOp.OR ? PyUnionType.fromTuple(new PyObject[] {this, other}) : super.binaryOp(op, other);
+        return op == BinaryOp.OR ? unionWith(other) : super.binaryOp(op, other);
     }
 
     @Override
     public PyObject reflectedOp(BinaryOp op, PyObject other) {
-        return op == BinaryOp.OR ? PyUnionType.fromTuple(new PyObject[] {other, this}) : super.reflectedOp(op, other);
+        return op == BinaryOp.OR ? reverseUnionWith(other) : super.reflectedOp(op, other);
+    }
+
+    /**
+     * {@code self | other}. A reference that stands for a missing name grows its text instead, which is
+     * what the reference's stringifier does: the whole expression containing the name becomes one
+     * reference, so {@code unknown | str} is {@code ForwardRef('unknown | str')}.
+     */
+    private PyObject unionWith(PyObject other) {
+        return unresolved
+                ? unresolved(argument.getValue() + " | " + operandText(other), owner)
+                : PyUnionType.fromTuple(new PyObject[] {this, other});
+    }
+
+    private PyObject reverseUnionWith(PyObject other) {
+        return unresolved
+                ? unresolved(operandText(other) + " | " + argument.getValue(), owner)
+                : PyUnionType.fromTuple(new PyObject[] {other, this});
+    }
+
+    /** How an operand of a growing expression is written, without the reference's own repr. */
+    private static String operandText(PyObject value) {
+        if (value instanceof PyForwardRef reference && reference.unresolved) {
+            return reference.argument.getValue();
+        }
+        return AnnotationLib.written(value);
     }
 
     /**
@@ -193,9 +224,13 @@ final class PyForwardRef extends PyObject {
             if (!failure.value().matches(ExceptionTypes.SYNTAX_ERROR)) {
                 throw failure;
             }
-            throw PyRaise.raise(
-                    ExceptionTypes.SYNTAX_ERROR,
-                    "Forward reference must be an expression -- got " + argument.repr());
+            // CPython builds this refusal with `PyErr_SetString`, which leaves the exception's `msg`
+            // field filled: the sentence is what `str(e)` answers, so the field has to be written too.
+            String message = "Forward reference must be an expression -- got " + argument.repr();
+            PyBaseException refusalValue =
+                    new PyBaseException(ExceptionTypes.SYNTAX_ERROR, new PyObject[] {PyStr.of(message)});
+            refusalValue.writeMemberField("msg", PyStr.of(message));
+            throw PyRaise.of(refusalValue);
         }
         return (PyObject) code;
     }
@@ -246,19 +281,95 @@ final class PyForwardRef extends PyObject {
                 locals = namespaces[1];
             }
         }
+        // The reference falls back to empty namespaces when neither the caller, the module nor the owner
+        // supplies one; an eval still reaches the builtins from there.
+        if (globals == null) {
+            globals = PyDict.empty();
+        }
+        if (locals == null) {
+            locals = globals;
+        }
+        boolean forwardRefs = isFormat(format, PyFormat.FORWARDREF);
+        // A bare identifier is CPython's special case: a name that is not found answers this very
+        // reference rather than a freshly built one, and only a compound expression is re-evaluated
+        // with the stringifier that builds references for the names it cannot find.
+        boolean compound = !isIdentifier(self.argument.getValue());
+        Boolean previousResolving = AnnotationLib.resolvingForwardReferences.get();
+        PyObject previousOwner = AnnotationLib.forwardReferenceOwner.get();
+        if (forwardRefs && compound) {
+            // Partial evaluation: names that do resolve become their values, and names that do not
+            // become references of their own, so `list[A]` answers `list[ForwardRef('A')]` rather than
+            // one reference for the whole expression.
+            AnnotationLib.resolvingForwardReferences.set(Boolean.TRUE);
+            AnnotationLib.forwardReferenceOwner.set(owner);
+        }
         try {
-            return AnnotationEval.evaluate(self.argument.getValue(), globals, locals);
+            // `ForwardRef.evaluate` evaluates the compiled `__forward_code__` with the namespaces, which
+            // is what makes a compound reference like `int | list['str']` work; the identifiers alone
+            // take the same path because an eval of a bare name is the same lookup.
+            return PyRuntime.runIn((PyCode) self.forwardCode(), globals, locals);
         } catch (PyRaise refusal) {
-            if (isFormat(format, PyFormat.FORWARDREF)
-                    && refusal.value().exceptionType().matches(ExceptionTypes.NAME_ERROR)) {
+            if (forwardRefs && refusal.value().matches(ExceptionTypes.NAME_ERROR)) {
                 return self;
             }
             throw refusal;
+        } finally {
+            if (forwardRefs && compound) {
+                if (previousResolving == null) {
+                    AnnotationLib.resolvingForwardReferences.remove();
+                } else {
+                    AnnotationLib.resolvingForwardReferences.set(previousResolving);
+                }
+                if (previousOwner == null) {
+                    AnnotationLib.forwardReferenceOwner.remove();
+                } else {
+                    AnnotationLib.forwardReferenceOwner.set(previousOwner);
+                }
+            }
         }
     }
 
     private static boolean isFormat(PyObject value, PyFormat member) {
         return Slots.compareTrue(CompareOp.EQ, value, member);
+    }
+
+    /** Whether the reference's whole text is one identifier, which CPython evaluates without a stringifier. */
+    private static boolean isIdentifier(String text) {
+        if (text.isEmpty()) {
+            return false;
+        }
+        if (!(Character.isLetter(text.charAt(0)) || text.charAt(0) == '_')) {
+            return false;
+        }
+        for (int i = 1; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            if (!(Character.isLetterOrDigit(ch) || ch == '_')) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * {@code ForwardRef._evaluate(globalns, localns, type_params=sentinel, *, recursive_guard)}: the
+     * private API kept for compatibility, which complains when {@code type_params} was not passed.
+     */
+    PyObject legacyEvaluate(PyObject[] args, String[] kwNames) {
+        int positional = Arguments.positional(args, kwNames);
+        boolean typeParamsGiven = positional >= 3;
+        if (!typeParamsGiven && kwNames != null) {
+            for (String keyword : kwNames) {
+                typeParamsGiven |= "type_params".equals(keyword);
+            }
+        }
+        if (!typeParamsGiven) {
+            WarningsModule.deprecate(
+                    "Failing to pass a value to the 'type_params' parameter of "
+                            + "'typing.ForwardRef._evaluate' is deprecated and will be removed in "
+                            + "the future. Pass a value for type_params to suppress this warning.");
+        }
+        return evaluate(new PyObject[] {this, args[0], args[1]},
+                new String[] {"globals", "locals"});
     }
 
     @Override

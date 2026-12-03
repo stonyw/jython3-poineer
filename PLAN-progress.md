@@ -7767,3 +7767,28 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `socketpair` 回退、Unix 地址代理项、空地址 `bind` 等。
   - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
 
+- M6-r 切片 22（第 11 簇：typing/PEP 695 类型对象，检查点，2026-12-04）：
+  - `ForwardRef` 求值与 owner 跟踪：`annotationlib` 的 `FORWARDREF` 调用把注解所属对象记入线程局部，
+    未解析名字长成带 owner 的引用；`ForwardRef.evaluate` 改为运行缓存的 `__forward_code__`
+    （编译期即校验“必须是表达式”，并按 `PyErr_SetString` 语义填 `SyntaxError.msg`），
+    `FORWARDREF` 下找不到的名字返回自身，复合表达式按部分求值把可解析名字取真值、其余保留引用；
+    补 `_evaluate`（缺 `type_params` 的弃用告警）、`__copy__`/`__deepcopy__` 与 `|` 的文本增长。
+  - 编译器生成的 annotate function 的 `FORWARDREF`/`STRING`：调用前把空的闭包单元按自由变量名填入
+    引用、返回后清空；`STRING` 走同一求值再按源码拼写还原（`type_repr`、类型参数名与别名重建）。
+  - 类型对象模型：`TypeVar`/`ParamSpec`/`TypeVarTuple`/`ParamSpecArgs`/`ParamSpecKwargs`/
+    `TypeAliasType`/`ForwardRef`/`NoDefault`/union 补 `__mro_entries__` 拒绝、`__reduce__`、弱引用
+    与不可继承；`typevar_new` 的 bound/constraints 走 `typing._type_check`；
+    `__typing_prepare_subst__` 转发 `_paramspec_*`/`_typevartuple_*`；`Generic` 按
+    `PyType_FromSpec` 记堆类型；`type.__repr__` 直接格式化类（Python 类 `<(module.)qualname>`）。
+    同时移除对 `parameter.getAttr(...)` 的依赖（该 stub 恒返回 `DECLINED`，Python 属性访问实走
+    `Slots.getAttr`），改为直接读字段。
+  - `PyGenericAlias` 的 Python 子类分发：`__getitem__`/`__getattr__`/`__repr__` 先走子类声明，
+    `super()` 落到 `ga_*`；下标保留 `starred`；调用后写 `__orig_class__`；`__eq__` 用 rich compare。
+  - 度量：`test_typing` 431 块 → **4F/1S**（715 例）；`test_type_aliases` 153→79（5F/74E）；
+    `test_annotationlib` 72→64（42F/22E）；`test_type_params` 18→10（2F/8E）；
+    `test_genericalias` 未解析→22E；`test_type_annotations` 仍 21、`test_genericclass` 仍 1。
+  - 余项：`test_typing` 的 lazy import、ParamSpec args/kwargs 弱引用回调、`_UnionGenericAlias.__eq__`
+    弃用告警；`test_annotationlib` 的 `type_repr`（内建方法/描述符）、STRING 不支持操作的上报、
+    PEP 695 泛型作用域等。
+  - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
+

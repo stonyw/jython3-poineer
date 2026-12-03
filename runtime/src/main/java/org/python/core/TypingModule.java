@@ -57,9 +57,16 @@ final class TypingModule {
                     self -> force(((TypeVarValue) self).defaultValue))
             .addNoArgument("has_default", self -> PyBool.of(((TypeVarValue) self).hasDefault()))
             .addNoArgument("__reduce__", self -> ((TypeVarValue) self).name)
-            .addOne("__typing_subst__", (self, argument) -> argument)
+            // The reference forwards to typing's own check, which rejects an unpacked alias and
+            // runs `_type_check` with the sentence about parameters to generic types.
+            .addOne("__typing_subst__", (self, argument) ->
+                    typingCall("_typevar_subst", new PyObject[] {self, argument}, null))
             .add("__typing_prepare_subst__",
-                    (self, args, kwNames) -> ((TypeVarValue) self).prepareSubst(args, kwNames));
+                    (self, args, kwNames) -> ((TypeVarValue) self).prepareSubst(args, kwNames))
+            // `typevar_mro_entries`: a type variable cannot stand as a base class.
+            .add("__mro_entries__", (self, args, kwNames) -> {
+                throw Slots.typeError("Cannot subclass an instance of TypeVar");
+            });
 
     private static final Members PARAM_SPEC_MEMBERS = Members.of(PyType.PARAM_SPEC)
             .addField("__name__", null, self -> ((ParamSpecValue) self).name)
@@ -76,9 +83,14 @@ final class TypingModule {
             .addField("args", null, self -> new ParamSpecArgsValue((ParamSpecValue) self))
             .addField("kwargs", null, self -> new ParamSpecKwargsValue((ParamSpecValue) self))
             .addNoArgument("has_default", self -> PyBool.of(((ParamSpecValue) self).hasDefault()))
-            .addOne("__typing_subst__", (self, argument) -> argument)
+            .addNoArgument("__reduce__", self -> ((ParamSpecValue) self).name)
+            .addOne("__typing_subst__", (self, argument) ->
+                    typingCall("_paramspec_subst", new PyObject[] {self, argument}, null))
             .add("__typing_prepare_subst__",
-                    (self, args, kwNames) -> ((ParamSpecValue) self).prepareSubst(args, kwNames));
+                    (self, args, kwNames) -> ((ParamSpecValue) self).prepareSubst(args, kwNames))
+            .add("__mro_entries__", (self, args, kwNames) -> {
+                throw Slots.typeError("Cannot subclass an instance of ParamSpec");
+            });
 
     private static final Members TYPE_VAR_TUPLE_MEMBERS = Members.of(PyType.TYPE_VAR_TUPLE)
             .addField("__name__", null, self -> ((TypeVarTupleValue) self).name)
@@ -87,18 +99,28 @@ final class TypingModule {
                     self -> force(((TypeVarTupleValue) self).defaultValue))
             .addNoArgument("has_default",
                     self -> PyBool.of(((TypeVarTupleValue) self).hasDefault()))
+            .addNoArgument("__reduce__", self -> ((TypeVarTupleValue) self).name)
             .addOne("__typing_subst__", (self, argument) -> {
                 throw Slots.typeError("Substitution of bare TypeVarTuple is not supported");
             })
             .add("__typing_prepare_subst__",
                     (self, args, kwNames) ->
-                            ((TypeVarTupleValue) self).prepareSubst(args, kwNames));
+                            ((TypeVarTupleValue) self).prepareSubst(args, kwNames))
+            .add("__mro_entries__", (self, args, kwNames) -> {
+                throw Slots.typeError("Cannot subclass an instance of TypeVarTuple");
+            });
 
     private static final Members PARAM_SPEC_ARGS_MEMBERS = Members.of(PyType.PARAM_SPEC_ARGS)
-            .addField("__origin__", null, self -> ((ParamSpecArgsValue) self).origin);
+            .addField("__origin__", null, self -> ((ParamSpecArgsValue) self).origin)
+            .add("__mro_entries__", (self, args, kwNames) -> {
+                throw Slots.typeError("Cannot subclass an instance of ParamSpecArgs");
+            });
 
     private static final Members PARAM_SPEC_KWARGS_MEMBERS = Members.of(PyType.PARAM_SPEC_KWARGS)
-            .addField("__origin__", null, self -> ((ParamSpecKwargsValue) self).origin);
+            .addField("__origin__", null, self -> ((ParamSpecKwargsValue) self).origin)
+            .add("__mro_entries__", (self, args, kwNames) -> {
+                throw Slots.typeError("Cannot subclass an instance of ParamSpecKwargs");
+            });
 
     private static final Members TYPE_ALIAS_TYPE_MEMBERS = Members.of(PyType.TYPE_ALIAS_TYPE)
             .addField("__name__", null, self -> ((TypeAliasTypeValue) self).name)
@@ -107,7 +129,8 @@ final class TypingModule {
             .addField("__type_params__", null,
                     self -> PyTuple.of(((TypeAliasTypeValue) self).typeParams))
             .addField("__parameters__", null,
-                    self -> PyTuple.of(((TypeAliasTypeValue) self).typeParams));
+                    self -> PyTuple.of(((TypeAliasTypeValue) self).typeParams))
+            .addNoArgument("__reduce__", self -> ((TypeAliasTypeValue) self).name);
 
     /**
      * {@code Union}'s subscript, which the reference keeps beside the type rather than in {@code typing}.
@@ -115,12 +138,22 @@ final class TypingModule {
      * <p>{@code Union[int, str]} is {@code int | str}; one member answers itself, and no members is the
      * one refusal.
      */
+    private static final Members NO_DEFAULT_MEMBERS = Members.of(PyType.NO_DEFAULT_TYPE)
+            // `NoDefault_reduce` answers the bare name, so pickle resolves `typing.NoDefault` instead
+            // of trying to build a second sentinel through `object.__new__`.
+            .addNoArgument("__reduce__", self -> PyStr.interned("NoDefault"));
+
     private static final Members UNION_MEMBERS = Members.of(PyType.UNION_TYPE)
             .addClassNamed("__class_getitem__",
                     (type, args, kwNames) -> {
                         Arguments.exactlyOne("Union.__class_getitem__", args, kwNames);
                         return union(args[0]);
-                    });
+                    })
+            // The three reads a union value answers; filed here as well so `dir(Union[int, str])`
+            // offers them, which is what the reference's getsets contribute to the type's dictionary.
+            .addField("__args__", null, self -> PyTuple.of(((PyUnionType) self).members()))
+            .addField("__parameters__", null, self -> PyTuple.of(((PyUnionType) self).parameters()))
+            .addField("__origin__", null, self -> PyType.UNION_TYPE);
 
     /**
      * {@code Generic}'s two hooks, which are the C type's whole behaviour.
@@ -179,8 +212,27 @@ final class TypingModule {
         if (inferVariance && (covariant || contravariant)) {
             throw Slots.valueError("Variance cannot be specified with infer_variance.");
         }
+        // `typevar_new`: the bound and every constraint go through typing's own `_type_check`, and a
+        // bound cannot be combined with constraints. An explicit `bound=None` is no bound at all.
+        if (bound == PyNone.INSTANCE) {
+            bound = null;
+        }
+        if (bound != null) {
+            bound = typeCheck(bound, "Bound must be a type.");
+            if (count > 0) {
+                throw Slots.typeError("Constraints cannot be combined with bound=...");
+            }
+        }
+        for (int i = 0; i < constraints.length; i++) {
+            constraints[i] = typeCheck(constraints[i], "Constraints must be types.");
+        }
         return new TypeVarValue(text, callerModule(), covariant, contravariant, inferVariance,
                 bound, constraints, defaultValue == null ? NoDefault.INSTANCE : defaultValue);
+    }
+
+    /** {@code type_check} in {@code typevarobject.c}: {@code typing._type_check(arg, message)}. */
+    private static PyObject typeCheck(PyObject argument, String message) {
+        return typingCall("_type_check", new PyObject[] {argument, PyStr.of(message)}, null);
     }
 
     static PyObject paramSpec(PyObject[] args, String[] kwNames) {
@@ -505,7 +557,7 @@ final class TypingModule {
     static final class TypeVarValue extends PyObject {
 
         private final PyStr name;
-        private final PyStr module;
+        private final PyObject module;
         private final boolean covariant;
         private final boolean contravariant;
         private final boolean inferVariance;
@@ -513,7 +565,7 @@ final class TypingModule {
         private final PyObject[] constraints;
         private PyObject defaultValue;
 
-        private TypeVarValue(PyStr name, PyStr module, boolean covariant, boolean contravariant,
+        private TypeVarValue(PyStr name, PyObject module, boolean covariant, boolean contravariant,
                 boolean inferVariance, PyObject bound, PyObject[] constraints,
                 PyObject defaultValue) {
             super(PyType.TYPE_VAR);
@@ -572,14 +624,14 @@ final class TypingModule {
     static final class ParamSpecValue extends PyObject {
 
         private final PyStr name;
-        private final PyStr module;
+        private final PyObject module;
         private final boolean covariant;
         private final boolean contravariant;
         private final boolean inferVariance;
         private final PyObject bound;
         private PyObject defaultValue;
 
-        private ParamSpecValue(PyStr name, PyStr module, boolean covariant, boolean contravariant,
+        private ParamSpecValue(PyStr name, PyObject module, boolean covariant, boolean contravariant,
                 boolean inferVariance, PyObject bound, PyObject defaultValue) {
             super(PyType.PARAM_SPEC);
             this.name = name;
@@ -635,10 +687,10 @@ final class TypingModule {
     static final class TypeVarTupleValue extends PyObject {
 
         private final PyStr name;
-        private final PyStr module;
+        private final PyObject module;
         private PyObject defaultValue;
 
-        private TypeVarTupleValue(PyStr name, PyStr module, PyObject defaultValue) {
+        private TypeVarTupleValue(PyStr name, PyObject module, PyObject defaultValue) {
             super(PyType.TYPE_VAR_TUPLE);
             this.name = name;
             this.module = module;
@@ -729,11 +781,11 @@ final class TypingModule {
     static final class TypeAliasTypeValue extends PyObject {
 
         private final PyStr name;
-        private final PyStr module;
+        private final PyObject module;
         private final PyObject value;
         private final PyObject[] typeParams;
 
-        private TypeAliasTypeValue(PyStr name, PyStr module, PyObject value,
+        private TypeAliasTypeValue(PyStr name, PyObject module, PyObject value,
                 PyObject[] typeParams) {
             super(PyType.TYPE_ALIAS_TYPE);
             this.name = name;
@@ -821,12 +873,14 @@ final class TypingModule {
                 function, name.getType().name());
     }
 
-    private static PyStr callerModule() {
+    private static PyObject callerModule() {
+        // `caller()` reads the calling function's `__module__`; a frame with no `__name__` in its
+        // globals — the code `exec(src, ns, ns)` runs with a bare namespace — answers None.
         Frame caller = Interpreter.currentFrame();
         PyObject name = caller == null
                 ? null
                 : Slots.mappingGet(caller.globals(), PyStr.interned("__name__"));
-        return name instanceof PyStr text ? text : PyStr.interned("builtins");
+        return name instanceof PyStr text ? text : PyNone.INSTANCE;
     }
 
     private static PyObject originOf(PyObject[] args, String[] kwNames, String function) {
@@ -924,6 +978,18 @@ final class TypingModule {
         Arguments.exactly("typevar.__typing_prepare_subst__", args, kwNames, 2);
         PyObject alias = args[0];
         PyObject sequence = args[1];
+        // ParamSpec and TypeVarTuple forward to typing's own packing rules: a ParamSpec has to wrap
+        // and check `Concatenate`/`[*Ts]` shapes, and a TypeVarTuple groups the arguments it stands
+        // for into one tuple (filling an arbitrary-length tuple when one was given). Only TypeVar's
+        // trailing-default rule lives here, which is exactly what the reference's TypeVar does.
+        if (parameter instanceof ParamSpecValue) {
+            return typingCall("_paramspec_prepare_subst",
+                    new PyObject[] {parameter, alias, sequence}, null);
+        }
+        if (parameter instanceof TypeVarTupleValue) {
+            return typingCall("_typevartuple_prepare_subst",
+                    new PyObject[] {parameter, alias, sequence}, null);
+        }
         // The reference answers the argument list unchanged when the parameter already has a value.
         // `typing._GenericAlias.__getitem__` hands a list here, and a list stays a list so that the
         // substitution that follows sees the same argument objects it was given.
@@ -935,10 +1001,12 @@ final class TypingModule {
         if (at < length) {
             return sequence;
         }
-        if (at == length && hasDefault(parameter)) {
-            return appended(sequence, defaultValue(parameter));
+        TypeVarValue typeVar = (TypeVarValue) parameter;
+        if (at == length && typeVar.hasDefault()) {
+            return appended(sequence, force(typeVar.defaultValue));
         }
-        throw Slots.typeError("Too few arguments for %s", alias.repr());
+        throw Slots.typeError("Too few arguments for %s; actual %d, expected at least %d",
+                alias.repr(), length, at + 1);
     }
 
     /** {@code len(sequence)} for the two sequence shapes an argument list arrives in. */
@@ -981,15 +1049,5 @@ final class TypingModule {
             }
         }
         return -1;
-    }
-
-    private static boolean hasDefault(PyObject parameter) {
-        return parameter.getAttr("has_default").isCallable()
-                && Slots.truth(Slots.call(parameter.getAttr("has_default"),
-                        new PyObject[0], null));
-    }
-
-    private static PyObject defaultValue(PyObject parameter) {
-        return parameter.getAttr("__default__");
     }
 }

@@ -1155,11 +1155,18 @@ final class TypeDict {
     private static void genericAliasTable(PyDict into) {
         Table table = new Table(PyType.GENERIC_ALIAS, into);
         table.raw("__new__", NEW_DOC, TypeDict::genericAliasNew);
+        // `super().__repr__()` from a Python subclass has to reach `ga_repr` itself.
+        table.method("__repr__", null, (Receiver) args ->
+                PyStr.of(((PyGenericAlias) args[0]).baseRepr()));
         table.method(
                 "__mro_entries__", null, (Receiver) args -> ((PyGenericAlias) args[0]).mroEntries());
         // `object.__reduce_ex__` dispatches to a `__reduce__` declared in the type's dictionary, so the
         // reduction has to be filed here as well as answered by `PyGenericAlias.getAttr`.
         table.method("__reduce__", null, (Receiver) args -> ((PyGenericAlias) args[0]).reduction());
+        // The subscript slot as a read: `_CallableGenericAlias.__getitem__` calls `super().__getitem__`,
+        // which has to reach `ga_getitem` itself rather than the subclass dispatch again.
+        table.method("__getitem__", null, (Receiver) args ->
+                ((PyGenericAlias) args[0]).rawSubscript(args[1]));
         // `ga_dir`: the origin's names plus the alias's own, which is what `test_dir` reads.
         table.method("__dir__", null, (Receiver) args -> ((PyGenericAlias) args[0]).directory());
     }
@@ -1310,7 +1317,17 @@ final class TypeDict {
         PyType owner = PyType.TYPE;
         Table table = new Table(owner, into);
         table.put("__new__", NEW);
-        table.wrapper("__repr__", REPR_DOC, args -> PyStr.of(args[0].repr()));
+        // `type_repr` spells the class itself; it must not go through the receiver's `tp_repr`, or a
+        // metaclass that overrides `__repr__` would recurse (`_AnyMeta.__repr__` calling
+        // `super().__repr__()` is the case `test_typing` measures).
+        table.wrapper("__repr__", REPR_DOC, args -> {
+            if (args[0] instanceof PyType type) {
+                return PyStr.of(type.directRepr());
+            }
+            throw Slots.typeError(
+                    "descriptor '__repr__' for 'type' objects doesn't apply to a '%s' object",
+                    args[0].getType().name());
+        });
         table.put("__call__", CALL);
         table.wrapper("__getattribute__", GETATTR_DOC, TypeDict::typeGetAttribute);
         table.wrapper("__setattr__", SETATTR_DOC, TypeDict::typeSetAttribute);
@@ -5248,6 +5265,11 @@ final class TypeDict {
             // An inherited pointer, which names the class it was copied from rather than this one.
             return creatorOf(kind.parent());
         }
+        if (kind == PyType.TYPING_GENERIC) {
+            // `Generic` is built with `PyType_FromSpec` and declares no `tp_new`, so it holds
+            // `object_new`; a class based on `Generic[T]` therefore compares equal to `object` here.
+            return PyType.OBJECT;
+        }
         return kind;
     }
 
@@ -6434,6 +6456,12 @@ final class TypeDict {
     private static PyObject typeParamsOf(PyObject target) {
         PyObject filed =
                 ((PyType) target).namespace().get(PyStr.interned("__type_params__"));
+        // `type`'s own dictionary holds this getset descriptor under the same name, and reading it
+        // through `type` treats `type` as an instance of itself: the descriptor has to answer its
+        // getter rather than be handed back as the value.
+        if (filed instanceof PyGetSetDescriptor) {
+            return PyTuple.EMPTY;
+        }
         return filed == null ? PyTuple.EMPTY : filed;
     }
 

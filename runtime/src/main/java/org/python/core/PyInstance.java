@@ -613,6 +613,11 @@ public class PyInstance extends PyObject {
      */
     @Override
     public PyObject iterator() {
+        // `__iter__ = None` is CPython's way of removing iteration entirely (typing's `_NotIterable`):
+        // the slot is cleared rather than called, so `iter(x)` says "object is not iterable".
+        if (Specials.lookUp(type, "__iter__") == PyNone.INSTANCE) {
+            return Slots.DECLINED;
+        }
         PyObject walking = Specials.invoke(this, "__iter__");
         if (walking != Slots.DECLINED) {
             return walking;

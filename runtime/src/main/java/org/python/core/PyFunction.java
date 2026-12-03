@@ -629,6 +629,10 @@ public final class PyFunction extends PyObject implements Descriptors.Protocol {
             case "__doc__" -> doc = value;
             case "__module__" -> module = value;
             case "__type_params__" -> typeParams = value;
+            // PEP 649's annotate function is a slot, not a dictionary entry: `functools.wraps`
+            // copies it by name and has to reach the field the read answers from.
+            case "__annotate__" -> annotate =
+                    value == PyNone.INSTANCE ? null : value;
             case "__code__" -> {
                 recode(value);
                 InternalCapiModule.rareFuncModification();

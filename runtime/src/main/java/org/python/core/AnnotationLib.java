@@ -41,6 +41,23 @@ final class AnnotationLib {
 
     private static final String[] ANNOTATIONS_NAMES = {"annotations"};
 
+    /**
+     * Hooks {@code copy} reads: the reference's Python class is copied through its slots, but this runtime
+     * keeps a forward reference as an immutable Java value, so both hooks answer the value itself. That is
+     * the same answer the reference's {@code __reduce_ex__} produces for a reference whose slots are equal.
+     */
+    private static final Members FORWARD_REF_MEMBERS = Members.of(PyType.FORWARD_REF)
+            .add("__copy__", (self, args, kwNames) -> {
+                Arguments.none("__copy__", args, kwNames);
+                return self;
+            })
+            .add("__deepcopy__", (self, args, kwNames) -> {
+                Arguments.exactlyOne("__deepcopy__", args, kwNames);
+                return self;
+            })
+            .add("_evaluate", (self, args, kwNames) ->
+                    ((PyForwardRef) self).legacyEvaluate(args, kwNames));
+
     private AnnotationLib() {}
 
     /** Build the module the runtime files under {@code annotationlib}. */
@@ -324,7 +341,7 @@ final class AnnotationLib {
         if (annotate == null) {
             return null;
         }
-        PyObject built = callAnnotateFunction(annotate, format);
+        PyObject built = callAnnotateFunction(annotate, format, obj);
         if (built == null || built == PyNone.INSTANCE) {
             return null;
         }
@@ -349,9 +366,10 @@ final class AnnotationLib {
         requireArguments("call_annotate_function", args, kwNames, "annotate", "format");
         PyObject[] values = Arguments.unpackKeywords(
                 "call_annotate_function", args, kwNames, CALL_NAMES, 2, 2);
-        // `owner` and `_is_evaluate` name state that only the stringifier paths read, and those paths are
-        // answered from the `VALUE` dictionary here; the two names are parsed and dropped.
-        return callAnnotateFunction(values[0], values[1]);
+        // `owner` names the object the annotations belong to; `_is_evaluate` is state only the
+        // stringifier paths read, which are answered from the `VALUE` dictionary here.
+        PyObject owner = values[2] == null ? null : values[2];
+        return callAnnotateFunction(values[0], values[1], owner);
     }
 
     /** {@code call_evaluate_function(evaluate, format, *, owner=None)}: the same call, for an evaluation. */
@@ -359,7 +377,8 @@ final class AnnotationLib {
         requireArguments("call_evaluate_function", args, kwNames, "evaluate", "format");
         PyObject[] values = Arguments.unpackKeywords(
                 "call_evaluate_function", args, kwNames, EVALUATE_NAMES, 2, 2);
-        return callAnnotateFunction(values[0], values[1]);
+        PyObject owner = values[2] == null ? null : values[2];
+        return callAnnotateFunction(values[0], values[1], owner);
     }
 
     /**
@@ -371,8 +390,19 @@ final class AnnotationLib {
      * the call down the format's own fallback.
      */
     static PyObject callAnnotateFunction(PyObject annotate, PyObject format) {
+        return callAnnotateFunction(annotate, format, null);
+    }
+
+    /**
+     * The same call with the owner the annotations belong to, which is what an unresolved name's
+     * {@code ForwardRef} carries and later uses to find the namespaces it should be read in.
+     */
+    static PyObject callAnnotateFunction(PyObject annotate, PyObject format, PyObject owner) {
         if (isFormat(format, PyFormat.VALUE_WITH_FAKE_GLOBALS)) {
             throw Slots.valueError("The VALUE_WITH_FAKE_GLOBALS format is for internal use only");
+        }
+        if (isFormat(format, PyFormat.FORWARDREF)) {
+            return callForwardReferenceFunction(annotate, owner);
         }
         try {
             return Slots.call(annotate, new PyObject[] {format}, null);
@@ -382,36 +412,7 @@ final class AnnotationLib {
             }
         }
         if (isFormat(format, PyFormat.STRING)) {
-            return stringFallback(annotate);
-        }
-        if (isFormat(format, PyFormat.FORWARDREF)) {
-            // A compiler-generated annotate function evaluates its annotations the way `VALUE` does, so
-            // the format is honoured by running it again with every name that is neither in the globals
-            // nor in the builtins becoming a `ForwardRef` carrying its own text. Defined names still
-            // resolve to their real values, which is the first half of the reference's rule.
-            Boolean previous = resolvingForwardReferences.get();
-            resolvingForwardReferences.set(Boolean.TRUE);
-            try {
-                try {
-                    return Slots.call(
-                            annotate, new PyObject[] {PyFormat.VALUE_WITH_FAKE_GLOBALS}, null);
-                } catch (PyRaise refusal) {
-                    if (!refusal.value()
-                            .exceptionType()
-                            .matches(ExceptionTypes.NOT_IMPLEMENTED_ERROR)) {
-                        throw refusal;
-                    }
-                    // Neither FORWARDREF nor VALUE_WITH_FAKE_GLOBALS is supported; the reference
-                    // falls back to the plain VALUE call, which is all such a function answers.
-                    return Slots.call(annotate, new PyObject[] {PyFormat.VALUE}, null);
-                }
-            } finally {
-                if (previous == null) {
-                    resolvingForwardReferences.remove();
-                } else {
-                    resolvingForwardReferences.set(previous);
-                }
-            }
+            return stringFallback(annotate, owner);
         }
         if (isFormat(format, PyFormat.VALUE)) {
             throw Slots.runtimeError("annotate function does not support VALUE format");
@@ -419,14 +420,93 @@ final class AnnotationLib {
         throw Slots.valueError("Invalid format: %s", format.repr());
     }
 
+    /**
+     * {@code FORWARDREF}: run the annotate function with every name it cannot resolve answered by a
+     * {@link PyForwardRef}, which is what makes an undefined annotation survive the call instead of
+     * raising {@code NameError}. A compiler-generated annotate function is evaluated this way directly;
+     * one that refuses the format is retried with {@code VALUE_WITH_FAKE_GLOBALS} and then {@code VALUE}.
+     */
+    private static PyObject callForwardReferenceFunction(PyObject annotate, PyObject owner) {
+        Boolean previousResolving = resolvingForwardReferences.get();
+        PyObject previousOwner = forwardReferenceOwner.get();
+        resolvingForwardReferences.set(Boolean.TRUE);
+        forwardReferenceOwner.set(owner);
+        // A name the enclosing function has not bound yet is a free variable whose cell is empty, so
+        // the annotate function would raise `NameError` reading it. The reference rebuilds the function
+        // with a closure that answers such a name with a `ForwardRef`; binding the cell for this call
+        // and clearing it afterwards is the same substitution without a second function object.
+        PyCell[] cells = annotate instanceof PyFunction function ? function.closureCells() : null;
+        boolean[] filled = cells == null ? null : new boolean[cells.length];
+        if (cells != null && cells.length > 0) {
+            PyObject[] freeVars = ((PyFunction) annotate).code().freeVars().getArray();
+            for (int i = 0; i < cells.length && i < freeVars.length; i++) {
+                if (cells[i].empty() && freeVars[i] instanceof PyStr name) {
+                    cells[i].set(PyForwardRef.unresolved(name.getValue(), owner));
+                    filled[i] = true;
+                }
+            }
+        }
+        try {
+            try {
+                return Slots.call(annotate, new PyObject[] {PyFormat.FORWARDREF}, null);
+            } catch (PyRaise refusal) {
+                if (!refusal.value()
+                        .exceptionType()
+                        .matches(ExceptionTypes.NOT_IMPLEMENTED_ERROR)) {
+                    throw refusal;
+                }
+            }
+            try {
+                return Slots.call(
+                        annotate, new PyObject[] {PyFormat.VALUE_WITH_FAKE_GLOBALS}, null);
+            } catch (PyRaise refusal) {
+                if (!refusal.value()
+                        .exceptionType()
+                        .matches(ExceptionTypes.NOT_IMPLEMENTED_ERROR)) {
+                    throw refusal;
+                }
+                // Neither format is supported; the reference falls back to the plain VALUE call,
+                // which is all such a function answers.
+                return Slots.call(annotate, new PyObject[] {PyFormat.VALUE}, null);
+            }
+        } finally {
+            if (cells != null) {
+                for (int i = 0; i < cells.length; i++) {
+                    if (filled[i]) {
+                        cells[i].set(null);
+                    }
+                }
+            }
+            restore(resolvingForwardReferences, previousResolving);
+            restore(forwardReferenceOwner, previousOwner);
+        }
+    }
+
+    /** Put a thread-local back the way it was before a call, removing it when it had no value. */
+    private static <T> void restore(ThreadLocal<T> slot, T previous) {
+        if (previous == null) {
+            slot.remove();
+        } else {
+            slot.set(previous);
+        }
+    }
+
     /** Whether the running annotate call answers unresolved names with {@code ForwardRef}s. */
-    private static final ThreadLocal<Boolean> resolvingForwardReferences = new ThreadLocal<>();
+    static final ThreadLocal<Boolean> resolvingForwardReferences = new ThreadLocal<>();
+
+    /** The owner the running {@code FORWARDREF} call's unresolved names belong to. */
+    static final ThreadLocal<PyObject> forwardReferenceOwner = new ThreadLocal<>();
 
     /** The reference a missing global becomes, or null when no {@code FORWARDREF} call is running. */
     static PyObject forwardReferenceName(String name) {
         return Boolean.TRUE.equals(resolvingForwardReferences.get())
-                ? PyForwardRef.unresolved(name)
+                ? PyForwardRef.unresolved(name, forwardReferenceOwner.get())
                 : null;
+    }
+
+    /** {@code type_repr(value)} for the text a resolved operand is written with. */
+    static String written(PyObject value) {
+        return typeRepr(value);
     }
 
     /**
@@ -439,11 +519,13 @@ final class AnnotationLib {
      * refuses the fake-globals format too falls back on its {@code VALUE} answer, which is CPython's own
      * last resort when neither format is implemented.
      */
-    private static PyObject stringFallback(PyObject annotate) {
+    private static PyObject stringFallback(PyObject annotate, PyObject owner) {
+        // The evaluation under `VALUE_WITH_FAKE_GLOBALS` turns every name it cannot resolve into a
+        // `ForwardRef`; converting those back to their text is the same answer the reference's
+        // stringifier gives for a compiler-generated annotation.
         PyObject fakeGlobals;
         try {
-            fakeGlobals = Slots.call(
-                    annotate, new PyObject[] {PyFormat.VALUE_WITH_FAKE_GLOBALS}, null);
+            fakeGlobals = callForwardReferenceFunction(annotate, owner);
         } catch (PyRaise refusal) {
             return annotationsToString(callAnnotateFunction(annotate, PyFormat.VALUE));
         }
@@ -471,11 +553,52 @@ final class AnnotationLib {
         }
         PyDict converted = PyDict.empty();
         for (Map.Entry<PyObject, PyObject> entry : dict.getItems().entrySet()) {
-            PyObject value = entry.getValue();
-            converted.put(entry.getKey(),
-                    value instanceof PyStr ? value : PyStr.of(typeRepr(value)));
+            converted.put(entry.getKey(), PyStr.of(writtenForString(entry.getValue())));
         }
         return converted;
+    }
+
+    /**
+     * The STRING form of one annotation value. A reference becomes the text it stands for, a type
+     * parameter its name, and a typing alias over such values is rebuilt from its origin and arguments
+     * so that {@code NotRequired[undefined]} keeps the source spelling instead of the reference repr.
+     */
+    private static String writtenForString(PyObject value) {
+        if (value instanceof PyStr text) {
+            return text.getValue();
+        }
+        if (value instanceof PyForwardRef reference) {
+            return reference.resolvedText();
+        }
+        if (value instanceof TypingModule.TypeVarValue
+                || value instanceof TypingModule.ParamSpecValue
+                || value instanceof TypingModule.TypeVarTupleValue) {
+            PyObject name = Slots.findAttr(value, "__name__");
+            if (name instanceof PyStr text) {
+                return text.getValue();
+            }
+        }
+        if (!(value instanceof PyType) && !(value instanceof PyUnionType)) {
+            PyObject origin = Slots.findAttr(value, "__origin__");
+            PyObject arguments = Slots.findAttr(value, "__args__");
+            if (origin != null && origin != Slots.DECLINED && !(origin instanceof PyType)
+                    && arguments instanceof PyTuple tuple && tuple.getArray().length > 0) {
+                PyObject originName = Slots.findAttr(origin, "__name__");
+                String head = originName instanceof PyStr text
+                        ? text.getValue()
+                        : typeRepr(origin);
+                StringBuilder out = new StringBuilder(head).append('[');
+                PyObject[] items = tuple.getArray();
+                for (int i = 0; i < items.length; i++) {
+                    if (i > 0) {
+                        out.append(", ");
+                    }
+                    out.append(writtenForString(items[i]));
+                }
+                return out.append(']').toString();
+            }
+        }
+        return typeRepr(value);
     }
 
     private static PyObject typeReprCalled(PyObject[] args, String[] kwNames) {

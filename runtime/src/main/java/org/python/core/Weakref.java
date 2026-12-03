@@ -145,7 +145,18 @@ final class Weakref {
                 || value instanceof IoBases.Value
                 // `array.array` carries a weak list in the reference (its `tp_weaklistoffset` is set),
                 // which is what `test_array`'s proxy takes of one before dropping the strong reference.
-                || value instanceof PyArray;
+                || value instanceof PyArray
+                // The `_typing` values carry `Py_TPFLAGS_MANAGED_WEAKREF` in the reference, which is
+                // what `WeakValueDictionary` of type variables relies on.
+                || value instanceof TypingModule.TypeVarValue
+                || value instanceof TypingModule.ParamSpecValue
+                || value instanceof TypingModule.TypeVarTupleValue
+                || value instanceof TypingModule.ParamSpecArgsValue
+                || value instanceof TypingModule.ParamSpecKwargsValue
+                || value instanceof TypingModule.TypeAliasTypeValue
+                || value instanceof PyForwardRef
+                // A union value carries a weak list in the reference, so `weakref.ref(Union[T, int])` works.
+                || value instanceof PyUnionType;
     }
 
     /** The rows, in the order {@code _weakref.__dict__} lists them in the reference. */

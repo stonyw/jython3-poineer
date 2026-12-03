@@ -137,7 +137,7 @@ final class PyUnionType extends PyObject {
         return fromTuple(PyGenericAlias.substitute(this, members, parameters(), key));
     }
 
-    private PyObject[] parameters() {
+    PyObject[] parameters() {
         if (parameters == null) {
             parameters = PyTuple.of(PyGenericAlias.makeParameters(members));
         }

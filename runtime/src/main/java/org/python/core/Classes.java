@@ -309,7 +309,7 @@ final class Classes {
             if (!canDeriveFrom(kind)) {
                 if (refusesBase(kind)) {
                     throw Slots.typeError(
-                            "type '%s' is not an acceptable base type", kind.name());
+                            "type '%s' is not an acceptable base type", kind.filedName());
                 }
                 throw Slots.notImplemented("subclassing '" + kind.name() + "'");
             }
@@ -491,7 +491,21 @@ final class Classes {
                 || kind == PyType.FUNCTION
                 || kind == PyType.MEMORYVIEW
                 || kind == PyType.RANGE
-                || kind == PyType.SLICE;
+                || kind == PyType.SLICE
+                // The `_typing` C types carry no `Py_TPFLAGS_BASETYPE`: `class C(ParamSpec)` is the
+                // acceptable-base-type sentence, and a *value* of one refuses through its own
+                // `__mro_entries__` ("Cannot subclass an instance of ...").
+                || kind == PyType.TYPE_VAR
+                || kind == PyType.PARAM_SPEC
+                || kind == PyType.PARAM_SPEC_ARGS
+                || kind == PyType.PARAM_SPEC_KWARGS
+                || kind == PyType.TYPE_VAR_TUPLE
+                || kind == PyType.TYPE_ALIAS_TYPE
+                || kind == PyType.UNION_TYPE
+                || kind == PyType.FORWARD_REF
+                || kind == PyType.NO_DEFAULT_TYPE
+                || kind == PyType.SRE_MATCH
+                || kind == PyType.SRE_PATTERN;
     }
 
     /**
@@ -918,7 +932,15 @@ final class Classes {
             // this runtime can warn yet, so the pair is kept and only passed over here: a key that
             // is not a string cannot be the name of a member.
             if (names[i] instanceof PyStr name) {
-                Descriptors.setName(members[i], kind, name.str());
+                try {
+                    Descriptors.setName(members[i], kind, name.str());
+                } catch (PyRaise raised) {
+                    // `type_new_set_names` files the same sentence as a note on the failure it lets out.
+                    raised.value().appendNote(
+                            "Error calling __set_name__ on '" + members[i].getType().name()
+                                    + "' instance " + name.repr() + " in '" + kind.name() + "'");
+                    throw raised;
+                }
             }
         }
     }
