@@ -616,7 +616,11 @@ final class PosixModule {
                         + "Get the close-on-exit flag of a file descriptor.",
                 (args, kwNames) -> {
                     Arguments.exactlyOne("get_inheritable", args, kwNames);
-                    return PyBool.of(Fds.inheritable(Numbers.asIndex(args[0]).intValue()));
+                    int fd = Numbers.asIndex(args[0]).intValue();
+                    // Sockets have their own number table, so the flag lives beside that number.
+                    return PyBool.of(SocketModule.isSocket(fd)
+                            ? SocketModule.inheritable(fd)
+                            : Fds.inheritable(fd));
                 }));
         module.set("set_inheritable", function(
                 "set_inheritable",
@@ -624,8 +628,13 @@ final class PosixModule {
                         + "Set the close-on-exit flag of a file descriptor.",
                 (args, kwNames) -> {
                     Arguments.exactly("set_inheritable", args, kwNames, 2);
-                    Fds.setInheritable(
-                            Numbers.asIndex(args[0]).intValue(), Slots.truth(args[1]));
+                    int fd = Numbers.asIndex(args[0]).intValue();
+                    boolean value = Slots.truth(args[1]);
+                    if (SocketModule.isSocket(fd)) {
+                        SocketModule.setInheritable(fd, value);
+                    } else {
+                        Fds.setInheritable(fd, value);
+                    }
                     return PyNone.INSTANCE;
                 }));
         module.set("get_blocking", function(

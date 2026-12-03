@@ -83,6 +83,15 @@ final class SocketModule {
     private static final int AI_PASSIVE = 1;
     private static final int AI_CANONNAME = 2;
     private static final int AI_NUMERICHOST = 4;
+    private static final int AI_NUMERICSERV = 4096;
+
+    private static final int NI_NUMERICHOST = 2;
+    private static final int NI_NAMEREQD = 4;
+    private static final int NI_NUMERICSERV = 8;
+    private static final int NI_DGRAM = 16;
+
+    /** The POSIX service table, read on demand: the JDK has no {@code getservbyname}. */
+    private static final Path SERVICES = Path.of("/etc/services");
 
     private static final int EIO = 5;
     private static final int EBADF = 9;
@@ -107,6 +116,14 @@ final class SocketModule {
 
     private static final Map<Integer, Handle> HANDLES = new ConcurrentHashMap<>();
     private static final AtomicInteger NEXT = new AtomicInteger(100);
+
+    /**
+     * {@code FD_CLOEXEC} for the socket layer's own descriptor numbers.
+     *
+     * <p>These numbers are not in {@link Fds}'s table, so {@code os.get_inheritable} would answer
+     * {@code EBADF}. Everything created here starts non-inheritable, as the reference's sockets do.
+     */
+    private static final Map<Integer, Boolean> INHERITABLE = new ConcurrentHashMap<>();
 
     /**
      * The resource guards held by Python socket wrappers, by the token the wrapper keeps in its
@@ -173,6 +190,9 @@ final class SocketModule {
                 globals, "_gethostbyname_ex", "gethostbyname_ex", SocketModule::hostByNameEx);
         nativeFunction(globals, "_gethostbyaddr", "gethostbyaddr", SocketModule::hostByAddress);
         nativeFunction(globals, "_getaddrinfo", "getaddrinfo", SocketModule::addressInfo);
+        nativeFunction(globals, "_getservbyname", "getservbyname", SocketModule::serviceByName);
+        nativeFunction(globals, "_getservbyport", "getservbyport", SocketModule::serviceByPort);
+        nativeFunction(globals, "_getnameinfo", "getnameinfo", SocketModule::nameInfo);
         nativeFunction(globals, "_inet_aton", "inet_aton", SocketModule::aton);
         nativeFunction(globals, "_inet_ntoa", "inet_ntoa", SocketModule::ntoa);
         nativeFunction(globals, "_inet_pton", "inet_pton", SocketModule::pton);
@@ -344,7 +364,24 @@ final class SocketModule {
     private static int register(Handle handle) {
         int fd = NEXT.getAndIncrement();
         HANDLES.put(fd, handle);
+        INHERITABLE.put(fd, Boolean.FALSE);
         return fd;
+    }
+
+    /** {@code get_inheritable(fd)} for a socket number: everything created here is close-on-exec. */
+    static boolean inheritable(int fd) {
+        if (!isSocket(fd)) {
+            throw badFileDescriptor();
+        }
+        return Boolean.TRUE.equals(INHERITABLE.get(fd));
+    }
+
+    /** {@code set_inheritable(fd, value)} for a socket number. */
+    static void setInheritable(int fd, boolean value) {
+        if (!isSocket(fd)) {
+            throw badFileDescriptor();
+        }
+        INHERITABLE.put(fd, value);
     }
 
     /**
@@ -502,6 +539,7 @@ final class SocketModule {
         if (found == null) {
             throw badFileDescriptor();
         }
+        INHERITABLE.remove(fd);
         release(found);
     }
 
@@ -514,6 +552,7 @@ final class SocketModule {
     static void closeFdQuietly(int fd) {
         Handle found = HANDLES.remove(fd);
         if (found != null) {
+            INHERITABLE.remove(fd);
             release(found);
         }
     }
@@ -1505,11 +1544,11 @@ final class SocketModule {
         if (host != null && host.isEmpty()) {
             host = null;
         }
-        int port = portNumber(args[1]);
         int family = slot(args[2]);
         int type = slot(args[3]);
         int proto = slot(args[4]);
         int flags = slot(args[5]);
+        int port = portNumber(args[1], flags);
         boolean numbered = (flags & AI_NUMERICHOST) != 0;
 
         List<InetAddress> resolved = new ArrayList<>();
@@ -1579,7 +1618,7 @@ final class SocketModule {
                 sockaddrOf(family, address, port));
     }
 
-    private static int portNumber(PyObject value) {
+    private static int portNumber(PyObject value, int flags) {
         if (value == PyNone.INSTANCE) {
             return 0;
         }
@@ -1588,13 +1627,154 @@ final class SocketModule {
             if (digits.isEmpty()) {
                 return 0;
             }
+            for (int i = 0; i < digits.length(); i++) {
+                if (digits.charAt(i) > 127) {
+                    // getaddrinfo passes the service name through the C string API, whose encoding
+                    // refuses a surrogate before any lookup happens.
+                    throw Slots.unicodeEncode(
+                            "ascii", digits, i, i + 1, "ordinal not in range(128)");
+                }
+            }
             try {
                 return Integer.parseInt(digits);
             } catch (NumberFormatException e) {
-                throw gaiError(9, "Servname not supported for ai_socktype");
+                if ((flags & AI_NUMERICSERV) != 0) {
+                    throw gaiError(9, "Servname not supported for ai_socktype");
+                }
+                Integer port = servicePort(digits, "");
+                if (port == null) {
+                    throw gaiError(9, "Servname not supported for ai_socktype");
+                }
+                return port;
             }
         }
         return slot(value);
+    }
+
+    // --- services and name lookup --------------------------------------------------------------
+
+    /** {@code getservbyname(service, proto)}: the port from the POSIX service table. */
+    private static PyObject serviceByName(PyObject[] args) {
+        Arguments.exactly("getservbyname", args, null, 2);
+        Integer port = servicePort(text(args[0]), text(args[1]));
+        if (port == null) {
+            throw osError("service/proto not found");
+        }
+        return PyInt.of(port);
+    }
+
+    /** {@code getservbyport(port, proto)}: the first service name the table gives that port. */
+    private static PyObject serviceByPort(PyObject[] args) {
+        Arguments.exactly("getservbyport", args, null, 2);
+        java.math.BigInteger port = Numbers.asIndex(args[0]);
+        if (port.signum() < 0 || port.compareTo(java.math.BigInteger.valueOf(65535)) > 0) {
+            throw Slots.overflowError("getservbyport: port must be 0-65535.");
+        }
+        String name = serviceName(port.intValue(), text(args[1]));
+        if (name == null) {
+            throw osError("port/proto not found");
+        }
+        return PyStr.of(name);
+    }
+
+    /** One line of {@code /etc/services}: {@code name port/proto [aliases...]}. */
+    private static Integer servicePort(String name, String proto) {
+        for (String line : serviceLines()) {
+            String[] fields = line.split("\\s+");
+            if (fields.length < 2) {
+                continue;
+            }
+            int slash = fields[1].indexOf('/');
+            if (slash < 0 || (!proto.isEmpty() && !fields[1].substring(slash + 1).equals(proto))) {
+                continue;
+            }
+            boolean named = fields[0].equals(name);
+            for (int i = 2; !named && i < fields.length; i++) {
+                named = fields[i].equals(name);
+            }
+            if (named) {
+                try {
+                    return Integer.valueOf(fields[1].substring(0, slash));
+                } catch (NumberFormatException e) {
+                    return null;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String serviceName(int port, String proto) {
+        for (String line : serviceLines()) {
+            String[] fields = line.split("\\s+");
+            if (fields.length < 2) {
+                continue;
+            }
+            int slash = fields[1].indexOf('/');
+            if (slash < 0 || (!proto.isEmpty() && !fields[1].substring(slash + 1).equals(proto))) {
+                continue;
+            }
+            try {
+                if (Integer.parseInt(fields[1].substring(0, slash)) == port) {
+                    return fields[0];
+                }
+            } catch (NumberFormatException ignored) {
+                // A malformed line names nothing.
+            }
+        }
+        return null;
+    }
+
+    /** The service table's non-comment lines, or none where the file cannot be read. */
+    private static List<String> serviceLines() {
+        try {
+            List<String> lines = new ArrayList<>();
+            for (String line : Files.readAllLines(SERVICES, StandardCharsets.UTF_8)) {
+                int hash = line.indexOf('#');
+                String body = (hash >= 0 ? line.substring(0, hash) : line).trim();
+                if (!body.isEmpty()) {
+                    lines.add(body);
+                }
+            }
+            return lines;
+        } catch (IOException e) {
+            return List.of();
+        }
+    }
+
+    /** {@code getnameinfo(sockaddr, flags)}: reverse lookup for a numeric socket address. */
+    private static PyObject nameInfo(PyObject[] args) {
+        Arguments.exactly("getnameinfo", args, null, 2);
+        if (!(args[0] instanceof PyTuple address)
+                || address.size() < 2 || address.size() > 4) {
+            throw Slots.typeError("getnameinfo() argument 1 must be a tuple");
+        }
+        int flags = slot(args[1]);
+        if (address.size() >= 3) {
+            java.math.BigInteger flow = Numbers.asIndex(address.at(2));
+            if (flow.signum() < 0 || flow.bitLength() > 20) {
+                throw Slots.overflowError("getnameinfo(): flowinfo must be 0-1048575.");
+            }
+        }
+        InetAddress numeric = numeric(text(address.at(0)));
+        if (numeric == null) {
+            throw gaiError(8, NODENAME);
+        }
+        String host;
+        if ((flags & NI_NUMERICHOST) != 0) {
+            host = numeric.getHostAddress();
+        } else {
+            host = numeric.getCanonicalHostName();
+            if ((flags & NI_NAMEREQD) != 0 && host.equals(numeric.getHostAddress())) {
+                throw gaiError(8, NODENAME);
+            }
+        }
+        int port = Numbers.asIndex(address.at(1)).intValue();
+        String service = null;
+        if ((flags & NI_NUMERICSERV) == 0) {
+            service = serviceName(port, (flags & NI_DGRAM) != 0 ? "udp" : "tcp");
+        }
+        return PyTuple.of(PyStr.of(host), PyStr.of(service != null ? service
+                : Integer.toString(port)));
     }
 
     private static InetAddress numeric(String host) {
@@ -1850,10 +2030,18 @@ final class SocketModule {
                     "%s(): %s address must be tuple, not %s",
                     method, family, address.getType().name());
         }
-        if (handle.family == AF_INET ? tuple.size() != 2 : tuple.size() != 2 && tuple.size() != 4) {
+        if (handle.family == AF_INET
+                ? tuple.size() != 2
+                : tuple.size() < 2 || tuple.size() > 4) {
             throw Slots.typeError(handle.family == AF_INET
                     ? "%s address must be a pair (host, port)"
-                    : "%s address must be a tuple of length 2 or 4", family);
+                    : "%s address must be a tuple of length 2 to 4", family);
+        }
+        if (handle.family == AF_INET6 && tuple.size() >= 3) {
+            java.math.BigInteger flow = Numbers.asIndex(tuple.at(2));
+            if (flow.signum() < 0 || flow.bitLength() > 20) {
+                throw Slots.overflowError("%s(): flowinfo must be 0-1048575.", method);
+            }
         }
         String host = text(tuple.at(0));
         long port;

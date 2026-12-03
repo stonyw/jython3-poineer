@@ -337,6 +337,20 @@
 >
 > 同时更正 `test_zoneinfo` 原台账的 32S：其中两条 `ExtensionBuiltTest` 因无 `_zoneinfo`
 > 而跳过，现在会执行，故 S 记为 30。
+>
+> 2026-12-03 M6-r 切片 21（socket 的 API 面补齐）：
+> `_socket` 补 `getservbyname`/`getservbyport`（读 `/etc/services`，含别名与主名，越界端口按参考
+> 抛 `OverflowError`）与 `getnameinfo`（只收数字地址，2/3/4 元组，`flowinfo` 超 20 位抛
+> `OverflowError`，非数字主机名报 `gaierror(8)`）；`getaddrinfo` 的 service 字段也走服务表，
+> `AI_NUMERICSERV` 拒绝非数字，非 ASCII service 报 `UnicodeEncodeError`。常量补
+> `SOCK_RDM`、`SOL_TCP`/`SOL_UDP`/`SOL_IP`、RFC 3542 的 `IPV6_*`、`NI_*` 与 macOS 的
+> `TCP_KEEPALIVE`/`TCP_KEEPINTVL`/`TCP_KEEPCNT`。`os.get_inheritable`/`set_inheritable`
+> 认识 socket 的独立描述符表，新建 socket 默认不可继承，`dup` 的新号码同样不可继承。
+> 结果：`test_socket` 8F/23E → 7F/12E（749 例，505S）；`testCrucialConstants`、`testGetServBy`、
+> `test_getnameinfo`、`testGetaddrinfo`、`test_flowinfo`、`testInterpreterCrash`、`InheritanceTest`
+> 的 4 条、`test3542SocketOptions`、`test_tcp_keepalive` 转绿。余 3 条引用计数硬墙登记在案：
+> `testRefCountGetNameInfo`、`test_dealloc_warn`、`testMakefileCloseSocketDestroy`
+> （JVM 无引用计数）。故 FAILED 数不变（仍 FAILED），块数 31 → 19。
 
 | # | 套件 | 状态 | ran | F | E | S |
 |---|---|---|---|---|---|---|
@@ -603,7 +617,7 @@
 | 261 | `test.test_slice` | OK | 11 | 0 | 0 | 0 |
 | 262 | `test.test_smtplib` | OK | 85 | 0 | 0 | 0 |
 | 263 | `test.test_smtpnet` | OK | 8 | 0 | 0 | 0 |
-| 264 | `test.test_socket` | FAILED | 749 | 8 | 23 | 505 |
+| 264 | `test.test_socket` | FAILED | 749 | 7 | 12 | 505 |
 | 265 | `test.test_socketserver` | FAILED | 27 | 0 | 2 | 7 |
 | 266 | `test.test_sort` | FAILED | 21 | 1 | 0 | 0 |
 | 267 | `test.test_source_encoding` | OK | 94 | 0 | 0 | 1 |

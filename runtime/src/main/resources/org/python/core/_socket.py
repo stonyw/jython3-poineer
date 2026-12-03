@@ -17,6 +17,7 @@ AF_INET6 = 30
 SOCK_STREAM = 1
 SOCK_DGRAM = 2
 SOCK_RAW = 3
+SOCK_RDM = 4
 SOCK_SEQPACKET = 5
 
 SOL_SOCKET = 65535
@@ -59,10 +60,43 @@ IPPROTO_TCP = 6
 IPPROTO_UDP = 17
 IPPROTO_IPV6 = 41
 
+SOL_IP = 0
+SOL_TCP = 6
+SOL_UDP = 17
+
+IPV6_UNICAST_HOPS = 4
+IPV6_MULTICAST_IF = 9
+IPV6_MULTICAST_HOPS = 10
+IPV6_MULTICAST_LOOP = 11
+IPV6_JOIN_GROUP = 12
+IPV6_LEAVE_GROUP = 13
+IPV6_CHECKSUM = 26
 IPV6_V6ONLY = 27
+IPV6_RECVTCLASS = 35
+IPV6_TCLASS = 36
+IPV6_RECVHOPLIMIT = 37
+IPV6_RECVRTHDR = 38
+IPV6_RECVHOPOPTS = 39
+IPV6_RECVDSTOPTS = 40
+IPV6_USE_MIN_MTU = 42
+IPV6_RECVPATHMTU = 43
+IPV6_PATHMTU = 44
+IPV6_PKTINFO = 46
+IPV6_HOPLIMIT = 47
+IPV6_NEXTHOP = 48
+IPV6_HOPOPTS = 49
+IPV6_DSTOPTS = 50
+IPV6_RTHDR = 51
+IPV6_RTHDRDSTOPTS = 57
+IPV6_RECVPKTINFO = 61
+IPV6_DONTFRAG = 62
+IPV6_RTHDR_TYPE_0 = 0
 
 TCP_NODELAY = 1
 TCP_MAXSEG = 2
+TCP_KEEPALIVE = 16
+TCP_KEEPINTVL = 257
+TCP_KEEPCNT = 258
 
 AI_PASSIVE = 1
 AI_CANONNAME = 2
@@ -72,6 +106,14 @@ AI_ADDRCONFIG = 1024
 AI_V4MAPPED = 2048
 AI_NUMERICSERV = 4096
 AI_DEFAULT = 3072
+
+NI_NOFQDN = 1
+NI_NUMERICHOST = 2
+NI_NAMEREQD = 4
+NI_NUMERICSERV = 8
+NI_DGRAM = 16
+NI_MAXHOST = 1025
+NI_MAXSERV = 32
 
 INADDR_ANY = 0
 INADDR_BROADCAST = 0xFFFFFFFF
@@ -277,6 +319,18 @@ def gethostbyaddr(ip_address):
 
 def getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
     return _jy3_getaddrinfo(host, port, family, type, proto, flags)
+
+
+def getservbyname(servicename, protocolname=""):
+    return _jy3_getservbyname(servicename, protocolname)
+
+
+def getservbyport(port, protocolname=""):
+    return _jy3_getservbyport(port, protocolname)
+
+
+def getnameinfo(sockaddr, flags):
+    return _jy3_getnameinfo(sockaddr, flags)
 
 
 def inet_aton(ip_address):

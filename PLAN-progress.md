@@ -7743,3 +7743,27 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     30（两条 `ExtensionBuiltTest` 不再因缺少 `_zoneinfo` 而跳过）。
   - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
 
+- M6-r 切片 21（第 10 簇：socket API 面补齐，2026-12-03）：
+  - `_socket` 补服务查询：`getservbyname`/`getservbyport` 读 `/etc/services`（主名与别名、协议过滤），
+    未找到报 `OSError("service/proto not found")`，`getservbyport` 端口越界按参考抛
+    `OverflowError("getservbyport: port must be 0-65535.")`。
+  - `getnameinfo`：只接受数字地址（IPv4 严格解析、IPv6 含 `:`），主机名报
+    `gaierror(8, NODENAME)`；`sockaddr` 接受 2/3/4 元组，`flowinfo` 超过 20 位抛
+    `OverflowError("getnameinfo(): flowinfo must be 0-1048575.")`；默认把端口按 `tcp`/`udp`
+    查服务名，`NI_NUMERICSERV` 时保留数字。
+  - `getaddrinfo` 的 service 字段改为走服务表（`getaddrinfo(HOST, "http")` 可用），
+    `AI_NUMERICSERV` 拒绝非数字，非 ASCII service 在查表前抛 `UnicodeEncodeError`。
+  - 常量补 `SOCK_RDM`、`SOL_TCP`/`SOL_UDP`/`SOL_IP`、RFC 3542 的 `IPV6_*` 全组、`NI_*` 与
+    macOS 的 `TCP_KEEPALIVE`/`TCP_KEEPINTVL`/`TCP_KEEPCNT`。
+  - `os.get_inheritable`/`set_inheritable` 认识 socket 的独立描述符表：`SocketModule` 按号码记
+    `FD_CLOEXEC`，新建 socket 默认不可继承，`dup` 的新号码也不继承旧标志；`bind`/`connect`
+    的 IPv6 地址同样接受 2–4 元组并校验 `flowinfo`。
+  - 度量：`test_socket` 8F/23E → 7F/12E（749 例，505S）。转绿：`testCrucialConstants`、
+    `testGetServBy`、`test_getnameinfo`、`testGetaddrinfo`、`test_flowinfo`、`testInterpreterCrash`、
+    `InheritanceTest` 的 4 条、`test3542SocketOptions`、`test_tcp_keepalive`。
+  - 引用计数硬墙（只登记，不强求）：`testRefCountGetNameInfo`（`sys.getrefcount`）、
+    `test_dealloc_warn`（`ResourceWarning` 依赖析构时机）、`testMakefileCloseSocketDestroy`
+    （`sys.getrefcount`）。余下未修：未知 family 保留、`fd` 校验的 `ENOTSOCK`、AF_INET6
+    `socketpair` 回退、Unix 地址代理项、空地址 `bind` 等。
+  - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
+
