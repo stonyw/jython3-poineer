@@ -7726,3 +7726,20 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 回看：`test_stat` 仍 **OK**（22 例，2S）、`test_time` 仍 2F、`test_os` 仍 2F/1E，无回归。
   - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
 
+- M6-r 切片 20（第 19 簇：zoneinfo 的 C 身份与非 ASCII TZ 串，2026-12-03）：
+  - 新增内置模块 `_zoneinfo`（[ZoneinfoModule.java](file:///Users/stony/qoder/jython3-poineer/runtime/src/main/java/org/python/core/ZoneinfoModule.java)）：
+    参考里它是 `Modules/_zoneinfo.c`，本运行时没有 C 扩展，这里把包内纯 Python 实现按 C 的身份
+    交出。`import zoneinfo` 走加速器路径，`import_fresh_module(..., blocked=["_zoneinfo"])`
+    回落到包内副本，`test_zoneinfo` 需要的两个模块身份因此成立。
+  - 非 ASCII POSIX TZ 串：C 侧按 footer 的字节形式报
+    `b'...' is not a valid TZ string`，纯 Python 侧仍报解码后的文本；`_parse_tz_str` 的差异只
+    存在于内置模块这一份。
+  - 复刻 `_zoneinfo.c` 的缓存布局：基类弱缓存放在模块全局（`hasattr(ZoneInfo, '_weak_cache')`
+    为假，`ExtensionBuiltTest.test_cache_location` 通过），子类由 `__init_subclass__` 获得自己的
+    `_weak_cache`；缓存里出现类型不符的实例报
+    `Unexpected instance of int in ZI weak cache for key '...'`；删除 `_weak_cache` 后
+    `__new__`/`clear_cache` 抛 `AttributeError`（原三条“弱缓存引用计数硬墙”用例也随之转绿）。
+  - 度量：`test_zoneinfo` 277 例 **OK**（30S，原 4F/1E）。台账 OK +1、FAILED −1；S 由 32 更正为
+    30（两条 `ExtensionBuiltTest` 不再因缺少 `_zoneinfo` 而跳过）。
+  - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
+

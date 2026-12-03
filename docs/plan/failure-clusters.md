@@ -48,7 +48,7 @@
 | 16 | 导入与字节码缓存 | 5 | 2% | `test_modulefinder`（17）、`test_runpy`（12）、`test_py_compile`（10） | frozen 模块（`__phello__`）、`importlib._classify_pyc`、legacy `.pyc`、zipimport/source loader 行为 |
 | 17 | I/O 与 buffer 协议 | 5 | 2% | `test_io`（123）、`test_fileio`（17）、`test_struct`（16） | `_io` 原始类型/文件描述符语义（NUL 路径、reader 类）、`memoryview`/`struct`/`mmap` 的 bytes-like 转换 |
 | 18 | 文件系统语义 | 5 | 2% | `test_tempfile`（59）、`test_pathlib`（27）、`test_genericpath`（5） | `os.unlink(dir_fd=...)` 等 dir_fd 参数、非 ASCII 路径 rename/copy（`Errno 22`）、目录删除非空、fd/路径校验；切片 18 重测 `test_genericpath` 已 **OK** |
-| 19 | 时间/locale/时区 | 5 | 2% | `test_strptime`（108）、`test_zoneinfo`（5）、`test__locale`（3） | `strptime` 格式匹配、`%U`/`%G` 计算、`time.clock_settime`、`zoneinfo` 数据与 `repr`、locale 查询 |
+| 19 | 时间/locale/时区 | 4 | 2% | `test_strptime`（108）、`test__locale`（3） | `strptime` 格式匹配、`%U`/`%G` 计算、`time.clock_settime`、locale 查询 |
 | 20 | XML 解析（pyexpat/minidom） | 5 | 2% | `test_minidom`（98）、`test_pyexpat`（20）、`test_pulldom`（4） | `pyexpat.ParserCreate(intern=...)` 与 `xmlparser.intern` 未实现，实体/回调/错误类型与参考不一致 |
 | 21 | pty/终端/REPL | 4 | 2% | `test_repl`（16）、`test_pyrepl`（6）、`test_pty`（4） | `openpty` 不可用、`fcntl`/termios 缺失，`pyrepl`/`rlcompleter` 行为偏差 |
 | 22 | async/await 语义 | 3 | 1% | `test_builtin`（168）、`test_asyncgen`（28）、`test_contextlib_async`（1） | `PyCF_ALLOW_TOP_LEVEL_AWAIT` 未实现（顶层 `await` 报 `'await' outside function`）、async generator `asend/athrow` 状态机、`aclosing` |
@@ -224,7 +224,7 @@
 16. **导入与字节码缓存（5）**：`test_modulefinder`(17)、`test_runpy`(12)、`test_py_compile`(10)、`test_frozen`(3)、`test_zipimport_support`(3)
 17. **I/O 与 buffer 协议（5）**：`test_io`(123)、`test_fileio`(17)、`test_struct`(16)、`test_buffer`(9)、`test_mmap`(2)
 18. **文件系统语义（5）**：`test_tempfile`(59)、`test_pathlib`(27)、`test_genericpath`(5)、`test_file`(2)、`test_ntpath`(2)
-19. **时间/locale/时区（5）**：`test_strptime`(108)、`test_zoneinfo`(5)、`test__locale`(3)、`test_time`(3)、`test_strftime`(1)
+19. **时间/locale/时区（4）**：`test_strptime`(108)、`test__locale`(3)、`test_time`(3)、`test_strftime`(1)；`test_zoneinfo` 已在切片 20 转 **OK**（内置 `_zoneinfo` 身份 + 非 ASCII TZ 串字节形式报错 + C 缓存布局）
 20. **XML 解析（pyexpat/minidom）（5）**：`test_minidom`(98)、`test_pyexpat`(16)、`test_pulldom`(4)、`test_xml_dom_minicompat`(2)、`test_xml_dom_xmlbuilder`(2)
 21. **pty/终端/REPL（4）**：`test_repl`(16)、`test_pyrepl`(6)、`test_pty`(4)、`test_rlcompleter`(1)
 22. **async/await 语义（3）**：`test_builtin`(168)、`test_asyncgen`(28)、`test_contextlib_async`(1)

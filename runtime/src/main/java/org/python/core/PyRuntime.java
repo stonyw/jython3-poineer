@@ -53,7 +53,7 @@ public final class PyRuntime {
                 "unicodedata", "resource", "_typing", "_testinternalcapi", "_warnings", "_operator",
                 "_csv", "_stat", "_symtable", "_json", "_statistics", "_functools", "_queue", "zxJDBC",
                 "_elementtree", "_sysconfig", "_suggestions", "cmath", "_bisect", "_heapq", "_uuid", "_hmac",
-                "_locale", "_asyncio", "_scproxy", "_pickle", "_lsprof"};
+                "_locale", "_asyncio", "_scproxy", "_pickle", "_lsprof", "_zoneinfo"};
 
     /** Whether {@code name} is one of the modules this runtime builds itself. */
     static boolean isBuiltinModuleName(String name) {
@@ -1114,6 +1114,11 @@ public final class PyRuntime {
         }
         if (name.equals("_datetime")) {
             return keep(DatetimeModule.install(), name);
+        }
+        // `_zoneinfo` is the C accelerator's name; the class is the pure-Python implementation, and
+        // the module only marks which of the two identities `import zoneinfo` took.
+        if (name.equals("_zoneinfo")) {
+            return keep(ZoneinfoModule.install(), name);
         }
         // `_pickle` answers with the reference engine's classes, which `pickle` is halfway through
         // defining when it imports this module, so it is built on first import rather than at startup.

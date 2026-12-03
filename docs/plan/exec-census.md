@@ -323,6 +323,20 @@
 > 并补 `st_blksize`/`st_blocks`/`st_flags`/`st_gen`/`st_birthtime`。`__reduce__` 带上隐藏字典，
 > `__replace__` 对含未命名字段的类型拒绝；structseq 类型按参考标为堆类型，允许在类上写属性
 > （`gh-122527` 的引用环用例）。`test_structseq` 13 块 → **OK**（25 例）。故 OK +1、FAILED −1。
+>
+> 2026-12-03 M6-r 切片 20（zoneinfo 的加速器身份与非 ASCII TZ 字符串）：
+> `_zoneinfo` 此前不存在，`import zoneinfo` 只能走包内的纯 Python 副本；`test_zoneinfo` 的
+> `CTZStrTest` 因此拿到的是纯 Python 模块，非 ASCII 缩写/夏令时日期两条用例按 C 模块的字节
+> 形式比对失败。新增内置模块 `_zoneinfo`（`ZoneinfoModule`）把同一份实现按 C 的身份交出：
+> 解析器在非 ASCII 的 POSIX TZ 串上按参考字节形式报
+> `b'...' is not a valid TZ string`，纯 Python 身份仍报解码后的文本；同时按 `_zoneinfo.c`
+> 复刻缓存布局——基类的弱缓存放在模块全局（`hasattr(type, '_weak_cache')` 为假），子类由
+> `__init_subclass__` 拿到自己的 `_weak_cache`，缓存里类型不符报
+> `Unexpected instance of ... weak cache for key ...`，删掉 `_weak_cache` 后 `__new__`/`clear_cache`
+> 抛 `AttributeError`。`test_zoneinfo` 277 例 **OK**（30S，原 4F/1E）。故 OK +1、FAILED −1。
+>
+> 同时更正 `test_zoneinfo` 原台账的 32S：其中两条 `ExtensionBuiltTest` 因无 `_zoneinfo`
+> 而跳过，现在会执行，故 S 记为 30。
 
 | # | 套件 | 状态 | ran | F | E | S |
 |---|---|---|---|---|---|---|
@@ -688,4 +702,4 @@
 | 360 | `test.test_zipimport` | crash | 0 | 0 | 0 | 0 |
 | 361 | `test.test_zipimport_support` | FAILED | 4 | 2 | 1 | 0 |
 | 362 | `test.test_zlib` | FAILED | 79 | 2 | 3 | 2 |
-| 363 | `test.test_zoneinfo` | FAILED | 277 | 4 | 1 | 32 |
+| 363 | `test.test_zoneinfo` | OK | 277 | 0 | 0 | 30 |
