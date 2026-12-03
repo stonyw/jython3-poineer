@@ -12,12 +12,12 @@ package org.python.core;
  * sys.flags.gil} is one — and those are values in the type's table rather than items, which is why
  * {@code len(sys.flags)} counts the eighteen a program can loop over and the other names still answer.
  */
-final class PyStructSeq extends PyTuple {
+class PyStructSeq extends PyTuple {
 
     /** The visible items' names, in item order. */
     private final String[] names;
 
-    private PyStructSeq(PyObject[] items, PyType type, String[] names) {
+    PyStructSeq(PyObject[] items, PyType type, String[] names) {
         super(items, type);
         this.names = names;
     }

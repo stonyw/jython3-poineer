@@ -1756,6 +1756,21 @@ public class PyType extends PyObject {
                             + "See os.uname for more information.");
 
     /**
+     * {@code posix.times_result}: the five fields {@code os.times()} answers with.
+     *
+     * <p>The reference files it under {@code posix}, which {@code os} re-exports, and every field is a
+     * float; the value is a struct sequence like {@link #UNAME_RESULT}.
+     */
+    public static final PyType TIMES_RESULT =
+            sequence("posix.times_result")
+                    .documented("times_result: Result from os.times().\n\n"
+                            + "This object may be accessed either as a tuple of\n"
+                            + "  (user, system, children_user, children_system, elapsed),\n"
+                            + "or via the attributes user, system, children_user, children_system,\n"
+                            + "and elapsed.\n\n"
+                            + "See os.times for more information.");
+
+    /**
      * {@code collections.deque}: the double-ended queue {@code _collections.deque} builds.
      *
      * <p>{@code collections} imports the name from the built-in module and registers it with

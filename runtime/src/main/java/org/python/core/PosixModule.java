@@ -22,8 +22,11 @@ import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -217,6 +220,16 @@ final class PosixModule {
     /** {@code posix.environ}: bytes keys and bytes values, shared with {@code os.environ}. */
     private static PyDict environ;
 
+    /**
+     * The process environment as this runtime has left it.
+     *
+     * <p>A JVM cannot write its own environment table, so {@code putenv} and {@code unsetenv} record
+     * the change here and every child this runtime starts is handed this map. The reference would
+     * inherit the changed table from the process itself, which is the same thing a program observes.
+     */
+    private static final Map<String, String> PROCESS_ENVIRONMENT =
+            new LinkedHashMap<>(System.getenv());
+
     private PosixModule() {
     }
 
@@ -369,34 +382,28 @@ final class PosixModule {
                         + "Starting at offset, copy count bytes from in_fd to out_fd until EOF is\n"
                         + "reached. Return the number of bytes sent.",
                 (args, kwNames) -> {
-                    Arguments.exactly("sendfile", args, kwNames, 4);
-                    int out = intArgument(args[0]);
-                    int in = intArgument(args[1]);
-                    boolean fromCurrent = args[2] == PyNone.INSTANCE;
-                    long offset = fromCurrent ? 0 : longArgument(args[2]);
-                    long count = longArgument(args[3]);
-                    byte[] headers = new byte[0];
-                    byte[] trailers = new byte[0];
-                    int positional = Arguments.positional(args, kwNames);
-                    for (int i = 0; i < (kwNames == null ? 0 : kwNames.length); i++) {
-                        PyObject value = args[positional + i];
-                        switch (kwNames[i]) {
-                            case "headers" -> headers = octetsOf("headers", value);
-                            case "trailers" -> trailers = octetsOf("trailers", value);
-                            case "flags" -> {
-                                // The sendfile(2) flags change page-in behaviour on macOS; the copy
-                                // here is a read and a write, so only the no-flag request is real.
-                                if (longArgument(value) != 0) {
-                                    throw PyRaise.raise(
-                                            ExceptionTypes.NOT_IMPLEMENTED_ERROR,
-                                            "sendfile() flags other than 0 are not implemented by"
-                                                    + " this runtime");
-                                }
-                            }
-                            default -> throw Slots.typeError(
-                                    "sendfile() got an unexpected keyword argument '%s'",
-                                    kwNames[i]);
-                        }
+                    PyObject[] values = Arguments.unpackKeywords(
+                            "sendfile", args, kwNames,
+                            new String[] {
+                                "out_fd", "in_fd", "offset", "count", "headers", "trailers", "flags"
+                            },
+                            4, 7);
+                    int out = intArgument(values[0]);
+                    int in = intArgument(values[1]);
+                    boolean fromCurrent = values[2] == PyNone.INSTANCE;
+                    long offset = fromCurrent ? 0 : longArgument(values[2]);
+                    long count = longArgument(values[3]);
+                    byte[] headers = values[4] == null || values[4] == PyNone.INSTANCE
+                            ? new byte[0] : octetsOf("headers", values[4]);
+                    byte[] trailers = values[5] == null || values[5] == PyNone.INSTANCE
+                            ? new byte[0] : octetsOf("trailers", values[5]);
+                    // The sendfile(2) flags change page-in behaviour on macOS; the copy here is a read
+                    // and a write, so only the no-flag request is real.
+                    if (values[6] != null && longArgument(values[6]) != 0) {
+                        throw PyRaise.raise(
+                                ExceptionTypes.NOT_IMPLEMENTED_ERROR,
+                                "sendfile() flags other than 0 are not implemented by"
+                                        + " this runtime");
                     }
                     if (!SocketModule.owns(out) || !Fds.isFile(in) || (!fromCurrent && offset < 0)) {
                         // sendfile(2) refuses a descriptor pair it cannot copy between (a pipe, a
@@ -522,8 +529,37 @@ final class PosixModule {
                         + "Truncate a file, specified by file descriptor, to a specific length.",
                 (args, kwNames) -> {
                     Arguments.exactly("ftruncate", args, kwNames, 2);
-                    int fd = Numbers.asIndex(args[0]).intValue();
+                    int fd = fdArgument("ftruncate", args[0]);
                     Fds.truncate(fd, longArgument(args[1]));
+                    return PyNone.INSTANCE;
+                }));
+        module.set("truncate", function(
+                "truncate",
+                "truncate($module, path, length, /)\n--\n\n"
+                        + "Truncate a file, specified by path, to a specific length.",
+                (args, kwNames) -> {
+                    Arguments.exactly("truncate", args, kwNames, 2);
+                    long length = longArgument(args[1]);
+                    if (isInteger(args[0])) {
+                        Fds.truncate(fdArgument("truncate", args[0]), length);
+                        return PyNone.INSTANCE;
+                    }
+                    FsPath path = fsPath(args[0], "truncate");
+                    try (java.io.RandomAccessFile file =
+                            new java.io.RandomAccessFile(resolve(path.text()).toFile(), "rw")) {
+                        file.setLength(length);
+                    } catch (IOException e) {
+                        throw failure(e, path);
+                    }
+                    return PyNone.INSTANCE;
+                }));
+        module.set("fchmod", function(
+                "fchmod",
+                "fchmod($module, fd, mode, /)\n--\n\nChange the access permissions of the file "
+                        + "given by file descriptor.",
+                (args, kwNames) -> {
+                    Arguments.exactly("fchmod", args, kwNames, 2);
+                    changeMode(fdArgument("fchmod", args[0]), intArgument(args[1]));
                     return PyNone.INSTANCE;
                 }));
         module.set("fsync", function(
@@ -531,7 +567,7 @@ final class PosixModule {
                 "fsync($module, fd, /)\n--\n\nForce write of file with filedescriptor to disk.",
                 (args, kwNames) -> {
                     Arguments.exactlyOne("fsync", args, kwNames);
-                    Fds.sync(Numbers.asIndex(args[0]).intValue());
+                    Fds.sync(fdArgument("fsync", args[0]));
                     return PyNone.INSTANCE;
                 }));
         module.set("dup", function(
@@ -539,7 +575,28 @@ final class PosixModule {
                 "dup($module, fd, /)\n--\n\nReturn a duplicate of a file descriptor.",
                 (args, kwNames) -> {
                     Arguments.exactlyOne("dup", args, kwNames);
-                    return PyInt.of(Fds.dup(Numbers.asIndex(args[0]).intValue()));
+                    return PyInt.of(Fds.dup(fdArgument("dup", args[0])));
+                }));
+        module.set("dup2", function(
+                "dup2",
+                "dup2($module, fd, fd2, /)\n--\n\n"
+                        + "Duplicate file descriptor fd to fd2, closing the latter first if necessary.",
+                (args, kwNames) -> {
+                    PyObject[] values = Arguments.unpackKeywords(
+                            "dup2", args, kwNames,
+                            new String[] {"fd", "fd2", "inheritable"}, 2, 3);
+                    int fd = fdArgument("dup2", values[0]);
+                    int target = fdArgument("dup2", values[1]);
+                    boolean inheritable = values[2] == null || Slots.truth(values[2]);
+                    if (SocketModule.isSocket(fd)) {
+                        SocketModule.duplicate(fd, target);
+                    } else {
+                        Fds.dup2(fd, target);
+                        if (!inheritable) {
+                            Fds.setInheritable(target, false);
+                        }
+                    }
+                    return PyInt.of(target);
                 }));
         module.set("closerange", function(
                 "closerange",
@@ -741,6 +798,108 @@ final class PosixModule {
                     Arguments.none("posix.uname()", args, kwNames);
                     return PyUnameResult.current();
                 }));
+        module.set("times_result", PyType.TIMES_RESULT);
+        module.set("times", function(
+                "times",
+                "times($module, /)\n--\n\n"
+                        + "Return a tuple of floating point numbers indicating process times.",
+                (args, kwNames) -> {
+                    Arguments.none("posix.times()", args, kwNames);
+                    return PyTimesResult.current();
+                }));
+        module.set("device_encoding", function(
+                "device_encoding",
+                "device_encoding($module, fd, /)\n--\n\n"
+                        + "Return a string describing the encoding of a terminal's file descriptor.\n\n"
+                        + "The file descriptor must be attached to a terminal.\n"
+                        + "If the device is not a terminal, return None.",
+                (args, kwNames) -> {
+                    Arguments.exactlyOne("device_encoding", args, kwNames);
+                    int fd = intArgument(args[0]);
+                    // A descriptor that is not open, or is not the console, has no device encoding;
+                    // the JVM cannot name the console's code page, so a terminal answers utf-8.
+                    if (!Fds.isOpen(fd) && fd > 2) {
+                        return PyNone.INSTANCE;
+                    }
+                    if (fd >= 0 && fd <= 2 && System.console() != null) {
+                        return PyStr.of("utf-8");
+                    }
+                    return PyNone.INSTANCE;
+                }));
+        // The loader's flags, read by ctypes even though this runtime has no dynamic loader.
+        module.set("RTLD_LAZY", PyInt.of(0x1));
+        module.set("RTLD_NOW", PyInt.of(0x2));
+        module.set("RTLD_LOCAL", PyInt.of(0x4));
+        module.set("RTLD_GLOBAL", PyInt.of(0x8));
+        module.set("RTLD_NOLOAD", PyInt.of(0x10));
+        module.set("RTLD_NODELETE", PyInt.of(0x80));
+        // The spawn modes; `P_NOWAIT` and `P_NOWAITO` are both 1 on POSIX.
+        module.set("P_WAIT", PyInt.of(0));
+        module.set("P_NOWAIT", PyInt.of(1));
+        module.set("P_NOWAITO", PyInt.of(1));
+        module.set("spawnv", spawn("spawnv"));
+        module.set("spawnve", spawn("spawnve"));
+        module.set("_create_environ", function(
+                "_create_environ",
+                "_create_environ($module, /)\n--\n\n"
+                        + "Return a bytes-keyed, bytes-valued dictionary of the environment.",
+                (args, kwNames) -> {
+                    Arguments.none("_create_environ", args, kwNames);
+                    PyDict data = PyDict.empty();
+                    synchronized (PROCESS_ENVIRONMENT) {
+                        for (Map.Entry<String, String> entry : PROCESS_ENVIRONMENT.entrySet()) {
+                            data.put(
+                                    PyBytes.of(entry.getKey().getBytes(StandardCharsets.UTF_8)),
+                                    PyBytes.of(entry.getValue().getBytes(StandardCharsets.UTF_8)));
+                        }
+                    }
+                    return data;
+                }));
+        module.set("_path_splitroot_ex", function(
+                "_path_splitroot_ex",
+                "_path_splitroot_ex($module, path, /)\n--\n\n"
+                        + "Split a path into (drive, root, tail); the drive is always empty here.",
+                (args, kwNames) -> {
+                    Arguments.exactlyOne("_path_splitroot_ex", args, kwNames);
+                    FsPath path = fsPath(args[0], "_path_splitroot_ex", false);
+                    String text = path.text();
+                    String root;
+                    String tail;
+                    if (!text.startsWith("/")) {
+                        root = "";
+                        tail = text;
+                    } else if (text.startsWith("//") && !text.startsWith("///")) {
+                        root = "//";
+                        tail = text.substring(2);
+                    } else {
+                        root = "/";
+                        tail = text.substring(1);
+                    }
+                    return PyTuple.of(
+                            rootPath("", path.bytes()),
+                            rootPath(root, path.bytes()),
+                            rootPath(tail, path.bytes()));
+                }));
+        module.set("_path_normpath", function(
+                "_path_normpath",
+                "_path_normpath($module, path, /)\n--\n\nNormalize a POSIX pathname.",
+                (args, kwNames) -> {
+                    Arguments.exactlyOne("_path_normpath", args, kwNames);
+                    PyObject value = Open.fspath(args[0]);
+                    if (value instanceof PyStr text) {
+                        return PyStr.of(normalizePath(text.getValue()));
+                    }
+                    if (value instanceof PyBytes bytes) {
+                        // Latin-1 maps every octet to one char and back, so only '/' and '.' are read as
+                        // syntax and a byte this runtime cannot decode is still written back unchanged.
+                        return PyBytes.of(normalizePath(
+                                new String(bytes.getValue(), StandardCharsets.ISO_8859_1))
+                                .getBytes(StandardCharsets.ISO_8859_1));
+                    }
+                    throw Slots.typeError(
+                            "_path_normpath: path should be string, bytes or os.PathLike, not %s",
+                            value.getType().name());
+                }));
         module.set("urandom", function(
                 "urandom",
                 "urandom($module, size, /)\n--\n\n"
@@ -852,7 +1011,6 @@ final class PosixModule {
                             "chmod", args, kwNames,
                             new String[] {"path", "mode", "dir_fd", "follow_symlinks"},
                             new PyObject[] {null, null, PyNone.INSTANCE, PyBool.TRUE}, 2);
-                    FsPath path = fsPath(values[0], "chmod");
                     int mode = Numbers.asIndex(values[1]).intValueExact();
                     if (values[2] != null && values[2] != PyNone.INSTANCE) {
                         throw dirFdUnavailable();
@@ -862,6 +1020,12 @@ final class PosixModule {
                         // `Files.setPosixFilePermissions` always follows the link.
                         throw Slots.notImplemented("chmod() with follow_symlinks=False");
                     }
+                    if (isInteger(values[0])) {
+                        // The reference's `chmod` accepts a descriptor and then behaves like `fchmod`.
+                        changeMode(fdArgument("chmod", values[0]), mode);
+                        return PyNone.INSTANCE;
+                    }
+                    FsPath path = fsPath(values[0], "chmod");
                     try {
                         Files.setPosixFilePermissions(resolve(path.text()), permissions(mode));
                     } catch (IOException e) {
@@ -994,7 +1158,7 @@ final class PosixModule {
                         Files.move(resolve(src.text()), resolve(dst.text()),
                                 StandardCopyOption.REPLACE_EXISTING);
                     } catch (IOException e) {
-                        throw failure(e, src);
+                        throw failure(e, src, dst);
                     }
                     return PyNone.INSTANCE;
                 }));
@@ -1019,7 +1183,7 @@ final class PosixModule {
                         Files.move(resolve(src.text()), resolve(dst.text()),
                                 StandardCopyOption.REPLACE_EXISTING);
                     } catch (IOException e) {
-                        throw failure(e, src);
+                        throw failure(e, src, dst);
                     }
                     return PyNone.INSTANCE;
                 }));
@@ -1124,11 +1288,16 @@ final class PosixModule {
                 "putenv",
                 "putenv($module, name, value, /)\n--\n\nChange or add an environment variable.",
                 (args, kwNames) -> {
-                    Arguments.parameters(
+                    PyObject[] values = Arguments.parameters(
                             "putenv", args, kwNames, ENVIRONMENT, NO_DEFAULTS, 2);
+                    String name = environmentName("putenv", values[0]);
+                    String value = environmentValue("putenv", values[1]);
                     // The reference's `putenv` changes the process environment only; `os.environ` is a
                     // mapping that `_Environ` keeps in step by writing its own `_data`. Doing both here
                     // would make `del os.environ[k]` fail, because `_Environ` deletes from `_data` too.
+                    synchronized (PROCESS_ENVIRONMENT) {
+                        PROCESS_ENVIRONMENT.put(name, value);
+                    }
                     return PyNone.INSTANCE;
                 }));
         module.set("unsetenv", function(
@@ -1137,7 +1306,45 @@ final class PosixModule {
                 (args, kwNames) -> {
                     Arguments.parameters(
                             "unsetenv", args, kwNames, new String[] {"name"}, NO_DEFAULTS, 1);
+                    String name = environmentName("unsetenv", args[0]);
+                    synchronized (PROCESS_ENVIRONMENT) {
+                        PROCESS_ENVIRONMENT.remove(name);
+                    }
                     return PyNone.INSTANCE;
+                }));
+        module.set("system", function(
+                "system",
+                "system($module, command, /)\n--\n\n"
+                        + "Execute the command in a subshell; return the encoded exit status.",
+                (args, kwNames) -> {
+                    Arguments.exactlyOne("system", args, kwNames);
+                    String command = fsPath(args[0], "system", false).text();
+                    if (command.indexOf('\0') >= 0) {
+                        throw Slots.valueError("embedded null byte");
+                    }
+                    ProcessBuilder builder = new ProcessBuilder("/bin/sh", "-c", command);
+                    builder.directory(new java.io.File(workingDirectory()));
+                    builder.redirectInput(ProcessBuilder.Redirect.INHERIT);
+                    builder.redirectOutput(ProcessBuilder.Redirect.INHERIT);
+                    builder.redirectError(ProcessBuilder.Redirect.INHERIT);
+                    builder.environment().clear();
+                    builder.environment().putAll(environment());
+                    int status;
+                    try {
+                        Process process = builder.start();
+                        status = Gil.blocking(() -> {
+                            try {
+                                return process.waitFor();
+                            } catch (InterruptedException interrupted) {
+                                Thread.currentThread().interrupt();
+                                throw Slots.osError("system() was interrupted");
+                            }
+                        });
+                    } catch (IOException e) {
+                        throw Slots.osError("cannot run command: %s", e.getMessage());
+                    }
+                    // `system(3)` answers a wait status: the exit code lives in the second byte.
+                    return PyInt.of(status << 8);
                 }));
         return module;
     }
@@ -1156,6 +1363,82 @@ final class PosixModule {
                             ExceptionTypes.NOT_IMPLEMENTED_ERROR,
                             name + "() is not implemented by this runtime");
                 });
+    }
+
+    /**
+     * {@code spawnv} and {@code spawnve}: start a program and either wait for it or return its pid.
+     *
+     * <p>{@code mode} chooses: {@code P_WAIT} answers the exit code, {@code P_NOWAIT} answers the pid
+     * the same {@code waitpid} table reaps. The child inherits this runtime's standard streams and the
+     * environment {@code spawnve} was handed, or the process environment maintained here.
+     */
+    private static PyNativeFunction spawn(String name) {
+        boolean withEnvironment = name.endsWith("e");
+        return function(
+                name,
+                name + "($module, mode, path, args" + (withEnvironment ? ", env" : "")
+                        + ", /)\n--\n\nExecute the program.",
+                (args, kwNames) -> {
+                    Arguments.exactly(name, args, kwNames, withEnvironment ? 4 : 3);
+                    int mode = intArgument(args[0]);
+                    String executable = fsPath(args[1], name, false).text();
+                    List<String> argv = texts(args[2], name);
+                    if (argv.isEmpty() || argv.get(0).isEmpty()) {
+                        throw Slots.valueError("argv first element cannot be empty");
+                    }
+                    Map<String, String> environment = withEnvironment
+                            ? environmentMap(args[3], name)
+                            : environment();
+                    if (mode == 0) {
+                        return PyInt.of(PosixSubprocessModule.spawnWait(argv, executable, environment));
+                    }
+                    if (mode == 1) {
+                        return PyInt.of(PosixSubprocessModule.spawnNowait(argv, executable, environment));
+                    }
+                    throw Slots.valueError("spawnv() mode must be P_WAIT or P_NOWAIT");
+                });
+    }
+
+    /** One sequence of path-like arguments as text, for {@code spawnv}'s argument vector. */
+    private static List<String> texts(PyObject sequence, String function) {
+        List<String> texts = new ArrayList<>();
+        PyIterator iterator = Slots.iterator(sequence);
+        for (PyObject item = iterator.nextOrNull(); item != null; item = iterator.nextOrNull()) {
+            PyObject path = Open.fspath(item);
+            if (!(path instanceof PyStr) && !(path instanceof PyBytes)) {
+                throw Slots.typeError("%s() arg must contain only strings", function);
+            }
+            texts.add(fsPath(path, function, false, "args").text());
+        }
+        return texts;
+    }
+
+    /** {@code spawnve}'s environment mapping: path-like keys and values, stored as text. */
+    private static Map<String, String> environmentMap(PyObject mapping, String function) {
+        Map<String, String> environment = new LinkedHashMap<>();
+        PyObject items = Slots.getAttr(mapping, "items");
+        PyObject entries = Slots.call(items, new PyObject[0], null);
+        PyIterator iterator = Slots.iterator(entries);
+        for (PyObject entry = iterator.nextOrNull(); entry != null; entry = iterator.nextOrNull()) {
+            PyObject[] pair = ((PyTuple) entry).getArray();
+            String name = fsPath(pair[0], function, false, "env").text();
+            if (name.isEmpty() || name.indexOf('=') >= 0) {
+                throw Slots.valueError("illegal environment variable name");
+            }
+            String value = fsPath(pair[1], function, false, "env").text();
+            if (value.indexOf('\0') >= 0) {
+                throw Slots.valueError("embedded null byte");
+            }
+            environment.put(name, value);
+        }
+        return environment;
+    }
+
+    /** The process environment as this runtime has left it, copied so a caller cannot mutate it. */
+    static Map<String, String> environment() {
+        synchronized (PROCESS_ENVIRONMENT) {
+            return new LinkedHashMap<>(PROCESS_ENVIRONMENT);
+        }
     }
 
     /** {@code waitstatus_to_exitcode}: the exit code, or the two statuses CPython refuses. */
@@ -1260,6 +1543,9 @@ final class PosixModule {
         // Only `stat` reads an integer as a descriptor; `lstat` has no descriptor form, which is why
         // its complaint leaves the integer out of the list of things it accepts.
         if (follow && isInteger(pathValue)) {
+            if (pathValue instanceof PyBool) {
+                PyRuntime.warn("bool is used as a file descriptor", "RuntimeWarning");
+            }
             int fd = fileDescriptor(pathValue);
             if (!follows) {
                 throw Slots.valueError("%s: cannot use fd and follow_symlinks together", function);
@@ -1664,7 +1950,7 @@ final class PosixModule {
     }
 
     static FsPath fsPath(PyObject value, String function) {
-        return fsPath(value, function, true, "path");
+        return fsPath(value, function, false, "path");
     }
 
     /**
@@ -1681,13 +1967,31 @@ final class PosixModule {
     }
 
     static FsPath fsPath(PyObject value, String function, boolean descriptor, String parameter) {
+        if (!(value instanceof PyStr) && !(value instanceof PyBytes)) {
+            PyObject method = Specials.member(value.getType(), "__fspath__");
+            if (method == null || !Slots.isCallable(method)) {
+                // The posix converters refuse a non-path with their own sentence, which names the
+                // function and parameter; `os.fspath` itself words its refusal differently.
+                throw Slots.typeError(
+                        "%s: %s should be %s, not %s",
+                        function,
+                        parameter,
+                        descriptor
+                                ? "string, bytes, os.PathLike or integer"
+                                : "string, bytes or os.PathLike",
+                        value.getType().name());
+            }
+        }
         value = Open.fspath(value);
         if (value instanceof PyStr text) {
+            rejectNull(text.getValue(), function);
             return new FsPath(text.getValue(), false);
         }
         if (value instanceof PyBytes bytes) {
             // Java has no surrogates to escape; a well-formed name is all this milestone promises.
-            return new FsPath(new String(bytes.getValue(), StandardCharsets.UTF_8), true);
+            String text = new String(bytes.getValue(), StandardCharsets.UTF_8);
+            rejectNull(text, function);
+            return new FsPath(text, true);
         }
         throw Slots.typeError(
                 "%s: %s should be %s, not %s",
@@ -1695,6 +1999,52 @@ final class PosixModule {
                 parameter,
                 descriptor ? "string, bytes, os.PathLike or integer" : "string, bytes or os.PathLike",
                 value.getType().name());
+    }
+
+    /**
+     * POSIX {@code normpath}: collapse repeated separators and {@code .}/{@code ..} lexically.
+     *
+     * <p>A leading exactly-double slash is preserved, as POSIX reserves it; three or more collapse to
+     * one. An empty result is {@code .}, and a NUL is just another character here — the reference's
+     * {@code normpath} does not touch the file system and does not validate the name.
+     */
+    private static String normalizePath(String text) {
+        if (text.isEmpty()) {
+            return ".";
+        }
+        int initial = 0;
+        if (text.startsWith("/")) {
+            initial = text.startsWith("//") && !text.startsWith("///") ? 2 : 1;
+        }
+        List<String> parts = new ArrayList<>();
+        for (String part : text.substring(initial).split("/", -1)) {
+            if (part.isEmpty() || part.equals(".")) {
+                continue;
+            }
+            if (!part.equals("..")
+                    || (initial == 0 && parts.isEmpty())
+                    || (!parts.isEmpty() && parts.get(parts.size() - 1).equals(".."))) {
+                parts.add(part);
+            } else if (!parts.isEmpty()) {
+                parts.remove(parts.size() - 1);
+            }
+        }
+        String path = "/".repeat(initial) + String.join("/", parts);
+        return path.isEmpty() ? "." : path;
+    }
+
+    /** A path piece answered as the same kind (str or bytes) the argument was. */
+    private static PyObject rootPath(String text, boolean bytes) {
+        return bytes
+                ? PyBytes.of(text.getBytes(StandardCharsets.UTF_8))
+                : PyStr.of(text);
+    }
+
+    /** A NUL inside a path is refused before the file system is asked, as the reference refuses it. */
+    private static void rejectNull(String path, String function) {
+        if (path.indexOf('\0') >= 0) {
+            throw Slots.valueError("%s: embedded null character in path", function);
+        }
     }
 
     /**
@@ -1801,6 +2151,68 @@ final class PosixModule {
             throw Slots.overflowError("Python int too large to convert to C int");
         }
         return number.intValue();
+    }
+
+    /**
+     * A descriptor argument, with the reference's warning for the one spelling that is a number by
+     * accident: {@code os.fsync(True)} is read as fd 1 and warns that a bool was used that way.
+     */
+    private static int fdArgument(String function, PyObject value) {
+        if (value instanceof PyBool) {
+            PyRuntime.warn("bool is used as a file descriptor", "RuntimeWarning");
+        }
+        return intArgument(value);
+    }
+
+    /** {@code fchmod}: set the mode through an open descriptor naming a real file. */
+    private static void changeMode(int fd, int mode) {
+        if (!Fds.isOpen(fd)) {
+            throw badFileDescriptor();
+        }
+        if (!Fds.isFile(fd)) {
+            throw invalidArgument();
+        }
+        Path target = Fds.path(fd);
+        try {
+            Files.setPosixFilePermissions(target, permissions(mode));
+        } catch (IOException e) {
+            throw failure(e, new FsPath(target.toString(), false));
+        }
+    }
+
+    /** {@code EBADF} as an {@code OSError}: the descriptor is not open. */
+    private static PyRaise badFileDescriptor() {
+        return PyRaise.of(PyOSError.create(
+                ExceptionTypes.OS_ERROR,
+                new PyObject[] {PyInt.of(9), PyStr.of("Bad file descriptor")}));
+    }
+
+    /** {@code EINVAL} as an {@code OSError}, for a call that cannot mean what it was asked. */
+    private static PyRaise invalidArgument() {
+        return PyRaise.of(PyOSError.create(
+                ExceptionTypes.OS_ERROR,
+                new PyObject[] {PyInt.of(22), PyStr.of("Invalid argument")}));
+    }
+
+    /** {@code putenv}'s name: a path-like name without a NUL, '=' or empty string. */
+    private static String environmentName(String function, PyObject value) {
+        String name = fsPath(value, function, false, "name").text();
+        if (name.indexOf('\0') >= 0) {
+            throw Slots.valueError("embedded null byte");
+        }
+        if (name.isEmpty() || name.indexOf('=') >= 0) {
+            throw Slots.valueError("illegal environment variable name");
+        }
+        return name;
+    }
+
+    /** {@code putenv}'s value: a path-like value without a NUL. */
+    private static String environmentValue(String function, PyObject value) {
+        String text = fsPath(value, function, false, "value").text();
+        if (text.indexOf('\0') >= 0) {
+            throw Slots.valueError("embedded null byte");
+        }
+        return text;
     }
 
     /**

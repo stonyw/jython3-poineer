@@ -119,10 +119,10 @@ final class PosixSubprocessModule {
         // No cwd means "inherit": the reference inherits the process's directory, which here is the
         // one chdir moved rather than the JVM's.
         builder.directory(new File(cwd != null ? cwd : PosixModule.workingDirectory()));
-        if (environment != null) {
-            builder.environment().clear();
-            builder.environment().putAll(environment);
-        }
+        // `env=None` means the process environment; this runtime's is the map putenv/unsetenv keep,
+        // not the JVM's own table, which a JVM cannot change from Python.
+        builder.environment().clear();
+        builder.environment().putAll(environment != null ? environment : PosixModule.environment());
         mapStandardStreams(builder, p2cread, c2pwrite, errwrite);
 
         Process process;
@@ -158,6 +158,56 @@ final class PosixSubprocessModule {
     }
 
     // ---- waiting -----------------------------------------------------------------------------
+
+    /**
+     * {@code P_NOWAIT} for {@code os.spawn*}: start {@code argv} and answer the pid {@code waitpid}
+     * reaps. The child inherits this process's standard streams and the environment given.
+     */
+    static int spawnNowait(List<String> argv, String executablePath, Map<String, String> environment) {
+        Process process = startSpawn(argv, executablePath, environment);
+        long pid = process.pid();
+        synchronized (CHILDREN) {
+            CHILDREN.put(pid, new Child(process));
+        }
+        return (int) pid;
+    }
+
+    /**
+     * {@code P_WAIT} for {@code os.spawn*}: start {@code argv}, wait for it and answer its exit code.
+     *
+     * <p>The code is the process's exit status, not the wait status {@code system} answers with.
+     */
+    static int spawnWait(List<String> argv, String executablePath, Map<String, String> environment) {
+        Process process = startSpawn(argv, executablePath, environment);
+        return Gil.blocking(() -> {
+            try {
+                return process.waitFor();
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw Slots.osError("spawn was interrupted");
+            }
+        });
+    }
+
+    private static Process startSpawn(
+            List<String> argv, String executablePath, Map<String, String> environment) {
+        ProcessBuilder builder = new ProcessBuilder(executable(argv, List.of(executablePath)));
+        builder.directory(new File(PosixModule.workingDirectory()));
+        builder.redirectInput(ProcessBuilder.Redirect.INHERIT);
+        builder.redirectOutput(ProcessBuilder.Redirect.INHERIT);
+        builder.redirectError(ProcessBuilder.Redirect.INHERIT);
+        builder.environment().clear();
+        builder.environment().putAll(environment);
+        try {
+            return builder.start();
+        } catch (IOException failure) {
+            int number = errno(failure);
+            throw PyRaise.of(PyOSError.create(ExceptionTypes.OS_ERROR,
+                    new PyObject[] {
+                        PyInt.of(number), PyStr.of(message(number)), PyStr.of(executablePath)
+                    }));
+        }
+    }
 
     /**
      * {@code waitpid(2)} over the children {@link #forkExec} started.
@@ -402,7 +452,7 @@ final class PosixSubprocessModule {
             chosen = candidates.get(0);
         }
         List<String> command = new ArrayList<>(argv);
-        if (chosen != null) {
+        if (chosen != null && !command.isEmpty()) {
             command.set(0, chosen);
         }
         return command;

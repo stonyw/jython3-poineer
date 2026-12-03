@@ -223,6 +223,25 @@
 > 逐套：`test_platform` 33E→1E；`test_array` 42E→14E（共 28 块）；`test_sys` 23E→5E（共 18 块）；
 > `test_str` 3F/6E→7F/2E；`test_build_details`/`test_structseq`/`test_sysconfig`/`test_site`
 > 不变。状态总数不变（均仍为 FAILED）。
+>
+> 2026-12-02 M6-r 切片 13（第二批第 6 簇：POSIX/os 运行时 API 缺口）：补
+> `os.fchmod`、`os.chmod(fd)`、`os.truncate(path|fd)`、`os.dup2`（文件表与 socket 表各一份，
+> 新号可继承）、`os.times`/`posix.times_result`（`PyStructSeq` 五 float，含 `__replace__`）、
+> `os.device_encoding`、`posix._create_environ`（`os.reload_environ` 由此建立）、
+> `os.spawnv/spawnve`（`os.spawnl*` 经 os.py 转发）、`os.system`、`posix.RTLD_*`/`P_*`、
+> `posix._path_splitroot_ex` 与 `_path_normpath`。`putenv`/`unsetenv` 不再空转：改动进
+> `PROCESS_ENVIRONMENT`，`subprocess` 与 `system`/spawn 的 `env=None` 用它而不是 JVM 不可写的
+> 自身环境表；`os.environ['K']=v` 子进程可见。路径转换在进文件系统前拒 NUL
+> （`f: embedded null character in path`），非路径对象的文案按 posix 转换器
+> （`path should be string, bytes or os.PathLike, not X`）；`open()` 的 `__fspath__=None` 改报
+> `TypeError`；`rename`/`replace` 失败带两个文件名；fd 参数传 `bool` 发
+> `RuntimeWarning: bool is used as a file descriptor`；`sendfile` 四个主参数支持关键字。
+> 逐套：`test__osx_support` 3E→**OK**（16 例）；`test_selectors` 2E→**OK**（121 例，89S）；
+> `test_os` 12F/10E→2F/1E（385 例，176S）；`test_posixpath` 2F/1E→1F（94 例，7S）；
+> `test_posix` 21F/4E→19F（180 例，130S）。故 OK +2、FAILED −2。余量：
+> `test_posix` 17 个 weak-linking 断言（JVM 无弱链接，`_have_functions` 保持空）与
+> `O_EXLOCK`/`O_SHLOCK`；`test_os` 的 `sys.getrefcount`（`test_rename`、`test_resource_warning`）
+> 与非法 UTF-8 文件名回显；`test_posixpath` 的落单代理项 `UnicodeEncodeError`。
 
 | # | 套件 | 状态 | ran | F | E | S |
 |---|---|---|---|---|---|---|
@@ -230,7 +249,7 @@
 | 2 | `test.test__colorize` | OK | 7 | 0 | 0 | 1 |
 | 3 | `test.test__locale` | FAILED | 6 | 3 | 0 | 72 |
 | 4 | `test.test__opcode` | FAILED | 7 | 0 | 2 | 0 |
-| 5 | `test.test__osx_support` | FAILED | 16 | 0 | 3 | 0 |
+| 5 | `test.test__osx_support` | OK | 16 | 0 | 0 | 0 |
 | 6 | `test.test_abc` | OK | 76 | 0 | 0 | 0 |
 | 7 | `test.test_abstract_numbers` | OK | 7 | 0 | 0 | 0 |
 | 8 | `test.test_annotationlib` | FAILED | 118 | 38 | 34 | 0 |
@@ -428,7 +447,7 @@
 | 200 | `test.test_optimizer` | FAILED | 6 | 0 | 5 | 1 |
 | 201 | `test.test_optparse` | FAILED | 154 | 0 | 1 | 1 |
 | 202 | `test.test_ordered_dict` | FAILED | 299 | 27 | 54 | 0 |
-| 203 | `test.test_os` | FAILED | 385 | 12 | 10 | 192 |
+| 203 | `test.test_os` | FAILED | 385 | 2 | 1 | 176 |
 | 204 | `test.test_osx_env` | FAILED | 1 | 1 | 0 | 0 |
 | 205 | `test.test_pathlib` | FAILED | 1369 | 5 | 22 | 412 |
 | 206 | `test.test_patma` | FAILED | 328 | 58 | 8 | 0 |
@@ -445,8 +464,8 @@
 | 217 | `test.test_popen` | OK | 5 | 0 | 0 | 0 |
 | 218 | `test.test_poplib` | FAILED | 71 | 0 | 2 | 0 |
 | 219 | `test.test_positional_only_arg` | FAILED | 28 | 4 | 0 | 0 |
-| 220 | `test.test_posix` | FAILED | 180 | 21 | 4 | 132 |
-| 221 | `test.test_posixpath` | FAILED | 94 | 2 | 1 | 7 |
+| 220 | `test.test_posix` | FAILED | 180 | 19 | 0 | 130 |
+| 221 | `test.test_posixpath` | FAILED | 94 | 1 | 0 | 7 |
 | 222 | `test.test_pow` | OK | 7 | 0 | 0 | 0 |
 | 223 | `test.test_pprint` | FAILED | 45 | 2 | 3 | 0 |
 | 224 | `test.test_print` | OK | 9 | 0 | 0 | 0 |
@@ -478,7 +497,7 @@
 | 250 | `test.test_script_helper` | OK | 10 | 0 | 0 | 0 |
 | 251 | `test.test_secrets` | OK | 11 | 0 | 0 | 0 |
 | 252 | `test.test_select` | FAILED | 6 | 1 | 2 | 1 |
-| 253 | `test.test_selectors` | FAILED | 121 | 0 | 2 | 89 |
+| 253 | `test.test_selectors` | OK | 121 | 0 | 0 | 89 |
 | 254 | `test.test_set` | FAILED | 630 | 4 | 6 | 0 |
 | 255 | `test.test_setcomps` | FAILED | 2 | 2 | 0 | 0 |
 | 256 | `test.test_shelve` | FAILED | 182 | 12 | 0 | 0 |

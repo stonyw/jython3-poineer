@@ -250,6 +250,37 @@ final class SocketModule {
         return found;
     }
 
+    /** Whether a number names a socket descriptor, for calls that share the process's fd table. */
+    static boolean isSocket(int fd) {
+        synchronized (HANDLES) {
+            return HANDLES.containsKey(fd);
+        }
+    }
+
+    /**
+     * {@code dup2} on a socket number: make {@code target} name the same socket, closing it first.
+     *
+     * <p>The reference has one descriptor table; this runtime has a file table and a socket table, so
+     * {@code os.dup2} asks this one when the source is a socket. A future read or close on the target
+     * then goes through the same handle.
+     */
+    static void duplicate(int source, int target) {
+        synchronized (HANDLES) {
+            Handle handle = HANDLES.get(source);
+            if (handle == null) {
+                throw badFileDescriptor();
+            }
+            if (target == source) {
+                return;
+            }
+            if (HANDLES.containsKey(target)) {
+                closeFd(target);
+            }
+            handle.refs++;
+            HANDLES.put(target, handle);
+        }
+    }
+
     private static int slot(PyObject value) {
         return Numbers.asIndex(value).intValue();
     }

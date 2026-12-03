@@ -7580,3 +7580,25 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     上限硬墙）；`test_build_details`/`test_structseq`/`test_sysconfig`/`test_site` 不变。
   - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
 
+- M6-r 切片 13（第 6 簇：POSIX/os 运行时 API，2026-12-02）：
+  - 补 `os.fchmod`、`chmod(fd)`、`truncate(path|fd)`、`dup2`（文件表与 socket 表各一份，
+    `inheritable=` 可取假）、`times`/`posix.times_result`（`PyStructSeq` 五 float，带
+    `__replace__`）、`device_encoding`、`posix._create_environ`（`os.reload_environ` 的基础）、
+    `spawnv`/`spawnve`（`os.spawnl*` 经 os.py 转发；`argv[0]` 为空报 ValueError，非法 env 报
+    ValueError 或 127）、`system`、`RTLD_*`/`P_*`；`_path_splitroot_ex` 与 `_path_normpath`
+    让 `os.path.splitroot`/`normpath` 用上快速路径。
+  - `putenv`/`unsetenv` 从空转变为维护 `PROCESS_ENVIRONMENT`；`subprocess`、
+    `system`、`spawn*` 在 `env=None` 时用它而不是 JVM 无法改写的自身环境表，故
+    `os.environ['K']=v` 对子进程可见（`test_os` 的 `EnvTests` 全绿）。
+  - 路径转换在进文件系统前拒 NUL（`f: embedded null character in path`），非路径对象的文案
+    改为 posix 转换器的 `path should be string, bytes or os.PathLike, not X`；`open()` 对
+    `__fspath__=None` 报 TypeError；`rename`/`replace` 失败带两个文件名；fd 参数传 `bool`
+    发 `RuntimeWarning: bool is used as a file descriptor`；`sendfile` 四个主参数支持关键字。
+  - 度量：`test__osx_support` 3E→**OK**（16 例）、`test_selectors` 2E→**OK**（121 例，89S）；
+    `test_os` 12F/10E→2F/1E（385 例，176S）、`test_posix` 21F/4E→19F（180 例，130S）、
+    `test_posixpath` 2F/1E→1F（94 例，7S）。故台账 OK +2、FAILED −2。
+  - 余量：`test_posix` 17 个 weak-linking 断言（JVM 无弱链接，`_have_functions` 保持空）与
+    `O_EXLOCK`/`O_SHLOCK`；`test_os` 的 `sys.getrefcount`（`test_rename`、
+    `test_resource_warning`）与非法 UTF-8 文件名回显；`test_posixpath` 的落单代理项。
+  - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
+

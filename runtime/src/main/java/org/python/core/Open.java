@@ -361,6 +361,11 @@ final class Open {
         if (method == null) {
             return file;
         }
+        if (!Slots.isCallable(method)) {
+            // `__fspath__ = None` is not a path-like: the reference refuses the object itself rather
+            // than trying to call the None it found.
+            throw pathTypeError(file);
+        }
         PyObject answer = Slots.call(Descriptors.get(method, file, file.getType()), new PyObject[0], null);
         if (answer instanceof PyStr || answer instanceof PyBytes) {
             return answer;

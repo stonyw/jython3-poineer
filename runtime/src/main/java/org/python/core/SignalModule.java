@@ -55,6 +55,20 @@ final class SignalModule {
         {"SIGINFO", 29}, {"SIGUSR1", 30}, {"SIGUSR2", 31},
     };
 
+    /** macOS's {@code strsignal(3)} descriptions, one per signal number. */
+    private static final String[] DESCRIPTIONS = {
+        null,
+        "Hangup", "Interrupt", "Quit", "Illegal instruction",
+        "Trace/BPT trap", "Abort trap", "EMT trap", "Floating point exception",
+        "Killed", "Bus error", "Segmentation fault", "Bad system call",
+        "Broken pipe", "Alarm clock", "Terminated", "Urgent I/O condition",
+        "Suspended (signal)", "Suspended", "Continued", "Child exited",
+        "Stopped (tty input)", "Stopped (tty output)", "I/O possible",
+        "Cputime limit exceeded", "Filesize limit exceeded", "Virtual timer expired",
+        "Profiling timer expired", "Window size changes", "Information request",
+        "User defined signal 1", "User defined signal 2",
+    };
+
     private SignalModule() {
     }
 
@@ -105,22 +119,92 @@ final class SignalModule {
             handlers.put(PyInt.of(number), handler);
             return previous == null ? PyInt.of(SIG_DFL) : previous;
         }));
-        // The descriptor a signal handler would write a byte to. There is no delivery to wake anyone
-        // from here (see the class comment), so the number is kept for the caller that saved it and
-        // handed back on the next call, exactly as the reference's save-and-restore pattern expects;
-        // nothing is ever written to it.
+        // The descriptor a signal handler writes a byte to. A handler this runtime raises through
+        // `raise_signal` writes the signal number there, which is the observable part of the reference's
+        // wakeup protocol; nothing arrives from the operating system to write on its own.
         int[] wakeupFd = {-1};
-        module.set("set_wakeup_fd", PyNativeFunction.positional("set_wakeup_fd", args -> {
-            Arguments.between("set_wakeup_fd", args, null, 1, 2);
-            BigInteger fd = Numbers.asIndex(args[0]);
-            if (fd.bitLength() > 31 || fd.intValue() < -1) {
-                throw Slots.valueError("invalid fd");
+        module.set("set_wakeup_fd", new PyNativeFunction("set_wakeup_fd", (args, kwNames) -> {
+                    int positional = Arguments.positional(args, kwNames);
+                    if (positional == 2) {
+                        throw Slots.typeError(
+                                "set_wakeup_fd() takes exactly 1 positional argument (2 given)");
+                    }
+                    if (positional != 1) {
+                        throw Slots.typeError(
+                                "set_wakeup_fd() takes exactly 1 positional argument (%d given)",
+                                positional);
+                    }
+                    if (kwNames != null) {
+                        for (String keyword : kwNames) {
+                            if (!keyword.equals("warn_on_full_buffer")) {
+                                throw Slots.typeError(
+                                        "set_wakeup_fd() got an unexpected keyword argument '%s'",
+                                        keyword);
+                            }
+                        }
+                    }
+                    BigInteger fd = Numbers.asIndex(args[0]);
+                    if (fd.bitLength() > 31 || fd.intValue() < -1) {
+                        throw Slots.valueError("invalid fd");
+                    }
+                    int number = fd.intValue();
+                    if (number != -1) {
+                        if (!Fds.isOpen(number) && !SocketModule.isSocket(number)) {
+                            throw PyRaise.of(PyOSError.create(
+                                    ExceptionTypes.OS_ERROR,
+                                    new PyObject[] {PyInt.of(9), PyStr.of("Bad file descriptor")}));
+                        }
+                        if (!SocketModule.isSocket(number) && Fds.blocking(number)) {
+                            throw Slots.valueError(
+                                    "the fd %d must be in non-blocking mode", number);
+                        }
+                    }
+                    int previous = wakeupFd[0];
+                    wakeupFd[0] = number;
+                    return PyInt.of(previous);
+                }));
+        module.set("raise_signal", PyNativeFunction.positional("raise_signal", args -> {
+            Arguments.exactlyOne("raise_signal", args, null);
+            int number = signalNumber("raise_signal", args[0]);
+            PyObject handler = handlers.get(PyInt.of(number));
+            if (handler == null) {
+                handler = PyInt.of(SIG_DFL);
             }
-            int previous = wakeupFd[0];
-            wakeupFd[0] = fd.intValue();
-            return PyInt.of(previous);
+            if (handler instanceof PyInt sentinel && sentinel.getValue().intValue() == SIG_IGN) {
+                return PyNone.INSTANCE;
+            }
+            if (Slots.isCallable(handler)) {
+                Slots.call(handler, new PyObject[] {PyInt.of(number), PyNone.INSTANCE}, null);
+            } else if (number == SIGINT) {
+                throw PyRaise.raise(ExceptionTypes.KEYBOARD_INTERRUPT);
+            } else {
+                throw PyRaise.of(PyOSError.create(
+                        ExceptionTypes.OS_ERROR,
+                        new PyObject[] {
+                            PyInt.of(22), PyStr.of("Invalid argument"), PyNone.INSTANCE
+                        }));
+            }
+            if (wakeupFd[0] != -1) {
+                writeWakeup(wakeupFd[0], number);
+            }
+            return PyNone.INSTANCE;
+        }));
+        module.set("strsignal", PyNativeFunction.positional("strsignal", args -> {
+            Arguments.exactlyOne("strsignal", args, null);
+            int number = signalNumber("strsignal", args[0]);
+            return PyStr.of(DESCRIPTIONS[number] + ": " + number);
         }));
         return module;
+    }
+
+    /** Write the delivered number to the wakeup descriptor; a broken descriptor is ignored. */
+    private static void writeWakeup(int fd, int number) {
+        try {
+            Fds.write(fd, new byte[] {(byte) number});
+        } catch (PyRaise ignored) {
+            // The reference reports a write error on stderr and carries on; a closed wakeup fd is the
+            // caller's business, not a reason to fail the raise.
+        }
     }
 
     /**
@@ -142,20 +226,17 @@ final class SignalModule {
             throw Slots.overflowError("Python int too large to convert to C int");
         }
         int signum = number.intValue();
-        if (signum < 1) {
+        if (signum < 1 || signum >= NSIG) {
             throw Slots.valueError("signal number out of range");
         }
         return signum;
     }
 
     /**
-     * The handler a write is allowed to store: the two sentinels, {@code None} (the reference treats
-     * it as {@code SIG_DFL}), or anything callable.
+     * The handler a write is allowed to store: the two sentinels or anything callable. The reference
+     * no longer accepts {@code None} as shorthand for {@code SIG_DFL}; that spelling raises.
      */
     private static PyObject checkedHandler(PyObject handler) {
-        if (handler == PyNone.INSTANCE) {
-            return PyInt.of(SIG_DFL);
-        }
         if (Slots.isCallable(handler)) {
             return handler;
         }

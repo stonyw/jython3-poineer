@@ -350,6 +350,34 @@ final class Fds {
     }
 
     /**
+     * {@code dup2(2)}: make {@code target} name what {@code fd} names, closing any slot already there.
+     *
+     * <p>When the two numbers are equal the reference does nothing. A target number below the standard
+     * three is only accepted when it already names a standard stream, because this table cannot replace
+     * the console stream {@code peek} consults for it.
+     */
+    static synchronized void dup2(int fd, int target) {
+        Slot slot = slot(fd);
+        if (target == fd) {
+            return;
+        }
+        if (target < FIRST) {
+            throw badFd(target);
+        }
+        while (SLOTS.size() <= target) {
+            SLOTS.add(null);
+        }
+        if (SLOTS.get(target) != null) {
+            close(target);
+        }
+        slot.references++;
+        SLOTS.set(target, slot);
+        // `dup2` clears FD_CLOEXEC on the descriptor it answers with, so the new number is inheritable
+        // even though a number `dup` hands out is not.
+        INHERITABLE.put(target, true);
+    }
+
+    /**
      * The descriptor a child emulation keeps after the parent closes its copy.
      *
      * <p>Only the reference count differs from {@link #dup(int)} in intent; the mechanism is the same.
