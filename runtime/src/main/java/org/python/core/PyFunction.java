@@ -629,7 +629,10 @@ public final class PyFunction extends PyObject implements Descriptors.Protocol {
             case "__doc__" -> doc = value;
             case "__module__" -> module = value;
             case "__type_params__" -> typeParams = value;
-            case "__code__" -> recode(value);
+            case "__code__" -> {
+                recode(value);
+                InternalCapiModule.rareFuncModification();
+            }
             case "__defaults__" -> {
                 // `collections.namedtuple` fills `__defaults__` after defining `__new__`, so this
                 // write has to reach the argument binder rather than the instance dictionary.
@@ -642,6 +645,7 @@ public final class PyFunction extends PyObject implements Descriptors.Protocol {
                 } else {
                     throw Slots.typeError("__defaults__ must be set to a tuple object");
                 }
+                InternalCapiModule.rareFuncModification();
             }
             case "__kwdefaults__" -> {
                 if (value == PyNone.INSTANCE) {
@@ -649,6 +653,7 @@ public final class PyFunction extends PyObject implements Descriptors.Protocol {
                 } else {
                     kwDefaults = mapping(value, "kwdefaults");
                 }
+                InternalCapiModule.rareFuncModification();
             }
             default -> attributes().put(PyStr.interned(attribute), value);
         }

@@ -2008,7 +2008,7 @@ final class PosixModule {
      * one. An empty result is {@code .}, and a NUL is just another character here — the reference's
      * {@code normpath} does not touch the file system and does not validate the name.
      */
-    private static String normalizePath(String text) {
+    static String normalizePath(String text) {
         if (text.isEmpty()) {
             return ".";
         }

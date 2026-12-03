@@ -6238,6 +6238,7 @@ final class TypeDict {
                         ((PyType) target).filedName(), value.getType().name());
             }
             Classes.setBases((PyClass) target, (PyTuple) value);
+            InternalCapiModule.rareSetBases();
         };
     }
 

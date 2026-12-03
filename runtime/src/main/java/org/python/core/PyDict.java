@@ -49,6 +49,12 @@ public final class PyDict extends PyObject {
     private PyObject missingOwner;
 
     /**
+     * Whether this is the interpreter's builtins namespace, whose every mutation is a rare event the
+     * optimizer tests count. Marked once when {@link Builtins#namespace()} finishes building it.
+     */
+    private boolean builtinsNamespace;
+
+    /**
      * CPython's {@code dk_nentries}: one slot for every key inserted since the last {@code clear}, in
      * insertion order, with a deleted key's slot set to null rather than removed.
      *
@@ -120,6 +126,9 @@ public final class PyDict extends PyObject {
     public void put(PyObject key, PyObject value) {
         try {
             PyObject previous = items.put(key, value);
+            if (builtinsNamespace) {
+                InternalCapiModule.rareBuiltinDict();
+            }
             if (previous == null) {
                 positions.put(key, slots.size());
                 slots.add(new PyObject[] {key, value});
@@ -139,6 +148,11 @@ public final class PyDict extends PyObject {
         }
     }
 
+    /** Marks this dictionary as the builtins namespace, after {@link Builtins} has filled it. */
+    void markBuiltinsNamespace() {
+        builtinsNamespace = true;
+    }
+
     /**
      * {@code del d[key]} and {@code dict.pop} at Java level: the value the key held, or null when
      * there is none. It does not raise, because the caller owns the message — {@link Slots#keyError}
@@ -147,6 +161,9 @@ public final class PyDict extends PyObject {
     public PyObject remove(PyObject key) {
         try {
             PyObject removed = items.remove(key);
+            if (removed != null && builtinsNamespace) {
+                InternalCapiModule.rareBuiltinDict();
+            }
             if (removed != null) {
                 int at = positionOf(key);
                 if (at >= 0) {

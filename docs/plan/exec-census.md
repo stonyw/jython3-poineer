@@ -242,6 +242,23 @@
 > `test_posix` 17 个 weak-linking 断言（JVM 无弱链接，`_have_functions` 保持空）与
 > `O_EXLOCK`/`O_SHLOCK`；`test_os` 的 `sys.getrefcount`（`test_rename`、`test_resource_warning`）
 > 与非法 UTF-8 文件名回显；`test_posixpath` 的落单代理项 `UnicodeEncodeError`。
+>
+> 2026-12-03 M6-r 切片 14（第二批第 4 簇续：CPython 私有/内部 API 的可修面）：
+> `_testinternalcapi.normalize_path` 复用 `posix._path_normpath` 的 `_Py_normpath` 语义，
+> `test_fileutils` 的 35 个子用例全绿、该套件转 **OK**。`_testinternalcapi` 补
+> `get_rare_event_counters`/`set_eval_frame_record`/`set_eval_frame_default` 与
+> `TIER2_THRESHOLD`（4096），并在真实变更点累计五个 rare event 计数器：
+> `ClassAttribute.write`（`set_class`）、`TypeDict.writesBases`（`set_bases`）、
+> `PyFunction.setAttr` 的 `__code__`/`__defaults__`/`__kwdefaults__`（`func_modification`）、
+> `PyDict` 的 builtins 命名空间写入/删除（`builtin_dict`）、两个 eval-frame 探针
+> （`set_eval_frame_func`）。`test_optimizer` 6 例 **OK**（1 skip）；`test_capi` 因
+> `TIER2_THRESHOLD` 可导入 `test_opt`，46→134 例（133 skip），仅余 `_testcapi` 缺失 1 个
+> 导入错误。故 OK +2、FAILED −2。余量（本簇具名硬墙）：`test_traceback` 需 `_testcapi`、
+> `test_monitoring` 需 C 调用返回插桩、`test_opcache`/`test__opcode` 需字节码 specialization
+> 与逐 opcode 栈效应表、`test_compiler_codegen`/`test_compiler_assemble` 需 CPython 指令序列
+> 与汇编器（本运行时直接产 JVM 字节码）、`test_concurrent_futures` 需 `_interpreters`
+> 子解释器、`test_ast` 的 2 个错误来自安装树未带 `test/` 目录（环境项）与 1 个非 ASCII
+> 标识符 NFKC 归一化未走 `unicodedata.normalize`。
 
 | # | 套件 | 状态 | ran | F | E | S |
 |---|---|---|---|---|---|---|
@@ -256,7 +273,7 @@
 | 9 | `test.test_apple` | FAILED | 12 | 4 | 0 | 0 |
 | 10 | `test.test_argparse` | FAILED | 1654 | 145 | 0 | 1 |
 | 11 | `test.test_array` | FAILED | 893 | 14 | 14 | 14 |
-| 12 | `test.test_ast` | FAILED | 217 | 1 | 3 | 1 |
+| 12 | `test.test_ast` | FAILED | 217 | 1 | 2 | 4 |
 | 13 | `test.test_asyncgen` | FAILED | 85 | 13 | 15 | 0 |
 | 14 | `test.test_asyncio` | FAILED | 2587 | 72 | 49 | 94 |
 | 15 | `test.test_atexit` | FAILED | 8 | 2 | 0 | 5 |
@@ -279,7 +296,7 @@
 | 32 | `test.test_c_locale_coercion` | FAILED | 8 | 54 | 0 | 0 |
 | 33 | `test.test_calendar` | OK | 79 | 0 | 0 | 0 |
 | 34 | `test.test_call` | FAILED | 189 | 17 | 2 | 131 |
-| 35 | `test.test_capi` | FAILED | 46 | 0 | 2 | 44 |
+| 35 | `test.test_capi` | FAILED | 134 | 0 | 1 | 133 |
 | 36 | `test.test_cext` | OK | 0 | 0 | 0 | 1 |
 | 37 | `test.test_charmapcodec` | OK | 4 | 0 | 0 | 0 |
 | 38 | `test.test_class` | FAILED | 42 | 1 | 0 | 2 |
@@ -358,7 +375,7 @@
 | 111 | `test.test_filecmp` | OK | 16 | 0 | 0 | 0 |
 | 112 | `test.test_fileinput` | OK | 57 | 0 | 0 | 0 |
 | 113 | `test.test_fileio` | FAILED | 100 | 13 | 4 | 3 |
-| 114 | `test.test_fileutils` | FAILED | 1 | 0 | 35 | 0 |
+| 114 | `test.test_fileutils` | OK | 1 | 0 | 0 | 0 |
 | 115 | `test.test_finalization` | FAILED | 18 | 13 | 0 | 5 |
 | 116 | `test.test_float` | OK | 54 | 0 | 0 | 2 |
 | 117 | `test.test_flufl` | FAILED | 4 | 2 | 2 | 0 |
@@ -444,7 +461,7 @@
 | 197 | `test.test_opcache` | FAILED | 73 | 40 | 11 | 0 |
 | 198 | `test.test_opcodes` | OK | 8 | 0 | 0 | 0 |
 | 199 | `test.test_operator` | OK | 112 | 0 | 0 | 0 |
-| 200 | `test.test_optimizer` | FAILED | 6 | 0 | 5 | 1 |
+| 200 | `test.test_optimizer` | OK | 6 | 0 | 0 | 1 |
 | 201 | `test.test_optparse` | FAILED | 154 | 0 | 1 | 1 |
 | 202 | `test.test_ordered_dict` | FAILED | 299 | 27 | 54 | 0 |
 | 203 | `test.test_os` | FAILED | 385 | 2 | 1 | 176 |

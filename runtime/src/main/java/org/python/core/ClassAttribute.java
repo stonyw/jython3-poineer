@@ -55,6 +55,7 @@ final class ClassAttribute {
         }
         Classes.compatibleForAssignment(current, claimed, "__class__");
         target.reassignedTo(claimed);
+        InternalCapiModule.rareSetClass();
     }
 
     /** {@code del x.__class__}, which no value allows: the name is {@code object}'s to keep. */

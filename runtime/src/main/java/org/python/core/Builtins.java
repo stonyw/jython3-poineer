@@ -36,6 +36,7 @@ final class Builtins {
         addTypes(out);
         addExceptions(out);
         addFunctions(out);
+        out.markBuiltinsNamespace();
         return out;
     }
 

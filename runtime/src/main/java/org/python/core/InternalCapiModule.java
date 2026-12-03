@@ -6,6 +6,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * {@code _testinternalcapi}: the interpreter-internal probes the test suite imports by name.
@@ -38,6 +39,61 @@ final class InternalCapiModule {
     }
 
     private static final String DOC = "Test module for the internal C API.";
+
+    /**
+     * The interpreter's rare event counters ({@code pycore_interp_structs.h}), which the optimizer
+     * tests read around one operation they already know is rare. The values are counted where the
+     * operation really happens, so the delta the test sees is the operation it performed: a
+     * {@code __class__} swap, a {@code __bases__} write, an eval-frame hook installation, a write to
+     * the builtins dictionary, or a function slot being replaced.
+     */
+    private static final AtomicLong RARE_SET_CLASS = new AtomicLong();
+    private static final AtomicLong RARE_SET_BASES = new AtomicLong();
+    private static final AtomicLong RARE_SET_EVAL_FRAME_FUNC = new AtomicLong();
+    private static final AtomicLong RARE_BUILTIN_DICT = new AtomicLong();
+    private static final AtomicLong RARE_FUNC_MODIFICATION = new AtomicLong();
+
+    static void rareSetClass() {
+        RARE_SET_CLASS.incrementAndGet();
+    }
+
+    static void rareSetBases() {
+        RARE_SET_BASES.incrementAndGet();
+    }
+
+    static void rareSetEvalFrameFunc() {
+        RARE_SET_EVAL_FRAME_FUNC.incrementAndGet();
+    }
+
+    static void rareBuiltinDict() {
+        RARE_BUILTIN_DICT.incrementAndGet();
+    }
+
+    static void rareFuncModification() {
+        RARE_FUNC_MODIFICATION.incrementAndGet();
+    }
+
+    private static void resetRareEventCounters() {
+        RARE_SET_CLASS.set(0);
+        RARE_SET_BASES.set(0);
+        RARE_SET_EVAL_FRAME_FUNC.set(0);
+        RARE_BUILTIN_DICT.set(0);
+        RARE_FUNC_MODIFICATION.set(0);
+    }
+
+    private static PyDict rareEventCounters() {
+        PyDict out = PyDict.empty();
+        out.put(PyStr.interned("set_class"), PyInt.of(RARE_SET_CLASS.get()));
+        out.put(PyStr.interned("set_bases"), PyInt.of(RARE_SET_BASES.get()));
+        out.put(
+                PyStr.interned("set_eval_frame_func"),
+                PyInt.of(RARE_SET_EVAL_FRAME_FUNC.get()));
+        out.put(PyStr.interned("builtin_dict"), PyInt.of(RARE_BUILTIN_DICT.get()));
+        out.put(
+                PyStr.interned("func_modification"),
+                PyInt.of(RARE_FUNC_MODIFICATION.get()));
+        return out;
+    }
 
     /** The three handlers {@code _Py_DecodeLocaleEx}/{@code _Py_EncodeLocaleEx} accept. */
     private static void localeErrors(String errors) {
@@ -86,8 +142,46 @@ final class InternalCapiModule {
         module.set("reset_rare_event_counters",
                 PyNativeFunction.positional("reset_rare_event_counters", args -> {
                     Arguments.none("reset_rare_event_counters()", args, null);
+                    resetRareEventCounters();
                     return PyNone.INSTANCE;
                 }));
+        module.set("get_rare_event_counters",
+                PyNativeFunction.positional("get_rare_event_counters", args -> {
+                    Arguments.none("get_rare_event_counters()", args, null);
+                    return rareEventCounters();
+                }));
+        // `_PyInterpreterState_SetEvalFrameFunc`'s two probes. This runtime runs no C eval-frame
+        // callbacks, so the list a caller hands over stays empty; installing and clearing the hook are
+        // still real operations and are counted.
+        module.set("set_eval_frame_record",
+                PyNativeFunction.positional("set_eval_frame_record", args -> {
+                    Arguments.exactlyOne("set_eval_frame_record()", args, null);
+                    if (!(args[0] instanceof PyList)) {
+                        throw Slots.typeError("argument must be a list");
+                    }
+                    rareSetEvalFrameFunc();
+                    return PyNone.INSTANCE;
+                }));
+        module.set("set_eval_frame_default",
+                PyNativeFunction.positional("set_eval_frame_default", args -> {
+                    Arguments.none("set_eval_frame_default()", args, null);
+                    rareSetEvalFrameFunc();
+                    return PyNone.INSTANCE;
+                }));
+        // `_Py_normpath`: the same lexical normalization `posix._path_normpath` answers, but the C
+        // probe takes only a `str` and answers a `str`.
+        module.set("normalize_path",
+                PyNativeFunction.positional("normalize_path", args -> {
+                    Arguments.exactlyOne("normalize_path()", args, null);
+                    if (!(args[0] instanceof PyStr path)) {
+                        throw Slots.typeError(
+                                "normalize_path() argument must be str, not %s",
+                                args[0].getType().name());
+                    }
+                    return PyStr.of(PosixModule.normalizePath(path.getValue()));
+                }));
+        // `JUMP_BACKWARD_INITIAL_VALUE + 1`, the tier-2 warmup threshold the optimizer tests import.
+        module.set("TIER2_THRESHOLD", PyInt.of(4096));
         // The JVM's C stack is Java's; answering a negative value is the reference's spelling of
         // "effectively unlimited", so stack-exhaustion helpers take their skip path.
         module.set("get_c_recursion_remaining",

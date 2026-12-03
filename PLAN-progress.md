@@ -7602,3 +7602,29 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `test_resource_warning`）与非法 UTF-8 文件名回显；`test_posixpath` 的落单代理项。
   - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
 
+- M6-r 切片 14（第 4 簇续：CPython 内部 API 的可修面，2026-12-03）：
+  - `_testinternalcapi.normalize_path` 落地：与 `posix._path_normpath` 共用
+    `PosixModule.normalizePath`（`_Py_normpath` 的词法折叠：保留恰好双斜杠、三点以上折一、
+    绝对路径的 `..` 丢弃、空结果答 `.`），但按 C 探针只接受 `str`、只回 `str`。
+    `test_fileutils` 的 35 个子用例全绿，套件转 **OK**。
+  - `_testinternalcapi` 补 `get_rare_event_counters`、`set_eval_frame_record`、
+    `set_eval_frame_default` 与 `TIER2_THRESHOLD`（`JUMP_BACKWARD_INITIAL_VALUE + 1` = 4096）。
+    五个计数器在真实变更点累计：`ClassAttribute.write`（`set_class`）、
+    `TypeDict.writesBases`（`set_bases`）、`PyFunction.setAttr` 的 `__code__`/`__defaults__`/
+    `__kwdefaults__`（`func_modification`）、`PyDict` 对 builtins 命名空间的写入/删除
+    （`builtin_dict`，命名空间由 `Builtins.namespace()` 建完后标记）、两个 eval-frame 探针
+    （`set_eval_frame_func`）。`reset_rare_event_counters` 从空转变为清零。
+  - 两个 eval-frame 探针只做“安装/清除”这件事：本运行时没有 C eval-frame 回调，传入的 list
+    不会被追加；计数器记录的是探针真的被调用，与参考的 `_PyInterpreterState_SetEvalFrameFunc`
+    同义。
+  - 度量：`test_fileutils` 35E→**OK**（1 例）；`test_optimizer` 5E→**OK**（6 例，1S）；
+    `test_capi` 46 例（44S，2E）→134 例（133S，1E），`test_opt` 因 `TIER2_THRESHOLD` 可导入并
+    全部走 skip，余下 1E 是 `_testcapi` 缺失。故台账 OK +2、FAILED −2。
+  - 余量（第 4 簇具名硬墙）：`test_traceback`（`_testcapi` 88 个导入错误）、
+    `test_monitoring`（C 调用返回插桩）、`test_opcache`/`test__opcode`（字节码 specialization
+    与逐 opcode 栈效应表）、`test_compiler_codegen`/`test_compiler_assemble`（参考的指令序列与
+    汇编器，本运行时直接产 JVM 字节码）、`test_concurrent_futures`（`_interpreters`）、
+    `test_ast` 的 2 个错误来自安装树未带 `test/` 目录（环境项）与 1 个非 ASCII 标识符
+    NFKC 归一化未调用 `unicodedata.normalize`。
+  - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
+
