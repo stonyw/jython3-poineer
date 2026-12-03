@@ -259,6 +259,22 @@
 > 与汇编器（本运行时直接产 JVM 字节码）、`test_concurrent_futures` 需 `_interpreters`
 > 子解释器、`test_ast` 的 2 个错误来自安装树未带 `test/` 目录（环境项）与 1 个非 ASCII
 > 标识符 NFKC 归一化未走 `unicodedata.normalize`。
+>
+> 2026-12-03 M6-r 切片 15（第二批第 8 簇：子进程与解释器 flag）：
+> PEP 540 UTF-8 模式按 `-X utf8[=0|1]` → `PYTHONUTF8`（`-E` 忽略，非法值 fatal）→ POSIX locale
+> 的顺序解析，`sys.flags.utf8_mode` 如实报告；`PYTHONIOENCODING` 决定三条流的编码，
+> 显式 `:errors` 覆盖 stdin/stdout，stderr 保持 `backslashreplace`；UTF-8 模式下
+> stdin/stdout 用 `surrogateescape`，否则 `strict`。`test_utf8_mode` 12 例（1S）**OK**。
+> `PYTHONEXECUTABLE` 在 macOS 上按原样成为 `sys.executable`，`test_osx_env` **OK**。
+> `atexit` 改为每次被逐出后重新 import 都新建模块对象（回调仍在解释器级共享表），
+> `unregister` 改为自尾向前删除**全部**相等项并在 `__eq__` 重入后按身份重找，
+> `test_atexit` 8 例（5S）**OK**。`stdlib/tools/sync_lib.py` 额外收入参考安装里的 `test/`
+> 包：`assert_python_ok` 的子进程走 `-E`，只从安装树的标准库找 `test.support`；这一项同时
+> 消掉 `test_ast` 的 2 个环境错误与 `test_atexit` 的脚本失败。度量：`test_support` 41F→23F，
+> `test_cmd_line` 1 例（1E）→79 例（43F/5E/11S），`test_c_locale_coercion` 54F→52F，
+> `test_audit` 22F、`test_cprofile` 2F、`test_venv` 1E 不变。故 OK +3、FAILED −3。余量：
+> `test_c_locale_coercion` 的 locale 强制转换还需真实的 `setlocale`/`_bootlocale` 语义，
+> `test_cmd_line`/`test_support`/`test_audit` 留给后续。
 
 | # | 套件 | 状态 | ran | F | E | S |
 |---|---|---|---|---|---|---|
@@ -273,10 +289,10 @@
 | 9 | `test.test_apple` | FAILED | 12 | 4 | 0 | 0 |
 | 10 | `test.test_argparse` | FAILED | 1654 | 145 | 0 | 1 |
 | 11 | `test.test_array` | FAILED | 893 | 14 | 14 | 14 |
-| 12 | `test.test_ast` | FAILED | 217 | 1 | 2 | 4 |
+| 12 | `test.test_ast` | FAILED | 217 | 1 | 0 | 4 |
 | 13 | `test.test_asyncgen` | FAILED | 85 | 13 | 15 | 0 |
 | 14 | `test.test_asyncio` | FAILED | 2587 | 72 | 49 | 94 |
-| 15 | `test.test_atexit` | FAILED | 8 | 2 | 0 | 5 |
+| 15 | `test.test_atexit` | OK | 8 | 0 | 0 | 5 |
 | 16 | `test.test_audit` | FAILED | 30 | 22 | 0 | 8 |
 | 17 | `test.test_augassign` | OK | 7 | 0 | 0 | 0 |
 | 18 | `test.test_base64` | OK | 41 | 0 | 0 | 0 |
@@ -293,7 +309,7 @@
 | 29 | `test.test_build_details` | FAILED | 17 | 1 | 10 | 6 |
 | 30 | `test.test_builtin` | FAILED | 147 | 7 | 161 | 8 |
 | 31 | `test.test_bz2` | OK | 102 | 0 | 0 | 1 |
-| 32 | `test.test_c_locale_coercion` | FAILED | 8 | 54 | 0 | 0 |
+| 32 | `test.test_c_locale_coercion` | FAILED | 8 | 52 | 0 | 0 |
 | 33 | `test.test_calendar` | OK | 79 | 0 | 0 | 0 |
 | 34 | `test.test_call` | FAILED | 189 | 17 | 2 | 131 |
 | 35 | `test.test_capi` | FAILED | 134 | 0 | 1 | 133 |
@@ -302,7 +318,7 @@
 | 38 | `test.test_class` | FAILED | 42 | 1 | 0 | 2 |
 | 39 | `test.test_cmath` | OK | 33 | 0 | 0 | 1 |
 | 40 | `test.test_cmd` | OK | 5 | 0 | 0 | 1 |
-| 41 | `test.test_cmd_line` | FAILED | 1 | 0 | 1 | 0 |
+| 41 | `test.test_cmd_line` | FAILED | 79 | 43 | 5 | 11 |
 | 42 | `test.test_cmd_line_script` | FAILED | 49 | 27 | 0 | 0 |
 | 43 | `test.test_code` | FAILED | 37 | 10 | 143 | 5 |
 | 44 | `test.test_code_module` | OK | 18 | 0 | 0 | 0 |
@@ -465,7 +481,7 @@
 | 201 | `test.test_optparse` | FAILED | 154 | 0 | 1 | 1 |
 | 202 | `test.test_ordered_dict` | FAILED | 299 | 27 | 54 | 0 |
 | 203 | `test.test_os` | FAILED | 385 | 2 | 1 | 176 |
-| 204 | `test.test_osx_env` | FAILED | 1 | 1 | 0 | 0 |
+| 204 | `test.test_osx_env` | OK | 1 | 0 | 0 | 0 |
 | 205 | `test.test_pathlib` | FAILED | 1369 | 5 | 22 | 412 |
 | 206 | `test.test_patma` | FAILED | 328 | 58 | 8 | 0 |
 | 207 | `test.test_pdb` | FAILED | 215 | 133 | 6 | 1 |
@@ -544,7 +560,7 @@
 | 280 | `test.test_subclassinit` | FAILED | 17 | 0 | 2 | 0 |
 | 281 | `test.test_sundry` | OK | 1 | 0 | 0 | 0 |
 | 282 | `test.test_super` | FAILED | 40 | 1 | 5 | 0 |
-| 283 | `test.test_support` | FAILED | 72 | 41 | 0 | 4 |
+| 283 | `test.test_support` | FAILED | 72 | 23 | 0 | 4 |
 | 284 | `test.test_symtable` | OK | 36 | 0 | 0 | 0 |
 | 285 | `test.test_syntax` | FAILED | 48 | 32 | 4 | 0 |
 | 286 | `test.test_sys` | FAILED | 103 | 13 | 5 | 35 |
@@ -600,7 +616,7 @@
 | 336 | `test.test_userdict` | FAILED | 28 | 1 | 0 | 0 |
 | 337 | `test.test_userlist` | FAILED | 54 | 2 | 5 | 0 |
 | 338 | `test.test_userstring` | OK | 71 | 0 | 0 | 2 |
-| 339 | `test.test_utf8_mode` | FAILED | 12 | 5 | 0 | 1 |
+| 339 | `test.test_utf8_mode` | OK | 12 | 0 | 0 | 1 |
 | 340 | `test.test_utf8source` | FAILED | 3 | 0 | 1 | 0 |
 | 341 | `test.test_uuid` | OK | 120 | 0 | 0 | 18 |
 | 342 | `test.test_venv` | FAILED | 42 | 0 | 1 | 10 |

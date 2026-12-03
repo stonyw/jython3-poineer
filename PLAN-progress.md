@@ -7628,3 +7628,25 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     NFKC 归一化未调用 `unicodedata.normalize`。
   - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
 
+- M6-r 切片 15（第 8 簇：子进程与解释器 flag，2026-12-03）：
+  - PEP 540：`-X utf8` / `-X utf8=0|1` → `PYTHONUTF8`（`-E`/`-I` 忽略，非法值 fatal）→
+    POSIX locale（`LC_ALL`>`LC_CTYPE`>`LANG` 为 `C`/`POSIX` 时默认开启）的顺序解析，
+    `PyRuntime.CommandLine` 新增 `utf8Mode`，`sys.flags.utf8_mode` 如实报告。
+  - `PYTHONIOENCODING` 拆成 `encoding[:errors]`：编码作用于三条流，显式 errors 覆盖
+    stdin/stdout，stderr 保持 `backslashreplace`；UTF-8 模式下 stdin/stdout 的默认 errors 是
+    `surrogateescape`，否则 `strict`。`PyStream` 的两条 std 流构造函数接受编码，
+    `CodecsModule.displayName` 把 `latin1` 这类别名规范成 `iso8859-1`。
+  - `PYTHONEXECUTABLE` 在 macOS 上按原样成为 `sys.executable`（参考 getpath 的语义）。
+  - `atexit`：被逐出 `sys.modules` 后每次 `import` 都新建模块对象（`PyRuntime.builtinModule`
+    特判、不再进 built-in 缓存），回调仍在解释器级共享表；`unregister` 自尾向前删除所有相等项，
+    并在 `__eq__` 重入改变列表后按身份重找（`atexit_unregister_locked` 的守卫）。
+  - `stdlib/tools/sync_lib.py` 额外收入参考安装的 `test/` 包：`assert_python_ok` 的子进程带
+    `-E`，只从安装树的标准库找 `test.support`；这一项也消掉 `test_ast` 的 2 个环境错误。
+  - 度量：`test_utf8_mode` 5F→**OK**（12 例，1S）、`test_osx_env` 1F→**OK**、
+    `test_atexit` 2F→**OK**（8 例，5S）；`test_support` 41F→23F，
+    `test_cmd_line` 1 例（1E）→79 例（43F/5E/11S），`test_c_locale_coercion` 54F→52F。
+    台账 OK +3、FAILED −3。
+  - 余量：`test_c_locale_coercion` 的 locale 强制转换仍需真实 `setlocale`/`_bootlocale` 语义；
+    `test_cmd_line`/`test_support`/`test_audit` 待下一片。
+  - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
+

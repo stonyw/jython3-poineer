@@ -18,10 +18,10 @@
 
 - 222 套 FAILED 中，**182 套（82%）** 归入 **25 个共同根因簇**；其余 **40 套（18%）**
   是单套件级实现偏差。
-- 前 6 大簇（编译期诊断/警告面、容器/迭代/序列协议、codec 注册表与编码表、CPython 私有/内部 API 不可见、数值/比较/哈希语义、POSIX/os 运行时 API 缺口）合计 **77 套**，占 FAILED 的 36%。
+- 前 6 大簇（编译期诊断/警告面、容器/迭代/序列协议、codec 注册表与编码表、CPython 私有/内部 API 不可见、数值/比较/哈希语义、POSIX/os 运行时 API 缺口）合计 **74 套**，占 FAILED 的 37%。
 - 按性质分：**纯 Python/数据面可修** 6 簇（codecs 13、`sys` 内省 9、时间/locale 5、
   XML 5、unicodedata 3、格式化 2）合计 37 套；**结构性/硬墙** 4 簇（引用计数 9、
-  C 内部 API 9、typing 对象模型 7、Java 宿主对象 6）合计 31 套；其余 15 簇 114 套
+  C 内部 API 9、typing 对象模型 7、Java 宿主对象 6）合计 31 套；其余 15 簇 117 套
   是需要逐项对齐的实现面。可修项的具体落点见 §8。
 
 ## 2. FAILED 失败簇排名（212 套；M6-r 切片 4 后有 10 个 CJK/ISO-2022 套件转 OK，其余行的占比仍按原 222 套基准，仅第 3 簇按 3/212 修正）
@@ -37,7 +37,7 @@
 | 5 | 数值/比较/哈希语义（切片 5 已收口 7/10 套） | 10 | 5% | `test_hash`（13）、`test_int`（3）、`test_math`（52） | 余量为具名硬墙：siphash13 + `PYTHONHASHSEED` 随机化与 datetime 字节哈希（`test_hash`）、`_pylong` mock 实现细节（`test_int`）、`fma`/`hypot` 精度与 `sumprod` 扩展精度/`log2` 精确值/`nextafter(steps=)`/`mtestfile`（`test_math`） |
 | 6 | POSIX/os 运行时 API 缺口 | 7 | 3% | `test_posix`（19）、`test_os`（3）、`test_file_eintr`（18） | 切片 13 补 `fchmod`/`chmod(fd)`/`truncate`/`dup2`/`times`/`device_encoding`/`reload_environ`/`spawnv`/`spawnve`/`system`/`_create_environ`/`_path_splitroot_ex`/`_path_normpath`、NUL 路径校验与子进程环境传播，`test__osx_support`、`test_selectors` 转 OK，`test_os` 22→3、`test_posix` 25→19、`test_posixpath` 3→1。余量为 17 个 weak-linking 断言（JVM 无弱链接）、`O_EXLOCK`/`O_SHLOCK`、`test_file_eintr` 的 `os.kill` 投递信号、`select.poll`、`os.times_result` 的 structseq 构造/复制细节 |
 | 7 | 引用计数/弱引用/确定性终结 | 9 | 4% | `test_gc`（41）、`test_weakref`（40）、`test_memoryview`（20） | JVM 无引用计数：`sys.getrefcount` 未实现、弱引用/代理提前失效、`__del__`/生成器 `close()` 无确定时点、CPython 的 tuple/对象复用不可观察 |
-| 8 | 子进程与解释器 flag | 9 | 4% | `test_c_locale_coercion`（54）、`test_cmd_line`（49）、`test_support`（41） | `Process return code` 与参考不符、`preexec_fn` 不支持、`-X utf8`/`-X dev` 未实现、`sys.executable` 身份、venv/ensurepip 子进程链路 |
+| 8 | 子进程与解释器 flag | 6 | 3% | `test_c_locale_coercion`（52）、`test_cmd_line`（48）、`test_support`（23） | `Process return code` 与参考不符、`preexec_fn` 不支持、`sys.executable` 身份、venv/ensurepip 子进程链路；切片 15 已落 PEP 540 UTF-8 模式与 `PYTHONIOENCODING`、`PYTHONEXECUTABLE`、`atexit` 重导入/unregister 语义，并把参考安装的 `test/` 包收进 `Lib/`（子进程 `-E` 下可导入 `test.support`），`test_utf8_mode`/`test_osx_env`/`test_atexit` 转 OK |
 | 9 | `sys`/`platform` 与构建元数据（切片 12 已扫） | 9 | 4% | `test_array`（28）、`test_sys`（18）、`test_platform`（1） | `sys.flags`/`hash_info`/`float_info` 改 structseq、补 `int_info`/`thread_info`、`sys.getsizeof` 逐类型表与 `__sizeof__` 路线、`_stdlib_dir`/`orig_argv`/`_git`/`_is_interned`/`_is_immortal`/`_is_gil_enabled`/`_clear_type_cache`/`_getframemodulename`、`intern` 拒子类已落地；`test_platform` 33E→1E、`test_array` 42E→14E、`test_sys` 23E→5E。余量：`getsizeof` 逐类型精确值、trace/frame、locale、`__del__` 时序与分配上限 |
 | 10 | socket/TLS/网络 | 7 | 3% | `test_socket`（31）、`test_ftplib`（9）、`test_imaplib`（6） | 测试证书 hostname 校验、连接复位、`SOCK_RDM`/`getnameinfo`/`getservbyname` 等 socket 面、服务器 accept 行为 |
 | 11 | typing/PEP 695 类型对象 | 7 | 3% | `test_typing`（431）、`test_type_aliases`（153）、`test_annotationlib`（72） | `object.__new__(typing.TypeVar/ParamSpec/TypeAliasType)` 被拒、Java 内置类型不可下标/不可弱引用，注解求值（PEP 649）与 `ForwardRef` 行为不一致 |
@@ -213,7 +213,7 @@
 5. **数值/比较/哈希语义（10，切片 5 后余 3）**：`test_hash`(13)、`test_int`(3)、`test_math`(52)；`test_complex`、`test_operator`、`test_float`、`test_fractions`、`test_compare`、`test_numeric_tower`、`test_richcmp` 已转 OK
 6. **POSIX/os 运行时 API 缺口（7）**：`test_posix`(19)、`test_file_eintr`(18)、`test_structseq`(13)、`test_os`(3)、`test_select`(3)、`test_signal`(12)、`test_posixpath`(1)（M6-r 切片 13 后；`test__osx_support`、`test_selectors` 已转 OK）。第 13 片补齐 `fchmod`/`chmod(fd)`/`truncate`/`dup2`/`times`/`device_encoding`/`reload_environ`/`spawnv`/`spawnve`/`system`/`_create_environ`/`_path_splitroot_ex`/`_path_normpath`、NUL 路径校验与子进程环境传播；余下为 weak-linking（17 个断言，JVM 无弱链接）、`O_EXLOCK`/`O_SHLOCK`、`test_file_eintr` 的 `os.kill` 跨进程投递、`select.poll` 与 structseq 构造/复制细节
 7. **引用计数/弱引用/确定性终结（9）**：`test_gc`(41)、`test_weakref`(40)、`test_memoryview`(20)、`test_finalization`(13)、`test_weakset`(10)、`test_trace`(9)、`test_enumerate`(8)、`test_thread`(3)、`test_optparse`(1)
-8. **子进程与解释器 flag（9）**：`test_c_locale_coercion`(54)、`test_cmd_line`(49)、`test_support`(41)、`test_audit`(22)、`test_utf8_mode`(5)、`test_atexit`(2)、`test_cprofile`(2)、`test_osx_env`(1)、`test_venv`(1)
+8. **子进程与解释器 flag（9，切片 15 后余 6）**：`test_c_locale_coercion`(52)、`test_cmd_line`(48)、`test_support`(23)、`test_audit`(22)、`test_cprofile`(2)、`test_venv`(1)；`test_utf8_mode`、`test_osx_env`、`test_atexit` 已转 OK（切片 15：PEP 540/PYTHONIOENCODING/PYTHONEXECUTABLE/atexit + `Lib/test`）
 9. **`sys`/`platform` 与构建元数据（9）**：`test_array`(56)、`test_sys`(34)、`test_platform`(33)、`test_build_details`(11)、`test_str`(9)、`test_descr`(8)、`test_site`(7)、`test_sysconfig`(6)、`test_xml_etree_c`(3)
 10. **socket/TLS/网络（7）**：`test_socket`(31)、`test_ftplib`(9)、`test_imaplib`(6)、`test_httplib`(5)、`test_poplib`(2)、`test_socketserver`(2)、`test_urllib2_localnet`(2)
 11. **typing/PEP 695 类型对象（7）**：`test_typing`(431)、`test_type_aliases`(153)、`test_annotationlib`(72)、`test_type_annotations`(21)、`test_type_params`(18)、`test_genericclass`(1)、`test_genericalias`(未解析)

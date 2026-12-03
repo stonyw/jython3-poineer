@@ -27,6 +27,27 @@ final class CodecsModule {
             + "This module defines base classes for standard Python codecs (encoders and\n"
             + "decoders) and provides access to the internal Python codec registry.";
 
+    /**
+     * The name a codec reports from {@code encoding}: {@code latin1} is spelled {@code iso8859-1},
+     * the canonical display name the registry files its seventeen under. A name that is not one of
+     * them is handed back as it was written, which is what the reference does for codecs the
+     * standard library registers in Python.
+     */
+    static String displayName(String encoding) {
+        String canonical;
+        try {
+            canonical = Encoder.codec(encoding);
+        } catch (PyRaise unknown) {
+            return encoding;
+        }
+        for (String[] codec : CODECS) {
+            if (codec[0].equals(canonical)) {
+                return codec[1];
+            }
+        }
+        return encoding;
+    }
+
     /** The canonical names {@link Encoder} knows and the names {@code lookup} files them under. */
     private static final String[][] CODECS = {
         {"ascii", "ascii"},

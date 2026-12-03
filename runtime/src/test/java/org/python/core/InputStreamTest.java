@@ -61,12 +61,12 @@ class InputStreamTest {
     }
 
     private static PyStream reading(String text) {
-        return new PyStream("<stdin>", descriptor(text), 0, "surrogateescape");
+        return new PyStream("<stdin>", descriptor(text), 0, null, "surrogateescape");
     }
 
     /** A descriptor that is not text at all, which is what the chunking and the handler are asked about. */
     private static PyStream reading(byte[] octets) {
-        return new PyStream("<stdin>", new ByteArrayInputStream(octets), 0, "surrogateescape");
+        return new PyStream("<stdin>", new ByteArrayInputStream(octets), 0, null, "surrogateescape");
     }
 
     /** {@code s._CHUNK_SIZE = size}, so a read asks the descriptor for the smallest chunk the field allows. */
@@ -488,7 +488,7 @@ class InputStreamTest {
     @Test
     void theCheckQuestionsRefuseUnlessTheAnswerIsExactlyTrue() {
         PyStream reading = reading("one\n");
-        PyStream writing = new PyStream("<stdout>", System.out, 1, "backslashreplace", false);
+        PyStream writing = new PyStream("<stdout>", System.out, 1, null, "backslashreplace", false);
 
         assertThat(call(reading, "_checkReadable")).isSameAs(PyBool.TRUE);
         assertThat(call(writing, "_checkWritable")).isSameAs(PyBool.TRUE);
@@ -1011,7 +1011,7 @@ class InputStreamTest {
     @Test
     void theOtherDirectionOfAStreamIsRefusedInWords() {
         PyStream reading = reading("one\n");
-        PyStream writing = new PyStream("<stdout>", System.out, 1, "backslashreplace", false);
+        PyStream writing = new PyStream("<stdout>", System.out, 1, null, "backslashreplace", false);
         for (String member : new String[] {"write", "writelines"}) {
             assertThatThrownBy(
                             () ->
@@ -1209,6 +1209,7 @@ class InputStreamTest {
                         "<stdout>",
                         new PrintStream(sink, true, StandardCharsets.UTF_8),
                         1,
+                        null,
                         "backslashreplace",
                         false);
 
@@ -1603,7 +1604,7 @@ class InputStreamTest {
         PyObject layer = layer(false, true, false, 0, null, written, asked);
         ByteArrayOutputStream sink = new ByteArrayOutputStream();
         PyStream stream =
-                new PyStream("<stdout>", new PrintStream(sink, true, StandardCharsets.UTF_8), 1, "backslashreplace", false);
+                new PyStream("<stdout>", new PrintStream(sink, true, StandardCharsets.UTF_8), 1, null, "backslashreplace", false);
 
         reinit(stream, layer, PyNone.INSTANCE, PyNone.INSTANCE, PyNone.INSTANCE, PyInt.of(1));
         assertThat(Slots.str(Slots.getAttr(stream, "encoding"))).isEqualTo("utf-8");
@@ -1633,14 +1634,14 @@ class InputStreamTest {
     void aRebuiltUtf16WriterWritesItsMarkOnlyAtTheStartOfASeekableLayer() {
         List<byte[]> atStart = new ArrayList<>();
         PyStream armed =
-                new PyStream("<stdout>", new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8), 1, "backslashreplace", false);
+                new PyStream("<stdout>", new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8), 1, null, "backslashreplace", false);
         reinit(armed, layer(false, true, true, 0, null, atStart, new ArrayList<>()), PyStr.of("utf-16"));
         Slots.call(Slots.getAttr(armed, "write"), new PyObject[] {PyStr.of("hi")}, null);
         assertThat(atStart.get(0)).isEqualTo(new byte[] {(byte) 0xff, (byte) 0xfe, 'h', 0, 'i', 0});
 
         List<byte[]> later = new ArrayList<>();
         PyStream unarmed =
-                new PyStream("<stdout>", new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8), 1, "backslashreplace", false);
+                new PyStream("<stdout>", new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8), 1, null, "backslashreplace", false);
         reinit(unarmed, layer(false, true, true, 5, null, later, new ArrayList<>()), PyStr.of("utf-16"));
         Slots.call(Slots.getAttr(unarmed, "write"), new PyObject[] {PyStr.of("hi")}, null);
         assertThat(later.get(0)).isEqualTo(new byte[] {'h', 0, 'i', 0});

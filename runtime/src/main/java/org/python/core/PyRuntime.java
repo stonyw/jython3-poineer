@@ -124,13 +124,14 @@ public final class PyRuntime {
             int optimize,
             boolean isolated,
             boolean ignoreEnvironment,
+            boolean utf8Mode,
             List<String> origArgv) {
 
         /** What a launcher given no switches at all reports. */
         public static final CommandLine NONE =
                 new CommandLine(
                         List.of(), List.of(), false, false, false, false, false, 0, false, false,
-                        List.of("jy3"));
+                        true, List.of("jy3"));
     }
 
     private static CommandLine commandLine = CommandLine.NONE;
@@ -285,19 +286,36 @@ public final class PyRuntime {
         if (builtins != null) {
             return;
         }
-        // The streams exist before sys, because sys's dictionary holds them. Both reading and writing
-        // start `strict` in 3.14 — measured, `sys.stdin.errors` and `sys.stdout.errors` — and only the
-        // report on stderr keeps `backslashreplace`, so that writing the exception text cannot itself
-        // fail. `reconfigure` already writes this same pair into the two writable streams when it is
-        // asked without an `errors`, which is why its corpora agreed before this line did.
+        // The streams exist before sys, because sys's dictionary holds them. Reading and writing
+        // start `strict` when UTF-8 mode is off — measured, `sys.stdin.errors` — and switch to
+        // `surrogateescape` in UTF-8 mode, where every octet has to survive the round trip. The
+        // report on stderr keeps `backslashreplace` either way, so writing the exception text cannot
+        // itself fail. `reconfigure` writes this same pair into the two writable streams when it is
+        // asked without an `errors`. PYTHONIOENCODING replaces both facts: its encoding names all
+        // three streams, and an explicit `:errors` part is what reading and writing use instead of
+        // the UTF-8-mode default.
+        String ioEncoding = null;
+        String ioErrors = commandLine.utf8Mode() ? "surrogateescape" : "strict";
+        if (!commandLine.ignoreEnvironment()) {
+            String spelled = System.getenv("PYTHONIOENCODING");
+            if (spelled != null && !spelled.isEmpty()) {
+                int colon = spelled.indexOf(':');
+                String encoding = colon < 0 ? spelled : spelled.substring(0, colon);
+                String errors = colon < 0 ? "strict" : spelled.substring(colon + 1);
+                if (!encoding.isEmpty()) {
+                    ioEncoding = CodecsModule.displayName(encoding);
+                }
+                ioErrors = errors.isEmpty() ? "strict" : errors;
+            }
+        }
         stdout = new PyStream("<stdout>",
                 new FileOutputStream(FileDescriptor.out), 1,
-                "strict", System.console() != null);
+                ioEncoding, ioErrors, System.console() != null);
         stderr = new PyStream("<stderr>",
                 new FileOutputStream(FileDescriptor.err), 2,
-                "backslashreplace", true);
+                ioEncoding, "backslashreplace", true);
         // `input` reads this one, and `PyFile_GetLine` asks it for a line rather than the descriptor.
-        stdin = new PyStream("<stdin>", System.in, 0, "strict");
+        stdin = new PyStream("<stdin>", System.in, 0, ioEncoding, ioErrors);
 
         modules = PyDict.empty();
         builtins = Builtins.namespace();
@@ -557,6 +575,12 @@ public final class PyRuntime {
         // finds it. This is that table. The three names built on first import are added when they are
         // built, in `builtinModule`.
         for (String builtIn : BUILTIN_MODULE_NAMES) {
+            // `atexit` is deliberately not cached here: the reference builds a new module object on
+            // every import after an eviction, while the callbacks live in interpreter state and are
+            // therefore shared. `builtinModule` builds that fresh object on demand.
+            if (builtIn.equals("atexit")) {
+                continue;
+            }
             PyObject module = modules.get(PyStr.interned(builtIn));
             if (module != null) {
                 builtinModules.put(PyStr.interned(builtIn), module);
@@ -1132,6 +1156,12 @@ public final class PyRuntime {
         // its two value types are registered with `Members` as they are built.
         if (name.equals("zxJDBC")) {
             return keep(ZxJdbcModule.newModule(), name);
+        }
+        // `atexit` is built fresh on every import after an eviction. The callbacks themselves stay in
+        // `AtexitModule`'s interpreter-level list, so the new module object and the old one register
+        // into the same queue, exactly as the reference's interpreter state does.
+        if (name.equals("atexit")) {
+            return AtexitModule.newModule();
         }
         return null;
     }
@@ -2138,6 +2168,15 @@ public final class PyRuntime {
      * then look for it on {@code PATH} rather than be told a path that does not run this runtime.
      */
     private static String executable() {
+        // A framework build on macOS lets PYTHONEXECUTABLE say what the program should be called; the
+        // value is used as written, which is what the reference's getpath does.
+        if (!commandLine.ignoreEnvironment()
+                && "Mac OS X".equals(System.getProperty("os.name"))) {
+            String spelled = System.getenv("PYTHONEXECUTABLE");
+            if (spelled != null && !spelled.isEmpty()) {
+                return spelled;
+            }
+        }
         String configured = System.getProperty("jy3.executable", "");
         if (configured.isEmpty()) {
             return "jy3";
@@ -2205,11 +2244,13 @@ public final class PyRuntime {
      * {@code -OO} asked for, because the level really does reach the code objects.
      * {@code dev_mode}, {@code safe_path} and {@code isolated} are booleans in the reference.
      *
-     * <p>{@code utf8_mode} is always 1: the source decoder, the filesystem calls and the three streams
-     * are unconditionally UTF-8 here, so {@code -X utf8} asks for what already holds. {@code
-     * context_aware_warnings} stays 0, which is what {@code _py_warnings} reads to decide whether
-     * {@code catch_warnings} keeps its filters in a context variable or in the global list.
-     * {@code int_max_str_digits} reports the decimal digit limit the runtime enforces.
+     * <p>{@code utf8_mode} is what the launcher resolved from {@code -X utf8}, {@code PYTHONUTF8}
+     * and the POSIX locale (PEP 540). The runtime itself always decodes and writes UTF-8, so the flag
+     * changes the three streams' error handlers rather than their encoding: in UTF-8 mode reading and
+     * writing use {@code surrogateescape}, which is what makes a byte the decoder cannot name
+     * round-trip. {@code context_aware_warnings} stays 0, which is what {@code _py_warnings} reads to
+     * decide whether {@code catch_warnings} keeps its filters in a context variable or in the global
+     * list. {@code int_max_str_digits} reports the decimal digit limit the runtime enforces.
      */
     private static PyStructSeq flags() {
         // The eighteen items below are the sequence a program loops over, in CPython's order. Three
@@ -2238,7 +2279,7 @@ public final class PyRuntime {
             PyInt.of(PyHash.randomized() ? 1 : 0),
             PyInt.of(commandLine.isolated() ? 1 : 0),
             PyBool.of(commandLine.devMode()),
-            PyInt.of(1), // utf8_mode
+            PyInt.of(commandLine.utf8Mode() ? 1 : 0),
             PyInt.of(0), // warn_default_encoding
             PyBool.of(commandLine.isolated()),
             PyInt.of(Numbers.maxStrDigits())

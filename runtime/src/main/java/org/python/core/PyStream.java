@@ -317,7 +317,8 @@ public final class PyStream extends PyIterator {
      * @param autoFlush whether the descriptor is drained on every newline, which is what a terminal
      *     gets and a pipe does not
      */
-    PyStream(String name, OutputStream target, int fd, String errors, boolean autoFlush) {
+    PyStream(String name, OutputStream target, int fd, String encoding, String errors,
+            boolean autoFlush) {
         super(TYPE);
         this.name = name;
         // The bytes go to the descriptor as they are encoded: a `PrintStream` here would swallow the
@@ -326,6 +327,9 @@ public final class PyStream extends PyIterator {
         this.out = target;
         this.buffer = null;
         this.raw = null;
+        if (encoding != null) {
+            this.encoding = encoding;
+        }
         this.errors = errors;
         this.lineBuffered = autoFlush;
         this.fd = fd;
@@ -334,7 +338,7 @@ public final class PyStream extends PyIterator {
     }
 
     /** {@code sys.stdin}: the same descriptor type, reading, over the two layers it asks. */
-    PyStream(String name, InputStream source, int fd, String errors) {
+    PyStream(String name, InputStream source, int fd, String encoding, String errors) {
         super(TYPE);
         this.name = name;
         this.out = null;
@@ -343,6 +347,9 @@ public final class PyStream extends PyIterator {
         // `_textiowrapper_detect_buffer_attributes` caches the descriptor as the answer to `closed`, and
         // keeps answering from the cache after the buffer has been detached from it.
         this.raw = reading.fileDescriptor();
+        if (encoding != null) {
+            this.encoding = encoding;
+        }
         this.errors = errors;
         this.lineBuffered = false;
         this.fd = fd;

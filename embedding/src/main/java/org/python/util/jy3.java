@@ -253,6 +253,8 @@ public final class jy3 {
         boolean noUserSite = false;
         boolean isolated = false;
         boolean ignoreEnvironment = false;
+        // `-X utf8[=0|1]` wins over `PYTHONUTF8`, which wins over the POSIX locale default.
+        Boolean xUtf8 = null;
 
         options:
         while (at < args.length) {
@@ -367,8 +369,10 @@ public final class jy3 {
                         }
                         case "utf8" -> {
                             // Every byte this runtime reads and writes is already UTF-8, so the mode
-                            // the flag selects is the one in force. `sys.flags.utf8_mode` says so.
-                            xOptions.add(configuration);
+                            // the flag selects changes the stream error handlers and the reported
+                            // `sys.flags.utf8_mode`; `reconfigure` can still replace them.
+                            xOptions.add("utf8");
+                            xUtf8 = Boolean.TRUE;
                         }
                         case "dev" -> {
                             // Development mode is `-W default` plus `-X faulthandler`; the rest of it
@@ -386,6 +390,21 @@ public final class jy3 {
                                     "timing every import on stderr is not implemented");
                         }
                         default -> {
+                            if (configuration.startsWith("utf8=")) {
+                                String value = configuration.substring("utf8=".length());
+                                if (value.equals("1")) {
+                                    xUtf8 = Boolean.TRUE;
+                                } else if (value.equals("0")) {
+                                    xUtf8 = Boolean.FALSE;
+                                } else {
+                                    write("Fatal Python error: config_init_utf8_mode: "
+                                            + "invalid -X utf8 option value\n");
+                                    return USAGE_ERROR;
+                                }
+                                xOptions.add("utf8");
+                                at += consumed;
+                                continue;
+                            }
                             if (configuration.startsWith("int_max_str_digits")) {
                                 return notImplemented(
                                         "-X " + configuration,
@@ -478,6 +497,28 @@ public final class jy3 {
             // order the two switches came in.
             warnOptions.add(0, "default");
         }
+        // PEP 540's order: `-X utf8`, then `PYTHONUTF8` unless the environment is ignored, then the
+        // POSIX locale, which enables the mode. An unparsable environment value is fatal in the
+        // reference, so it is refused here rather than silently defaulted.
+        boolean utf8Mode;
+        if (xUtf8 != null) {
+            utf8Mode = xUtf8;
+        } else {
+            String envValue = ignoreEnvironment ? null : System.getenv("PYTHONUTF8");
+            if (envValue != null && !envValue.isEmpty()) {
+                if (envValue.equals("1")) {
+                    utf8Mode = true;
+                } else if (envValue.equals("0")) {
+                    utf8Mode = false;
+                } else {
+                    write("Fatal Python error: config_init_utf8_mode: "
+                            + "invalid PYTHONUTF8 environment variable value\n");
+                    return USAGE_ERROR;
+                }
+            } else {
+                utf8Mode = posixLocale();
+            }
+        }
         // The command line as the process received it: the launcher's own path first, then every
         // switch and operand in order. `sys.orig_argv` reports this list unchanged.
         List<String> origArgv = new ArrayList<>();
@@ -498,6 +539,7 @@ public final class jy3 {
                         optimize,
                         isolated,
                         ignoreEnvironment,
+                        utf8Mode,
                         List.copyOf(origArgv));
         PyRuntime.setCommandLine(switches);
 
@@ -1257,6 +1299,23 @@ public final class jy3 {
         write(PROGRAM + ": " + what + " is not implemented yet (" + why + ").\n"
                 + "See PLAN.md for the milestone that owns it.\n");
         return NOT_IMPLEMENTED;
+    }
+
+    /**
+     * Whether the process runs under the C or POSIX locale, which PEP 540 treats as a request for
+     * UTF-8 mode. {@code setlocale(LC_CTYPE)} is what the reference reads; without a C library in
+     * reach, the environment variables Java inherited are the same answer, with {@code LC_ALL}
+     * overriding {@code LC_CTYPE} and {@code LC_CTYPE} overriding {@code LANG}.
+     */
+    private static boolean posixLocale() {
+        String category = System.getenv("LC_ALL");
+        if (category == null || category.isEmpty()) {
+            category = System.getenv("LC_CTYPE");
+        }
+        if (category == null || category.isEmpty()) {
+            category = System.getenv("LANG");
+        }
+        return "C".equals(category) || "POSIX".equals(category);
     }
 
     private static String version() {

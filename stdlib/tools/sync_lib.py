@@ -32,6 +32,12 @@ import sysconfig
 
 SKIP_DIRECTORIES = {"__pycache__"}
 
+# `sys.stdlib_module_names` leaves out `test`, but the reference installation ships it beside the
+# library and the suite's subprocesses (`assert_python_ok` runs them under `-E`) import
+# `test.support` from there. It travels for the same reason the rest does: a test run on the
+# installed tree must see what the reference installation shows.
+EXTRA_PACKAGES = {"test"}
+
 
 def pure_modules(source):
     """Yield ``(name, is_package)`` for every stdlib name the source spells in Python."""
@@ -57,6 +63,15 @@ def expected_files(source):
             expected[name + ".py"] = os.path.join(source, name + ".py")
             continue
         root = os.path.join(source, name)
+        for directory, subdirectories, files in os.walk(root):
+            subdirectories[:] = sorted(d for d in subdirectories if d not in SKIP_DIRECTORIES)
+            for entry in sorted(files):
+                path = os.path.join(directory, entry)
+                expected[os.path.relpath(path, source)] = path
+    for name in EXTRA_PACKAGES:
+        root = os.path.join(source, name)
+        if not os.path.isdir(root):
+            continue
         for directory, subdirectories, files in os.walk(root):
             subdirectories[:] = sorted(d for d in subdirectories if d not in SKIP_DIRECTORIES)
             for entry in sorted(files):

@@ -34,7 +34,7 @@ class StreamLayersTest {
 
     private static PyStream reading() {
         InputStream source = new ByteArrayInputStream(OCTETS.getBytes(StandardCharsets.UTF_8));
-        return new PyStream("<stdin>", source, 0, "surrogateescape");
+        return new PyStream("<stdin>", source, 0, null, "surrogateescape");
     }
 
     private static PyObject bufferOf(PyObject stream) {

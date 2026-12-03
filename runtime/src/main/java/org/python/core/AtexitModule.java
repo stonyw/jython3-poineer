@@ -136,17 +136,32 @@ final class AtexitModule {
     }
 
     /**
-     * {@code unregister(func)}: removes the newest registration that compares equal to {@code func}.
+     * {@code unregister(func)}: removes every registration that compares equal to {@code func}.
      *
-     * <p>An absent function is not an error — the reference's loop simply finds nothing — and the
-     * comparison is {@code ==} rather than identity, which is what makes a bound method unregister the
-     * registration it was made from.
+     * <p>An absent function is not an error — the reference's loop simply finds nothing. The scan is
+     * newest-first and keeps going after a removal, because a program may register the same callable
+     * more than once; {@code test_unregister} does exactly that and expects all four copies gone. An
+     * {@code __eq__} may itself call {@code unregister} or {@code _clear}, so the entry is remembered
+     * by identity and re-found in the list before it is removed, which is the guard {@code
+     * atexit_unregister_locked} keeps.
      */
     private static void unregister(PyObject function) {
         for (int i = callbacks.size() - 1; i >= 0; i--) {
-            if (Slots.compareTrue(CompareOp.EQ, function, callbacks.get(i).function())) {
-                callbacks.remove(i);
-                return;
+            Callback tuple = callbacks.get(i);
+            boolean equal = Slots.compareTrue(CompareOp.EQ, function, tuple.function());
+            if (equal) {
+                int at = Math.min(callbacks.size() - 1, i);
+                for (; at >= 0; at--) {
+                    if (callbacks.get(at) == tuple) {
+                        callbacks.remove(at);
+                        i = at;
+                        break;
+                    }
+                }
+            }
+            // `__eq__` may have shortened the list under us; the reference clamps the cursor too.
+            if (i >= callbacks.size()) {
+                i = callbacks.size();
             }
         }
     }
