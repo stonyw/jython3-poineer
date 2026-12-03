@@ -7704,3 +7704,25 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 度量：OK +2、FAILED −2。
   - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
 
+- M6-r 切片 19（第 6 簇：structseq 构造与未命名字段，2026-12-03）：
+  - 构造器按参考 `structseq_new` 重写：序列项原样保存（此前 `time.struct_time`/`os.stat_result`
+    把每项转成 `int`，`struct_time([[]]*9)` 与 `struct_time("123456789")` 都不成立），长度可为
+    `n_sequence_fields..n_fields`，多出的项填入隐藏槽；`dict` 只补序列未覆盖的名字，剩余键报
+    `got duplicate or unexpected field name(s)`；`sequence`/`dict` 关键字与显式 `dict=None` 的错误
+    与参考一致。
+  - `os.stat_result` 对齐参考 macOS 的 22 字段表：可见 10 项中后三项（三个时间戳）是未命名字段，
+    `n_unnamed_fields=3`、`__match_args__` 只含前七个名字；`st_atime` 等十二个名字指向隐藏槽，
+    并补 `st_blksize`/`st_blocks`/`st_flags`/`st_gen`/`st_birthtime`。`__reduce__` 附带隐藏字典，
+    `__replace__` 对含未命名字段的类型抛 `__replace__() is not supported ...`。
+  - `time.struct_time` 补 `__replace__`（可见九项与 `tm_zone`/`tm_gmtoff` 都可替换，未知名字报
+    `Got unexpected field name(s)`）；`posix.times_result`/`posix.uname_result` 接入
+    `Members.VALUE_CLASSES`，`os.times_result.n_fields` 在未调用 `os.times()` 时也可读。
+  - structseq 类型按参考区分堆/静态：`struct_time`、`stat_result`、`terminal_size`、
+    `uname_result`、`times_result`、`struct_rusage`、`CodecInfo` 允许在类上写属性，
+    `gh-122527` 的 `type(t).refcyle = t` 子进程用例因此通过；`sys.*` 序列仍拒绝写入。
+  - 构造器落 `statresult_new` 的收尾：序列没给 `st_atime`/`st_mtime`/`st_ctime` 时从可见项
+    7–9 复制，`os.stat_result(range(10)).st_atime` 因此是整数 7（`30_os_fds_stat.py` 差分语料）。
+  - 度量：`test_structseq` 13 块 → **OK**（25 例）。台账 OK +1、FAILED −1。
+  - 回看：`test_stat` 仍 **OK**（22 例，2S）、`test_time` 仍 2F、`test_os` 仍 2F/1E，无回归。
+  - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
+

@@ -313,6 +313,16 @@
 > `TypeError`，并把非数字/负超时分别转为 `TypeError`/`ValueError`（`_PyTime_FromSecondsObject`
 > 语义），`test_select` 3→2 块（余 `select.poll` 与列表在 `fileno()` 中缩短的行为）。
 > `test_genericpath` 重测已 **OK**（25 例，2S），更正台账。故 OK +2、FAILED −2。
+>
+> 2026-12-03 M6-r 切片 19（structseq 构造与未命名字段）：
+> 构造器按参考 `structseq_new` 重写：序列项原样保存（不再转成 `int`），长度为
+> `n_sequence_fields..n_fields` 时多出的字段填入隐藏槽，`dict` 只补序列未覆盖的名字，剩余键报
+> `got duplicate or unexpected field name(s)`；`time.struct_time` 支持 `sequence`/`dict` 关键字并
+> 保留显式 `dict=None` 的错误。`os.stat_result` 改为参考 macOS 的 22 字段表：可见 10 项中后三项
+> 未命名（`n_unnamed_fields=3`）、`__match_args__` 只含前七个、`st_atime` 等十二个名字指向隐藏槽，
+> 并补 `st_blksize`/`st_blocks`/`st_flags`/`st_gen`/`st_birthtime`。`__reduce__` 带上隐藏字典，
+> `__replace__` 对含未命名字段的类型拒绝；structseq 类型按参考标为堆类型，允许在类上写属性
+> （`gh-122527` 的引用环用例）。`test_structseq` 13 块 → **OK**（25 例）。故 OK +1、FAILED −1。
 
 | # | 套件 | 状态 | ran | F | E | S |
 |---|---|---|---|---|---|---|
@@ -594,7 +604,7 @@
 | 276 | `test.test_strptime` | FAILED | 57 | 28 | 80 | 48 |
 | 277 | `test.test_strtod` | OK | 9 | 0 | 0 | 1 |
 | 278 | `test.test_struct` | FAILED | 44 | 9 | 7 | 2 |
-| 279 | `test.test_structseq` | FAILED | 25 | 8 | 5 | 0 |
+| 279 | `test.test_structseq` | OK | 25 | 0 | 0 | 0 |
 | 280 | `test.test_subclassinit` | FAILED | 17 | 0 | 2 | 0 |
 | 281 | `test.test_sundry` | OK | 1 | 0 | 0 | 0 |
 | 282 | `test.test_super` | FAILED | 40 | 1 | 5 | 0 |

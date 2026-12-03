@@ -110,6 +110,10 @@ final class Members {
             // `os.stat_result` answers its fifteen names through the type as well; `os.stat` has not had
             // to be called for `stat_result.n_fields` to be readable.
             Map.entry(PyType.STAT_RESULT, PyStatResult.class),
+            // `posix.uname_result` and `posix.times_result` answer their counts through the type too:
+            // `os.times_result.n_fields` is readable before `os.times()` has made a value.
+            Map.entry(PyType.UNAME_RESULT, PyUnameResult.class),
+            Map.entry(PyType.TIMES_RESULT, PyTimesResult.class),
             // `os.terminal_size` is a two-field named sequence whose table is readable from the type
             // before `shutil.get_terminal_size` has answered anything.
             Map.entry(PyType.TERMINAL_SIZE, PyTerminalSize.class),

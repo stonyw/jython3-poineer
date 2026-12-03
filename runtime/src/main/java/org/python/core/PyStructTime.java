@@ -26,12 +26,18 @@ public final class PyStructTime extends PyTuple {
 
     private static final String[] PARAMETERS = {"sequence", "dict"};
 
+    /** The two names beyond the visible items, which only a sequence or dictionary can supply. */
+    private static final String[] HIDDEN = {"tm_zone", "tm_gmtoff"};
+
     /**
      * The type's dictionary: ten fields, four values and {@code __reduce__}, filed in the order
      * CPython's {@code structseq} declarations write them.
      */
     private static final Members METHODS = Members.of(PyType.STRUCT_TIME)
             .addNoArgument("__reduce__", PyStructTime::reduced)
+            .add("__replace__",
+                    "Return a copy of the structure with new values for the specified fields.",
+                    PyStructTime::replaced)
             .addField("tm_year", "Year with century as a decimal number.")
             .addField("tm_mon", "Month of year, range [1, 12]")
             .addField("tm_mday", "Day of month, range [1, 31]")
@@ -68,49 +74,96 @@ public final class PyStructTime extends PyTuple {
         return new PyStructTime(items, zone, offset);
     }
 
-    /** {@code time.struct_time(...)}: {@code sequence[, dict]}. */
+    /**
+     * {@code time.struct_time(...)}: {@code sequence[, dict]}, with the reference's reading.
+     *
+     * <p>A sequence of nine through eleven items fills the visible items and the two hidden names in
+     * order; a dictionary may supply the hidden names that the sequence did not reach. Every item is
+     * kept as the object it was given — the reference does not convert them, which is why
+     * {@code struct_time([[]] * 9)} holds nine lists.
+     */
     static PyObject called(PyObject[] args, PyTuple keywordNames) {
-        String[] names = new String[keywordNames == null ? 0 : keywordNames.size()];
-        for (int i = 0; i < names.length; i++) {
-            names[i] = Numbers.asText(keywordNames.at(i));
+        int keywords = keywordNames == null ? 0 : keywordNames.size();
+        int positional = args.length - keywords;
+        if (positional > PARAMETERS.length) {
+            throw Slots.typeError("structseq() takes at most 2 arguments (%d given)", args.length);
         }
-        PyObject[] values = Arguments.parameters(
-                "struct_time", args, names, PARAMETERS,
-                new PyObject[] {null, PyNone.INSTANCE}, 1);
-        List<PyObject> sequence = drain(values[0]);
-        int given = sequence.size();
-        if (given < FIELDS.length) {
-            throw Slots.typeError(
-                    "structseq() takes an at least %d-sequence (%d-sequence given)",
-                    FIELDS.length, given);
+        PyObject sequence = null;
+        PyObject dictionary = null;
+        boolean dictGiven = false;
+        for (int i = 0; i < positional; i++) {
+            if (i == 0) {
+                sequence = args[i];
+            } else {
+                dictionary = args[i];
+                dictGiven = true;
+            }
         }
-        if (given > FIELDS.length + 2) {
+        for (int i = 0; i < keywords; i++) {
+            String name = Numbers.asText(keywordNames.at(i));
+            PyObject value = args[positional + i];
+            if ("sequence".equals(name)) {
+                if (sequence != null) {
+                    throw Slots.typeError(
+                            "argument for structseq() given by name ('sequence') and position (1)");
+                }
+                sequence = value;
+            } else if ("dict".equals(name)) {
+                if (dictGiven) {
+                    throw Slots.typeError(
+                            "argument for structseq() given by name ('dict') and position (2)");
+                }
+                dictionary = value;
+                dictGiven = true;
+            } else {
+                throw Slots.typeError(
+                        "structseq() got an unexpected keyword argument '%s'", name);
+            }
+        }
+        if (sequence == null) {
+            throw Slots.typeError("structseq() missing required argument 'sequence' (pos 1)");
+        }
+        if (dictGiven && (dictionary == null || !dictionary.getType().matches(PyType.DICT))) {
+            throw Slots.typeError("time.struct_time() takes a dict as second arg, if any");
+        }
+        List<PyObject> given = drain(sequence);
+        int count = given.size();
+        if (count < FIELDS.length) {
             throw Slots.typeError(
-                    "structseq() takes at most %d-sequence (%d-sequence given)",
-                    FIELDS.length + 2, given);
+                    "time.struct_time() takes an at least %d-sequence (%d-sequence given)",
+                    FIELDS.length, count);
+        }
+        int maximum = FIELDS.length + HIDDEN.length;
+        if (count > maximum) {
+            throw Slots.typeError(
+                    "time.struct_time() takes an at most %d-sequence (%d-sequence given)",
+                    maximum, count);
         }
         PyObject[] items = new PyObject[FIELDS.length];
         for (int i = 0; i < items.length; i++) {
-            items[i] = PyInt.of(Numbers.asIndex(sequence.get(i)));
+            items[i] = given.get(i);
         }
-        PyObject zone = given > FIELDS.length ? sequence.get(FIELDS.length) : PyNone.INSTANCE;
-        PyObject offset = given > FIELDS.length + 1 ? sequence.get(FIELDS.length + 1)
-                : PyNone.INSTANCE;
-        PyObject dictionary = values[1];
-        if (dictionary != PyNone.INSTANCE) {
-            zone = supplied(dictionary, "tm_zone", zone);
-            offset = supplied(dictionary, "tm_gmtoff", offset);
+        PyObject[] hidden = {PyNone.INSTANCE, PyNone.INSTANCE};
+        for (int i = FIELDS.length; i < count; i++) {
+            hidden[i - FIELDS.length] = given.get(i);
         }
-        return new PyStructTime(items, zone, offset);
-    }
-
-    /** The value of {@code name} in the dictionary, or {@code fallback} where it has none. */
-    private static PyObject supplied(PyObject dictionary, String name, PyObject fallback) {
-        PyObject key = PyStr.interned(name);
-        PyObject found = dictionary.getType() == PyType.DICT
-                ? ((PyDict) dictionary).get(key)
-                : dictionary.getAttr("get").call(new PyObject[] {key, fallback}, null);
-        return found == null ? fallback : found;
+        if (dictGiven) {
+            PyDict map = (PyDict) dictionary;
+            int found = 0;
+            for (int i = count; i < maximum; i++) {
+                String name = HIDDEN[i - FIELDS.length];
+                PyObject value = map.get(PyStr.interned(name));
+                if (value != null) {
+                    hidden[i - FIELDS.length] = value;
+                    found++;
+                }
+            }
+            if (map.size() > found) {
+                throw Slots.typeError(
+                        "time.struct_time() got duplicate or unexpected field name(s)");
+            }
+        }
+        return new PyStructTime(items, hidden[0], hidden[1]);
     }
 
     private static List<PyObject> drain(PyObject sequence) {
@@ -189,5 +242,46 @@ public final class PyStructTime extends PyTuple {
         extras.put(PyStr.interned("tm_zone"), time.zone);
         extras.put(PyStr.interned("tm_gmtoff"), time.offset);
         return PyTuple.of(self.getType(), PyTuple.of(PyTuple.of(time.elements()), extras));
+    }
+
+    /** {@code __replace__(**changes)}: a copy with the named fields swapped for the values given. */
+    private static PyObject replaced(PyObject self, PyObject[] args, String[] kwNames) {
+        if (Arguments.positional(args, kwNames) > 0) {
+            throw Slots.typeError("__replace__() takes no positional arguments");
+        }
+        PyStructTime time = (PyStructTime) self;
+        PyObject[] visible = time.elements().clone();
+        PyObject[] hidden = {time.zone, time.offset};
+        java.util.List<PyObject> unexpected = new java.util.ArrayList<>();
+        if (kwNames != null) {
+            for (int i = 0; i < kwNames.length; i++) {
+                int field = indexOf(FIELDS, kwNames[i]);
+                if (field >= 0) {
+                    visible[field] = args[i];
+                    continue;
+                }
+                field = indexOf(HIDDEN, kwNames[i]);
+                if (field >= 0) {
+                    hidden[field] = args[i];
+                } else {
+                    unexpected.add(PyStr.of(kwNames[i]));
+                }
+            }
+        }
+        if (!unexpected.isEmpty()) {
+            throw Slots.typeError(
+                    "Got unexpected field name(s): %s", PyList.of(unexpected.toArray(new PyObject[0])));
+        }
+        return new PyStructTime(visible, hidden[0], hidden[1]);
+    }
+
+    /** Which entry of a name table is {@code name}, or -1 where it names nothing. */
+    private static int indexOf(String[] names, String name) {
+        for (int i = 0; i < names.length; i++) {
+            if (names[i].equals(name)) {
+                return i;
+            }
+        }
+        return -1;
     }
 }

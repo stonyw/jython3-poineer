@@ -1704,7 +1704,8 @@ public class PyType extends PyObject {
             sequence("time.struct_time")
                     .documented("struct_time(iterable, /)\n--\n\nThe time value as returned by"
                             + " gmtime(), localtime(), and strptime(), and  accepted by asctime(),"
-                            + " strftime() and mktime().  It is a sequence of 9 integers.");
+                            + " strftime() and mktime().  It is a sequence of 9 integers.")
+                    .mutable();
 
     /**
      * {@code os.stat_result}: the named sequence {@code os.stat} answers with.
@@ -1714,7 +1715,8 @@ public class PyType extends PyObject {
      */
     public static final PyType STAT_RESULT =
             sequence("os.stat_result")
-                    .documented("stat_result\n--\n\nResult of os.stat().");
+                    .documented("stat_result\n--\n\nResult of os.stat().")
+                    .mutable();
 
     /**
      * {@code os.DirEntry}: one name {@code os.scandir} handed out.
@@ -1738,7 +1740,8 @@ public class PyType extends PyObject {
      */
     public static final PyType TERMINAL_SIZE =
             sequence("os.terminal_size")
-                    .documented("A tuple of (columns, lines) for holding terminal window size");
+                    .documented("A tuple of (columns, lines) for holding terminal window size")
+                    .mutable();
 
     /**
      * {@code posix.uname_result}: the five fields {@code os.uname()} answers with.
@@ -1753,7 +1756,8 @@ public class PyType extends PyObject {
                             + "This object may be accessed either as a tuple of\n"
                             + "  (sysname, nodename, release, version, machine),\n"
                             + "or via the attributes sysname, nodename, release, version, and machine.\n\n"
-                            + "See os.uname for more information.");
+                            + "See os.uname for more information.")
+                    .mutable();
 
     /**
      * {@code posix.times_result}: the five fields {@code os.times()} answers with.
@@ -1768,7 +1772,8 @@ public class PyType extends PyObject {
                             + "  (user, system, children_user, children_system, elapsed),\n"
                             + "or via the attributes user, system, children_user, children_system,\n"
                             + "and elapsed.\n\n"
-                            + "See os.times for more information.");
+                            + "See os.times for more information.")
+                    .mutable();
 
     /**
      * {@code collections.deque}: the double-ended queue {@code _collections.deque} builds.
@@ -1804,7 +1809,8 @@ public class PyType extends PyObject {
     public static final PyType CODEC_INFO =
             sequence("codecs.CodecInfo")
                     .documented("CodecInfo(encode, decode, streamreader=None, streamwriter=None,"
-                            + " incrementalencoder=None, incrementaldecoder=None, name=None)");
+                            + " incrementalencoder=None, incrementaldecoder=None, name=None)")
+                    .mutable();
 
     /**
      * {@code types.SimpleNamespace}, the type {@code sys.implementation} reports.
@@ -1895,7 +1901,8 @@ public class PyType extends PyObject {
                             + "This object may be accessed either as a tuple of\n"
                             + "    (utime,stime,maxrss,ixrss,idrss,isrss,minflt,majflt,\n"
                             + "    nswap,inblock,oublock,msgsnd,msgrcv,nsignals,nvcsw,nivcsw)\n"
-                            + "or via the attributes ru_utime, ru_stime, ru_maxrss, and so on.");
+                            + "or via the attributes ru_utime, ru_stime, ru_maxrss, and so on.")
+                    .mutable();
 
     private String name;
 
@@ -2145,6 +2152,16 @@ public class PyType extends PyObject {
     private PyType parent;
 
     /**
+     * The names written onto a heap type after it was built, or null for a static one.
+     *
+     * <p>CPython's structseq types made by {@code PyStructSequence_NewType} are heap types, so a program
+     * may set an attribute on the class itself — {@code type(t).refcyle = t} is the reference cycle
+     * {@code gh-122527} guards against. A static built-in has nowhere to put such a name and refuses the
+     * write; {@link #mutable()} is how the kinds the reference builds at run time say which they are.
+     */
+    private java.util.Map<String, PyObject> written;
+
+    /**
      * This type's lookup order, or null while it is still only the parent chain.
      *
      * Package-visible because a class built by {@link Classes} arrives with its linearization already
@@ -2306,6 +2323,18 @@ public class PyType extends PyObject {
      */
     PyType withoutNew() {
         withoutInstances = true;
+        return this;
+    }
+
+    /**
+     * Gives this type a dictionary of its own, the way a heap type has one.
+     *
+     * <p>Only the sequence types the reference builds with {@code PyStructSequence_NewType} take this:
+     * {@code time.struct_time}, {@code os.stat_result} and their neighbours are heap types whose class
+     * accepts a later attribute write, while {@code sys.version_info} is static and refuses it.
+     */
+    PyType mutable() {
+        written = new java.util.concurrent.ConcurrentHashMap<>();
         return this;
     }
 
@@ -2678,6 +2707,12 @@ public class PyType extends PyObject {
         if (declared != null) {
             return Descriptors.get(declared, null, this);
         }
+        if (written != null) {
+            PyObject stored = written.get(attribute);
+            if (stored != null) {
+                return stored;
+            }
+        }
         return fromMeta == null
                 ? Slots.DECLINED
                 : Descriptors.get(fromMeta, this, type);
@@ -2703,6 +2738,10 @@ public class PyType extends PyObject {
      */
     @Override
     public PyObject setAttr(String attribute, PyObject value) {
+        if (written != null) {
+            written.put(attribute, value);
+            return PyNone.INSTANCE;
+        }
         throw Slots.typeError(
                 "cannot set '%s' attribute of immutable type '%s'", attribute, filedName);
     }
@@ -2714,6 +2753,10 @@ public class PyType extends PyObject {
      */
     @Override
     public PyObject delAttr(String attribute) {
+        if (written != null) {
+            written.remove(attribute);
+            return PyNone.INSTANCE;
+        }
         throw Slots.typeError(
                 "cannot set '%s' attribute of immutable type '%s'", attribute, filedName);
     }

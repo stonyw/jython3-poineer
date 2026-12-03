@@ -3,27 +3,38 @@ package org.python.core;
 /**
  * {@code os.stat_result}: the named sequence {@code os.stat} and {@code os.lstat} answer with.
  *
- * <p>It is a structseq of ten items — mode, inode, device, link count, owner, group, size and the three
- * timestamps — and five more names beside them, which are the nanosecond forms of the timestamps, the
- * device of the special file and the birth time. The remaining fields the reference's macOS value carries
- * ({@code st_blksize}, {@code st_blocks}, {@code st_flags} and {@code st_gen}) are named gaps: the Java
- * file system does not expose them, and {@code n_fields} counts only what this class can answer.
+ * <p>It is a structseq of ten visible items — mode, inode, device, link count, owner, group, size and
+ * the three timestamps — and twelve more named fields beside them: the float forms of the three times,
+ * their nanosecond forms, the block sizes, the device of the special file and the birth time. The
+ * reference's macOS table marks the last three visible items as <em>unnamed</em>, which is why
+ * {@code n_unnamed_fields} is three and {@code __match_args__} stops after {@code st_size}.
  */
 public final class PyStatResult extends PyTuple {
 
-    /** The names the ten items are filed under, in item order. */
-    static final String[] FIELDS = {
-        "st_mode", "st_ino", "st_dev", "st_nlink", "st_uid", "st_gid", "st_size", "st_atime", "st_mtime",
-        "st_ctime"
+    /** The seven visible items that carry a name; items 7–9 are the unnamed timestamps. */
+    private static final String[] VISIBLE_NAMES = {
+        "st_mode", "st_ino", "st_dev", "st_nlink", "st_uid", "st_gid", "st_size"
     };
 
-    /** The five names this class carries beside the tuple. */
-    private static final String[] EXTRA_FIELDS = {
-        "st_atime_ns", "st_mtime_ns", "st_ctime_ns", "st_birthtime", "st_birthtime_ns"
+    /**
+     * The twelve named fields beyond the visible items, in the reference's macOS table order:
+     * {@code st_atime}, {@code st_mtime}, {@code st_ctime}, their nanosecond forms, the block sizes,
+     * the special-file device, the flags, the generation and the birth time.
+     */
+    private static final String[] HIDDEN = {
+        "st_atime", "st_mtime", "st_ctime",
+        "st_atime_ns", "st_mtime_ns", "st_ctime_ns",
+        "st_blksize", "st_blocks", "st_rdev", "st_flags", "st_gen", "st_birthtime"
     };
+
+    /** How many items the tuple exposes: the seven named ones and the three unnamed timestamps. */
+    private static final int SEQUENCE_FIELDS = 10;
 
     private static final Members METHODS = Members.of(PyType.STAT_RESULT)
             .addNoArgument("__reduce__", PyStatResult::reduced)
+            .add("__replace__",
+                    "Return a copy of the structure with new values for the specified fields.",
+                    PyStatResult::replaced)
             .addField("st_mode", "protection bits.")
             .addField("st_ino", "inode number.")
             .addField("st_dev", "device.")
@@ -31,114 +42,197 @@ public final class PyStatResult extends PyTuple {
             .addField("st_uid", "user ID of owner.")
             .addField("st_gid", "group ID of owner.")
             .addField("st_size", "total size, in bytes.")
-            // The three item times are whole seconds, as the C `time_t` holds them; the float the
-            // attribute answers with is the same instant plus the fraction from the `_ns` fields. A
-            // value built by `os.stat_result(sequence)` has no fraction to add, and answers the item
-            // itself — which the reference leaves as the integer it was given.
+            // Every item from index 7 up reads a hidden field, because the reference's member table
+            // packs the named fields and the visible timestamps are unnamed.
             .addField("st_atime", "time of last access.",
-                    self -> ((PyStatResult) self).time(((PyStatResult) self).atimeNs, 7))
+                    self -> ((PyStatResult) self).hidden(0))
             .addField("st_mtime", "time of last modification.",
-                    self -> ((PyStatResult) self).time(((PyStatResult) self).mtimeNs, 8))
+                    self -> ((PyStatResult) self).hidden(1))
             .addField("st_ctime", "time of last change.",
-                    self -> ((PyStatResult) self).time(((PyStatResult) self).ctimeNs, 9))
+                    self -> ((PyStatResult) self).hidden(2))
             .addField("st_atime_ns", "time of last access in nanoseconds",
-                    self -> nanos(((PyStatResult) self).atimeNs))
+                    self -> ((PyStatResult) self).hidden(3))
             .addField("st_mtime_ns", "time of last modification in nanoseconds",
-                    self -> nanos(((PyStatResult) self).mtimeNs))
+                    self -> ((PyStatResult) self).hidden(4))
             .addField("st_ctime_ns", "time of last change in nanoseconds",
-                    self -> nanos(((PyStatResult) self).ctimeNs))
-            .addField("st_birthtime", "time of creation",
-                    self -> {
-                        Long ns = ((PyStatResult) self).birthtimeNs;
-                        return ns == null ? PyNone.INSTANCE : PyFloat.of(ns / 1_000_000_000.0);
-                    })
-            .addField("st_birthtime_ns", "time of creation in nanoseconds",
-                    self -> nanos(((PyStatResult) self).birthtimeNs))
+                    self -> ((PyStatResult) self).hidden(5))
+            .addField("st_blksize", "blocksize for filesystem I/O",
+                    self -> ((PyStatResult) self).hidden(6))
+            .addField("st_blocks", "number of blocks allocated",
+                    self -> ((PyStatResult) self).hidden(7))
             .addField("st_rdev", "device type (if inode device).",
-                    self -> PyInt.of(((PyStatResult) self).rdev))
+                    self -> ((PyStatResult) self).hidden(8))
+            .addField("st_flags", "user defined flags for file",
+                    self -> ((PyStatResult) self).hidden(9))
+            .addField("st_gen", "generation number",
+                    self -> ((PyStatResult) self).hidden(10))
+            .addField("st_birthtime", "time of creation",
+                    self -> ((PyStatResult) self).hidden(11))
             .addValue("__doc__", PyType.STAT_RESULT.getAttr("__doc__"))
-            .addValue("n_sequence_fields", PyInt.of(FIELDS.length))
-            .addValue("n_fields", PyInt.of(FIELDS.length + EXTRA_FIELDS.length + 1))
-            .addValue("n_unnamed_fields", PyInt.of(0));
+            .addValue("n_sequence_fields", PyInt.of(SEQUENCE_FIELDS))
+            .addValue("n_fields", PyInt.of(SEQUENCE_FIELDS + HIDDEN.length))
+            .addValue("n_unnamed_fields", PyInt.of(3))
+            .addValue("__match_args__", matchArguments());
 
-    /**
-     * {@code st_atime_ns}, {@code st_mtime_ns} and {@code st_ctime_ns}, or null for a value a program
-     * built from a sequence, which was given no fraction and answers {@code None} for each.
-     */
-    private final Long atimeNs;
-    private final Long mtimeNs;
-    private final Long ctimeNs;
+    /** The twelve named fields beyond the visible items; a value built from a sequence may hold None. */
+    private final PyObject[] hidden;
 
-    /** {@code st_birthtime_ns}, which the item times do not carry; null when the file system has none. */
-    private final Long birthtimeNs;
-
-    /** {@code st_rdev}. */
-    private final long rdev;
-
-    private PyStatResult(
-            PyObject[] items, Long atimeNs, Long mtimeNs, Long ctimeNs, Long birthtimeNs, long rdev) {
+    private PyStatResult(PyObject[] items, PyObject[] hidden) {
         super(items, PyType.STAT_RESULT);
-        this.atimeNs = atimeNs;
-        this.mtimeNs = mtimeNs;
-        this.ctimeNs = ctimeNs;
-        this.birthtimeNs = birthtimeNs;
-        this.rdev = rdev;
+        this.hidden = hidden;
     }
 
-    /** A value the file system read, with the five extras the ten items cannot hold. */
+    /** A value the file system read, with the fields the ten items cannot hold. */
     static PyStatResult of(
             PyObject[] items, long atimeNs, long mtimeNs, long ctimeNs, long birthtimeNs, long rdev) {
-        return new PyStatResult(
-                items, atimeNs, mtimeNs, ctimeNs, birthtimeNs, rdev);
+        PyObject[] hidden = {
+            PyFloat.of(atimeNs / 1_000_000_000.0),
+            PyFloat.of(mtimeNs / 1_000_000_000.0),
+            PyFloat.of(ctimeNs / 1_000_000_000.0),
+            PyInt.of(atimeNs),
+            PyInt.of(mtimeNs),
+            PyInt.of(ctimeNs),
+            PyInt.of(4096),
+            PyInt.of(0),
+            PyInt.of(rdev),
+            PyInt.of(0),
+            PyInt.of(0),
+            PyFloat.of(birthtimeNs / 1_000_000_000.0),
+        };
+        return new PyStatResult(items, hidden);
     }
 
     /**
-     * {@code os.stat_result(sequence)}: the ten items, with no fraction or birth time to name.
+     * {@code os.stat_result(sequence[, dict])}: ten through twenty-two items, then the named extras.
      *
-     * <p>The reference refuses a sequence shorter or longer than the ten items, with the two sentences
-     * a struct sequence writes, and keeps the items as the integers it was handed.
+     * <p>The reference keeps each item as the object it was handed, so a sequence of lists produces a
+     * {@code stat_result} whose items are those lists. A dictionary only fills fields the sequence did
+     * not reach, and a leftover name is refused as a duplicate.
      */
     static PyObject called(PyObject[] args, PyTuple keywordNames) {
-        // `structseq_new` unpacks one positional; a keyword one is reported as the missing positional,
-        // and any other count as the dict the constructor never had.
-        if (keywordNames != null && keywordNames.size() > 0) {
+        int keywords = keywordNames == null ? 0 : keywordNames.size();
+        int positional = args.length - keywords;
+        if (positional > 2) {
+            throw Slots.typeError("structseq() takes at most 2 arguments (%d given)", args.length);
+        }
+        PyObject sequence = null;
+        PyObject dictionary = null;
+        boolean dictGiven = false;
+        for (int i = 0; i < positional; i++) {
+            if (i == 0) {
+                sequence = args[i];
+            } else {
+                dictionary = args[i];
+                dictGiven = true;
+            }
+        }
+        for (int i = 0; i < keywords; i++) {
+            String name = Numbers.asText(keywordNames.at(i));
+            PyObject value = args[positional + i];
+            if ("sequence".equals(name)) {
+                if (sequence != null) {
+                    throw Slots.typeError(
+                            "argument for structseq() given by name ('sequence') and position (1)");
+                }
+                sequence = value;
+            } else if ("dict".equals(name)) {
+                if (dictGiven) {
+                    throw Slots.typeError(
+                            "argument for structseq() given by name ('dict') and position (2)");
+                }
+                dictionary = value;
+                dictGiven = true;
+            } else {
+                throw Slots.typeError(
+                        "structseq() got an unexpected keyword argument '%s'", name);
+            }
+        }
+        if (sequence == null) {
             throw Slots.typeError("structseq() missing required argument 'sequence' (pos 1)");
         }
-        if (args.length != 1) {
+        if (dictGiven && (dictionary == null || !dictionary.getType().matches(PyType.DICT))) {
             throw Slots.typeError("os.stat_result() takes a dict as second arg, if any");
         }
-        java.util.List<PyObject> values = new java.util.ArrayList<>();
-        PyIterator iterator = Slots.iterator(args[0]);
+        java.util.List<PyObject> given = new java.util.ArrayList<>();
+        PyIterator iterator = Slots.iterator(sequence);
         for (PyObject item = iterator.nextOrNull(); item != null; item = iterator.nextOrNull()) {
-            values.add(item);
+            given.add(item);
         }
-        if (values.size() < FIELDS.length) {
+        int count = given.size();
+        if (count < SEQUENCE_FIELDS) {
             throw Slots.typeError(
                     "os.stat_result() takes an at least %d-sequence (%d-sequence given)",
-                    FIELDS.length, values.size());
+                    SEQUENCE_FIELDS, count);
         }
-        // A longer sequence is accepted and the extra items are ignored, as `structseq_new` does.
-        PyObject[] items = new PyObject[FIELDS.length];
+        int maximum = SEQUENCE_FIELDS + HIDDEN.length;
+        if (count > maximum) {
+            throw Slots.typeError(
+                    "os.stat_result() takes an at most %d-sequence (%d-sequence given)",
+                    maximum, count);
+        }
+        PyObject[] items = new PyObject[SEQUENCE_FIELDS];
         for (int i = 0; i < items.length; i++) {
-            items[i] = PyInt.of(Numbers.asIndex(values.get(i)).longValue());
+            items[i] = given.get(i);
         }
-        return new PyStatResult(items, null, null, null, null, 0);
+        PyObject[] hidden = new PyObject[HIDDEN.length];
+        java.util.Arrays.fill(hidden, PyNone.INSTANCE);
+        for (int i = SEQUENCE_FIELDS; i < count; i++) {
+            hidden[i - SEQUENCE_FIELDS] = given.get(i);
+        }
+        if (dictGiven) {
+            PyDict map = (PyDict) dictionary;
+            int found = 0;
+            for (int i = count; i < maximum; i++) {
+                String name = HIDDEN[i - SEQUENCE_FIELDS];
+                PyObject value = map.get(PyStr.interned(name));
+                if (value != null) {
+                    hidden[i - SEQUENCE_FIELDS] = value;
+                    found++;
+                }
+            }
+            if (map.size() > found) {
+                throw Slots.typeError(
+                        "os.stat_result() got duplicate or unexpected field name(s)");
+            }
+        }
+        // `statresult_new` copies the three visible timestamps into the named slots that a sequence
+        // left empty, which is why `os.stat_result(range(10)).st_atime` is the integer 7.
+        for (int i = 0; i < 3; i++) {
+            if (hidden[i] == PyNone.INSTANCE) {
+                hidden[i] = items[7 + i];
+            }
+        }
+        return new PyStatResult(items, hidden);
     }
 
-    /** {@code __reduce__}: {@code (stat_result, (items,))}, which is what the reference pickles. */
+    /** {@code __reduce__}: the visible items and a dictionary of the twelve named extras. */
     private static PyObject reduced(PyObject self) {
+        PyStatResult result = (PyStatResult) self;
+        PyDict extras = PyDict.empty();
+        for (int i = 0; i < HIDDEN.length; i++) {
+            extras.put(PyStr.interned(HIDDEN[i]), result.hidden[i]);
+        }
         return PyTuple.of(self.getType(),
-                PyTuple.of(PyTuple.of(((PyStatResult) self).elements())));
+                PyTuple.of(PyTuple.of(result.elements()), extras));
     }
 
-    /** An {@code _ns} field: the number, or {@code None} when the value has none. */
-    private static PyObject nanos(Long value) {
-        return value == null ? PyNone.INSTANCE : PyInt.of(value.longValue());
+    /** A structseq with unnamed fields has no meaningful {@code __replace__}. */
+    private static PyObject replaced(PyObject self, PyObject[] args, String[] kwNames) {
+        throw Slots.typeError(
+                "__replace__() is not supported for os.stat_result because it has unnamed field(s)");
     }
 
-    /** {@code st_atime}, {@code st_mtime} or {@code st_ctime}: the item plus the fraction, if any. */
-    private PyObject time(Long value, int item) {
-        return value == null ? at(item) : PyFloat.of(value / 1_000_000_000.0);
+    private static PyTuple matchArguments() {
+        PyObject[] names = new PyObject[VISIBLE_NAMES.length];
+        for (int i = 0; i < names.length; i++) {
+            names[i] = PyStr.interned(VISIBLE_NAMES[i]);
+        }
+        return PyTuple.of(names);
+    }
+
+    /** One of the twelve named fields beyond the visible items. */
+    private PyObject hidden(int index) {
+        return hidden[index];
     }
 
     @Override
@@ -167,18 +261,25 @@ public final class PyStatResult extends PyTuple {
         }
         return Slots.attributeError(
                 "'%s' object has no attribute '%s' and no __dict__ for setting new attributes",
-                kind, name);
+                kind,
+                name);
     }
 
-    /** The ten items, each named: {@code os.stat_result(st_mode=..., ...)}. */
+    /**
+     * The ten visible items, each named: the seven named items then the three timestamps, whose names
+     * are the first three hidden fields — which is what the reference's packed member table prints.
+     */
     @Override
     public String repr() {
         StringBuilder out = new StringBuilder(getType().filedName()).append('(');
-        for (int i = 0; i < FIELDS.length; i++) {
+        for (int i = 0; i < SEQUENCE_FIELDS; i++) {
             if (i > 0) {
                 out.append(", ");
             }
-            out.append(FIELDS[i]).append('=').append(at(i).repr());
+            String name = i < VISIBLE_NAMES.length
+                    ? VISIBLE_NAMES[i]
+                    : HIDDEN[i - VISIBLE_NAMES.length];
+            out.append(name).append('=').append(at(i).repr());
         }
         return out.append(')').toString();
     }
