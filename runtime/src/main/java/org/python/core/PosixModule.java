@@ -1985,6 +1985,7 @@ final class PosixModule {
         value = Open.fspath(value);
         if (value instanceof PyStr text) {
             rejectNull(text.getValue(), function);
+            rejectPathSurrogates(text.getValue());
             return new FsPath(text.getValue(), false);
         }
         if (value instanceof PyBytes bytes) {
@@ -2044,6 +2045,33 @@ final class PosixModule {
     private static void rejectNull(String path, String function) {
         if (path.indexOf('\0') >= 0) {
             throw Slots.valueError("%s: embedded null character in path", function);
+        }
+    }
+
+    /**
+     * Reject the code points the file-system encoding cannot carry.
+     *
+     * <p>The reference encodes a {@code str} path with UTF-8 and the {@code surrogateescape}
+     * handler, which lets only {@code U+DC80..U+DCFF} through; every other surrogate raises
+     * {@link UnicodeEncodeError} before the path ever reaches the kernel. Java strings have no
+     * such restriction, so the check has to be explicit — it is what makes
+     * {@code posixpath.realpath('/\udfff')} fail the way the reference does.
+     */
+    private static void rejectPathSurrogates(String path) {
+        for (int i = 0; i < path.length(); i++) {
+            char unit = path.charAt(i);
+            if (!Character.isSurrogate(unit)) {
+                continue;
+            }
+            if (Character.isHighSurrogate(unit) && i + 1 < path.length()
+                    && Character.isLowSurrogate(path.charAt(i + 1))) {
+                i++;
+                continue;
+            }
+            if (unit >= '\uDC80' && unit <= '\uDCFF') {
+                continue;
+            }
+            throw Slots.unicodeEncode("utf-8", path, i, i + 1, "surrogates not allowed");
         }
     }
 

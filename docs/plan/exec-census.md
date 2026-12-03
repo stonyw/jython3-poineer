@@ -304,6 +304,15 @@
 > `get_inheritable`、未知 family 保留、fd 校验与引用计数硬墙），`test_socketserver` 仍 2E
 > （JDK 的 `DatagramChannel.open(UNIX)` 直接 `UnsupportedOperationException`，AF_UNIX 数据报是硬墙）。
 > 故 OK +5、FAILED −5。
+>
+> 2026-12-03 M6-r 切片 18（第 6 簇收尾 + 台账校正）：
+> `PosixModule.fsPath` 的 `str` 路径补代理项校验：参考用 UTF-8 + `surrogateescape` 编码
+> 文件系统路径，只有 `U+DC80..U+DCFF` 能通过，其余代理项在到达内核前抛
+> `UnicodeEncodeError`；`posixpath.realpath('/\udfff')` 因此与参考一致，`test_posixpath`
+> 94 例 **OK**。`select.select` 把缺失的 `fileno()` 从 `AttributeError` 转为参考的
+> `TypeError`，并把非数字/负超时分别转为 `TypeError`/`ValueError`（`_PyTime_FromSecondsObject`
+> 语义），`test_select` 3→2 块（余 `select.poll` 与列表在 `fileno()` 中缩短的行为）。
+> `test_genericpath` 重测已 **OK**（25 例，2S），更正台账。故 OK +2、FAILED −2。
 
 | # | 套件 | 状态 | ran | F | E | S |
 |---|---|---|---|---|---|---|
@@ -438,7 +447,7 @@
 | 129 | `test.test_generators` | FAILED | 59 | 4 | 2 | 1 |
 | 130 | `test.test_genericalias` | FAILED | 37 | 0 | 22 | 0 |
 | 131 | `test.test_genericclass` | FAILED | 22 | 1 | 0 | 1 |
-| 132 | `test.test_genericpath` | FAILED | 25 | 1 | 4 | 2 |
+| 132 | `test.test_genericpath` | OK | 25 | 0 | 0 | 2 |
 | 133 | `test.test_genexps` | FAILED | 1 | 1 | 0 | 0 |
 | 134 | `test.test_getopt` | OK | 10 | 0 | 0 | 1 |
 | 135 | `test.test_getpass` | FAILED | 24 | 0 | 5 | 0 |
@@ -527,7 +536,7 @@
 | 218 | `test.test_poplib` | OK | 71 | 0 | 0 | 0 |
 | 219 | `test.test_positional_only_arg` | FAILED | 28 | 4 | 0 | 0 |
 | 220 | `test.test_posix` | FAILED | 180 | 19 | 0 | 130 |
-| 221 | `test.test_posixpath` | FAILED | 94 | 1 | 0 | 7 |
+| 221 | `test.test_posixpath` | OK | 94 | 0 | 0 | 7 |
 | 222 | `test.test_pow` | OK | 7 | 0 | 0 | 0 |
 | 223 | `test.test_pprint` | FAILED | 45 | 2 | 3 | 0 |
 | 224 | `test.test_print` | OK | 9 | 0 | 0 | 0 |
@@ -558,7 +567,7 @@
 | 249 | `test.test_scope` | FAILED | 41 | 3 | 3 | 0 |
 | 250 | `test.test_script_helper` | OK | 10 | 0 | 0 | 0 |
 | 251 | `test.test_secrets` | OK | 11 | 0 | 0 | 0 |
-| 252 | `test.test_select` | FAILED | 6 | 1 | 2 | 1 |
+| 252 | `test.test_select` | FAILED | 6 | 1 | 1 | 1 |
 | 253 | `test.test_selectors` | OK | 121 | 0 | 0 | 89 |
 | 254 | `test.test_set` | FAILED | 630 | 4 | 6 | 0 |
 | 255 | `test.test_setcomps` | FAILED | 2 | 2 | 0 | 0 |

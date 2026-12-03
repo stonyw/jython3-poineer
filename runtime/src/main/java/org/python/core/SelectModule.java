@@ -74,7 +74,21 @@ final class SelectModule {
         List<Entry> writing = entries(args[1]);
         List<Entry> exceptional = entries(args[2]);
         boolean blocking = args.length < 4 || args[3] == PyNone.INSTANCE;
-        double timeout = blocking ? -1 : Numeric.asDouble(args[3]);
+        double timeout;
+        if (blocking) {
+            timeout = -1;
+        } else {
+            // `_PyTime_FromSecondsObject` reads the timeout through `float()`; text and other
+            // non-numbers earn TypeError there instead of reaching the selector.
+            Double seconds = Numbers.floatOf(args[3]);
+            if (seconds == null) {
+                throw Slots.typeError("timeout must be a float or None");
+            }
+            if (seconds < 0) {
+                throw Slots.valueError("timeout must be non-negative");
+            }
+            timeout = seconds;
+        }
         checkDescriptors(reading, writing, exceptional);
 
         long deadline = timeout > 0 ? System.nanoTime() + (long) (timeout * 1_000_000_000L) : 0;
@@ -321,7 +335,17 @@ final class SelectModule {
         if (object instanceof PyInt || object instanceof PyBool) {
             return Numbers.asIndex(object).intValue();
         }
-        PyObject fileno = Slots.getAttr(object, "fileno");
+        PyObject fileno;
+        try {
+            fileno = Slots.getAttr(object, "fileno");
+        } catch (PyRaise refused) {
+            if (!refused.value().matches(ExceptionTypes.ATTRIBUTE_ERROR)) {
+                throw refused;
+            }
+            // The reference converts the missing `fileno` into TypeError rather than letting
+            // AttributeError escape; `test_select` checks both the type and the wording.
+            throw Slots.typeError("argument must be an int, or have a fileno() method.");
+        }
         return Numbers.asIndex(Slots.call(fileno, new PyObject[0], null)).intValue();
     }
 }

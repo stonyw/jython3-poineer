@@ -7691,3 +7691,16 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `test_socket` 仍 8F/23E，`test_socketserver` 仍 2E（AF_UNIX 数据报在 JDK 上不可用）。
   - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
 
+- M6-r 切片 18（第 6 簇收尾 + 台账校正，2026-12-03）：
+  - `PosixModule.fsPath` 对 `str` 路径补代理项校验：参考以 UTF-8 + `surrogateescape`
+    编码文件系统路径，只有 `U+DC80..U+DCFF` 可编码，其余代理项在触达内核前抛
+    `UnicodeEncodeError`；`posixpath.realpath('/\udfff')` 因此与参考同型，
+    `test_posixpath` 1F→**OK**（94 例，7S）。
+  - `select.select`：缺失 `fileno()` 时从 `AttributeError` 转为参考的 `TypeError`；
+    非数字、负超时分别抛 `TypeError`/`ValueError`（`_PyTime_FromSecondsObject` 语义），
+    并修掉此前非数字超时触发的 JVM NPE；`test_select` 3→2 块（余 `select.poll`
+    与列表在 `fileno()` 调用中被缩短的返回行为）。
+  - `test_genericpath` 重测已 **OK**（25 例，2S），更正台账。
+  - 度量：OK +2、FAILED −2。
+  - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
+
