@@ -288,6 +288,22 @@
 > `test_array` 的 14 个 `test_weakref` 全部转绿，余 14F 均为
 > `test_free_after_iterating`（迭代耗尽后 `__del__` 的确定时点，引用计数硬墙）。
 > 故 OK +2、FAILED −2（`test_array` 记 14F/0E）。
+>
+> 2026-12-03 M6-r 切片 17（第 10 簇：socket/TLS/网络）：
+> `bytes + <buffer>` 改走 `PyMemoryView.bufferIfAny`（`bytes_concat` 接受任意 buffer，
+> `array.array('b')` 因此可拼接，`test_httplib` 的 `test_send` 转绿）；`_socket.socket` 补只读
+> `timeout` 属性（`imaplib` 比较 `sock.timeout`）；`SslModule.translate` 把 JSSE 的
+> `No subject alternative …` / `No name matching …` 归为 `SSLCertVerificationError`
+> （`ssl.CertificateError` 的一半），并把 `Received fatal alert: certificate_unknown` /
+> `bad_certificate` 映成 OpenSSL 的 `SSLV3_ALERT_*` 原因串（poplib 服务端据此关闭连接）；
+> `SSL_shutdown` 读循环把 `getInputStream()` 的 "input already shutdown" 当作对端已走
+> （ftplib 的 `unwrap()`）；服务端 `sni_callback` 经 `SSLParameters.setSNIMatchers` 在握手时
+> 调用（`initial_context` 传 None），`urllib2_localnet` 的 SNI 用例转绿。
+> 结果：`test_ftplib`、`test_httplib`、`test_imaplib`、`test_poplib`、`test_urllib2_localnet`
+> 五套 **OK**；`test_socket` 仍 8F/23E（缺 `getservbyname`/`getnameinfo`/若干常量、
+> `get_inheritable`、未知 family 保留、fd 校验与引用计数硬墙），`test_socketserver` 仍 2E
+> （JDK 的 `DatagramChannel.open(UNIX)` 直接 `UnsupportedOperationException`，AF_UNIX 数据报是硬墙）。
+> 故 OK +5、FAILED −5。
 
 | # | 套件 | 状态 | ran | F | E | S |
 |---|---|---|---|---|---|---|
@@ -413,7 +429,7 @@
 | 120 | `test.test_fractions` | OK | 50 | 0 | 0 | 0 |
 | 121 | `test.test_frame` | FAILED | 61 | 6 | 12 | 9 |
 | 122 | `test.test_frozen` | FAILED | 3 | 0 | 3 | 0 |
-| 123 | `test.test_ftplib` | FAILED | 96 | 0 | 9 | 1 |
+| 123 | `test.test_ftplib` | OK | 96 | 0 | 0 | 1 |
 | 124 | `test.test_funcattrs` | FAILED | 38 | 9 | 7 | 0 |
 | 125 | `test.test_functools` | FAILED | 325 | 21 | 15 | 1 |
 | 126 | `test.test_future_stmt` | FAILED | 31 | 1 | 0 | 0 |
@@ -440,9 +456,9 @@
 | 147 | `test.test_htmlparser` | FAILED | 68 | 0 | 1 | 0 |
 | 148 | `test.test_http_cookiejar` | OK | 81 | 0 | 0 | 0 |
 | 149 | `test.test_http_cookies` | FAILED | 33 | 0 | 2 | 0 |
-| 150 | `test.test_httplib` | FAILED | 148 | 3 | 2 | 1 |
+| 150 | `test.test_httplib` | OK | 148 | 0 | 0 | 1 |
 | 151 | `test.test_httpservers` | FAILED | 93 | 0 | 1 | 4 |
-| 152 | `test.test_imaplib` | FAILED | 234 | 2 | 53 | 0 |
+| 152 | `test.test_imaplib` | OK | 234 | 0 | 0 | 0 |
 | 153 | `test.test_importlib` | OK | 335 | 0 | 0 | 38 |
 | 154 | `test.test_index` | FAILED | 55 | 1 | 0 | 0 |
 | 155 | `test.test_inspect` | FAILED | 363 | 64 | 427 | 8 |
@@ -508,7 +524,7 @@
 | 215 | `test.test_platform` | FAILED | 39 | 0 | 1 | 3 |
 | 216 | `test.test_plistlib` | OK | 71 | 0 | 0 | 0 |
 | 217 | `test.test_popen` | OK | 5 | 0 | 0 | 0 |
-| 218 | `test.test_poplib` | FAILED | 71 | 0 | 2 | 0 |
+| 218 | `test.test_poplib` | OK | 71 | 0 | 0 | 0 |
 | 219 | `test.test_positional_only_arg` | FAILED | 28 | 4 | 0 | 0 |
 | 220 | `test.test_posix` | FAILED | 180 | 19 | 0 | 130 |
 | 221 | `test.test_posixpath` | FAILED | 94 | 1 | 0 | 7 |
@@ -621,7 +637,7 @@
 | 328 | `test.test_unparse` | FAILED | 79 | 3 | 3 | 0 |
 | 329 | `test.test_urllib` | OK | 106 | 0 | 0 | 2 |
 | 330 | `test.test_urllib2` | OK | 84 | 0 | 0 | 1 |
-| 331 | `test.test_urllib2_localnet` | FAILED | 21 | 0 | 2 | 0 |
+| 331 | `test.test_urllib2_localnet` | OK | 21 | 0 | 0 | 0 |
 | 332 | `test.test_urllib2net` | OK | 16 | 0 | 0 | 1 |
 | 333 | `test.test_urllib_response` | OK | 4 | 0 | 0 | 0 |
 | 334 | `test.test_urllibnet` | OK | 12 | 0 | 0 | 1 |

@@ -117,17 +117,17 @@ public class PyBytes extends PyObject {
     @Override
     public PyObject binaryOp(BinaryOp op, PyObject other) {
         if (op == BinaryOp.ADD) {
-            // `bytes_concat` does not decline: it tries to read the right operand as a buffer and, when
+            // `bytes_concat` does not decline: it reads the right operand as a buffer and, when
             // that fails, says which of the two it could not concat — `[] + b'ab'` is the list's own
-            // complaint about a bytes, while `b'ab' + []` is this one about a list.
-            if (other instanceof PyMemoryView view) {
-                return PyBytes.wrap(concat(value, PyMemoryView.bufferOctets(view)));
+            // complaint about a bytes, while `b'ab' + []` is this one about a list. Every native
+            // exporter (array, mmap, memoryview) and every `__buffer__` object goes through
+            // `bufferIfAny`, which is the same door the other bytes-like positions use.
+            byte[] body = PyMemoryView.bufferIfAny(other);
+            if (body != null) {
+                return PyBytes.wrap(concat(value, body));
             }
-            if (!(other instanceof PyBytes || other instanceof PyByteArray)) {
-                throw Slots.typeError(
-                        "can't concat %s to %s", other.getType().name(), getType().name());
-            }
-            return PyBytes.wrap(concat(value, octets(other)));
+            throw Slots.typeError(
+                    "can't concat %s to %s", other.getType().name(), getType().name());
         }
         if (op == BinaryOp.MUL) {
             return repeated(other);

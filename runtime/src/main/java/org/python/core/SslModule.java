@@ -7,7 +7,6 @@ import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.math.BigInteger;
 import java.net.Socket;
-import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.nio.channels.SelectableChannel;
 import java.nio.channels.SelectionKey;
@@ -50,6 +49,8 @@ import javax.crypto.spec.PBEKeySpec;
 import javax.net.ssl.KeyManager;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SNIHostName;
+import javax.net.ssl.SNIMatcher;
+import javax.net.ssl.SNIServerName;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLEngine;
 import javax.net.ssl.SSLException;
@@ -327,7 +328,7 @@ final class SslModule {
                 socket = (SSLSocket) jsse.getSocketFactory().createSocket(
                         plain, peerHost, plain.getPort(), false);
             }
-            applyParameters(ctx, socket, ssl.serverSide, ssl.hostname);
+            applyParameters(ctx, socket, ssl);
             return socket;
         } catch (Exception failure) {
             throw translate(failure, ssl.timeoutMillis, ssl.nonBlocking, true, false);
@@ -882,8 +883,9 @@ final class SslModule {
         return value;
     }
 
-    private static void applyParameters(Ctx ctx, SSLSocket socket, boolean serverSide,
-            String hostname) throws Exception {
+    private static void applyParameters(Ctx ctx, SSLSocket socket, Ssl ssl) throws Exception {
+        boolean serverSide = ssl.serverSide;
+        String hostname = ssl.hostname;
         SSLParameters params = socket.getSSLParameters();
         params.setProtocols(protocols(ctx));
         if (ctx.cipherSuites != null && !ctx.cipherSuites.isEmpty()) {
@@ -891,6 +893,24 @@ final class SslModule {
         }
         if (hostname != null && !serverSide) {
             params.setServerNames(List.of(new SNIHostName(hostname)));
+        }
+        if (serverSide && ctx.sniCallback != null && ctx.sniCallback != PyNone.INSTANCE) {
+            // JSSE has no server-name callback, but a server can inspect the same extension through
+            // a matcher, which runs during the handshake. The reference's callback gets the
+            // SSLSocket, the name and the initial context; the context has no Python object on this
+            // side, so the callback receives None where the reference passes the SSLContext.
+            PyObject callback = ctx.sniCallback;
+            PyObject owner = ssl.owner;
+            params.setSNIMatchers(List.of(new SNIMatcher(0) {
+                @Override
+                public boolean matches(SNIServerName value) {
+                    String name = value instanceof SNIHostName host
+                            ? host.getAsciiName()
+                            : new String(value.getEncoded(), StandardCharsets.US_ASCII);
+                    Slots.call(callback, new PyObject[] {owner, PyStr.of(name), PyNone.INSTANCE}, null);
+                    return true;
+                }
+            }));
         }
         if (ctx.alpn != null && ctx.alpn.length > 0) {
             params.setApplicationProtocols(decodeAlpn(ctx.alpn));
@@ -1311,14 +1331,15 @@ final class SslModule {
                 blocking(ssl, () -> {
                     ssl.socket().setSoTimeout(ssl.timeoutMillis);
                     return Gil.blockingIO(() -> {
-                        InputStream in = ssl.socket().getInputStream();
                         byte[] scratch = new byte[8192];
                         try {
+                            InputStream in = ssl.socket().getInputStream();
                             while (in.read(scratch) >= 0) {
                                 // Anything after close_notify has nowhere to go.
                             }
-                        } catch (SocketException gone) {
-                            // The peer dropped the connection instead of sending close_notify.
+                        } catch (IOException gone) {
+                            // The peer dropped the connection instead of sending close_notify, or
+                            // its input half is already shut down after an earlier unwrap.
                         }
                         return null;
                     });
@@ -2219,6 +2240,21 @@ final class SslModule {
                         || message.contains("unable to find valid certification path")) {
                     return certVerificationError(message);
                 }
+                // JSSE reports a name mismatch as a handshake failure whose cause carries none of
+                // the certificate exception types above, so the message is the only thing left to
+                // classify. The three spellings are the DNS, IP-address and legacy forms.
+                if (message.contains("No subject alternative")
+                        || message.contains("No name matching")
+                        || message.contains("subject alternative names matching")) {
+                    return certVerificationError(message);
+                }
+                // A peer's alert reaches JSSE as "Received fatal alert: <name>". The reference
+                // reports it with OpenSSL's reason token, which is what programs branch on
+                // (`test_poplib`'s server closes the connection on a bad-certificate alert).
+                PyRaise alert = alertError(message);
+                if (alert != null) {
+                    return alert;
+                }
                 if (message.contains("close_notify")) {
                     return raiseNamed("SSLEOFError", "SSL", "UNEXPECTED_EOF_WHILE_READING",
                             PyInt.of(8), PyStr.of(message));
@@ -2284,6 +2320,38 @@ final class SslModule {
         made.setAttr("verify_code", PyInt.of(1));
         made.setAttr("verify_message", PyStr.of(message));
         return PyRaise.of(made);
+    }
+
+    /**
+     * A fatal TLS alert reported by the peer, in OpenSSL's spelling.
+     *
+     * <p>JSSE says {@code Received fatal alert: certificate_unknown}; the reference says
+     * {@code [SSL: SSLV3_ALERT_CERTIFICATE_UNKNOWN] sslv3 alert certificate unknown}. Only the
+     * alerts for which programs commonly branch are mapped; anything else keeps the JSSE text.
+     */
+    private static PyRaise alertError(String message) {
+        String marker = "fatal alert: ";
+        int at = message.indexOf(marker);
+        if (at < 0) {
+            return null;
+        }
+        String alert = message.substring(at + marker.length()).trim();
+        String reason;
+        String text;
+        switch (alert) {
+            case "certificate_unknown":
+                reason = "SSLV3_ALERT_CERTIFICATE_UNKNOWN";
+                text = "sslv3 alert certificate unknown";
+                break;
+            case "bad_certificate":
+                reason = "SSLV3_ALERT_BAD_CERTIFICATE";
+                text = "sslv3 alert bad certificate";
+                break;
+            default:
+                return null;
+        }
+        return raiseNamed("SSLError", "SSL", reason, PyInt.of(1),
+                PyStr.of("[SSL: " + reason + "] " + text));
     }
 
     private static PyRaise fileNotFound(String path) {

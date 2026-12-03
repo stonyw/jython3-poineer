@@ -7671,3 +7671,23 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `test_sysconfig`/`test_site` 在本环境的参考安装自身也分别失败 2/3 项，以匹配参考为准。
   - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
 
+- M6-r 切片 17（第 10 簇：socket/TLS/网络，2026-12-03）：
+  - `bytes + <buffer>` 不再只认 `PyBytes`/`PyByteArray`/`PyMemoryView`，改走
+    `PyMemoryView.bufferIfAny`，与 `bytes_concat` 一致地接受任何 buffer 导出者
+    （`array.array('b')` 因此可拼接，`http.client.send(array)` 成立）。
+  - `_socket.socket` 补只读 `timeout` 属性（C 类型的 member；imaplib 直接比较
+    `client.sock.timeout`），`SSLSocket` 经继承同样生效。
+  - `SslModule.translate`：JSSE 的主机名不匹配（`No subject alternative …`、
+    `No name matching …`）归为 `SSLCertVerificationError`（`ssl.CertificateError`），
+    并把对端 alert `certificate_unknown`/`bad_certificate` 映成 OpenSSL 的
+    `SSLV3_ALERT_CERTIFICATE_UNKNOWN`/`SSLV3_ALERT_BAD_CERTIFICATE` 原因串，
+    poplib 服务端据此走 `handle_close`。
+  - `SSL_shutdown` 的读循环把 `getInputStream()` 的 "input already shutdown" 与读取失败
+    一并当作对端已走，`ftplib` 的 `conn.unwrap()` 不再抛错。
+  - 服务端 `sni_callback` 经 `SSLParameters.setSNIMatchers` 在握手时调用；参考的
+    `initial_context` 在本侧没有对应的 Python 对象，回调收到 `None`（测试只读 server_name）。
+  - 度量：`test_ftplib` 9E→**OK**、`test_httplib` 3F/2E→**OK**、`test_imaplib` 2F/53E→**OK**、
+    `test_poplib` 2E→**OK**、`test_urllib2_localnet` 2E→**OK**；台账 OK +5、FAILED −5。
+    `test_socket` 仍 8F/23E，`test_socketserver` 仍 2E（AF_UNIX 数据报在 JDK 上不可用）。
+  - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
+

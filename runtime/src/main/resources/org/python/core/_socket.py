@@ -219,6 +219,12 @@ class socket:
     def gettimeout(self):
         return self._timeout
 
+    # `_socket.socket.timeout` is the read-only member the C type exposes; programs read it where
+    # they would otherwise call `gettimeout()` (imaplib's tests compare it to None).
+    @property
+    def timeout(self):
+        return self._timeout
+
     def settimeout(self, value):
         if value is None:
             self._timeout = None
