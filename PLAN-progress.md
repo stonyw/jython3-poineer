@@ -8063,3 +8063,13 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `test_collections` 9 与切片前持平。
   - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
 
+- M6-r 切片 38（第 19 簇：`%U`/`%W` 周数，2026-12-04）：
+  - `time.strftime` 的 `%U`/`%W` 改用 POSIX 公式 `(yday + 7 - wday) / 7`（`yday` 从 0 起、
+    `%U` 的星期从周日起算），并补两位补零。旧实现用“首个周日/周一”的偏移，在 1 月 1 日恰好
+    是周起点时少算一周（如 1905-12-31 应为 53，旧值为 52）。脚本对 1900–2029 的 308 个日期
+    与 CPython 逐项比对一致。
+  - 度量：`test_strptime` 26F → **6F**，`test_strftime` 1F → **OK**。余下 6 例全部是
+    `test_date_locale2`：`en_US` 之外的 locale 语言表未装配（`nl_langinfo` 只带 C/en_US
+    两张表，`strftime` 也只发英文名），登记为硬墙。
+  - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
+

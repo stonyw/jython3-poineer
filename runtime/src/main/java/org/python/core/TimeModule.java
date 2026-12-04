@@ -576,8 +576,8 @@ final class TimeModule {
                 out.append(':');
                 pad(out, f[5], 2);
             }
-            case 'U' -> out.append(sundayWeeks(f));
-            case 'W' -> out.append(mondayWeeks(f));
+            case 'U' -> pad(out, sundayWeeks(f), 2);
+            case 'W' -> pad(out, mondayWeeks(f), 2);
             // The BSD/C99 shorthands, which macOS' `strftime` expands and this runtime has to match
             // because `_pydatetime` hands every directive except `%f`/`%z`/`%Z` to it.
             case 'D' -> {
@@ -678,18 +678,17 @@ final class TimeModule {
 
     /** {@code %U}: week 0 is the days before the first Sunday, then Sunday-start weeks. */
     private static int sundayWeeks(int[] f) {
-        int januaryFirst = Math.floorMod(f[6] - (f[7] - 1), 7);
-        int firstSunday = 8 - ((januaryFirst + 1) % 7);
-        int sunday = f[7] - ((f[6] + 1) % 7);
-        return sunday < firstSunday ? 0 : (sunday - firstSunday) / 7 + 1;
+        // POSIX: (yday + 7 - wday) / 7, with yday zero-based and Sunday the zeroth weekday. The
+        // earlier "first Sunday" arithmetic was off by one when January 1 was itself a Sunday.
+        int yday = f[7] - 1;
+        int sunday = (f[6] + 1) % 7;
+        return (yday + 7 - sunday) / 7;
     }
 
     /** {@code %W}: the same count with Monday as the first day of the week. */
     private static int mondayWeeks(int[] f) {
-        int januaryFirst = Math.floorMod(f[6] - (f[7] - 1), 7);
-        int firstMonday = 1 + ((7 - januaryFirst) % 7);
-        int monday = f[7] - f[6];
-        return monday < firstMonday ? 0 : (monday - firstMonday) / 7 + 1;
+        int yday = f[7] - 1;
+        return (yday + 7 - f[6]) / 7;
     }
 
     // --- the local zone ------------------------------------------------------------------------------

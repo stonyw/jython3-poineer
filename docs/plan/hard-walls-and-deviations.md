@@ -627,4 +627,14 @@ M6-j 把 M2 的三条残差按「先补能直接观察到的面」收口，每�
 - **字符宽度**：`test_widechar` 1——参考 `StringIO` 的游标以码点计，Java `String` 以 UTF-16
   单元计；本实现游标仍是单元偏移，`tell` 在增补平面字符上会比 CPython 大。
 
+### 3.21 M6-r 切片 38：`%U`/`%W` 与 locale 周数（2026-12-04）
+
+`test_strptime` 余 6 例全部是 `test_date_locale2`（`run_with_locales` 的 6 个 locale）：
+
+- `_locale.nl_langinfo` 只转录了 C 与 en_US 两张表，其余 locale 回落到 C 值；`time.strftime`
+  的 `%x`/`%a`/`%b`/`%c` 也只发 C/英文拼写，`_strptime` 的 `LC_date` 正则因此与输出不一致。
+  要让 1900 年经 `%x` 往返成立，需要为每个 locale 装配 D_FMT/D_T_FMT、星期/月份名与 AM/PM，
+  并让 `strftime` 按当前 `LC_TIME` 取名。归入“locale 数据表未装配”硬墙。
+
+
 

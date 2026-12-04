@@ -625,11 +625,11 @@
 | 269 | `test.test_stat` | OK | 22 | 0 | 0 | 2 |
 | 270 | `test.test_statistics` | OK | 400 | 0 | 0 | 0 |
 | 271 | `test.test_str` | FAILED | 139 | 7 | 2 | 7 |
-| 272 | `test.test_strftime` | FAILED | 4 | 1 | 0 | 0 |
+| 272 | `test.test_strftime` | OK | 4 | 0 | 0 | 0 |
 | 273 | `test.test_string` | FAILED | 55 | 0 | 2 | 0 |
 | 274 | `test.test_string_literals` | FAILED | 20 | 5 | 0 | 0 |
 | 275 | `test.test_stringprep` | OK | 1 | 0 | 0 | 0 |
-| 276 | `test.test_strptime` | FAILED | 57 | 28 | 80 | 48 |
+| 276 | `test.test_strptime` | FAILED | 57 | 6 | 0 | 48 |
 | 277 | `test.test_strtod` | OK | 9 | 0 | 0 | 1 |
 | 278 | `test.test_struct` | FAILED | 44 | 9 | 7 | 2 |
 | 279 | `test.test_structseq` | OK | 25 | 0 | 0 | 0 |
