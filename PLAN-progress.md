@@ -8073,3 +8073,19 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     两张表，`strftime` 也只发英文名），登记为硬墙。
   - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
 
+- M6-r 切片 39（第 24 簇：`%` 与 `str.format` 的边界，2026-12-04）：
+  - `%` 格式化：整数精度补零时跳过符号与 `0x`/`0o`/`0b` 前缀（`'%#027x'` 得到
+    `0x00001234567890abcdef12345`）；`0` 标志的填充同样落在进制前缀之后；解析先判定
+    “incomplete format”，再取参数（`'%' % ()` 报 `ValueError` 而不是缺参数）。
+  - 复用同一对象以对上 CPython 的 writer 快路径：单个 `%s`（含满足宽/精度的 `%5s`、
+    `%.5s`、`%-5s` 等，且只对精确 `str`）返回操作数本身；无占位符且参数为空 tuple 或可下标
+    对象时 `%` 返回格式串本身；`"{0}".format(text)` 及 `"{0:.5s}"`、`"{0:1s}"` 等单字段模板
+    在输出等于操作数时返回原 `str`，无花括号的模板直接返回接收者。
+  - `format` 的填充改为按码点取 `fill` 并以字符串重复，支持 `🖤` 这类增补平面填充字符
+    （`f"{-0.:🖤>z6.1f}"` 得到 `🖤🖤🖤0.0`）；`str.format` 的 `__str__` 覆盖仍按子类调用
+    （identity 仅限精确 `str`）。
+  - 度量：`test_format` 3F/1E → **OK（2 skipped）**。`test_str` 保持 7F/2E，与台账一致；
+    `test_fstring`、`test_userstring` OK。`test_printf`/`test_unicode` 模块在 3.14 参考树中
+    不存在，按 loader 失败登记。
+  - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
+

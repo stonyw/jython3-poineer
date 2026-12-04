@@ -480,11 +480,22 @@ public class PyStr extends PyObject {
                         : PyStr.of(expandTabs(text, tabsize));
             })
             .add("find", (self, args, kwNames) -> search(self, args, kwNames, "find", false, false))
-            .add("format", (self, args, kwNames) ->
-                    PyStr.of(new Format(text(self), args, kwNames).render()))
+            .add("format", (self, args, kwNames) -> {
+                String template = text(self);
+                // A template with no brace at all is the receiver, the reference's writer having
+                // taken the whole format string as one literal run.
+                if (template.indexOf('{') < 0 && template.indexOf('}') < 0) {
+                    return self;
+                }
+                return new Format(template, args, kwNames).render();
+            })
             .add("format_map", (self, args, kwNames) -> {
                 Arguments.exactlyOne("str.format_map()", args, kwNames);
-                return PyStr.of(new Format(text(self), args[0]).render());
+                String template = text(self);
+                if (template.indexOf('{') < 0 && template.indexOf('}') < 0) {
+                    return self;
+                }
+                return new Format(template, args[0]).render();
             })
             .add("index", (self, args, kwNames) -> search(self, args, kwNames, "index", false, true))
             .addNoArgument("isalnum", self -> PyBool.of(test(text(self), Category.ALNUM)))
@@ -2158,6 +2169,13 @@ public class PyStr extends PyObject {
         private boolean manual;
         private boolean auto;
 
+        /** The operand a lone field hands back, and the text it printed, for the {@code is} reuse. */
+        private PyObject lastOperand;
+        private String lastPrinted;
+
+        /** Set when the whole template is one field that printed its operand unchanged. */
+        private PyStr loneResult;
+
         Format(String text, PyObject[] args, String[] kwNames) {
             this.text = text;
             this.mapping = null;
@@ -2181,7 +2199,7 @@ public class PyStr extends PyObject {
             this.values = new PyObject[0];
         }
 
-        String render() {
+        PyObject render() {
             StringBuilder out = new StringBuilder();
             int literal = 0;
             while (cursor < text.length()) {
@@ -2204,7 +2222,10 @@ public class PyStr extends PyObject {
                 field(out);
                 literal = cursor;
             }
-            return out.append(text, literal, text.length()).toString();
+            String result = out.append(text, literal, text.length()).toString();
+            // `"{0}".format(text) is text`: the reference's writer takes the operand itself when the
+            // template is that one field and the field printed it unchanged.
+            return loneResult != null ? loneResult : PyStr.of(result);
         }
 
         /** One field, with the cursor left past its closing brace. */
@@ -2212,7 +2233,13 @@ public class PyStr extends PyObject {
             if (cursor >= text.length()) {
                 throw Slots.valueError("Single '{' encountered in format string");
             }
+            int before = out.length();
             out.append(renderField(parseField(0, false)));
+            if (before == 0 && cursor == text.length()
+                    && lastOperand instanceof PyStr operand
+                    && lastPrinted.equals(operand.getValue())) {
+                loneResult = operand;
+            }
         }
 
         /**
@@ -2295,7 +2322,11 @@ public class PyStr extends PyObject {
             PyObject shown = field.conversion == 0
                     ? value
                     : PyStr.of(present(value, field.conversion));
-            return ((PyStr) Formats.formatValue(shown, specText(field.spec))).getValue();
+            String printed = ((PyStr) Formats.formatValue(shown, specText(field.spec))).getValue();
+            // `!s` of a str is the same object, which is why CPython reuses it too; `!r` and `!a` never are.
+            lastOperand = field.conversion == 0 || field.conversion == 's' ? value : null;
+            lastPrinted = printed;
+            return printed;
         }
 
         /**

@@ -72,7 +72,69 @@ final class Percent {
 
     /** {@code template % argument}. */
     static PyObject format(PyStr template, PyObject argument) {
-        return new Percent(template.getValue(), argument).render();
+        String text = template.getValue();
+        // `"%s" % text is text`: the reference's writer takes the operand itself whenever the whole
+        // format is one unaltered string conversion and nothing was written before it.
+        // The reference's fast path asks for an exact str, so a subclass that overrides `__str__`
+        // still has that method called.
+        if (argument instanceof PyStr value
+                && value.getType() == PyType.STR
+                && reuses(text, value)) {
+            return value;
+        }
+        // `text % () is text`: with no conversion at all the writer takes the format itself, and an
+        // empty tuple is the one non-subscriptable operand that leaves nothing over.
+        if (text.indexOf('%') < 0
+                && (subscriptable(argument)
+                        || argument instanceof PyTuple tuple && tuple.elements().length == 0)) {
+            return template;
+        }
+        return new Percent(text, argument).render();
+    }
+
+    /**
+     * Whether a one-conversion template hands back its operand, which is CPython's {@code
+     * unicode_format_arg_output} fast path: no sign or blank flag, a width the text already fills
+     * and a precision it already satisfies. The template must also be that conversion alone, or the
+     * literal text before it would have forced the writer to copy.
+     */
+    private static boolean reuses(String template, PyStr text) {
+        if (!template.startsWith("%")) {
+            return false;
+        }
+        int at = 1;
+        while (at < template.length()) {
+            char flag = template.charAt(at);
+            if (flag == '+' || flag == ' ') {
+                return false;
+            }
+            if ("-#0".indexOf(flag) < 0) {
+                break;
+            }
+            at++;
+        }
+        int width = -1;
+        int start = at;
+        while (at < template.length() && Character.isDigit(template.charAt(at))) {
+            at++;
+        }
+        if (at > start) {
+            width = Integer.parseInt(template.substring(start, at));
+        }
+        int precision = -1;
+        if (at < template.length() && template.charAt(at) == '.') {
+            at++;
+            int digits = at;
+            while (at < template.length() && Character.isDigit(template.charAt(at))) {
+                at++;
+            }
+            precision = at == digits ? 0 : Integer.parseInt(template.substring(digits, at));
+        }
+        if (at + 1 != template.length() || template.charAt(at) != 's') {
+            return false;
+        }
+        int length = text.codePointLength();
+        return (width < 0 || width <= length) && (precision < 0 || precision >= length);
     }
 
     private PyObject render() {
@@ -126,9 +188,6 @@ final class Percent {
             // A missing precision is zero, and a negative one from "*" is zero too.
             field.precision = precision < 0 ? 0 : precision;
         }
-        if (!field.keyed) {
-            field.value = next();
-        }
         // CPython ignores one printf length modifier here, after the precision; flags() must not
         // take it, because "%3ld" reaches it only once the width has been read.
         int modifier = peek();
@@ -136,11 +195,16 @@ final class Percent {
             skip();
         }
         int code = peek();
+        // The format string is judged before an argument is taken, so `'%' % ()` is "incomplete
+        // format" rather than a complaint about the missing argument.
         if (code < 0) {
             throw Slots.valueError("incomplete format");
         }
         skip();
         field.type = (char) code;
+        if (!field.keyed) {
+            field.value = next();
+        }
         out.append(pad(convert(field), field, numeric(field.type)));
     }
 
@@ -291,14 +355,18 @@ final class Percent {
             }
             converted = PyFloat.of(real);
         }
-        // CPython's `mainformatlong` never reads the precision, so `'%.3d' % 1234` is `'1234'`;
-        // only the six float siblings pass it on to the writer.
+        // Integer precision is the smallest number of digits to write: `'%.5d' % 1` is `'00001'`,
+        // `'%.3d' % 1234` keeps all four, and `'%.0d' % 0` still writes one digit. Only the six
+        // float siblings pass the precision to the mini-language.
         boolean integral = "diuoxX".indexOf(type) >= 0;
         String spec = (field.plus ? "+" : "")
                 + (field.alt ? "#" : "")
                 + (field.precision >= 0 && !integral ? "." + field.precision : "")
                 + (type == 'i' || type == 'u' ? "d" : String.valueOf(type));
         String body = Formats.apply(converted, spec);
+        if (integral && field.precision > 0) {
+            body = integerPrecision(body, field.precision);
+        }
         if (field.alt && "fFeEgG".indexOf(type) >= 0) {
             body = forcedPoint(body);
         }
@@ -459,6 +527,23 @@ final class Percent {
     }
 
     /**
+     * {@code mainformatlong}'s precision: zeroes inserted between the sign or base prefix and the
+     * digits, never between the digits themselves.
+     */
+    private static String integerPrecision(String body, int precision) {
+        int head = body.startsWith("-") || body.startsWith("+") ? 1 : 0;
+        String rest = body.substring(head);
+        if (rest.startsWith("0x") || rest.startsWith("0X") || rest.startsWith("0o")) {
+            head += 2;
+        }
+        String digits = body.substring(head);
+        if (digits.length() >= precision) {
+            return body;
+        }
+        return body.substring(0, head) + "0".repeat(precision - digits.length()) + digits;
+    }
+
+    /**
      * Padding to the field width. Only a numeric conversion takes the {@code 0} flag, and it pads
      * after a leading sign — which is why {@code "%05d" % -42} is {@code '-0042'} and
      * {@code "%05s" % 'a'} is four spaces.
@@ -475,8 +560,14 @@ final class Percent {
             return body + " ".repeat(missing);
         }
         if (field.zero && numeric) {
-            int sign = body.isEmpty() || "+- ".indexOf(body.charAt(0)) < 0 ? 0 : 1;
-            return body.substring(0, sign) + "0".repeat(missing) + body.substring(sign);
+            // The zeroes go between a base prefix and the digits, as the alternate form writes
+            // `%#027x` of 1375488932362216742658885 as `0x00001234567890abcdef12345`.
+            int glued = body.isEmpty() || "+- ".indexOf(body.charAt(0)) < 0 ? 0 : 1;
+            if (body.length() >= glued + 2 && body.charAt(glued) == '0'
+                    && "xXob".indexOf(body.charAt(glued + 1)) >= 0) {
+                glued += 2;
+            }
+            return body.substring(0, glued) + "0".repeat(missing) + body.substring(glued);
         }
         return " ".repeat(missing) + body;
     }

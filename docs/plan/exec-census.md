@@ -472,7 +472,7 @@
 | 116 | `test.test_float` | OK | 54 | 0 | 0 | 2 |
 | 117 | `test.test_flufl` | FAILED | 4 | 2 | 2 | 0 |
 | 118 | `test.test_fnmatch` | OK | 24 | 0 | 0 | 0 |
-| 119 | `test.test_format` | FAILED | 19 | 1 | 5 | 2 |
+| 119 | `test.test_format` | OK | 19 | 0 | 0 | 2 |
 | 120 | `test.test_fractions` | OK | 50 | 0 | 0 | 0 |
 | 121 | `test.test_frame` | FAILED | 61 | 6 | 12 | 9 |
 | 122 | `test.test_frozen` | FAILED | 3 | 0 | 3 | 0 |

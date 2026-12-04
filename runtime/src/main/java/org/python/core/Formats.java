@@ -577,12 +577,15 @@ final class Formats {
             boolean fillGiven = false;
             boolean alignGiven = false;
             // Only the character that stands in front of an alignment is a fill. A space that opens
-            // the spec is instead the sign that asks a positive number to wear one.
-            if (spec.length() - at >= 2 && "<^>=".indexOf(spec.charAt(at + 1)) >= 0) {
-                out.fill = String.valueOf(spec.charAt(at));
-                out.align = spec.charAt(at + 1);
+            // the spec is instead the sign that asks a positive number to wear one. The fill is a
+            // code point, so an astral character occupies two UTF-16 units before the alignment.
+            int fillWidth = at < spec.length() ? Character.charCount(spec.codePointAt(at)) : 0;
+            if (fillWidth > 0 && spec.length() - at >= fillWidth + 1
+                    && "<^>=".indexOf(spec.charAt(at + fillWidth)) >= 0) {
+                out.fill = spec.substring(at, at + fillWidth);
+                out.align = spec.charAt(at + fillWidth);
                 fillGiven = alignGiven = true;
-                at += 2;
+                at += fillWidth + 1;
             } else if (at < spec.length() && "<^>=".indexOf(spec.charAt(at)) >= 0) {
                 out.align = spec.charAt(at);
                 alignGiven = true;
@@ -715,7 +718,9 @@ final class Formats {
             if (width < 0 || length >= width) {
                 return body;
             }
-            char pad = fill.length() == 1 ? fill.charAt(0) : ' ';
+            // The fill is one code point, which may be two UTF-16 units: `f"{x:🖤>6}"` pads
+            // with an astral character, not with a space.
+            String pad = fill;
             int missing = Numbers.total(width - length);
             char alignment =
                     align != 0
@@ -743,7 +748,7 @@ final class Formats {
                             && "boxX".indexOf(body.charAt(glued + 1)) >= 0) {
                         glued += 2;
                     }
-                    if (pad == '0' && !grouping.isEmpty()) {
+                    if ("0".equals(pad) && !grouping.isEmpty()) {
                         // A grouped number pads with zeros that are digits rather than fill: CPython's
                         // `010,` of 1234 is `00,001,234`, so the zeros go in before the separators are
                         // placed and a wide enough field may come out one column over — `08,` of 1234 is
@@ -778,8 +783,8 @@ final class Formats {
             return filled + body.substring(head);
         }
 
-        private static String repeat(char c, int times) {
-            return times <= 0 ? "" : String.valueOf(c).repeat(times);
+        private static String repeat(String c, int times) {
+            return times <= 0 ? "" : c.repeat(times);
         }
     }
 }
