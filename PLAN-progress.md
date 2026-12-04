@@ -7878,3 +7878,19 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     （其期望本就与参考打印格式不同，未改动），`test_exceptions` 30 块未变。
   - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
 
+- M6-r 切片 28（第 11 簇续：`test_type_aliases` 收口，2026-12-04）：
+  - 参考 `setup_ga` 不限制 origin，`TypeAliasType[~T]` 的 `__reduce__` 正是以
+    `types.GenericAlias(TypeAliasType, (~T,))` 反序列化；`PyGenericAlias.called` 与
+    `TypeDict` 的两处构造去掉“首参必须是类型”的自造校验，`test_pickling` 的 **72 条 ERROR** 清零。
+  - `TypeAliasType.__parameters__` 走参考的 `unpack_typevartuples`：`TypeVarTuple` 以
+    `Unpack[Ts]` 出现（`__type_params__` 仍为裸 `Ts`），修 `test_alias_value_04`。
+  - `TypeAliasType` 的 `tp_iter = unpack_iter`：迭代产出 `Unpack[Alias]`，`(*Alias,)[0]`
+    因而可用，修 `test_unpack`。
+  - 构造 `TypeAliasType(type_params=...)` 时按 `typealias_check_type_params` 校验默认值顺序：
+    某个参数带默认值后，再出现无默认值的参数即
+    `TypeError: non-default type parameter 'X' follows default type parameter`（4 条子用例）。
+  - 度量：`test_type_aliases` 5F/74E → **1E（31 例）**；`test_genericalias`、`test_genericclass`、
+    `test_types`、`test_copyreg` 保持 OK，`test_typing` 3F/2E、`test_type_params` 1F 未变（另属
+    注解作用域 `LOAD_NAME` 与默认值簇）。
+  - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
+

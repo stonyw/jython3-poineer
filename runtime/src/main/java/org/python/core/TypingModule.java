@@ -136,7 +136,8 @@ final class TypingModule {
             .addField("__type_params__", null,
                     self -> PyTuple.of(((TypeAliasTypeValue) self).typeParams))
             .addField("__parameters__", null,
-                    self -> PyTuple.of(((TypeAliasTypeValue) self).typeParams))
+                    self -> unpackTypeVarTuples(
+                            PyTuple.of(((TypeAliasTypeValue) self).typeParams)))
             .addField("evaluate_value", null, self -> evaluatorOf(((TypeAliasTypeValue) self).value))
             .addNoArgument("__reduce__", self -> ((TypeAliasTypeValue) self).name);
 
@@ -926,6 +927,16 @@ final class TypingModule {
             return name.getValue();
         }
 
+        /**
+         * {@code tp_iter = unpack_iter}: an alias unpacks as {@code Unpack[Alias]} so that
+         * {@code (*Alias,)} can spell a parameter list containing it.
+         */
+        @Override
+        public PyObject iterator() {
+            PyObject unpack = PyRuntime.importModule("typing").getAttr("Unpack");
+            return PyTuple.of(Slots.getItem(unpack, this)).iterator();
+        }
+
         @Override
         public long hash() {
             return System.identityHashCode(this);
@@ -1013,11 +1024,29 @@ final class TypingModule {
     private static PyObject[] typeParamsOf(PyObject given) {
         PyObject[] params = given instanceof PyTuple tuple ? tuple.elements()
                 : new PyObject[] {given};
+        boolean sawDefault = false;
         for (PyObject param : params) {
-            if (!(param instanceof TypeVarValue)
-                    && !(param instanceof ParamSpecValue)
-                    && !(param instanceof TypeVarTupleValue)) {
+            boolean hasDefault;
+            String name;
+            if (param instanceof TypeVarValue view) {
+                hasDefault = view.hasDefault();
+                name = view.name.getValue();
+            } else if (param instanceof ParamSpecValue view) {
+                hasDefault = view.hasDefault();
+                name = view.name.getValue();
+            } else if (param instanceof TypeVarTupleValue view) {
+                hasDefault = view.hasDefault();
+                name = view.name.getValue();
+            } else {
                 throw Slots.typeError("Expected a type param, got %s", param.repr());
+            }
+            // `typealias_check_type_params`: once a parameter has a default, every later one must too,
+            // otherwise a reader could not fill them in order.
+            if (hasDefault) {
+                sawDefault = true;
+            } else if (sawDefault) {
+                throw Slots.typeError(
+                        "non-default type parameter '%s' follows default type parameter", name);
             }
         }
         return params;

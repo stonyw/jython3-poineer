@@ -1188,10 +1188,11 @@ final class TypeDict {
     }
 
     /**
-     * {@code ga_new}: exactly two positionals, a class as the origin, and the arguments kept as a tuple.
+     * {@code ga_new}: exactly two positionals and the arguments kept as a tuple.
      *
-     * <p>A non-tuple second argument is one argument of its own, which is what {@code setup_ga} packs and
-     * why {@code GenericAlias(list, int)} prints as {@code list[int]}.
+     * <p>{@code setup_ga} keeps whatever origin it is handed — a PEP 695 alias pickles back through a
+     * {@code TypeAliasType} origin — and a non-tuple second argument is one argument of its own, which is
+     * what it packs and why {@code GenericAlias(list, int)} prints as {@code list[int]}.
      */
     private static PyObject genericAliasNew(PyObject[] args, String[] kwNames, String qualified) {
         PyType declared = declaredClass(PyType.GENERIC_ALIAS, args, kwNames);
@@ -1204,9 +1205,7 @@ final class TypeDict {
         if (given != 3) {
             throw Slots.typeError("GenericAlias() takes exactly 2 arguments (%d given)", given - 1);
         }
-        if (!(args[1] instanceof PyType origin)) {
-            throw Slots.typeError("GenericAlias expects a type as the first argument");
-        }
+        PyObject origin = args[1];
         PyObject[] arguments =
                 args[2] instanceof PyTuple pair ? pair.getArray() : new PyObject[] {args[2]};
         return PyGenericAlias.ofType(declared, origin, arguments);
@@ -1227,9 +1226,7 @@ final class TypeDict {
             throw Slots.typeError(
                     "%s() takes exactly 2 arguments (%d given)", declared.name(), args.length);
         }
-        if (!(args[0] instanceof PyType origin)) {
-            throw Slots.typeError("GenericAlias expects a type as the first argument");
-        }
+        PyObject origin = args[0];
         PyObject[] arguments =
                 args[1] instanceof PyTuple pair ? pair.getArray() : new PyObject[] {args[1]};
         return PyGenericAlias.ofType(declared, origin, arguments);

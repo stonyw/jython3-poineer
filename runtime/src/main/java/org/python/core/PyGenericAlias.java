@@ -160,10 +160,9 @@ public final class PyGenericAlias extends PyObject {
             throw Slots.typeError(
                     "GenericAlias() takes exactly 2 arguments (%d given)", args.length);
         }
-        if (!(args[0] instanceof PyType origin)) {
-            throw Slots.typeError("GenericAlias expects a type as the first argument");
-        }
-        return of(origin, args[1]);
+        // `setup_ga` keeps whatever it is handed: `GenericAlias(TypeAliasType, ...)` is how a PEP 695
+        // alias over a type parameter pickles itself back.
+        return ofValue(args[0], args[1]);
     }
 
     /**
