@@ -8014,3 +8014,15 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     code 对象逐字段相等（常量池差异）。
   - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
 
+- M6-r 切片 35（第 17 簇收尾：TextIOWrapper 待写缓冲，2026-12-04）：
+  - `_textiowrapper_write_impl` 的 `pending_bytes` 落到文本层：编码后的字节先攒在
+    `pendingOctets`，达到 `_CHUNK_SIZE`、行缓冲遇到 `\n`/`\r`、`write_through`，或
+    flush/close/tell/seek/read/readline 时才交给 buffer；一次写满一个 chunk 时先把旧
+    pending 刷出，buffer 的 `write` 再回调本流（issue 119506）时新字节排在后面。
+  - `flush` 行无论读/写方向都先刷 pending（`w+` 的 flush 不再漏字节）；`seek` 与
+    `_PyFile_Flush` 一致先刷；`__init__` 重装时丢掉旧 pending（参考 `Py_CLEAR`）。
+  - 度量：`test_io` 43F/25E → **41F/24E/20S**。余下全部是约定硬墙：析构/弱引用/
+    `ResourceWarning`/`sizeof` 约 35、增量编解码器适配 7、重入 detach 5、`_pyio` 自身 2、
+    关闭期创建 2。
+  - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
+

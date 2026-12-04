@@ -1614,12 +1614,18 @@ class InputStreamTest {
         assertThat(sink.toByteArray()).isEmpty();
 
         Slots.call(Slots.getAttr(stream, "write"), new PyObject[] {PyStr.of("b")}, null);
-        assertThat(asked).containsExactly("readable", "writable", "seekable", "write", "flush", "write");
+        // `b` stays in the text layer until a flush: the reference's pending bytes are handed to the
+        // buffer only at a chunk boundary, a newline on a line-buffered stream, or a flush.
+        assertThat(asked).containsExactly("readable", "writable", "seekable", "write", "flush");
 
         reinit(stream, layer, PyNone.INSTANCE, PyNone.INSTANCE, PyNone.INSTANCE, PyInt.of(0), PyStr.of("1"));
         Slots.call(Slots.getAttr(stream, "write"), new PyObject[] {PyStr.of("c\n")}, null);
-        assertThat(asked).containsExactly("readable", "writable", "seekable", "write", "flush", "write", "readable", "writable", "seekable", "write");
-        assertThat(written.get(2)).isEqualTo(new byte[] {'c', '\n'});
+        assertThat(asked).containsExactly(
+                "readable", "writable", "seekable", "write", "flush",
+                "readable", "writable", "seekable", "write");
+        // The rebuild drops the `b` the old buffer never saw, so the two accepted writes are `a\n` and
+        // `c\n`.
+        assertThat(written.get(1)).isEqualTo(new byte[] {'c', '\n'});
     }
 
     /**
@@ -1637,6 +1643,8 @@ class InputStreamTest {
                 new PyStream("<stdout>", new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8), 1, null, "backslashreplace", false);
         reinit(armed, layer(false, true, true, 0, null, atStart, new ArrayList<>()), PyStr.of("utf-16"));
         Slots.call(Slots.getAttr(armed, "write"), new PyObject[] {PyStr.of("hi")}, null);
+        // The mark and the units are pending until the stream is flushed.
+        Slots.call(Slots.getAttr(armed, "flush"), new PyObject[0], null);
         assertThat(atStart.get(0)).isEqualTo(new byte[] {(byte) 0xff, (byte) 0xfe, 'h', 0, 'i', 0});
 
         List<byte[]> later = new ArrayList<>();
@@ -1644,6 +1652,7 @@ class InputStreamTest {
                 new PyStream("<stdout>", new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8), 1, null, "backslashreplace", false);
         reinit(unarmed, layer(false, true, true, 5, null, later, new ArrayList<>()), PyStr.of("utf-16"));
         Slots.call(Slots.getAttr(unarmed, "write"), new PyObject[] {PyStr.of("hi")}, null);
+        Slots.call(Slots.getAttr(unarmed, "flush"), new PyObject[0], null);
         assertThat(later.get(0)).isEqualTo(new byte[] {'h', 0, 'i', 0});
     }
 }

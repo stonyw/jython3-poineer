@@ -201,6 +201,9 @@ public final class PyStream extends PyIterator {
     /** {@code self->line_buffering} and {@code self->write_through}: what the two rows report. */
     private boolean lineBuffered;
     private boolean writeThrough;
+    private static final byte[] EMPTY_OCTETS = new byte[0];
+    /** Octets encoded but not yet handed to the buffer: {@code pending_bytes} in the reference. */
+    private byte[] pendingOctets = EMPTY_OCTETS;
 
     /** {@code self->finalizing}: the {@code T_BOOL} member a program may write. */
     private boolean finalizing;
@@ -542,14 +545,39 @@ public final class PyStream extends PyIterator {
             return;
         }
         byte[] octets = Encoder.encode(text, encoderName(), errors).getValue();
-        if (octets.length != 0) {
-            Slots.call(
-                    Slots.getAttr(attached(), "write"), new PyObject[] {PyBytes.of(octets)}, null);
+        // A chunk as large as the internal buffer is written out first, so the text layer never holds
+        // more than one chunk; a buffer `write` may itself call back into this stream (issue 119506),
+        // and that callback's bytes must not be reordered behind the chunk being written.
+        if (octets.length >= chunkSize) {
+            while (pendingOctets.length > 0) {
+                flushPendingOctets();
+            }
         }
-        encoderAtStart = false;
-        if (lineBuffered && (text.indexOf('\n') >= 0 || text.indexOf('\r') >= 0)) {
-            askBuffer("flush", new PyObject[0]);
+        if (octets.length > 0) {
+            byte[] joined = new byte[pendingOctets.length + octets.length];
+            System.arraycopy(pendingOctets, 0, joined, 0, pendingOctets.length);
+            System.arraycopy(octets, 0, joined, pendingOctets.length, octets.length);
+            pendingOctets = joined;
+            encoderAtStart = false;
         }
+        boolean needFlush = lineBuffered && (text.indexOf('\n') >= 0 || text.indexOf('\r') >= 0);
+        if (pendingOctets.length >= chunkSize || needFlush || writeThrough) {
+            flushPendingOctets();
+            if (needFlush) {
+                askBuffer("flush", new PyObject[0]);
+            }
+        }
+    }
+
+    /** Hands the bytes the text layer has been holding to the buffer, and holds none afterwards. */
+    private void flushPendingOctets() {
+        if (pendingOctets.length == 0) {
+            return;
+        }
+        byte[] accepted = pendingOctets;
+        pendingOctets = EMPTY_OCTETS;
+        Slots.call(
+                Slots.getAttr(attached(), "write"), new PyObject[] {PyBytes.of(accepted)}, null);
     }
 
     /** Which codec the writer asks for, which is where {@code utf-16}'s and {@code utf-8-sig}'s marks live. */
@@ -597,6 +625,7 @@ public final class PyStream extends PyIterator {
             return;
         }
         if (buffer != null) {
+            flushPendingOctets();
             askBuffer("flush", new PyObject[0]);
         } else if (out != null) {
             try {
@@ -857,6 +886,9 @@ public final class PyStream extends PyIterator {
     /** A cleared stream's fields, all but the ones {@code __init__} itself is about to assign. */
     private void clearState() {
         chunkSize = 8192;
+        // `_io_TextIOWrapper___init___impl` drops the bytes it was holding: they belonged to the buffer
+        // it is replacing, and a rebuilt stream starts with none.
+        pendingOctets = EMPTY_OCTETS;
         pending = "";
         pendingUsed = 0;
         chunkInputLength = 0;
@@ -1110,6 +1142,7 @@ public final class PyStream extends PyIterator {
      */
     private PyObject read(long wanted) {
         checkReadable();
+        flushPendingOctets();
         if (wanted < 0) {
             PyObject all = askBuffer("read", new PyObject[0]);
             if (all == PyNone.INSTANCE) {
@@ -1195,6 +1228,7 @@ public final class PyStream extends PyIterator {
      */
     private String readlineText(long limit) {
         checkReadable();
+        flushPendingOctets();
         StringBuilder line = new StringBuilder();
         long chunked = 0;
         while (true) {
@@ -1686,6 +1720,7 @@ public final class PyStream extends PyIterator {
         if (!telling) {
             throw Slots.osError("telling position disabled by next() call");
         }
+        flushPendingOctets();
         long position = Numbers.cLong(askBuffer("tell", new PyObject[0]));
         if (!chunkMapValid) {
             return PyInt.of(position - carried.length);
@@ -1778,8 +1813,9 @@ public final class PyStream extends PyIterator {
         if (whence == 2 && cookie != 0) {
             throw Slots.unsupportedOperation("can't do nonzero end-relative seeks");
         }
-        // A writing stream's text has already reached the buffer, so positioning only has to move the
-        // layer below; the two relative forms are the zero-offset ones the book allows.
+        // `_io_TextIOWrapper_seek_impl` flushes this object first (`_PyFile_Flush`), so the bytes the
+        // text layer still holds reach the buffer before the position below moves.
+        flushPendingOctets();
         askBuffer(
                 "seek",
                 whence == 0
@@ -1852,6 +1888,9 @@ public final class PyStream extends PyIterator {
                 PyStream stream = (PyStream) self;
                 stream.checkAttached();
                 stream.checkOpen();
+                // The text layer's own bytes go out first, whichever direction the stream reports: a
+                // `w+` stream reads and writes, and a flush must still not leave them behind.
+                stream.flushPendingOctets();
                 if (stream.reading()) {
                     stream.askBuffer("flush", new PyObject[0]);
                 } else {
