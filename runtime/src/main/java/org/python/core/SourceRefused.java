@@ -29,6 +29,15 @@ public class SourceRefused extends RuntimeException {
     private final String text;
     private final long endLineno;
     private final long endOffset;
+    /**
+     * The whole source the refusal came from, when the caller has it.
+     *
+     * <p>{@code traceback} reads {@code SyntaxError._metadata} as {@code (line, offset, source)} and
+     * scans the source for a misspelled keyword. Only the source matters here: a refusal carries the
+     * one line it points at, which is not enough to recompile a guess and check it, so the whole text
+     * goes along and line {@code 0} means "scan from the top".
+     */
+    private String metadataSource;
 
     public SourceRefused(
             String report,
@@ -57,6 +66,12 @@ public class SourceRefused extends RuntimeException {
         return report;
     }
 
+    /** Attaches the source the {@code SyntaxError._metadata} hint scans; see {@link #metadataSource}. */
+    public SourceRefused withMetadataSource(String source) {
+        this.metadataSource = source;
+        return this;
+    }
+
     /**
      * The Python exception this refusal is, ready to be raised.
      *
@@ -66,6 +81,10 @@ public class SourceRefused extends RuntimeException {
      * which is what {@code e.args} answers to the tests.
      */
     public PyRaise python() {
+        return PyRaise.of(exception());
+    }
+
+    private PyBaseException exception() {
         PyType type =
                 switch (errorType == null ? "" : errorType) {
                     case "IndentationError" -> ExceptionTypes.INDENTATION_ERROR;
@@ -89,7 +108,7 @@ public class SourceRefused extends RuntimeException {
             // `msg` is a field CPython fills on every SyntaxError, position or not; a refusal without
             // one — a NUL in the source — still answers `e.msg`.
             failure.writeMemberField("msg", PyStr.of(sentence));
-            return PyRaise.of(failure);
+            return failure;
         }
         PyObject[] info = {
             fileName == null ? PyNone.INSTANCE : PyStr.of(fileName),
@@ -108,7 +127,13 @@ public class SourceRefused extends RuntimeException {
         failure.writeMemberField("text", info[3]);
         failure.writeMemberField("end_lineno", info[4]);
         failure.writeMemberField("end_offset", info[5]);
-        return PyRaise.of(failure);
+        if (metadataSource != null) {
+            // The traceback printer turns this into "Did you mean 'kw'?" by scanning the source and
+            // only accepting a candidate whose rewritten statement compiles.
+            failure.writeMemberField("_metadata",
+                    PyTuple.of(PyInt.of(0), info[2], PyStr.of(metadataSource)));
+        }
+        return failure;
     }
 
     private static PyObject number(long value) {

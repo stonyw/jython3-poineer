@@ -7865,3 +7865,16 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `test_pyexpat` 15 块（buffer_text 分块/放大上限/外部 DTD/声明种类顺序，未动）。
   - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
 
+- M6-r 切片 27（第 4 簇：`SyntaxError` 关键字拼写建议，2026-12-04）：
+  - 前端拒绝时把完整源码带进 `SourceRefused`，`python()` 在 `SyntaxError` 上写
+    `_metadata = (0, offset, source)`（第 0 行表示“从头扫描”）。`Lib/traceback.py` 的
+    `_find_keyword_typos` 正是读这个属性：它把源码按行切出到错误行、逐个数 NAME、用
+    `_suggestions` 找最近关键字，并只在“把该词换掉后能编译”时才接受建议。
+  - 顶层（未被捕获）的语法错误由 `TracebackReport.syntax()` 打印：有 `_metadata` 时向
+    `traceback.format_exception_only` 取增强后的句子，仅当结果真的含 `Did you mean ` 才替换，
+    因此除“新增一句建议”外，文件/行/插入符等既有输出逐字节不变。
+  - 度量：`test_traceback` 51F/92E → **7F/92E**（`test_keyword_suggestions_from_file` 与
+    `_from_command_string` 各 22 条 FAIL 清零，计 44 块）；`test_syntax` 仍为 1 个 doctest
+    （其期望本就与参考打印格式不同，未改动），`test_exceptions` 30 块未变。
+  - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
+

@@ -77,9 +77,9 @@ public final class Native314SourceCompiler implements SourceCompiler {
                     source, fileName, mode, flags, Math.max(optimize, 0), featureVersion,
                     fileInput);
         } catch (ParseError error) {
-            throw Native314AstParser.refuse(error);
+            throw Native314AstParser.refuse(error, source);
         }
-        return codeOf(root, fileName, flags, optimize);
+        return codeOf(root, fileName, flags, optimize, source);
     }
 
     @Override
@@ -142,7 +142,7 @@ public final class Native314SourceCompiler implements SourceCompiler {
             int featureVersion) {
         checkMode(mode, fileName);
         checkFeatureVersion(featureVersion, fileName);
-        return codeOf(TreeSource.compile(tree, fileName, mode), fileName, flags, optimize);
+        return codeOf(TreeSource.compile(tree, fileName, mode), fileName, flags, optimize, null);
     }
 
     @Override
@@ -165,7 +165,7 @@ public final class Native314SourceCompiler implements SourceCompiler {
         try {
             root = Native314AstParser.parseTree(source, fileName, mode);
         } catch (ParseError error) {
-            throw Native314AstParser.refuse(error);
+            throw Native314AstParser.refuse(error, source);
         }
         try {
             // Building the table is where the reference's second wave of syntax errors comes from
@@ -173,7 +173,7 @@ public final class Native314SourceCompiler implements SourceCompiler {
             // parser's.
             return Symtable.build(root, fileName).text();
         } catch (ParseError error) {
-            throw Native314AstParser.refuse(error);
+            throw Native314AstParser.refuse(error, source);
         }
     }
 
@@ -189,11 +189,11 @@ public final class Native314SourceCompiler implements SourceCompiler {
      * {@code SyntaxError}s are also {@code ParseError}, while its remaining {@link CompileError}s are
      * the constructs it still refuses.
      */
-    private static PyCode codeOf(Ast root, String fileName, int flags, int optimize) {
+    private static PyCode codeOf(Ast root, String fileName, int flags, int optimize, String source) {
         try {
             return Compiler.compile(root, fileName, null, flags, Math.max(optimize, 0));
         } catch (ParseError error) {
-            throw Native314AstParser.refuse(error);
+            throw Native314AstParser.refuse(error, source);
         } catch (CompileError error) {
             // A construct the generator does not compile yet is not a syntax error the reference
             // interpreter would raise; the except*-exit refusal is.

@@ -545,6 +545,14 @@ public final class Native314AstParser implements AstParser {
                 encoding ? SourceRefused.ABSENT : error.endOffset());
     }
 
+    /**
+     * The same refusal with the source attached, so the traceback printer can offer a keyword spelling
+     * for it. Callers that only have a tree or a single line pass the {@link #refuse(ParseError)} form.
+     */
+    static SourceRefused refuse(ParseError error, String source) {
+        return refuse(error).withMetadataSource(source);
+    }
+
     private static SourceRefused refused(String type, String message, String fileName) {
         return new SourceRefused(type + ": " + message, type, message, fileName,
                 SourceRefused.ABSENT, SourceRefused.ABSENT, null,

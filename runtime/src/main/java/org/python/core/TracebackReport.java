@@ -725,12 +725,53 @@ public final class TracebackReport {
 
         String detail =
                 absent(message) || !Slots.truth(message) ? "<no detail available>" : stated(message);
+        if (value.memberField("_metadata") != null && message instanceof PyStr) {
+            detail = keywordSuggested(value, detail);
+        }
         return out.append(typeName(value.exceptionType()))
                 .append(": ")
                 .append(detail)
                 .append(suffix)
                 .append('\n')
                 .toString();
+    }
+
+    /**
+     * The message with the traceback printer's keyword spelling, when it finds one.
+     *
+     * <p>{@code SyntaxError._metadata} is what {@code Lib/traceback.py}'s {@code _find_keyword_typos}
+     * scans: it tokenizes the source, offers the closest keyword for a misspelled name, and keeps a
+     * candidate only when rewriting the statement makes it compile. Reproducing that here would mean a
+     * second tokenizer in the runtime, so the printer is asked instead and the answer is only used when
+     * it actually changed the sentence — a value a caller built by hand keeps its own message.
+     */
+    private static String keywordSuggested(PyBaseException value, String detail) {
+        try {
+            PyObject formatExceptionOnly =
+                    Slots.getAttr(PyRuntime.importModule("traceback"), "format_exception_only");
+            PyObject lines = Slots.call(formatExceptionOnly,
+                    new PyObject[] {value.exceptionType(), value}, null);
+            String formatted = "";
+            PyIterator iterator = (PyIterator) Slots.getIter(lines);
+            for (PyObject line; (line = iterator.nextOrNull()) != null; ) {
+                if (line instanceof PyStr text) {
+                    formatted = text.getValue();
+                }
+            }
+            while (formatted.endsWith("\n")) {
+                formatted = formatted.substring(0, formatted.length() - 1);
+            }
+            int lastLine = formatted.lastIndexOf('\n');
+            String sentence = lastLine < 0 ? formatted : formatted.substring(lastLine + 1);
+            String prefix = typeName(value.exceptionType()) + ": ";
+            if (!sentence.startsWith(prefix)) {
+                return detail;
+            }
+            sentence = sentence.substring(prefix.length());
+            return sentence.isBlank() ? detail : sentence;
+        } catch (RuntimeException failure) {
+            return detail;
+        }
     }
 
     /** Whether a member holds nothing: never filled, deleted, or {@code None}. */
