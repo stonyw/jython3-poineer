@@ -405,7 +405,17 @@ final class PosixModule {
                                 "sendfile() flags other than 0 are not implemented by"
                                         + " this runtime");
                     }
-                    if (!SocketModule.owns(out) || !Fds.isFile(in) || (!fromCurrent && offset < 0)) {
+                    if (!SocketModule.owns(out)) {
+                        // macOS sendfile(2) only writes to sockets. The reference reports ENOTSOCK,
+                        // which is exactly what `pathlib` and `shutil` probe for before falling back
+                        // to a plain copy.
+                        throw PyRaise.of(PyOSError.create(
+                                ExceptionTypes.OS_ERROR,
+                                new PyObject[] {
+                                    PyInt.of(38), PyStr.of("Socket operation on non-socket")
+                                }));
+                    }
+                    if (!Fds.isFile(in) || (!fromCurrent && offset < 0)) {
                         // sendfile(2) refuses a descriptor pair it cannot copy between (a pipe, a
                         // character device, a negative offset) with EINVAL rather than guessing.
                         throw PyRaise.of(PyOSError.create(
@@ -870,24 +880,32 @@ final class PosixModule {
                         + "Split a path into (drive, root, tail); the drive is always empty here.",
                 (args, kwNames) -> {
                     Arguments.exactlyOne("_path_splitroot_ex", args, kwNames);
-                    FsPath path = fsPath(args[0], "_path_splitroot_ex", false);
-                    String text = path.text();
-                    String root;
-                    String tail;
+                    // Pure string surgery: unlike the syscall wrappers this accepts every code
+                    // point, surrogates included, exactly as the reference helper does.
+                    PyObject value = Open.fspath(args[0]);
+                    boolean bytes = value instanceof PyBytes;
+                    String text = bytes
+                            ? new String(((PyBytes) value).getValue(), StandardCharsets.ISO_8859_1)
+                            : ((PyStr) value).getValue();
+                    int rootLength;
                     if (!text.startsWith("/")) {
-                        root = "";
-                        tail = text;
+                        rootLength = 0;
                     } else if (text.startsWith("//") && !text.startsWith("///")) {
-                        root = "//";
-                        tail = text.substring(2);
+                        rootLength = 2;
                     } else {
-                        root = "/";
-                        tail = text.substring(1);
+                        rootLength = 1;
+                    }
+                    String root = text.substring(0, rootLength);
+                    String tail = text.substring(rootLength);
+                    if (bytes) {
+                        byte[] raw = ((PyBytes) value).getValue();
+                        return PyTuple.of(
+                                PyBytes.of(new byte[0]),
+                                PyBytes.of(Arrays.copyOf(raw, rootLength)),
+                                PyBytes.of(Arrays.copyOfRange(raw, rootLength, raw.length)));
                     }
                     return PyTuple.of(
-                            rootPath("", path.bytes()),
-                            rootPath(root, path.bytes()),
-                            rootPath(tail, path.bytes()));
+                            rootPath("", false), rootPath(root, false), rootPath(tail, false));
                 }));
         module.set("_path_normpath", function(
                 "_path_normpath",
@@ -1257,7 +1275,9 @@ final class PosixModule {
                         atime = seconds(pair[0]);
                         mtime = seconds(pair[1]);
                     } else {
-                        FileTime now = FileTime.fromMillis(System.currentTimeMillis());
+                        // Keep the nanosecond precision a real `utime(path, None)` leaves behind;
+                        // a millisecond clock can land before the value it is replacing.
+                        FileTime now = FileTime.from(java.time.Instant.now());
                         atime = now;
                         mtime = now;
                     }
@@ -1728,7 +1748,7 @@ final class PosixModule {
      * <p>The setuid, setgid and sticky bits have no counterpart here and are dropped: a JVM cannot set
      * them, and {@code chmod} is only ever asked for the rwx triad by the standard library.
      */
-    private static Set<PosixFilePermission> permissions(int mode) {
+    static Set<PosixFilePermission> permissions(int mode) {
         EnumSet<PosixFilePermission> perms = EnumSet.noneOf(PosixFilePermission.class);
         PosixFilePermission[] order = {
             PosixFilePermission.OWNER_READ,
@@ -1756,7 +1776,7 @@ final class PosixModule {
      * bits that vanished are the process's own mask. Doing it this way costs no external command and
      * is as accurate as the file system is, and the probe directory is removed again.
      */
-    private static synchronized int umaskValue() {
+    static synchronized int umaskValue() {
         if (umask < 0) {
             umask = measureUmask();
         }

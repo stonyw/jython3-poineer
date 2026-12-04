@@ -243,6 +243,14 @@ final class Fds {
         }
         if (create && !java.nio.file.Files.exists(path)) {
             java.nio.file.Files.createFile(path);
+            // `open(2)` asks for 0666 and lets the kernel's mask trim it. The JVM's mask is fixed,
+            // so the interpreter's own `os.umask` value is applied here instead.
+            try {
+                java.nio.file.Files.setPosixFilePermissions(
+                        path, PosixModule.permissions(0666 & ~PosixModule.umaskValue() & 0777));
+            } catch (UnsupportedOperationException noModes) {
+                // A file system without POSIX modes keeps the permissions it created with.
+            }
         }
         boolean writable = write || append;
         if (!writable && java.nio.file.Files.isDirectory(path)) {

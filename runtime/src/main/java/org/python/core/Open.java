@@ -480,7 +480,19 @@ final class Open {
             if (parsed.creating && new File(resolved).exists()) {
                 throw osFailure(ExceptionTypes.FILE_EXISTS_ERROR, 17, "File exists", path);
             }
+            boolean existed = new File(resolved).exists();
             RandomAccessFile file = Gil.blockingIO(() -> new RandomAccessFile(resolved, "rw"));
+            if (!existed) {
+                // The kernel would have asked for 0666 and applied the process mask. The mask the
+                // interpreter was told about may differ from the JVM's, so apply it here.
+                try {
+                    java.nio.file.Files.setPosixFilePermissions(
+                            java.nio.file.Paths.get(resolved),
+                            PosixModule.permissions(0666 & ~PosixModule.umaskValue() & 0777));
+                } catch (IOException | UnsupportedOperationException noModes) {
+                    // Without POSIX modes the file keeps the permissions it was created with.
+                }
+            }
             try {
                 if (parsed.writing) {
                     file.setLength(0);

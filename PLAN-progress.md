@@ -7939,3 +7939,17 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `test_tstring` 经清理 `tempcwd` 残留后实测 **OK**。
   - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
 
+- M6-r 切片 31（第 18 簇：文件系统 I/O，2026-12-04）：
+  - `os.sendfile` 对非 socket 的 `out_fd` 按参考报 `ENOTSOCK`（此前误报 `EINVAL`），
+    `pathlib`/`shutil` 的回退探测才会生效；`pathlib` 的复制测试不再中断。
+  - `posix._path_splitroot_ex` 不再把路径编码为 UTF-8：按参考直接做字符串切分，代理项
+    （surrogateescape）路径可用；bytes 路径直接切字节。`Path.is_junction()`/`Path.info`
+    等恢复。
+  - `os.utime(path, None)` 改用 `Instant.now()` 的纳秒精度，`Path.touch()` 的 mtime
+    不再回退到同一毫秒内的旧值。
+  - 新建文件（`open()`/`io.open()`）按模拟的 `os.umask` 设置 `0666 & ~umask` 权限，
+    `Path.open('wb')` 的 mode 与参考一致。
+  - 度量：`test_pathlib` 6F/29E → **OK（412 skipped）**；`test_glob` OK；`test_os` 2F/1E、
+    `test_shutil` 8E、`test_posix` 19F 基本为 C API/`dir_fd`/沙箱删除语义。
+  - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
+
