@@ -601,3 +601,18 @@ M6-j 把 M2 的三条残差按「先补能直接观察到的面」收口，每�
   切片 3 按 `invalid_fstring_replacement_field` 补齐空表达式/嵌套格式说明/`=` 调试/转换符诊断，
   并实现 compile-only 的括号不匹配、`verify_identifier`、`\{`/`\}` 与未知转义 `SyntaxWarning`、
   字节串拼接与星号表达式文案。剩下的标识符 XID 边角差异归入 `test_issue31592` 的环境偏差。
+
+### 3.19 M6-r 切片 36：`OrderedDict` 余量（2026-12-04）
+
+`_collections.OrderedDict` 落地后，`test_ordered_dict` 余 25F 全部是 C 结构或终结器行为：
+
+- **引用计数/GC**：`test_highly_nested_subclass` 5、`test_reference_loop` 4、
+  `test_free_after_iterating` 4——需要确定性终结与 `sys.getrefcount` 语义。
+- **精确 `sizeof`**：`test_sizeof`/`test_sizeof_exact` 4——参考按 `od_fast_nodes`、键表与链表节点
+  逐项计字节，本实现是 `LinkedHashMap` + slot 列表，布局不同。
+- **`od_fast_nodes` 哈希缓存**：`test_issue24347` 2——参考用哈希缓存定位节点，随机哈希碰撞时
+  会读错节点并抛 `KeyError`；本实现每次按键查找，不会复现该怪癖。
+- **绕过方法直接操作 `dict`**：`test_dict_delitem`/`test_dict_pop`/`test_dict_popitem` 6——参考的
+  链表与字典是两套结构，`dict.__delitem__(od, k)` 只删字典留下死链，随后 `repr`/迭代抛
+  `KeyError`；本实现单一结构，不会产生这种“半个对象”。
+

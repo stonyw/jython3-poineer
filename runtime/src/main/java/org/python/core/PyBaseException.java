@@ -487,7 +487,8 @@ public class PyBaseException extends PyObject {
         if (value == null) {
             throw Slots.typeError("__hash__ method should return an integer");
         }
-        return value.longValue();
+        // `slot_tp_hash` turns -1 into -2: -1 is the C API's error sentinel, never a real hash.
+        return PyHash.avoidMinusOne(value.longValue());
     }
 
     // --- container protocol --------------------------------------------------------------

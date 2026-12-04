@@ -2981,7 +2981,8 @@ public class PyType extends PyObject {
         }
         PyObject answer = Slots.call(declared, new PyObject[] {this}, null);
         if (answer instanceof PyInt number) {
-            return number.getValue().longValue();
+            // `slot_tp_hash` turns -1 into -2: -1 is the C API's error sentinel, never a real hash.
+            return PyHash.avoidMinusOne(number.getValue().longValue());
         }
         if (answer instanceof PyBool flag) {
             return flag.getValue() ? 1 : 0;

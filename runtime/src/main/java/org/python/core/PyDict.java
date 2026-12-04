@@ -72,6 +72,15 @@ public final class PyDict extends PyObject {
      */
     private final IdentityHashMap<PyObject, Integer> positions = new IdentityHashMap<>();
 
+    /**
+     * {@code od_state}: bumped whenever an {@code OrderedDict}'s links change.
+     *
+     * <p>A plain {@code dict} never reads it. The cursor and the comparisons of an ordered dictionary do,
+     * because CPython refuses a walk whose table moved even when the number of entries did not change —
+     * {@code move_to_end} is the case a size guard cannot see.
+     */
+    private long orderedState;
+
     private PyDict(Map<PyObject, PyObject> items) {
         super(PyType.DICT);
         this.items = items;
@@ -132,6 +141,7 @@ public final class PyDict extends PyObject {
             if (previous == null) {
                 positions.put(key, slots.size());
                 slots.add(new PyObject[] {key, value});
+                orderedState++;
                 if (inlineOwner != null && key instanceof PyStr name) {
                     inlineOwner.noteNewAttribute(name.getValue());
                 }
@@ -170,6 +180,7 @@ public final class PyDict extends PyObject {
                     positions.remove(slots.get(at)[0]);
                     slots.set(at, null);
                 }
+                orderedState++;
             }
             return removed;
         } catch (PyRaise refusal) {
@@ -210,6 +221,77 @@ public final class PyDict extends PyObject {
         items.clear();
         slots.clear();
         positions.clear();
+        orderedState++;
+    }
+
+    /** {@code od_state}: read by the ordered dictionary's cursor and comparisons. */
+    long orderedState() {
+        return orderedState;
+    }
+
+    /**
+     * {@code od.move_to_end(key, last=True)}: the entry moves to the end (or the front) of the insertion
+     * order, and the state advances whether or not it was already there.
+     */
+    void moveToEnd(PyObject key, boolean last) {
+        hashKey(key);
+        PyObject value;
+        try {
+            value = items.get(key);
+        } catch (PyRaise refusal) {
+            throw unhashable(key, refusal);
+        }
+        if (value == null) {
+            throw Slots.keyError(key);
+        }
+        if (last) {
+            items.remove(key);
+            items.put(key, value);
+        } else {
+            Map<PyObject, PyObject> reordered = new LinkedHashMap<>();
+            reordered.put(key, value);
+            for (Map.Entry<PyObject, PyObject> entry : items.entrySet()) {
+                if (entry.getKey() != key) {
+                    reordered.put(entry.getKey(), entry.getValue());
+                }
+            }
+            items.clear();
+            items.putAll(reordered);
+        }
+        rebuildSlots();
+        orderedState++;
+    }
+
+    /**
+     * {@code od.popitem(last)}: the last (or first) pair, removed and answered.
+     *
+     * @return the pair, or null when there is nothing to pop
+     */
+    PyObject[] popItem(boolean last) {
+        if (items.isEmpty()) {
+            return null;
+        }
+        PyObject key = null;
+        PyObject value = null;
+        for (Map.Entry<PyObject, PyObject> entry : items.entrySet()) {
+            key = entry.getKey();
+            value = entry.getValue();
+            if (!last) {
+                break;
+            }
+        }
+        remove(key);
+        return new PyObject[] {key, value};
+    }
+
+    /** Rebuilds the slot array in the map's current order, which a move or a rebuild has rearranged. */
+    private void rebuildSlots() {
+        slots.clear();
+        positions.clear();
+        for (Map.Entry<PyObject, PyObject> entry : items.entrySet()) {
+            positions.put(entry.getKey(), slots.size());
+            slots.add(new PyObject[] {entry.getKey(), entry.getValue()});
+        }
     }
 
     public Map<PyObject, PyObject> getItems() {
@@ -350,7 +432,25 @@ public final class PyDict extends PyObject {
         // dictionary it holds, so `{'a': 1} == D(a=1)` answers too.
         PyObject compared = other instanceof PyMappingProxy window ? window.held() : other;
         PyDict d = bodyOf(compared);
-        return d != null && items.equals(d.items);
+        if (d == null) {
+            return false;
+        }
+        if (items.size() != d.items.size()) {
+            return false;
+        }
+        // `dict_equal` walks this table by index and looks each key up in the other dict, so a key's
+        // `__eq__` may delete entries on either side without the comparison raising. The snapshot keeps
+        // the Java iterator from seeing that as concurrent modification.
+        for (Map.Entry<PyObject, PyObject> entry : new ArrayList<>(items.entrySet())) {
+            PyObject value = d.items.get(entry.getKey());
+            if (value == null) {
+                return false;
+            }
+            if (!Slots.compareTrue(CompareOp.EQ, entry.getValue(), value)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** Mutable, therefore unhashable; {@link #hashCode()} inherits the same refusal. */

@@ -533,7 +533,7 @@
 | 177 | `test.test_mailbox` | FAILED | 378 | 4 | 0 | 5 |
 | 178 | `test.test_math` | FAILED | 89 | 52 | 0 | 0 |
 | 179 | `test.test_math_property` | OK | 2 | 0 | 0 | 2 |
-| 180 | `test.test_memoryio` | FAILED | 188 | 18 | 44 | 2 |
+| 180 | `test.test_memoryio` | FAILED | 188 | 18 | 31 | 2 |
 | 181 | `test.test_memoryview` | FAILED | 171 | 0 | 20 | 20 |
 | 182 | `test.test_metaclass` | OK | 1 | 0 | 0 | 0 |
 | 183 | `test.test_mimetypes` | OK | 46 | 0 | 0 | 3 |
@@ -555,7 +555,7 @@
 | 199 | `test.test_operator` | OK | 112 | 0 | 0 | 0 |
 | 200 | `test.test_optimizer` | OK | 6 | 0 | 0 | 1 |
 | 201 | `test.test_optparse` | FAILED | 154 | 0 | 1 | 1 |
-| 202 | `test.test_ordered_dict` | FAILED | 299 | 27 | 54 | 0 |
+| 202 | `test.test_ordered_dict` | FAILED | 299 | 25 | 0 | 0 |
 | 203 | `test.test_os` | FAILED | 385 | 2 | 1 | 176 |
 | 204 | `test.test_osx_env` | OK | 1 | 0 | 0 | 0 |
 | 205 | `test.test_pathlib` | FAILED | 1369 | 5 | 22 | 412 |

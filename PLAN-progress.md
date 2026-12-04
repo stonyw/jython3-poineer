@@ -8026,3 +8026,22 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     关闭期创建 2。
   - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
 
+- M6-r 切片 36（第 13 簇：`collections.OrderedDict` 与哈希哨兵，2026-12-04）：
+  - `_collections.OrderedDict` 由运行时提供：类写在 `dict` 上，条目仍由 `PyDict` 的
+    `LinkedHashMap` 保序，补上参考实现多出来的部分——`od_state` 计数（`put` 新键、
+    `delete`、`clear`、`move_to_end` 自增）、按状态拒绝的 `odict_iterator`、
+    顺序敏感的 `__eq__`/`__ne__`（先 `dict` 相等再逐键对位，键比较后复查双方状态）、
+    `move_to_end`、`popitem`、`pop`、`setdefault`、`fromkeys`、`copy`、`__or__`/
+    `__ror__`/`__ior__`、`__reduce__`（状态取 `object.__getstate__`，含 `__slots__`）
+    与 `__repr__`。`keys`/`values`/`items` 沿用 dict 视图，其游标可 pickle。
+  - 用户 `__hash__` 返回 `-1` 时按 CPython `slot_tp_hash` 记成 `-2`（`PyInstance`、
+    `PyBaseException`、`PyWeakRefSubclass`、`PyType`），避免 `-1` 被内部当成错误哨兵；
+    `PyDict.eq` 改为按快照逐键查对方，键的 `__eq__` 删改任一方时不再抛 Java
+    `ConcurrentModificationException`。
+  - 度量：`test_ordered_dict` 21F/48E → **25F（0E）**。余量全部登记为硬墙：GC/引用计数
+    （`highly_nested_subclass` 5、`reference_loop` 4、`free_after_iterating` 4）、
+    C 结构精确 `sizeof` 4、`od_fast_nodes` 哈希缓存怪癖（issue24347）2、绕过
+    OrderedDict 方法直接 `dict.__delitem__`/`pop`/`popitem` 造成的链表损坏语义 6。
+    `test_collections` 9、`test_pickle` 29、`test_memoryio` 49、`test_dict` 3 与切片前持平。
+  - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
+

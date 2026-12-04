@@ -21,6 +21,20 @@ final class CollectionsModule {
     private CollectionsModule() {
     }
 
+    /** The type `collections.OrderedDict` is bound to, kept for the order-sensitive comparisons. */
+    private static PyType orderedKind;
+
+    /** {@code odict_iterator}: the cursor an ordered dictionary hands out. */
+    private static final PyType ORDERED_ITERATOR = PyType.builtin("odict_iterator").withoutNew();
+
+    /** The two rows the cursor answers: itself as its own iterator, and the next key. */
+    private static final Members ORDERED_BOOK = Members.of(ORDERED_ITERATOR)
+            .addNoArgument("__iter__", "Return the iterator itself.", self -> self)
+            .addNoArgument(
+                    "__next__",
+                    "Return the next key from the ordered dictionary.",
+                    self -> ((OrderedCursor) self).stepped());
+
     static PyModule newModule() {
         PyModule module = new PyModule("_collections");
         PyRuntime.markBuiltIn(module, "_collections");
@@ -30,7 +44,393 @@ final class CollectionsModule {
         module.set("_deque_iterator", PyType.DEQUE_ITERATOR);
         module.set("_deque_reverse_iterator", PyType.DEQUE_REVERSE_ITERATOR);
         module.set("defaultdict", defaultDictType());
+        module.set("OrderedDict", orderedDictType());
         return module;
+    }
+
+    /**
+     * {@code collections.OrderedDict}: {@code dict} whose comparisons also look at the insertion order.
+     *
+     * <p>The entries live in {@link PyDict}, which already keeps insertion order for every dictionary, so
+     * this class only adds what the reference implements past that: the order-sensitive equality, the two
+     * moves that rearrange the links, the cursor that notices a move, and the copy that refuses one made
+     * from inside a key's {@code __eq__}.
+     *
+     * <p>{@code keys}, {@code values} and {@code items} stay the dictionary's own views. They read in
+     * insertion order and their cursors can be pickled, which is all the reference's {@code odict_*} views
+     * differ by that a program can observe without reading a type name.
+     */
+    private static PyClass orderedDictType() {
+        PyDict namespace = PyDict.empty();
+        namespace.put(PyStr.interned("__module__"), PyStr.of("collections"));
+        namespace.put(PyStr.interned("__qualname__"), PyStr.of("OrderedDict"));
+        namespace.put(
+                PyStr.interned("__iter__"),
+                PyNativeFunction.method("__iter__", CollectionsModule::orderedIter));
+        namespace.put(
+                PyStr.interned("__eq__"),
+                PyNativeFunction.method("__eq__", CollectionsModule::orderedEq));
+        namespace.put(
+                PyStr.interned("__ne__"),
+                PyNativeFunction.method("__ne__", CollectionsModule::orderedNe));
+        namespace.put(
+                PyStr.interned("move_to_end"),
+                PyNativeFunction.method("move_to_end", CollectionsModule::orderedMoveToEnd));
+        namespace.put(
+                PyStr.interned("popitem"),
+                PyNativeFunction.method("popitem", CollectionsModule::orderedPopItem));
+        namespace.put(
+                PyStr.interned("pop"),
+                PyNativeFunction.method("pop", CollectionsModule::orderedPop));
+        namespace.put(
+                PyStr.interned("setdefault"),
+                PyNativeFunction.method("setdefault", CollectionsModule::orderedSetDefault));
+        namespace.put(
+                PyStr.interned("__or__"),
+                PyNativeFunction.method("__or__", CollectionsModule::orderedOr));
+        namespace.put(
+                PyStr.interned("__ror__"),
+                PyNativeFunction.method("__ror__", CollectionsModule::orderedRor));
+        namespace.put(
+                PyStr.interned("__ior__"),
+                PyNativeFunction.method("__ior__", CollectionsModule::orderedIor));
+        namespace.put(
+                PyStr.interned("copy"),
+                PyNativeFunction.method("copy", CollectionsModule::orderedCopy));
+        namespace.put(
+                PyStr.interned("__reduce__"),
+                PyNativeFunction.method("__reduce__", CollectionsModule::orderedReduce));
+        namespace.put(
+                PyStr.interned("__repr__"),
+                PyNativeFunction.method("__repr__", CollectionsModule::orderedRepr));
+        PyClass kind = Classes.declare(
+                "OrderedDict", PyTuple.of(PyType.DICT), namespace, PyType.TYPE, new PyObject[0], null);
+        // `dict.fromkeys` and `dict.pop` take their keyword arguments only through clinic, which this
+        // runtime's dict does not have; the ordered dictionary answers them the way the reference does.
+        Slots.setAttr(
+                kind, "fromkeys",
+                PyNativeFunction.onType(kind, "fromkeys", CollectionsModule::orderedFromKeys));
+        orderedKind = kind;
+        return kind;
+    }
+
+    /** {@code iter(od)}: keys in insertion order, refused once an insertion, deletion or move happens. */
+    private static PyObject orderedIter(PyObject[] args, String[] kwNames) {
+        return new OrderedCursor(PyDict.bodyOf(args[0]));
+    }
+
+    /**
+     * {@code od == other}: the dictionary's own equality, then the same keys in the same order.
+     *
+     * <p>The reference checks its {@code od_state} after every key comparison and raises when a key's
+     * {@code __eq__} rearranged the links, which is what the two comparisons below reproduce.
+     */
+    private static PyObject orderedEq(PyObject[] args, String[] kwNames) {
+        PyObject self = args[0];
+        PyObject other = args[1];
+        PyDict mine = PyDict.bodyOf(self);
+        if (PyDict.bodyOf(other) == null) {
+            return PyNotImplemented.INSTANCE;
+        }
+        if (!mine.eq(other)) {
+            return PyBool.FALSE;
+        }
+        if (!isOrdered(other)) {
+            return PyBool.TRUE;
+        }
+        return keysEqual(mine, PyDict.bodyOf(other)) ? PyBool.TRUE : PyBool.FALSE;
+    }
+
+    /** {@code od != other}: {@code _odict_richcompare}'s negation, with the same state guard. */
+    private static PyObject orderedNe(PyObject[] args, String[] kwNames) {
+        PyObject self = args[0];
+        PyObject other = args[1];
+        PyDict mine = PyDict.bodyOf(self);
+        if (PyDict.bodyOf(other) == null) {
+            return PyNotImplemented.INSTANCE;
+        }
+        if (!mine.eq(other)) {
+            return PyBool.TRUE;
+        }
+        if (!isOrdered(other)) {
+            return PyBool.FALSE;
+        }
+        return keysEqual(mine, PyDict.bodyOf(other)) ? PyBool.FALSE : PyBool.TRUE;
+    }
+
+    /** Whether {@code value} is an {@code OrderedDict} or an instance of one of its subclasses. */
+    private static boolean isOrdered(PyObject value) {
+        for (PyType owner : value.getType().mro()) {
+            if (owner == orderedKind) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * {@code _odict_keys_equal}: both dicts' keys, pairwise, in insertion order.
+     *
+     * <p>The state is sampled first and compared again after each key comparison, because a key's
+     * {@code __eq__} may clear or reorder either dictionary.
+     */
+    private static boolean keysEqual(PyDict a, PyDict b) {
+        PyObject[] left = a.getItems().keySet().toArray(new PyObject[0]);
+        PyObject[] right = b.getItems().keySet().toArray(new PyObject[0]);
+        long stateA = a.orderedState();
+        long stateB = b.orderedState();
+        int i = 0;
+        int j = 0;
+        while (true) {
+            if (i == left.length && j == right.length) {
+                return true;
+            }
+            if (i == left.length || j == right.length) {
+                return false;
+            }
+            boolean same = Slots.compareTrue(CompareOp.EQ, left[i], right[j]);
+            if (a.orderedState() != stateA || b.orderedState() != stateB) {
+                throw Slots.runtimeError("OrderedDict mutated during iteration");
+            }
+            if (!same) {
+                return false;
+            }
+            i++;
+            j++;
+        }
+    }
+
+    /** {@code od.move_to_end(key, last=True)}. */
+    private static PyObject orderedMoveToEnd(PyObject[] args, String[] kwNames) {
+        int positional = Arguments.positional(args, kwNames);
+        if (positional < 2) {
+            throw Slots.typeError("move_to_end() missing required argument 'key' (pos 1)");
+        }
+        if (args.length - 1 > 2) {
+            throw Slots.typeError(
+                    "move_to_end() takes at most 2 arguments (" + (args.length - 1) + " given)");
+        }
+        PyObject last = positional >= 3 ? args[2] : keyword(args, kwNames, "last");
+        PyDict.bodyOf(args[0]).moveToEnd(args[1], last == null || Slots.truth(last));
+        return PyNone.INSTANCE;
+    }
+
+    /** {@code od.popitem(last=True)}: the pair at that end, removed. */
+    private static PyObject orderedPopItem(PyObject[] args, String[] kwNames) {
+        int positional = Arguments.positional(args, kwNames);
+        if (args.length - 1 > 1) {
+            throw Slots.typeError(
+                    "popitem() takes at most 1 argument (" + (args.length - 1) + " given)");
+        }
+        PyObject last = positional >= 2 ? args[1] : keyword(args, kwNames, "last");
+        PyObject[] pair = PyDict.bodyOf(args[0]).popItem(last == null || Slots.truth(last));
+        if (pair == null) {
+            throw Slots.keyError(PyStr.of("dictionary is empty"));
+        }
+        return PyTuple.of(pair);
+    }
+
+    /** {@code od.pop(key, default=<missing>)}: the value, removed; the default when absent. */
+    private static PyObject orderedPop(PyObject[] args, String[] kwNames) {
+        int positional = Arguments.positional(args, kwNames);
+        if (positional < 2) {
+            throw Slots.typeError("pop() missing required argument 'key' (pos 1)");
+        }
+        PyObject fallback = positional >= 3 ? args[2] : keyword(args, kwNames, "default");
+        PyDict body = PyDict.bodyOf(args[0]);
+        PyObject value = body.get(args[1]);
+        if (value != null) {
+            body.remove(args[1]);
+            return value;
+        }
+        if (fallback != null) {
+            return fallback;
+        }
+        throw Slots.keyError(args[1]);
+    }
+
+    /** {@code od.setdefault(key, default=None)}: the value already there, or the default filed under it. */
+    private static PyObject orderedSetDefault(PyObject[] args, String[] kwNames) {
+        int positional = Arguments.positional(args, kwNames);
+        if (positional < 2) {
+            throw Slots.typeError("setdefault() missing required argument 'key' (pos 1)");
+        }
+        PyObject fallback = positional >= 3 ? args[2] : keyword(args, kwNames, "default");
+        if (fallback == null) {
+            fallback = PyNone.INSTANCE;
+        }
+        PyDict body = PyDict.bodyOf(args[0]);
+        PyObject value = body.get(args[1]);
+        if (value != null) {
+            return value;
+        }
+        body.put(args[1], fallback);
+        return fallback;
+    }
+
+    /** {@code od | other}: the left operand's class, with its entries then the right one's. */
+    private static PyObject orderedOr(PyObject[] args, String[] kwNames) {
+        PyObject self = args[0];
+        PyDict right = PyDict.bodyOf(args[1]);
+        if (right == null) {
+            return PyNotImplemented.INSTANCE;
+        }
+        PyObject made = Slots.call(self.getType(), new PyObject[0], null);
+        PyDict body = PyDict.bodyOf(made);
+        body.putAll(PyDict.bodyOf(self));
+        body.putAll(right);
+        return made;
+    }
+
+    /** {@code other | od}: the same union with the operands swapped. */
+    private static PyObject orderedRor(PyObject[] args, String[] kwNames) {
+        PyObject self = args[0];
+        PyDict left = PyDict.bodyOf(args[1]);
+        if (left == null) {
+            return PyNotImplemented.INSTANCE;
+        }
+        PyObject made = Slots.call(self.getType(), new PyObject[0], null);
+        PyDict body = PyDict.bodyOf(made);
+        body.putAll(left);
+        body.putAll(PyDict.bodyOf(self));
+        return made;
+    }
+
+    /** {@code od |= other}: the entries are filed in place, keeping the class. */
+    private static PyObject orderedIor(PyObject[] args, String[] kwNames) {
+        PyDict right = PyDict.bodyOf(args[1]);
+        if (right == null) {
+            return PyNotImplemented.INSTANCE;
+        }
+        PyDict.bodyOf(args[0]).putAll(right);
+        return args[0];
+    }
+
+    /**
+     * {@code od.copy()}: a new dictionary of the same class, filled key by key.
+     *
+     * <p>The reference reads every value through {@code od[key]}, so a subclass's {@code __getitem__} is
+     * part of the copy, and it re-checks {@code od_state} after each step: a key whose comparison clears
+     * the dictionary raises instead of handing back a half copy (gh-148660). The instance dictionary is
+     * copied too, which is what {@code copy.copy(od)} promises the attributes on it.
+     */
+    private static PyObject orderedCopy(PyObject[] args, String[] kwNames) {
+        PyObject self = args[0];
+        PyDict source = PyDict.bodyOf(self);
+        PyObject made = Slots.call(self.getType(), new PyObject[0], null);
+        PyDict target = PyDict.bodyOf(made);
+        PyObject[] keys = source.getItems().keySet().toArray(new PyObject[0]);
+        long state = source.orderedState();
+        for (PyObject key : keys) {
+            if (source.orderedState() != state) {
+                throw Slots.runtimeError("OrderedDict mutated during iteration");
+            }
+            PyObject value = Slots.getItem(self, key);
+            if (source.orderedState() != state) {
+                throw Slots.runtimeError("OrderedDict mutated during iteration");
+            }
+            target.put(key, value);
+            if (source.orderedState() != state) {
+                throw Slots.runtimeError("OrderedDict mutated during iteration");
+            }
+        }
+        return made;
+    }
+
+    /** {@code OrderedDict.fromkeys(iterable, value=None)}. */
+    private static PyObject orderedFromKeys(PyObject[] args, String[] kwNames) {
+        int positional = Arguments.positional(args, kwNames);
+        if (positional < 2) {
+            throw Slots.typeError("fromkeys() missing required argument 'iterable' (pos 1)");
+        }
+        PyObject value = positional >= 3 ? args[2] : keyword(args, kwNames, "value");
+        if (value == null) {
+            value = PyNone.INSTANCE;
+        }
+        PyObject made = Slots.call(args[0], new PyObject[0], null);
+        PyDict body = PyDict.bodyOf(made);
+        PyIterator items = Slots.iterator(args[1]);
+        for (PyObject key = items.nextOrNull(); key != null; key = items.nextOrNull()) {
+            body.put(key, value);
+        }
+        return made;
+    }
+
+    /** {@code od.__reduce__()}: the class, the instance state, and a cursor over the entries. */
+    private static PyObject orderedReduce(PyObject[] args, String[] kwNames) {
+        PyObject self = args[0];
+        // `object.__getstate__` already answers `None`, the instance dictionary, or the
+        // `(dict, slots)` pair a class with `__slots__` needs, which is what `copy.copy` restores.
+        PyObject state = Slots.call(
+                Slots.getAttr(self, "__getstate__"), new PyObject[0], null);
+        return PyTuple.of(
+                self.getType(),
+                PyTuple.of(),
+                state,
+                PyNone.INSTANCE,
+                PyDict.bodyOf(self).itemIterator());
+    }
+
+    /** {@code repr(od)}: {@code OrderedDict({...})}, or {@code OrderedDict()} when empty. */
+    private static PyObject orderedRepr(PyObject[] args, String[] kwNames) {
+        PyObject self = args[0];
+        String name = self.getType().name();
+        if (PyObject.enteringRepr(self)) {
+            return PyStr.of("...");
+        }
+        try {
+            PyDict body = PyDict.bodyOf(self);
+            return PyStr.of(body.size() == 0 ? name + "()" : name + "(" + body.repr() + ")");
+        } finally {
+            PyObject.leavingRepr(self);
+        }
+    }
+
+    /** The value behind a keyword in a native call, or null when the call did not give it. */
+    private static PyObject keyword(PyObject[] args, String[] kwNames, String name) {
+        if (kwNames == null) {
+            return null;
+        }
+        int positional = Arguments.positional(args, kwNames);
+        for (int i = 0; i < kwNames.length; i++) {
+            if (name.equals(kwNames[i])) {
+                return args[positional + i];
+            }
+        }
+        return null;
+    }
+
+    /** {@code odict_iterator}: the keys, refused as soon as {@code od_state} has moved. */
+    private static final class OrderedCursor extends PyIterator {
+
+        private final PyDict source;
+        private final long state;
+        private int at;
+
+        OrderedCursor(PyDict source) {
+            super(ORDERED_ITERATOR);
+            this.source = source;
+            this.state = source.orderedState();
+        }
+
+        @Override
+        public PyObject getAttr(String name) {
+            return Members.find(this, name);
+        }
+
+        @Override
+        public PyObject nextOrNull() {
+            if (source.orderedState() != state) {
+                throw Slots.runtimeError("OrderedDict mutated during iteration");
+            }
+            while (at < source.entryCount()) {
+                PyObject[] slot = source.slotAt(at++);
+                if (slot != null) {
+                    return slot[0];
+                }
+            }
+            return null;
+        }
     }
 
     /**
