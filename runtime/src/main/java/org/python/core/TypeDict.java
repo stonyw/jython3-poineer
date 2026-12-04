@@ -5986,6 +5986,16 @@ final class TypeDict {
         table.member("__dict__", PyNamespace::contentsOf);
         table.raw("__new__", NEW_DOC, TypeDict::namespaceNew);
         table.method("__reduce__", NAMESPACE_REDUCE_DOC, TypeDict::namespaceReduce, METH_NOARGS);
+        // `namespace_repr` as the base type's own slot: a class written over `SimpleNamespace`
+        // inherits it, and the function's identity is what `pprint` dispatches on, so it must not be
+        // the `object.__repr__` slot wrapper the type would otherwise inherit.
+        table.wrapper("__repr__", REPR_DOC, args -> {
+            PyObject self = args[0];
+            PyType kind = self.getType();
+            return PyStr.of(PyNamespace.display(
+                    kind == PyType.NAMESPACE ? "namespace" : kind.name(),
+                    PyNamespace.contentsOf(self), self));
+        });
         fromTable(PyType.NAMESPACE, into);
         table.method("__init__", INIT_DOC, TypeDict::namespaceInit, METH_NOARGS);
         table.method("__replace__", NAMESPACE_REPLACE_DOC, TypeDict::namespaceReplace);

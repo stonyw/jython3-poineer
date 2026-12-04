@@ -7819,3 +7819,21 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `test_stringized_annotations_on_partial_wrapper`、`test_type_repr`（FAIL）。
   - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
 
+- M6-r 切片 24（第 11 簇：annotationlib 收口，检查点，2026-12-04）：
+  - 度量：`test_annotationlib` **118 例全绿**（切片 23 余 6F/2E 已清零）。
+  - `STRING` 求值去掉 `*X` 的源码改写：`AnnotationEval` 自己先 `skipSpace` 再识别前导 `*`，
+    故 `"*tuple[int, ...]"` 与 `" *tuple[int, ...]"` 都直接取解包首项，不再拼出带前导空白的非法源。
+  - `FORWARDREF` 的类作用域标记：owner 是类型时引用记 `is_class`；复合表达式增长时改用本次调用
+    新建的 `name -> cell` 映射（多个闭包名），单名重建保留 `is_class`；单 cell 的哈希取身份哈希，
+    于是同一调用内两次读取相等、跨调用（映射新建）不相等，与参考 GH-143831 一致。
+  - `ForwardRef.__repr__` 改用 `__resolved_str__`（已解析文本），`extra_names` 里的名字回读为真值，
+    修 `test_forward_repr_extra_names`；`test_partial_evaluation_cell` 的 `obj.missing` 按部分求值
+    保留引用并带 `is_class`。
+  - partial 解包只在 `functools` 可导入时进行：`sys.modules` 删除 `functools` 后名字回落到当前模块
+    求值（`test_stringized_annotations_on_partial_wrapper`）。
+  - 模板回退文本按 `Template.__iter__` 的顺序拼装：非空字符串与插值交替、省略尾部空串，
+    `Template("hi", i)` 不再多出第三参数（`test_type_repr` 的 `t'{99}'`/构造器两种形态）。
+  - `SimpleNamespace` 子类的 `__repr__` 作为基类型自身槽：继承类型按子类名显示字段，
+    `pprint` 等按函数身份分派的行为与参考一致。
+  - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
+

@@ -208,16 +208,10 @@ final class AnnotationLib {
             PyObject value = entry.getValue();
             evaluated.put(entry.getKey(),
                     value instanceof PyStr text
-                            ? AnnotationEval.evaluate(starUnpacked(text.getValue()), globals, locals)
+                            ? AnnotationEval.evaluate(text.getValue(), globals, locals)
                             : value);
         }
         return evaluated;
-    }
-
-    /** {@code _rewrite_star_unpack}: a leading {@code *X} written as {@code (*X,)[0]}. */
-    private static String starUnpacked(String source) {
-        String stripped = source.stripLeading();
-        return stripped.startsWith("*") ? "(" + source + ",)[0]" : source;
     }
 
     /**
@@ -278,7 +272,10 @@ final class AnnotationLib {
             PyObject wrapped = Slots.findAttr(current, "__wrapped__");
             if (wrapped != null && wrapped != Slots.DECLINED && wrapped != PyNone.INSTANCE) {
                 candidate = wrapped;
-            } else if (current instanceof FunctoolsModule.Partial) {
+            } else if (current instanceof FunctoolsModule.Partial
+                    && PyRuntime.existingModule("functools") != null) {
+                // A partial is only unwrapped while `functools` is importable: once a program evicts
+                // the module from `sys.modules`, its type is no longer the one an island can name.
                 candidate = Slots.findAttr(current, "func");
             }
             if (candidate == null || !seen.add(candidate)) {
@@ -690,6 +687,17 @@ final class AnnotationLib {
     private record FakeGlobals(
             boolean stringMode, PyObject owner, PyObject cells, PyDict extraNames) {}
 
+    /** Whether a {@code VALUE_WITH_FAKE_GLOBALS} call is running, i.e. a reference may grow. */
+    static boolean inFakeGlobals() {
+        return fakeGlobalsCall.get() != null;
+    }
+
+    /** The cells the running fake-globals call maps by name, or null when it maps none. */
+    static PyObject fakeGlobalsCells() {
+        FakeGlobals call = fakeGlobalsCall.get();
+        return call == null ? null : call.cells();
+    }
+
     /** The reference a missing global becomes, or null when no {@code FORWARDREF} call is running. */
     static PyObject forwardReferenceName(String name) {
         FakeGlobals call = fakeGlobalsCall.get();
@@ -892,8 +900,11 @@ final class AnnotationLib {
         PyTuple interpolations = template.interpolations();
         StringBuilder out = new StringBuilder("Template(");
         boolean first = true;
-        for (int i = 0; i < strings.size(); i++) {
-            if (strings.at(i) instanceof PyStr text) {
+        // `Template.__iter__` interleaves non-empty strings with their interpolations and drops a
+        // trailing empty string, which is why `Template("hi", i)` has no third argument here.
+        for (int i = 0; i <= interpolations.size(); i++) {
+            if (i < strings.size() && strings.at(i) instanceof PyStr text
+                    && !text.getValue().isEmpty()) {
                 if (!first) {
                     out.append(", ");
                 }

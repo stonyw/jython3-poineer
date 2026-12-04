@@ -109,7 +109,8 @@ final class PyForwardRef extends PyObject {
             String name, PyObject owner, PyObject cell, PyObject extraNames) {
         return new PyForwardRef(
                 PyStr.of(name), PyNone.INSTANCE,
-                owner == null ? PyNone.INSTANCE : owner, false, false, true, cell, extraNames);
+                owner == null ? PyNone.INSTANCE : owner, false, owner instanceof PyType, true,
+                cell, extraNames);
     }
 
     /** Whether {@code __forward_code__} has been compiled, which makes the reference unpicklable. */
@@ -185,10 +186,18 @@ final class PyForwardRef extends PyObject {
                 null);
     }
 
-    /** The same reference with its text replaced, keeping the owner, the cells and invented names. */
+    /**
+     * The same reference with its text replaced, keeping the owner, the cells and invented names.
+     *
+     * <p>An expression that grows out of a name no longer stands for that name's single cell: it may
+     * read every name of the annotation scope, so it carries the call's {@code name -> cell} map
+     * instead. The map is built fresh for each call, which is why two references to the same
+     * expression are equal without sharing one dictionary.
+     */
     private PyForwardRef grown(String text) {
+        PyObject grownCell = AnnotationLib.inFakeGlobals() ? AnnotationLib.fakeGlobalsCells() : cell;
         return new PyForwardRef(
-                PyStr.of(text), PyNone.INSTANCE, owner, false, false, true, cell, extraNames);
+                PyStr.of(text), PyNone.INSTANCE, owner, false, isClass, true, grownCell, extraNames);
     }
 
     @Override
@@ -245,7 +254,7 @@ final class PyForwardRef extends PyObject {
             // The dictionary's own cell is not carried — it holds the class namespace, not a value
             // the name stands for.
             return new PyForwardRef(
-                    PyStr.of(name.getValue()), PyNone.INSTANCE, owner, false, false, true,
+                    PyStr.of(name.getValue()), PyNone.INSTANCE, owner, false, isClass, true,
                     null, extraNames);
         }
         return grown(argument.getValue() + "[" + subscriptText(key) + "]");
@@ -703,6 +712,10 @@ final class PyForwardRef extends PyObject {
             java.util.Arrays.sort(
                     pairs, (a, b) -> Slots.str(a.at(0)).compareTo(Slots.str(b.at(0))));
             cellHash = PyTuple.of(pairs);
+        } else {
+            // A single cell is identified the way a dictionary one is: cells are unhashable, so the
+            // reference hashes its identity instead.
+            cellHash = PyInt.of(System.identityHashCode(cell));
         }
         PyObject namesHash = extraNames;
         if (extraNames instanceof PyDict names) {
@@ -724,7 +737,9 @@ final class PyForwardRef extends PyObject {
 
     @Override
     public String repr() {
-        StringBuilder text = new StringBuilder("ForwardRef(").append(argument.repr());
+        // `__resolved_str__!r`: founded names read back as what they stand for, not as the invented
+        // names the expression's text carries.
+        StringBuilder text = new StringBuilder("ForwardRef(").append(((PyStr) resolvedString()).repr());
         if (module != PyNone.INSTANCE) {
             text.append(", module=").append(module.repr());
         }
