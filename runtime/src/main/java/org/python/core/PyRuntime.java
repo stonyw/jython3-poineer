@@ -635,6 +635,7 @@ public final class PyRuntime {
         belongTo(timeModule);
         belongTo(sreModule);
         belongTo(contextvarsModule);
+        belongTo(marshalModule);
         belongTo(posixModule);
         belongTo(csvModule);
         belongTo(queueModule);

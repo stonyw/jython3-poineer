@@ -81,7 +81,11 @@ final class CollectionsModule {
                 PyNativeFunction.method("popitem", CollectionsModule::orderedPopItem));
         namespace.put(
                 PyStr.interned("pop"),
-                PyNativeFunction.method("pop", CollectionsModule::orderedPop));
+                PyNativeFunction.method("pop", CollectionsModule::orderedPop)
+                        .documented(
+                                "pop($self, /, key, default=<unrepresentable>)\n"
+                                        + "--\n"
+                                        + "\nRemove the first item with the given key."));
         namespace.put(
                 PyStr.interned("setdefault"),
                 PyNativeFunction.method("setdefault", CollectionsModule::orderedSetDefault));

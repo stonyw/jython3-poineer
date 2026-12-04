@@ -6006,7 +6006,7 @@ final class TypeDict {
                     PyNamespace.contentsOf(self), self));
         });
         fromTable(PyType.NAMESPACE, into);
-        table.method("__init__", INIT_DOC, TypeDict::namespaceInit, METH_NOARGS);
+        table.wrapper("__init__", INIT_DOC, TypeDict::namespaceInit);
         table.method("__replace__", NAMESPACE_REPLACE_DOC, TypeDict::namespaceReplace);
     }
 
@@ -6464,7 +6464,10 @@ final class TypeDict {
     private static PyObject annotateOf(PyObject target) {
         PyType kind = (PyType) target;
         if (!(kind instanceof PyClass)) {
-            throw Slots.typeError(
+            // `type_get_annotate` reaches the name through the type's own dictionary, which a static type
+            // does not carry; the reference's miss is an `AttributeError`, so `getattr(T, name, None)`
+            // answers the default rather than surfacing this as a `TypeError`.
+            throw Slots.attributeError(
                     "type object '%s' has no attribute '__annotate__'", kind.filedName());
         }
         // A class body may write `__annotate__` itself; it stays under that name, and the reference

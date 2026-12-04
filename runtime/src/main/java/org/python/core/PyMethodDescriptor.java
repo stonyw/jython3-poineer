@@ -37,7 +37,10 @@ public final class PyMethodDescriptor extends PyObject implements Descriptors.Pr
     private final int flags;
 
     PyMethodDescriptor(PyType owner, String name, String doc, int flags) {
-        super(PyType.METHOD_DESCRIPTOR);
+        // `__init__` read off a type is `tp_init`'s slot wrapper in the reference, so the read reports
+        // `wrapper_descriptor`. Python-written classes keep an ordinary function in their dictionary,
+        // which is not one of these descriptors at all.
+        super(name.equals("__init__") ? PyType.WRAPPER_DESCRIPTOR : PyType.METHOD_DESCRIPTOR);
         this.owner = owner;
         this.name = name;
         this.doc = doc;

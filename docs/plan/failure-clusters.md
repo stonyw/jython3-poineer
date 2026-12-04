@@ -54,7 +54,7 @@
 | 22 | async/await 语义 | 3 | 1% | `test_builtin`（6）、`test_asyncgen`（28）、`test_contextlib_async`（1） | 切片 25 落地 `PyCF_ALLOW_TOP_LEVEL_AWAIT`：模块/`single` 体在允许顶层 await 时成为 coroutine（`RETURN_GENERATOR`/`POP_TOP` 前缀 + `CO_COROUTINE`），`test_builtin` 168→6（`test_compile_top_level_await` 的 160 条 ERROR 全清）。余量：async generator `asend/athrow` 状态机、`aclosing`；`test_builtin` 余 6 条属 exec/cleanup 其他簇 |
 | 23 | `unicodedata` API 缺口 | 3 | 1% | `test_unicodedata`（22）、`test_ucn`（9）、`test_urlparse`（1） | `bidirectional`/`combining`/`decimal`/`digit`/`name`/`lookup`/`decomposition` 未实现（UCD 表未装配） |
 | 24 | 字符串格式化 | 2 | 1% | `test_peepholer`（6554）、`test_format`（6） | `%`-format 拒绝整数精度（`'%.d' % 1234` 抛 `ValueError`），complex `__format__` 的精度/宽度未支持 |
-| 25 | `inspect` 签名面 | 1 | 0% | `test_inspect`（488） | `inspect.signature` 依赖的 `__text_signature__` 未装配：Java 内置类型的 method/类型无签名文本 |
+| 25 | `inspect` 签名面 | 1 | 0% | `test_inspect`（42） | `inspect.signature` 依赖的 `__text_signature__` 未装配：Java 内置类型的 method/类型无签名文本。M6-r 切片 41 补齐 `itertools`/`io.BytesIO` 系与 `marshal` 行的签名文本，`__init__` 读作 `wrapper_descriptor`，`UNCONVERTED`/`OPAQUE` 方法行按参考收口；488 块 → 42，余 7 块为参考给 `TypeVar` 族与 `_thread.RLock` 各写一份 `__new__` 而运行时继承 `object.__new__`，另 35 块为 frame/closure/getsource 与缺失模块 |
 | — | 残余（非共同根因） | 29 | 13% | `argparse`、`re`、`dataclasses`、`doctest` | 各库 repr/参数面/错误文案/协议细节不同，彼此无共同机制；逐套原因见 §3 |
 
 ## 3. 残余：单套件级偏差（原 40 套，2026-11-30 M6-p 切片 10 后余 29 套）
@@ -230,7 +230,7 @@
 22. **async/await 语义（3）**：`test_builtin`(168)、`test_asyncgen`(28)、`test_contextlib_async`(1)
 23. **`unicodedata` API 缺口（3）**：`test_unicodedata`(22)、`test_ucn`(9)、`test_urlparse`(1)
 24. **字符串格式化（2）**：`test_peepholer`(6554)、`test_format`(6)
-25. **`inspect` 签名面（1）**：`test_inspect`(488)
+25. **`inspect` 签名面（1）**：`test_inspect`(42)；切片 41 让 `__init__` 以 `wrapper_descriptor` 读出、补 `itertools`/`io`/`marshal` 的文本、按参考区分无签名与不可读行，余 7 块为 `TypeVar` 族/`RLock` 缺自有 `__new__`、35 块为 frame/closure/getsource 与 `_tracemalloc`/`faulthandler` 缺模块
 
 26. **残余（29）**：`test_argparse`(145)、`test_dataclasses`(36)、`test_functools`(36)、`test_re`(33)、`test_binascii`(24)、`test_funcattrs`(16)、`test_isinstance`(14)、`test_enum`(10)、`test_call`(9)、`test_doctest`(9)、`test_property`(7)、`test_generators`(6)、`test_random`(6)、`test_pprint`(5)、`test_unparse`(6)、`test_reprlib`(1)、`test_zlib`(5)、`test_apple`(4)、`test_mailbox`(4)、`test_logging`(7)、`test_gzip`(1)、`test_lzma`(2)、`test_threading_local`(2)、`test_genexps`(1)、`test_htmlparser`(1)、`test_pep646_syntax`(1)、`test_unpack_ex`(1)、`test_yield_from`(1)、`test_http_cookies`(未解析)
 

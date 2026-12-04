@@ -508,7 +508,7 @@
 | 152 | `test.test_imaplib` | OK | 234 | 0 | 0 | 0 |
 | 153 | `test.test_importlib` | OK | 335 | 0 | 0 | 38 |
 | 154 | `test.test_index` | FAILED | 55 | 1 | 0 | 0 |
-| 155 | `test.test_inspect` | FAILED | 363 | 64 | 427 | 8 |
+| 155 | `test.test_inspect` | FAILED | 363 | 32 | 10 | 8 |
 | 156 | `test.test_int` | FAILED | 52 | 3 | 0 | 5 |
 | 157 | `test.test_int_literal` | OK | 6 | 0 | 0 | 0 |
 | 158 | `test.test_interpreters` | OK | 5 | 0 | 0 | 5 |

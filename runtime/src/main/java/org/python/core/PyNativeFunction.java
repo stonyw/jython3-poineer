@@ -374,7 +374,13 @@ public final class PyNativeFunction extends PyObject implements Descriptors.Prot
             // built-in's sentence, so the table's `__doc__` and its `__text_signature__` agree whatever
             // sentence was transcribed and whichever half of it a person asks for.
             case "__doc__" -> docOf(name, doc);
-            case "__text_signature__" -> signatureOfBuiltin(name, doc, flags);
+            case "__text_signature__" -> signatureOfBuiltin(
+                    name,
+                    doc,
+                    flags,
+                    declaring != null
+                            ? declaring.name()
+                            : declaredBy != null ? declaredBy.name() : null);
             // `m_module`: the module whose table files this function sets it, and every method a read
             // makes — bound or declared by a type — answers None, as CPython's methodobject.c does.
             case "__module__" -> module != null ? module : PyNone.INSTANCE;
@@ -541,12 +547,29 @@ public final class PyNativeFunction extends PyObject implements Descriptors.Prot
      * text is there but unreadable keep the reference's own text.
      */
     static PyObject signatureOfBuiltin(String name, String internal, int flags) {
+        return signatureOfBuiltin(name, internal, flags, null);
+    }
+
+    static PyObject signatureOfBuiltin(String name, String internal, int flags, String owner) {
+        if (owner != null) {
+            String key = owner + "." + name;
+            String opaqueMethod = OPAQUE_METHODS.get(key);
+            if (opaqueMethod != null) {
+                return PyStr.of(opaqueMethod);
+            }
+            if (UNCONVERTED_METHODS.contains(key)) {
+                return PyNone.INSTANCE;
+            }
+        }
+        if (UNCONVERTED.contains(name)) {
+            return PyNone.INSTANCE;
+        }
         String opaque = OPAQUE.get(name);
         if (opaque != null) {
             return PyStr.of(opaque);
         }
         PyObject answer = signatureOf(name, internal, flags);
-        if (answer instanceof PyNone && !UNCONVERTED.contains(name)) {
+        if (answer instanceof PyNone) {
             return PyStr.of("(*args, **kwargs)");
         }
         return answer;
@@ -561,11 +584,34 @@ public final class PyNativeFunction extends PyObject implements Descriptors.Prot
      * and this set keeps it that way.
      */
     private static final java.util.Set<String> UNCONVERTED_METHODS = java.util.Set.of(
-            "dict.update", "Generic.__class_getitem__", "Generic.__init_subclass__");
+            "dict.update", "Generic.__class_getitem__", "Generic.__init_subclass__",
+            // The reference leaves these slot and wrapper rows without a text signature.
+            "async_generator.athrow", "coroutine.throw", "generator.throw", "Match.group",
+            "BufferedRWPair.read", "BufferedRWPair.peek", "BufferedRWPair.read1",
+            "BufferedRWPair.readinto", "BufferedRWPair.readinto1", "BufferedRWPair.write");
+
+    /**
+     * Rows whose text exists in the reference but is not a table {@code inspect} can read: the same
+     * {@code <unrepresentable>} and bracket shapes {@link #OPAQUE} keeps for module functions.
+     */
+    private static final java.util.Map<String, String> OPAQUE_METHODS = java.util.Map.ofEntries(
+            java.util.Map.entry("OrderedDict.pop", "($self, /, key, default=<unrepresentable>)"),
+            java.util.Map.entry("deque.index", "($self, value, [start, [stop]])"),
+            java.util.Map.entry("UserString.maketrans",
+                    "(x, y=<unrepresentable>, z=<unrepresentable>, /)"),
+            java.util.Map.entry("Text.maketrans",
+                    "(x, y=<unrepresentable>, z=<unrepresentable>, /)"),
+            java.util.Map.entry("str.maketrans",
+                    "(x, y=<unrepresentable>, z=<unrepresentable>, /)"));
 
     static PyObject signatureOfMethod(PyType owner, String name, String internal, int flags) {
+        String key = owner.name() + "." + name;
+        String opaque = OPAQUE_METHODS.get(key);
+        if (opaque != null) {
+            return PyStr.of(opaque);
+        }
         PyObject answer = signatureOf(name, internal, flags);
-        if (answer instanceof PyNone && !UNCONVERTED_METHODS.contains(owner.name() + "." + name)) {
+        if (answer instanceof PyNone && !UNCONVERTED_METHODS.contains(key)) {
             return PyStr.of("(*args, **kwargs)");
         }
         return answer;
@@ -596,7 +642,30 @@ public final class PyNativeFunction extends PyObject implements Descriptors.Prot
             java.util.Map.entry("BufferedReader", "(raw, buffer_size=DEFAULT_BUFFER_SIZE)"),
             java.util.Map.entry("BufferedWriter", "(raw, buffer_size=DEFAULT_BUFFER_SIZE)"),
             java.util.Map.entry("BufferedRandom", "(raw, buffer_size=DEFAULT_BUFFER_SIZE)"),
-            java.util.Map.entry("FileIO", "(file, mode='r', closefd=True, opener=None)"));
+            java.util.Map.entry("BufferedRWPair",
+                    "(reader, writer, buffer_size=DEFAULT_BUFFER_SIZE, /)"),
+            java.util.Map.entry("IncrementalNewlineDecoder",
+                    "(decoder, translate, errors='strict')"),
+            java.util.Map.entry("FileIO", "(file, mode='r', closefd=True, opener=None)"),
+            // `itertools`' C types carry their constructor tables in `tp_doc`; the two the reference
+            // left unconverted (`islice` and `repeat`) stay out of this map and answer None.
+            java.util.Map.entry("accumulate", "(iterable, func=None, *, initial=None)"),
+            java.util.Map.entry("batched", "(iterable, n, *, strict=False)"),
+            java.util.Map.entry("chain", "(*iterables)"),
+            java.util.Map.entry("combinations", "(iterable, r)"),
+            java.util.Map.entry("combinations_with_replacement", "(iterable, r)"),
+            java.util.Map.entry("compress", "(data, selectors)"),
+            java.util.Map.entry("count", "(start=0, step=1)"),
+            java.util.Map.entry("cycle", "(iterable, /)"),
+            java.util.Map.entry("dropwhile", "(predicate, iterable, /)"),
+            java.util.Map.entry("filterfalse", "(function, iterable, /)"),
+            java.util.Map.entry("groupby", "(iterable, key=None)"),
+            java.util.Map.entry("pairwise", "(iterable, /)"),
+            java.util.Map.entry("permutations", "(iterable, r=None)"),
+            java.util.Map.entry("product", "(*iterables, repeat=1)"),
+            java.util.Map.entry("starmap", "(function, iterable, /)"),
+            java.util.Map.entry("takewhile", "(predicate, iterable, /)"),
+            java.util.Map.entry("zip_longest", "(*iterables, fillvalue=None)"));
 
     private static final java.util.Map<String, String> OPAQUE_TYPES = java.util.Map.of(
             "deque", "([iterable[, maxlen]])",

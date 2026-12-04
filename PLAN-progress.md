@@ -8109,3 +8109,23 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `__del__` 再 `set`），登记于 hard-walls §1 第 2 条。
   - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
 
+- M6-r 切片 41（第 25 簇：`inspect` 签名面，2026-12-05）：
+  - `__init__` 的读法：`PyMethodDescriptor` 对 `__init__` 行改用 `WRAPPER_DESCRIPTOR`，
+    `namespaceTable` 的 `__init__` 也改由 `wrapper` 形状登记。参考从类型上读 `__init__` 拿到的是
+    `tp_init` 的 slot wrapper，`inspect` 的 `_NonUserDefinedCallables` 因此提前返回，不再去绑定
+    `__init__` 而撞上 `descriptor ... doesn't apply to a 'type' object`。
+  - 签名文本：`TYPE_TEXTS` 补 `itertools` 的 17 个构造器（`islice`/`repeat` 保持无签名）与
+    `BufferedRWPair`、`IncrementalNewlineDecoder`；`marshal` 模块纳入 `belongTo`，`dump`/`dumps`
+    的 `__module__` 回到 `marshal`，`inspect` 才能用模块字典解析 `version` 默认值。
+  - 无签名与不可读：`signatureOfBuiltin` 增加 owner 维度并按 `UNCONVERTED` 先短路——`getsizeof`
+    这类参考没有文本、但本运行时转写进 doc 的行不再漏出签名；`Generic.__class_getitem__`/
+    `__init_subclass__` 走同一张表；`OPAQUE_METHODS` 补 `OrderedDict.pop`、`deque.index`、
+    `str`/`UserString`/`Text.maketrans`，`OrderedDict.pop` 以 `documented` 的不可读文本交出。
+  - `TypeDict.annotateOf` 在静态类型上抛 `AttributeError` 而非 `TypeError`，`getattr(T, name, None)`
+    能按参考拿到默认值。
+  - 度量：`test_inspect` 363 例 50F/38E → **32F/10E/8S**（88 块 → 42）。余 7 块 `[none]` 是参考给
+    `typing.TypeVar` 族与 `_thread.RLock` 各写了一份 `__new__`，运行时仍继承 `object.__new__`；
+    另 35 块为 frame/closure/getsource 与 `_tracemalloc`/`faulthandler` 缺模块，留待后续簇。
+  - 门禁：`:runtime:test`、`:front-native314:test`、`:embedding:test` 全绿（本沙箱的
+    `StdlibDistributionTest` 受家目录 user-site 影响，需以干净 `HOME` 运行；基线同样失败）。
+
