@@ -8045,3 +8045,21 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `test_collections` 9、`test_pickle` 29、`test_memoryio` 49、`test_dict` 3 与切片前持平。
   - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
 
+- M6-r 切片 37（第 13 簇：`StringIO`/`BytesIO` 的 pickle 与游标，2026-12-04）：
+  - `_io.StringIO` 补上 `__new__`（为空缓冲分配，供 `copyreg.__newobj__` 反序列化）、
+    `__getstate__`（文本、newline 拼写、游标、实例字典），`__getstate__` 关闭时抛
+    `ValueError`；实例字典列入 `hasValueDict`，`memio.foo = 42` 与 pickle 的第四项因此成立。
+    `__setstate__` 的游标放宽到 `Py_ssize_t`，非 dict 的第三项按参考抛 `TypeError`。
+  - 两个内存流的游标改为 `long`，`seek(sys.maxsize)` 原样返回；`read`/`readinto` 在游标越过
+    末尾时保持原位（EOF 不再把 `tell` 拉回长度），空写不再用 `\0` 扩展缓冲。`BytesIO`
+    的 `__getstate__`/`__setstate__` 补关闭与非负检查；`truncate` 在读取参数后再查一次
+    关闭状态。
+  - `StringIO.write` 返回输入字符数（码点数，非 UTF-16 单元），`newline=''`/`'\r'`/`'\r\n'`
+    的 `readline` 按参考切分；相对 `seek` 只在偏移为 0 时允许，否则
+    `OSError: Can't do nonzero cur-relative seeks`。
+  - 度量：`test_memoryio` 18F/31E → **6F/16E/2S**。余量全部是约定硬墙：`getbuffer`/
+    `BufferError` 导出计数与 COW/并发 18、精确 `sizeof` 1、C 字符宽度下的 `tell`
+    （`test_widechar`）1。`test_io` 41F/24E/20S、`test_pickle` 29、`test_ordered_dict` 25、
+    `test_collections` 9 与切片前持平。
+  - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
+

@@ -2527,6 +2527,9 @@ public class PyType extends PyObject {
                 // `_io.BytesIO` is the other stream that keeps a dictionary: `BytesIO().name = 'x'` is
                 // what `tarfile` writes on the buffer it hands `gzip`, and `__getstate__` reports it.
                 || this == BYTES_IO
+                // `_io.StringIO` keeps one too: `memio.foo = 42` is what the pickling tests file
+                // beside the buffer, and `__getstate__` reports it as the fourth item.
+                || this == STRING_IO
                 || this == IO_BASE
                 || this == TEXT_IO_BASE
                 || this == RAW_IO_BASE

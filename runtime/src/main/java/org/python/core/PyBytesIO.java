@@ -46,7 +46,7 @@ final class PyBytesIO extends PyIOStream {
 
     private int length;
 
-    private int position;
+    private long position;
 
     private boolean closed;
 
@@ -125,6 +125,7 @@ final class PyBytesIO extends PyIOStream {
     private static PyObject getStateRow(PyObject self, PyObject[] args, String[] kwNames) {
         Arguments.none("BytesIO.__getstate__()", args, kwNames);
         PyBytesIO stream = (PyBytesIO) self;
+        stream.checkOpen();
         PyDict held = stream.attributeStore();
         return PyTuple.of(
                 PyBytes.wrap(Arrays.copyOf(stream.data, stream.length)),
@@ -135,20 +136,29 @@ final class PyBytesIO extends PyIOStream {
     /** {@code BytesIO.__setstate__(state)}: the three items {@code __getstate__} wrote back. */
     private static PyObject setStateRow(PyObject self, PyObject[] args, String[] kwNames) {
         Arguments.exactlyOne("BytesIO.__setstate__()", args, kwNames);
+        PyBytesIO stream = (PyBytesIO) self;
+        stream.checkOpen();
         if (!(args[0] instanceof PyTuple state) || state.size() != 3) {
             throw Slots.typeError(
                     "_io.BytesIO.__setstate__ argument should be 3-tuple, got %s",
                     args[0].getType().name());
         }
-        PyBytesIO stream = (PyBytesIO) self;
         byte[] initial = octetsOf(state.at(0));
+        java.math.BigInteger start = Numbers.asIndex(state.at(1));
+        if (start.signum() < 0) {
+            throw Slots.valueError("position value cannot be negative");
+        }
         stream.data = initial.clone();
         stream.length = initial.length;
-        stream.position = Numbers.asIndex(state.at(1)).intValue();
+        stream.position = start.longValue();
         if (state.at(2) instanceof PyDict entries) {
             for (java.util.Map.Entry<PyObject, PyObject> entry : entries.getItems().entrySet()) {
                 stream.attributeStore().put(entry.getKey(), entry.getValue());
             }
+        } else if (state.at(2) != PyNone.INSTANCE) {
+            throw Slots.typeError(
+                    "third item of state should be a dict, got a %s",
+                    state.at(2).getType().name());
         }
         return PyNone.INSTANCE;
     }
@@ -235,7 +245,11 @@ final class PyBytesIO extends PyIOStream {
         PyBytesIO stream = (PyBytesIO) self;
         stream.checkOpen();
         long wanted = args.length == 0 ? -1 : Numbers.optionalSize(args[0], -1);
-        int start = Math.min(stream.position, stream.length);
+        if (stream.position >= stream.length) {
+            // A cursor past the end stays where it is; reading there is simply EOF.
+            return PyBytes.wrap(new byte[0]);
+        }
+        int start = (int) stream.position;
         int end = wanted < 0
                 ? stream.length
                 : (int) Math.min((long) stream.length, start + wanted);
@@ -256,7 +270,10 @@ final class PyBytesIO extends PyIOStream {
                     "readinto() argument must be read-write bytes-like object, not %s",
                     Slots.argumentName(args[0]));
         }
-        int start = Math.min(stream.position, stream.length);
+        int start = (int) Math.min(stream.position, stream.length);
+        if (stream.position >= stream.length) {
+            return PyInt.of(0);
+        }
         int count = Math.min(stream.length - start, target.length());
         target.write(0, Arrays.copyOfRange(stream.data, start, start + count), count);
         stream.position = start + count;
@@ -280,7 +297,7 @@ final class PyBytesIO extends PyIOStream {
         if (wanted == 0) {
             return PyBytes.wrap(new byte[0]);
         }
-        int start = position;
+        int start = (int) position;
         int end = start;
         while (end < length) {
             if (data[end] == '\n') {
@@ -321,13 +338,21 @@ final class PyBytesIO extends PyIOStream {
         PyBytesIO stream = (PyBytesIO) self;
         stream.checkOpen();
         byte[] written = octetsOf(args[0]);
-        stream.ensure(stream.position + written.length);
-        if (stream.position > stream.length) {
-            Arrays.fill(stream.data, stream.length, stream.position, (byte) 0);
+        if (written.length == 0) {
+            // Writing nothing past the end must not extend the buffer with the gap a real write pads.
+            return PyInt.of(0);
         }
-        System.arraycopy(written, 0, stream.data, stream.position, written.length);
-        stream.position += written.length;
-        stream.length = Math.max(stream.length, stream.position);
+        if (stream.position + written.length > Integer.MAX_VALUE) {
+            throw Slots.overflowError("byte string is too large");
+        }
+        int at = (int) stream.position;
+        stream.ensure(at + written.length);
+        if (at > stream.length) {
+            Arrays.fill(stream.data, stream.length, at, (byte) 0);
+        }
+        System.arraycopy(written, 0, stream.data, at, written.length);
+        stream.position = at + written.length;
+        stream.length = Math.max(stream.length, at + written.length);
         return PyInt.of(written.length);
     }
 
@@ -373,7 +398,7 @@ final class PyBytesIO extends PyIOStream {
                     "invalid whence (%d, should be 0, 1 or 2)", whence);
         }
         long target = base + pos;
-        stream.position = target < 0 ? 0 : (int) target;
+        stream.position = target < 0 ? 0 : target;
         return PyInt.of(stream.position);
     }
 
@@ -389,6 +414,8 @@ final class PyBytesIO extends PyIOStream {
         PyBytesIO stream = (PyBytesIO) self;
         stream.checkOpen();
         long size = args.length == 0 ? stream.position : Numbers.optionalSize(args[0], stream.position);
+        // Reading the argument may have closed the stream, and the reference notices.
+        stream.checkOpen();
         if (size < 0) {
             throw Slots.valueError("negative size");
         }

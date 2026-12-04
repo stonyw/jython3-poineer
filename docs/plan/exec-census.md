@@ -533,7 +533,7 @@
 | 177 | `test.test_mailbox` | FAILED | 378 | 4 | 0 | 5 |
 | 178 | `test.test_math` | FAILED | 89 | 52 | 0 | 0 |
 | 179 | `test.test_math_property` | OK | 2 | 0 | 0 | 2 |
-| 180 | `test.test_memoryio` | FAILED | 188 | 18 | 31 | 2 |
+| 180 | `test.test_memoryio` | FAILED | 188 | 6 | 16 | 2 |
 | 181 | `test.test_memoryview` | FAILED | 171 | 0 | 20 | 20 |
 | 182 | `test.test_metaclass` | OK | 1 | 0 | 0 | 0 |
 | 183 | `test.test_mimetypes` | OK | 46 | 0 | 0 | 3 |

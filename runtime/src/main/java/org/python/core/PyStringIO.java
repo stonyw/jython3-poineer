@@ -34,6 +34,8 @@ class PyStringIO extends PyIOStream {
             .add("tell", PyStringIO::tell)
             .add("truncate", PyStringIO::truncate)
             .add("getvalue", PyStringIO::getvalue)
+            .addClassNamed("__new__", PyStringIO::newRow)
+            .add("__getstate__", PyStringIO::getState)
             .add("__setstate__", PyStringIO::setState)
             .add("isatty", PyStringIO::isatty)
             .add("readable", PyStringIO::readable)
@@ -49,7 +51,7 @@ class PyStringIO extends PyIOStream {
 
     private final StringBuilder buffer = new StringBuilder();
 
-    private int position;
+    private long position;
 
     private boolean closed;
 
@@ -254,7 +256,11 @@ class PyStringIO extends PyIOStream {
         PyStringIO stream = (PyStringIO) self;
         stream.checkGetter();
         long wanted = args.length == 0 ? -1 : Numbers.optionalSize(args[0], -1);
-        int start = Math.min(stream.position, stream.buffer.length());
+        if (stream.position >= stream.buffer.length()) {
+            // A cursor past the end stays where it is; reading there is simply EOF.
+            return PyStr.of("");
+        }
+        int start = (int) stream.position;
         int end = wanted < 0
                 ? stream.buffer.length()
                 : (int) Math.min((long) stream.buffer.length(), start + wanted);
@@ -280,16 +286,34 @@ class PyStringIO extends PyIOStream {
         if (wanted == 0) {
             return PyStr.of("");
         }
-        int start = position;
+        int start = (int) position;
         int limit = buffer.length();
         int end = start;
         while (end < limit) {
-            if (buffer.charAt(end) == '\n') {
-                end++;
-                break;
+            char c = buffer.charAt(end++);
+            boolean ended;
+            if (newline == null || "\n".equals(newline)) {
+                ended = c == '\n';
+            } else if ("\r".equals(newline)) {
+                ended = c == '\r';
+            } else if ("\r\n".equals(newline)) {
+                // The pair is one ending; a lone '\r' is ordinary text and the line runs on.
+                ended = false;
+                if (c == '\r' && end < limit && buffer.charAt(end) == '\n') {
+                    end++;
+                    ended = true;
+                }
+            } else {
+                // newline='': universal recognition, but every ending is handed back as spelled.
+                ended = c == '\n';
+                if (c == '\r') {
+                    if (end < limit && buffer.charAt(end) == '\n') {
+                        end++;
+                    }
+                    ended = true;
+                }
             }
-            end++;
-            if (wanted > 0 && end - start >= wanted) {
+            if (ended || (wanted > 0 && end - start >= wanted)) {
                 break;
             }
         }
@@ -326,25 +350,35 @@ class PyStringIO extends PyIOStream {
                     "string argument expected, got '%s'", args[0].getType().name());
         }
         String raw = text.getValue();
+        if (raw.isEmpty()) {
+            // Writing nothing past the end must not extend the buffer with the gap a real write pads.
+            return PyInt.of(0);
+        }
         if (stream.newline == null || stream.newline.isEmpty()) {
             stream.track(raw);
         }
         String written = stream.translate(raw);
         if (stream.position > stream.buffer.length()) {
+            if (stream.position > Integer.MAX_VALUE) {
+                throw Slots.overflowError("string is too large");
+            }
             while (stream.buffer.length() < stream.position) {
                 stream.buffer.append('\0');
             }
             stream.buffer.append(written);
         } else {
-            int end = stream.position + written.length();
+            int at = (int) stream.position;
+            int end = at + written.length();
             if (end <= stream.buffer.length()) {
-                stream.buffer.replace(stream.position, end, written);
+                stream.buffer.replace(at, end, written);
             } else {
-                stream.buffer.replace(stream.position, stream.buffer.length(), written);
+                stream.buffer.replace(at, stream.buffer.length(), written);
             }
         }
         stream.position += written.length();
-        return PyInt.of(written.length());
+        // The reference answers the number of characters handed in, not the number of UTF-16 units
+        // Java counts them in: two astral characters are 2, not 4.
+        return PyInt.of(raw.codePointCount(0, raw.length()));
     }
 
     private static PyObject writelines(PyObject self, PyObject[] args, String[] kwNames) {
@@ -369,15 +403,21 @@ class PyStringIO extends PyIOStream {
         long base;
         switch ((int) whence) {
             case 0 -> base = 0;
-            case 1 -> base = stream.position;
-            case 2 -> base = stream.buffer.length();
+            case 1, 2 -> {
+                // The reference refuses a relative seek that would need the cursor to move through
+                // the newline table: only `seek(0, 1)` and `seek(0, 2)` are answered.
+                if (pos != 0) {
+                    throw Slots.osError("Can't do nonzero cur-relative seeks");
+                }
+                base = whence == 1 ? stream.position : stream.buffer.length();
+            }
             default -> throw Slots.valueError("whence must be 0, 1 or 2");
         }
         long target = base + pos;
         if (target < 0) {
-            throw Slots.valueError("negative seek position %d", target);
+            throw Slots.valueError("Negative seek position %d", target);
         }
-        stream.position = (int) target;
+        stream.position = target;
         return PyInt.of(stream.position);
     }
 
@@ -393,6 +433,8 @@ class PyStringIO extends PyIOStream {
         PyStringIO stream = (PyStringIO) self;
         stream.checkGetter();
         long size = args.length == 0 ? stream.position : Numbers.optionalSize(args[0], stream.position);
+        // Reading the argument may have closed the stream, and the reference notices.
+        stream.checkOpen();
         if (size < 0) {
             throw Slots.valueError("negative size");
         }
@@ -407,6 +449,45 @@ class PyStringIO extends PyIOStream {
         PyStringIO stream = (PyStringIO) self;
         stream.checkGetter();
         return PyStr.of(stream.buffer.toString());
+    }
+
+    /**
+     * {@code io.StringIO.__new__(cls)}: the empty buffer {@code stringio_new} builds.
+     *
+     * <p>It reads neither arguments nor keywords, refusing only a class that is not a subtype. This is
+     * the row {@code copyreg.__newobj__} reaches while unpickling, since the inherited
+     * {@code object.__new__} refuses to build a {@code StringIO}.
+     */
+    private static PyObject newRow(PyObject kind, PyObject[] args, String[] kwNames) {
+        if (!(kind instanceof PyType subtype)) {
+            throw Slots.typeError(
+                    "_io.StringIO.__new__(X): X is not a type object (%s)", kind.getType().name());
+        }
+        if (!subtype.matches(PyType.STRING_IO)) {
+            throw Slots.typeError(
+                    "_io.StringIO.__new__(%s): %s is not a subtype of _io.StringIO",
+                    subtype.filedName(), subtype.filedName());
+        }
+        return new PyStringIO(subtype);
+    }
+
+    /**
+     * {@code StringIO.__getstate__}: the text, the newline spelling, the cursor and the instance
+     * dictionary.
+     *
+     * <p>The third item is {@code None} when nothing was filed beside the buffer, which is the shape
+     * {@code __setstate__} accepts back.
+     */
+    private static PyObject getState(PyObject self, PyObject[] args, String[] kwNames) {
+        Arguments.none("StringIO.__getstate__()", args, kwNames);
+        PyStringIO stream = (PyStringIO) self;
+        stream.checkOpen();
+        PyDict held = stream.attributeStore();
+        return PyTuple.of(
+                PyStr.of(stream.buffer.toString()),
+                stream.newline == null ? PyNone.INSTANCE : PyStr.of(stream.newline),
+                PyInt.of(stream.position),
+                held.size() == 0 ? PyNone.INSTANCE : held);
     }
 
     /**
@@ -440,10 +521,7 @@ class PyStringIO extends PyIOStream {
         if (positionValue.signum() < 0) {
             throw Slots.valueError("position value cannot be negative");
         }
-        if (positionValue.bitLength() > 31) {
-            throw Slots.overflowError("Python int too large to convert to C ssize_t");
-        }
-        stream.position = positionValue.intValue();
+        stream.position = positionValue.longValue();
         PyObject kept = items[3];
         if (kept != PyNone.INSTANCE) {
             PyDict extra = PyDict.bodyOf(kept);

@@ -616,3 +616,15 @@ M6-j 把 M2 的三条残差按「先补能直接观察到的面」收口，每�
   链表与字典是两套结构，`dict.__delitem__(od, k)` 只删字典留下死链，随后 `repr`/迭代抛
   `KeyError`；本实现单一结构，不会产生这种“半个对象”。
 
+### 3.20 M6-r 切片 37：`StringIO`/`BytesIO` 余量（2026-12-04）
+
+`test_memoryio` 余 22 例仍属 C 缓冲协议与布局：
+
+- **缓冲导出与写时复制**：`getbuffer`/`BufferError` 导出计数、`test_write_with_export`、
+  `test_cow_*`、`test_write_mutating_buffer`、并发导出/关闭 18——需要 `Py_buffer` 的
+  `bf_releasebuffer` 与 COW 引用计数，本实现每次返回副本。
+- **精确 `sizeof`**：`test_sizeof` 1——参考按 `PyBytesIOObject` 头部与缓冲对象逐项计字节。
+- **字符宽度**：`test_widechar` 1——参考 `StringIO` 的游标以码点计，Java `String` 以 UTF-16
+  单元计；本实现游标仍是单元偏移，`tell` 在增补平面字符上会比 CPython 大。
+
+
