@@ -8000,3 +8000,17 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     重入 detach 5、`_pyio` 自身 2。
   - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
 
+- M6-r 切片 34（第 18 簇：`test_compile` 的非 peephole 项，2026-12-04）：
+  - 调用超过 `_PY_STACK_USE_GUIDELINE`（30）个参数槽（位置参数 + 关键字）时改走
+    `BUILD_LIST`/`BUILD_MAP` + `CALL_FUNCTION_EX`；关键字对逐条 `MAP_ADD`，不再一次
+    `BUILD_MAP n` 把每个键值都压在栈上。`f(100 个位置参数)`、`f(100 个关键字)`、
+    `o.m(...)` 的 `co_stacksize` 从 80/202 回落到个位数。
+  - `co_stacksize` 由线性扫描改为按字节码图求不动点：jump 目标与 handler 入口为种子，
+    条件跳转/循环回边分别传播深度，合并点取最深到达；嵌套条件表达式
+    （`x if x else` × 100）不再累积到 101。回边只接受首次到达，避免净效应为正的
+    循环让深度无限增长。
+  - 度量：`test_compile` 38F/2E → **33F/2E/34S**（185 例）。余量为常量池折叠
+    （peephole 硬墙）、位置表/行号、`_testinternalcapi` 指令序列、AST 与文本编译的
+    code 对象逐字段相等（常量池差异）。
+  - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
+

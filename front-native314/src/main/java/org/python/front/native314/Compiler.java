@@ -6738,7 +6738,9 @@ public final class Compiler {
         // Every form leaves the callable and its receiver slot above the values the caller had
         // already pushed, which is the depth the first argument is evaluated at.
         int argumentDepth = base + 2;
-        if (!expands) {
+        // `_PY_STACK_USE_GUIDELINE`: a call with more than thirty argument slots is built as a list
+        // and a keyword map and handed to CALL_FUNCTION_EX, which keeps the value stack shallow.
+        if (!expands && args.size() + keywords.size() <= 30) {
             for (int i = 0; i < args.size(); i++) {
                 exprDepth = argumentDepth + i;
                 expression(ast(args.get(i)));
@@ -6829,18 +6831,25 @@ public final class Compiler {
         if (items.isEmpty()) {
             return;
         }
+        // Each pair goes in with MAP_ADD, so the map stays at the bottom of its own run instead of
+        // stacking every key and value for one BUILD_MAP — the reference keeps the value stack bounded
+        // this way, and a large keyword call would otherwise report a stack size in the hundreds.
+        builder.at(ast(items.get(0)));
+        builder.emit(Opcodes.BUILD_MAP, 0);
+        int runDepth = mapDepth + 1;
         for (int i = 0; i < items.size(); i++) {
             Ast item = ast(items.get(i));
             builder.at(item);
             builder.emit(
                     Opcodes.LOAD_CONST, builder.addConst(PyStr.of(str(item.field("arg")))));
-            exprDepth = mapDepth + 2 * i + 1;
+            exprDepth = runDepth + 1;
             expression(ast(item.field("value")));
+            builder.at(item);
+            builder.emit(Opcodes.MAP_ADD, 1);
+            exprDepth = runDepth;
         }
-        builder.at(ast(items.get(items.size() - 1)));
-        builder.emit(Opcodes.BUILD_MAP, items.size());
-        exprDepth = mapDepth;
         builder.emit(Opcodes.DICT_MERGE, 1);
+        exprDepth = mapDepth;
     }
 
     /**

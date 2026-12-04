@@ -2,6 +2,7 @@ package org.python.front.native314;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -567,31 +568,88 @@ final class CodeBuilder {
     /**
      * The largest stack depth any reachable moment needs.
      *
-     * <p>Every construct this front end emits is structured, so a single walk over the stream sees
-     * both arms of a branch and every loop body at least once; it can overcount at a join but never
-     * undercounts.
+     * <p>The stream is walked as a graph, not in order: a join is entered with the depth its incoming
+     * edges agree on, so a branch whose two arms each leave one value is counted once rather than
+     * summed with the arm before it. A linear walk over-counts badly for nested conditional
+     * expressions and long attribute chains.
      *
      * <p>Unwinding is the other half: when an instruction raises, the frame drops back to the
      * handler's level, then pushes the exception — and, for a guard that must re-raise, the saved
-     * instruction offset below it. Those values have to fit as well, so each handler entry
-     * contributes its own depth; a linear walk never sees them because the handler block starts at
-     * the jump target rather than falling through.
+     * instruction offset below it. Those values have to fit as well, so each handler entry is also a
+     * seed.
      */
     private int stackSize() {
-        int depth = 0;
-        int max = 0;
-        for (Instr instr : code) {
-            max = Math.max(max, depth);
-            depth += effect(instr.opcode, instr.arg);
-            if (depth < 0) {
-                depth = 0;
-            }
-            max = Math.max(max, depth);
+        int size = code.size();
+        if (size == 0) {
+            return 1;
         }
+        int[] entry = new int[size];
+        boolean[] reached = new boolean[size];
+        ArrayDeque<int[]> work = new ArrayDeque<>();
+        int max = 0;
+        entry[0] = 0;
+        reached[0] = true;
+        work.add(new int[] {0, 0});
         for (Handler handler : handlers) {
-            max = Math.max(max, handler.stackLevel + 1 + (handler.pushLasti ? 1 : 0));
+            int seed = handler.stackLevel + 1 + (handler.pushLasti ? 1 : 0);
+            max = Math.max(max, seed);
+            if (handler.target.target >= 0) {
+                offer(work, entry, reached, handler.target.target, seed, true);
+            }
+        }
+        while (!work.isEmpty()) {
+            int[] current = work.removeFirst();
+            int index = current[0];
+            int depth = current[1];
+            if (depth < entry[index]) {
+                continue;
+            }
+            Instr instr = code.get(index);
+            int after = Math.max(0, depth + effect(instr.opcode, instr.arg));
+            max = Math.max(max, Math.max(depth, after));
+            boolean unconditional = instr.opcode == Opcodes.JUMP_FORWARD
+                    || instr.opcode == Opcodes.JUMP_BACKWARD
+                    || instr.opcode == Opcodes.JUMP_BACKWARD_NO_INTERRUPT;
+            boolean terminal = instr.opcode == Opcodes.RETURN_VALUE
+                    || instr.opcode == Opcodes.RAISE_VARARGS
+                    || instr.opcode == Opcodes.RERAISE;
+            int fall = after;
+            if (instr.opcode == Opcodes.FOR_ITER) {
+                fall = depth + 1; // the next item
+            }
+            if (!unconditional && !terminal && index + 1 < size) {
+                max = Math.max(max, fall);
+                offer(work, entry, reached, index + 1, fall, true);
+            }
+            if (instr.isJump()) {
+                int edge = after;
+                if (instr.opcode == Opcodes.FOR_ITER) {
+                    edge = Math.max(depth - 1, 0); // the iterator itself is popped
+                }
+                max = Math.max(max, edge);
+                // A back edge closes a loop; its header already has whatever depth the body needs, and
+                // letting a body with a slightly positive net effect push the header deeper would make
+                // this walk climb forever.
+                offer(work, entry, reached, instr.label.target, edge, instr.label.target > index);
+            }
         }
         return Math.max(1, max);
+    }
+
+    /** Queues an edge into an instruction, keeping only the deepest arrival when growth is allowed. */
+    private static void offer(
+            ArrayDeque<int[]> work,
+            int[] entry,
+            boolean[] reached,
+            int index,
+            int depth,
+            boolean grow) {
+        if (index < 0 || index >= entry.length || (reached[index] && (!grow || entry[index] >= depth))) {
+            return;
+        }
+        reached[index] = true;
+        entry[index] = depth;
+        work.add(new int[] {index, depth});
     }
 
     private static int effect(int opcode, int arg) {
