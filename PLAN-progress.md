@@ -7953,3 +7953,30 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `test_shutil` 8E、`test_posix` 19F 基本为 C API/`dir_fd`/沙箱删除语义。
   - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
 
+- M6-r 切片 32（第 17 簇：`test_io` 的 `_io` 语义，2026-12-04）：
+  - `_io.IncrementalNewlineDecoder` 按参考拆成 `tp_new`（清零分配）与 `tp_init`
+    （`decoder`/`translate`/`errors` 三参数，可关键字），`object.__new__` 合法而任何读取在
+    `__init__` 前报 `ValueError: IncrementalNewlineDecoder.__init__() not called`；
+    `newlines` 混合换行按参考顺序返回元组；`decode` 不翻译时 CRLF 保留为 `\r\n`（此前丢成 `\r`）；
+    子类化沿用清零壳并允许实例字典。
+  - `BufferedReader`/`BufferedWriter`/`BufferedRandom`：自写 `__init__` 的子类走
+    `object_new` 清壳，参数交给该方法（`MyBufferedIO(raw, tag=...)` 不再把 `tag` 当缓冲大小）；
+    `readable` 回答层的方向而非 raw（`BufferedWriter` 覆在可读 raw 上仍不可读），关闭的可读层
+    以 getter 句子 `I/O operation on closed file` 拒绝；raw 的 `tell`/`seek` 返回负位置报
+    `OSError: Raw stream returned invalid position`；只有 `readinto` 的 raw 走同一行，非法答案
+    由 `TypeError` 改为参考的 `OSError`。
+  - `BufferedRWPair` 的写半边也套 `BufferedWriter`，缓冲协议写与 `read1` 与参考一致。
+  - `TextIOWrapper`：`-X warn_default_encoding` 落到 `sys.flags.warn_default_encoding`，
+    `io.text_encoding` 在 UTF-8 模式下回 `utf-8`、否则 `locale`，并按 `stacklevel` 发
+    `EncodingWarning`；`tell` 在 `next()` 读行期间报
+    `telling position disabled by next() call`，`seek` 重开；`reconfigure` 与构造一样先校验三个
+    文本参数的代理项/NUL；`read1`/`read` 的答案接受字节类对象，否则按行名报 `TypeError`；
+    `repr` 对 Python 写的子类用裸类名。`open` 的文本模式描述符（管道）与二进制分支同样可建。
+  - `os.ftruncate` 保留文件偏移（`setLength` 的隐式寻位不再改变 `tell`）；`open(fd)` 的文本
+    模式不再对管道报未实现；`opener` 返回负数报 `ValueError`；`FileIO(fd).name` 保持整数。
+  - `_io` 九个具体类型按 `PyType_FromSpec` 的堆类型位记入 `TypeLayout`，`object.__new__` 与
+    `copyreg._reduce_ex` 认这些类型（含四个 ABC）；`BytesIO` 的 buffer 类型不可子类化。
+  - 度量：`test_io` 75F/48E → **58F/28E/20S**（675 例）。余量为 `__del__`/`ResourceWarning`/
+    弱引用（`CIncrementalNewlineDecoder` 等）与少量 TextIOWrapper 重入/告警时序。
+  - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
+

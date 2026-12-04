@@ -88,10 +88,13 @@ public final class PyBufferedRWPair extends PyIOStream {
         if (!writable) {
             throw Slots.unsupportedOperation("File or stream is not writable.");
         }
-        // The reference wraps the reader in a BufferedReader rather than delegating to it directly,
-        // which is why `peek` and `read1` answer the same for a pair whose reader is a raw stream.
+        // The reference wraps both halves in a buffered layer rather than delegating to them directly,
+        // which is why `peek`/`read1` and a buffer-protocol `write` (an `array`, say) answer the same
+        // for a pair whose halves are raw streams.
         this.reader = new PyBufferedReader(
                 reader, PyType.BUFFERED_READER, true, false, bufferSize);
+        this.writer = new PyBufferedReader(
+                writer, PyType.BUFFERED_WRITER, false, true, bufferSize);
         this.initialized = true;
     }
 

@@ -24,15 +24,19 @@ final class PyIncrementalNewlineDecoder extends PyObject {
             .addOne("setstate", (self, state) -> ((PyIncrementalNewlineDecoder) self).setState(state))
             .addNoArgument("reset", self -> ((PyIncrementalNewlineDecoder) self).reset());
 
-    private final PyObject decoder;
-    private final boolean translate;
+    private PyObject decoder;
+    private boolean translate;
+    private boolean initialized;
     private boolean pendingCr;
     private int seenNewlines;
 
-    private PyIncrementalNewlineDecoder(PyType type, PyObject decoder, boolean translate) {
+    private PyIncrementalNewlineDecoder(PyType type) {
         super(type);
-        this.decoder = decoder;
-        this.translate = translate;
+    }
+
+    /** The cleared value {@code object.__new__(_io.IncrementalNewlineDecoder)} answers with. */
+    static PyIncrementalNewlineDecoder shell(PyType kind) {
+        return new PyIncrementalNewlineDecoder(kind);
     }
 
     static PyObject newRow(PyObject kind, PyObject[] args, String[] kwNames) {
@@ -47,20 +51,40 @@ final class PyIncrementalNewlineDecoder extends PyObject {
                             + " _io.IncrementalNewlineDecoder",
                     subtype.filedName(), subtype.filedName());
         }
-        Arguments.exactly("IncrementalNewlineDecoder", args, kwNames, 2);
-        return new PyIncrementalNewlineDecoder(
-                subtype, args[0], Slots.truth(args[1]));
+        // `tp_new` allocates and clears; the two arguments belong to `tp_init`, which is why
+        // `IncrementalNewlineDecoder.__new__(cls)` is legal and leaves a value every row refuses.
+        return new PyIncrementalNewlineDecoder(subtype);
     }
 
-    private static PyObject initRow(PyObject self, PyObject[] args, String[] kwNames) {
-        Arguments.exactly("IncrementalNewlineDecoder", args, kwNames, 2);
+    static PyObject initRow(PyObject self, PyObject[] args, String[] kwNames) {
+        PyIncrementalNewlineDecoder target = (PyIncrementalNewlineDecoder) self;
+        PyObject[] values = Arguments.unpackKeywords(
+                "IncrementalNewlineDecoder.__init__",
+                args,
+                kwNames,
+                new String[] {"decoder", "translate", "errors"},
+                2,
+                3);
+        target.decoder = values[0];
+        target.translate = Slots.truth(values[1]);
+        target.pendingCr = false;
+        target.seenNewlines = 0;
+        target.initialized = true;
         return PyNone.INSTANCE;
     }
 
+    private void checkInitialized() {
+        if (!initialized) {
+            throw Slots.valueError("IncrementalNewlineDecoder.__init__() not called");
+        }
+    }
+
     private static PyObject decodeRow(PyObject self, PyObject[] args, String[] kwNames) {
-        Arguments.exactly("decode", args, kwNames, 2);
-        return ((PyIncrementalNewlineDecoder) self)
-                .decode(args[0], Slots.truth(args[1]));
+        PyObject[] values = Arguments.unpackKeywords(
+                "decode", args, kwNames, new String[] {"input", "final"}, 1, 2);
+        PyIncrementalNewlineDecoder decoder = (PyIncrementalNewlineDecoder) self;
+        decoder.checkInitialized();
+        return decoder.decode(values[0], values[1] != null && Slots.truth(values[1]));
     }
 
     private PyObject decode(PyObject input, boolean last) {
@@ -101,10 +125,13 @@ final class PyIncrementalNewlineDecoder extends PyObject {
                 if (i + 1 < text.length() && text.charAt(i + 1) == '\n') {
                     seenNewlines |= SEEN_CRLF;
                     i++;
+                    // With translation the pair is one `\n`; without it the two octets stay as they
+                    // arrived, which is why `decode(b'\r\r\n')` must answer `'\r\r\n'`.
+                    out.append(translate ? "\n" : "\r\n");
                 } else {
                     seenNewlines |= SEEN_CR;
+                    out.append(translate ? '\n' : '\r');
                 }
-                out.append(translate ? '\n' : '\r');
             } else {
                 out.append(c);
             }
@@ -113,6 +140,7 @@ final class PyIncrementalNewlineDecoder extends PyObject {
     }
 
     private PyObject getState() {
+        checkInitialized();
         PyObject buffer = PyBytes.EMPTY;
         long flag = 0;
         if (decoder != PyNone.INSTANCE) {
@@ -131,6 +159,7 @@ final class PyIncrementalNewlineDecoder extends PyObject {
     }
 
     private PyObject setState(PyObject state) {
+        checkInitialized();
         if (!(state instanceof PyTuple tuple) || tuple.size() != 2) {
             throw Slots.typeError("state argument must be a tuple");
         }
@@ -145,6 +174,7 @@ final class PyIncrementalNewlineDecoder extends PyObject {
     }
 
     private PyObject reset() {
+        checkInitialized();
         seenNewlines = 0;
         pendingCr = false;
         if (decoder != PyNone.INSTANCE) {
@@ -157,10 +187,17 @@ final class PyIncrementalNewlineDecoder extends PyObject {
     @Override
     public PyObject getAttr(String name) {
         if ("newlines".equals(name)) {
+            checkInitialized();
+            // `_io_IncrementalNewlineDecoder_newlines`: one spelling for one kind, a tuple in the
+            // order the reference lists them for the mixtures.
             return switch (seenNewlines) {
                 case SEEN_CR -> PyStr.of("\r");
                 case SEEN_LF -> PyStr.of("\n");
                 case SEEN_CRLF -> PyStr.of("\r\n");
+                case SEEN_CR | SEEN_LF -> PyTuple.of(PyStr.of("\r"), PyStr.of("\n"));
+                case SEEN_CR | SEEN_CRLF -> PyTuple.of(PyStr.of("\r"), PyStr.of("\r\n"));
+                case SEEN_LF | SEEN_CRLF -> PyTuple.of(PyStr.of("\n"), PyStr.of("\r\n"));
+                case SEEN_ALL -> PyTuple.of(PyStr.of("\r"), PyStr.of("\n"), PyStr.of("\r\n"));
                 default -> PyNone.INSTANCE;
             };
         }

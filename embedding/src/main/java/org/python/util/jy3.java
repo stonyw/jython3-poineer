@@ -255,6 +255,7 @@ public final class jy3 {
         boolean ignoreEnvironment = false;
         // `-X utf8[=0|1]` wins over `PYTHONUTF8`, which wins over the POSIX locale default.
         Boolean xUtf8 = null;
+        boolean warnDefaultEncoding = false;
 
         options:
         while (at < args.length) {
@@ -379,6 +380,13 @@ public final class jy3 {
                             // (malloc debugging, checked builds) belongs to a C runtime this one is not.
                             xOptions.add(configuration);
                             devMode = true;
+                        }
+                        case "warn_default_encoding" -> {
+                            // PEP 597: text I/O opened without an explicit encoding warns. The switch
+                            // only arms the warning; `io.text_encoding` and `open` read it back through
+                            // `sys.flags.warn_default_encoding`.
+                            xOptions.add(configuration);
+                            warnDefaultEncoding = true;
                         }
                         case "tracemalloc" -> {
                             return notImplemented(
@@ -540,6 +548,7 @@ public final class jy3 {
                         isolated,
                         ignoreEnvironment,
                         utf8Mode,
+                        warnDefaultEncoding,
                         List.copyOf(origArgv));
         PyRuntime.setCommandLine(switches);
 

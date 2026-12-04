@@ -125,13 +125,14 @@ public final class PyRuntime {
             boolean isolated,
             boolean ignoreEnvironment,
             boolean utf8Mode,
+            boolean warnDefaultEncoding,
             List<String> origArgv) {
 
         /** What a launcher given no switches at all reports. */
         public static final CommandLine NONE =
                 new CommandLine(
                         List.of(), List.of(), false, false, false, false, false, 0, false, false,
-                        true, List.of("jy3"));
+                        true, false, List.of("jy3"));
     }
 
     private static CommandLine commandLine = CommandLine.NONE;
@@ -2288,7 +2289,7 @@ public final class PyRuntime {
             PyInt.of(commandLine.isolated() ? 1 : 0),
             PyBool.of(commandLine.devMode()),
             PyInt.of(commandLine.utf8Mode() ? 1 : 0),
-            PyInt.of(0), // warn_default_encoding
+            PyInt.of(commandLine.warnDefaultEncoding() ? 1 : 0),
             PyBool.of(commandLine.isolated()),
             PyInt.of(Numbers.maxStrDigits())
         };
@@ -3340,6 +3341,11 @@ public final class PyRuntime {
      * error the reference never raises.
      */
     static void warn(String message, String categoryName) {
+        warn(message, categoryName, 1);
+    }
+
+    /** The same warning at a chosen {@code stacklevel}, as {@code io.text_encoding} needs. */
+    static void warn(String message, String categoryName, int stacklevel) {
         PyObject warnings;
         try {
             warnings = importModule("warnings");
@@ -3352,7 +3358,7 @@ public final class PyRuntime {
         PyObject category = Slots.getAttr(importModule("builtins"), categoryName);
         Slots.call(
                 Slots.getAttr(warnings, "warn"),
-                new PyObject[] {PyStr.of(message), category},
+                new PyObject[] {PyStr.of(message), category, PyInt.of(stacklevel)},
                 null);
     }
 

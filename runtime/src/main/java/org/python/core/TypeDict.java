@@ -5196,11 +5196,23 @@ final class TypeDict {
      * satisfied, and the call answers a cleared value rather than refusing.
      */
     private static boolean inheritsObjectNew(PyType kind) {
-        return kind == PyType.BUFFERED_READER
-                || kind == PyType.BUFFERED_WRITER
-                || kind == PyType.BUFFERED_RANDOM
-                || kind == PyType.BUFFERED_RW_PAIR
-                || kind == PyStream.TYPE;
+        // A class Python wrote keeps the creator it inherited, so the walk continues to the C type at
+        // the bottom of its chain — `object.__new__(MyTextIO)` is as legal as
+        // `object.__new__(TextIOWrapper)`.
+        PyType base = kind;
+        while (base instanceof PyClass held && held.parent() != null) {
+            base = held.parent();
+        }
+        return base == PyType.BUFFERED_READER
+                || base == PyType.BUFFERED_WRITER
+                || base == PyType.BUFFERED_RANDOM
+                || base == PyType.BUFFERED_RW_PAIR
+                || base == PyType.INCREMENTAL_NEWLINE_DECODER
+                || base == PyStream.TYPE
+                || base == PyType.IO_BASE
+                || base == PyType.RAW_IO_BASE
+                || base == PyType.BUFFERED_IO_BASE
+                || base == PyType.TEXT_IO_BASE;
     }
 
     /**
@@ -6519,16 +6531,25 @@ final class TypeDict {
                 throw Slots.typeError("%s() takes no arguments", kind.name());
             }
         }
-        if (kind == PyType.BUFFERED_READER
-                || kind == PyType.BUFFERED_WRITER
-                || kind == PyType.BUFFERED_RANDOM) {
+        if (kind.matches(PyType.BUFFERED_READER)
+                || kind.matches(PyType.BUFFERED_WRITER)
+                || kind.matches(PyType.BUFFERED_RANDOM)) {
             return PyBufferedReader.shell(kind);
         }
-        if (kind == PyType.BUFFERED_RW_PAIR) {
+        if (kind.matches(PyType.BUFFERED_RW_PAIR)) {
             return PyBufferedRWPair.shell(kind);
         }
-        if (kind == PyStream.TYPE) {
+        if (kind.matches(PyStream.TYPE)) {
             return PyStream.shell(kind);
+        }
+        if (kind.matches(PyType.INCREMENTAL_NEWLINE_DECODER)) {
+            return PyIncrementalNewlineDecoder.shell(kind);
+        }
+        if (kind.matches(PyType.IO_BASE)
+                || kind.matches(PyType.RAW_IO_BASE)
+                || kind.matches(PyType.BUFFERED_IO_BASE)
+                || kind.matches(PyType.TEXT_IO_BASE)) {
+            return new IoBases.Value(kind);
         }
         return new PyInstance(kind);
     }

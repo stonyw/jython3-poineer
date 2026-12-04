@@ -467,6 +467,9 @@ final class Classes {
                 || base == PyType.BUFFERED_WRITER
                 || base == PyType.BUFFERED_RANDOM
                 || base == PyType.BUFFERED_RW_PAIR
+                // `_io.IncrementalNewlineDecoder` is the sixth type whose `tp_new` is `object_new`, so a
+                // class written over it keeps the newline filter and adds only a dictionary.
+                || base == PyType.INCREMENTAL_NEWLINE_DECODER
                 // `_asyncio.Future` and `_asyncio.Task` carry `Py_TPFLAGS_BASETYPE`, and the reference's
                 // own tests write `class CSubFuture(futures._CFuture)` and `class CSubTask(tasks._CTask)`,
                 // so a Python class has to sit over either one and keep its dictionary beside the
@@ -505,7 +508,10 @@ final class Classes {
                 || kind == PyType.FORWARD_REF
                 || kind == PyType.NO_DEFAULT_TYPE
                 || kind == PyType.SRE_MATCH
-                || kind == PyType.SRE_PATTERN;
+                || kind == PyType.SRE_PATTERN
+                // `_io._BytesIOBuffer` is declared without a creator, so the reference has no
+                // `Py_TPFLAGS_BASETYPE` to offer and `class X(BytesIO().getbuffer())`'s type refuses.
+                || kind == PyType.BYTES_IO_BUFFER;
     }
 
     /**
@@ -1777,6 +1783,11 @@ final class Classes {
         }
         if (kind.matches(PyType.BUFFERED_RW_PAIR)) {
             return PyBufferedRWPair.construct(kind, args, names);
+        }
+        // `IncrementalNewlineDecoder` allocates cleared in `tp_new`; the two arguments are read by the
+        // initialiser this call reaches through the subclass's order afterwards.
+        if (kind.matches(PyType.INCREMENTAL_NEWLINE_DECODER)) {
+            return PyIncrementalNewlineDecoder.shell(kind);
         }
         // `TextIOWrapper` builds nothing in `tp_new`: its `__init__` is the row `textIOWrapperTable`
         // files, so the cleared stream here is filled by the subclass's `__init__` — the reference's own

@@ -241,11 +241,20 @@ final class Open {
                     new PyObject[] {PyInt.of(9), PyStr.of("Bad file descriptor")}));
         }
         if (!parsed.binary) {
-            if (!Fds.isFile(fd)) {
-                throw Slots.notImplemented("open() on a file descriptor in text mode");
+            PyFileIO raw;
+            if (Fds.isFile(fd)) {
+                raw = PyFileIO.forDescriptor(Integer.toString(fd), fd, closefd,
+                        parsed.readable(), parsed.writable(), false, ioMode(parsed));
+            } else if (parsed.readable() && parsed.writable()) {
+                throw Slots.notImplemented(
+                        "open() on a file descriptor for reading and writing at once");
+            } else {
+                // A pipe end in text mode is the same one-direction buffer the binary branch builds:
+                // `os.fdopen(pipe, 'rt')` reads characters through the pipe's own input stream.
+                raw = parsed.writable()
+                        ? new PyFileIO(Integer.toString(fd), Fds.outputStream(fd), fd, closefd)
+                        : new PyFileIO(Integer.toString(fd), Fds.inputStream(fd), fd, closefd);
             }
-            PyFileIO raw = PyFileIO.forDescriptor(Integer.toString(fd), fd, closefd,
-                    parsed.readable(), parsed.writable(), false, ioMode(parsed));
             // `FileIO(3).name` is the descriptor itself, not its spelling; `gzip` and friends rely on
             // telling an integer name from a path.
             raw.displayName(PyInt.of(fd));
@@ -443,7 +452,12 @@ final class Open {
         if (!(answer instanceof PyInt) && !(answer instanceof PyBool)) {
             throw Slots.typeError("expected integer from opener");
         }
-        return Numbers.asIndex(answer).intValue();
+        int descriptor = Numbers.asIndex(answer).intValue();
+        if (descriptor < 0) {
+            // `_io.fileio`'s own check: a negative answer is the opener's mistake, not a descriptor.
+            throw Slots.valueError("opener returned %d", descriptor);
+        }
+        return descriptor;
     }
 
     /**
@@ -579,9 +593,17 @@ final class Open {
             throw Slots.valueError("can't have unbuffered text I/O");
         }
         checkNewline(newline);
-        String spelling = encoding == null
-                ? "utf-8"
-                : encoding.equals("locale") ? "UTF-8" : encoding;
+        String spelling;
+        if (encoding == null) {
+            // `_io.open` asks `io.text_encoding`, so `-X warn_default_encoding` warns at this call site
+            // and UTF-8 mode picks the answer; `'locale'` reaches the platform's own encoding below.
+            if (PyRuntime.commandLine().warnDefaultEncoding()) {
+                PyRuntime.warn("'encoding' argument not specified", "EncodingWarning");
+            }
+            spelling = PyRuntime.commandLine().utf8Mode() ? "utf-8" : "UTF-8";
+        } else {
+            spelling = encoding.equals("locale") ? "UTF-8" : encoding;
+        }
         return new PyStream(
                 path,
                 new PyBufferedReader(raw, bufferType(parsed), parsed.readable(), parsed.writable(),

@@ -208,8 +208,6 @@ public final class PyBufferedReader extends PyIOStream {
      * {@code _FileInFile}) is as good as a descriptor.
      */
     static PyBufferedReader construct(PyType kind, PyObject[] args, String[] kwNames) {
-        PyObject[] values = Arguments.unpackKeywords(
-                kind.name(), args, kwNames, new String[] {"raw", "buffer_size"}, 1, 2);
         boolean writable = kind.matches(PyType.BUFFERED_WRITER)
                 || kind.matches(PyType.BUFFERED_RANDOM);
         boolean readable = kind.matches(PyType.BUFFERED_READER)
@@ -217,10 +215,17 @@ public final class PyBufferedReader extends PyIOStream {
         // A subclass's `tp_new` is handed the subclass's own arguments, which need not have a buffer size
         // in second place — `__init__` is where the reference converts the size, and where this layer
         // re-points at the raw. The three built-in types have no `__init__` of their own, so for them this
-        // is the only place the size is seen.
+        // is the only place the size is seen. A class that wrote its own `__init__` is the reference's
+        // `object_new`: it allocates a cleared shell and leaves every argument to that method, which is
+        // why `MyBufferedIO(raw, tag='ham')` must not have `tag` read as a buffer size here.
         boolean builtin = kind == PyType.BUFFERED_READER
                 || kind == PyType.BUFFERED_WRITER
                 || kind == PyType.BUFFERED_RANDOM;
+        if (!builtin && Specials.lookUp(kind, "__init__") != null) {
+            return shell(kind);
+        }
+        PyObject[] values = Arguments.unpackKeywords(
+                kind.name(), args, kwNames, new String[] {"raw", "buffer_size"}, 1, 2);
         return new PyBufferedReader(
                 values[0], kind, readable, writable,
                 builtin ? bufferSizeValue(values[1]) : DEFAULT_BUFFER_SIZE);
@@ -425,7 +430,13 @@ public final class PyBufferedReader extends PyIOStream {
         if (absPos != -1) {
             return absPos;
         }
-        absPos = Numbers.cLong(ask("tell"));
+        long answer = Numbers.cLong(ask("tell"));
+        if (answer < 0) {
+            // `_buffered_raw_tell`: a raw layer answering a negative position is misbehaving, not
+            // seeking backwards — the reference refuses it rather than clamping.
+            throw Slots.osError("Raw stream returned invalid position %d", answer);
+        }
+        absPos = answer;
         return absPos;
     }
 
@@ -435,7 +446,13 @@ public final class PyBufferedReader extends PyIOStream {
                 Slots.getAttr(held(), "seek"),
                 new PyObject[] {PyInt.of(target), PyInt.of(whence)},
                 null);
-        absPos = Numbers.cLong(answer);
+        long position = Numbers.cLong(answer);
+        if (position < 0) {
+            // `_buffered_raw_seek`'s sanity check, which is what makes `MisbehavedRawIO.seek` an
+            // `OSError` instead of a negative absolute position.
+            throw Slots.osError("Raw stream returned invalid position %d", position);
+        }
+        absPos = position;
         return absPos;
     }
 
@@ -523,7 +540,7 @@ public final class PyBufferedReader extends PyIOStream {
         if (source instanceof PyFileIO file) {
             return file.octets(wanted);
         }
-        if (!declaresRead(source)) {
+        if (!declaresRead(source) || declaresReadinto(source)) {
             // A raw that only answers `readinto`, which is the row the C buffer actually asks of its
             // descriptor: `rawiobase_readinto` in the reference is what `_FileInFile` inherits, and a
             // raw written that way has no `read` of its own to call.
@@ -536,12 +553,15 @@ public final class PyBufferedReader extends PyIOStream {
                 return null;
             }
             if (!(count instanceof PyInt given)) {
-                throw Slots.typeError(
-                        "readinto() should return int, not %s", Slots.argumentName(count));
+                // `_bufferedreader_fill_buffer`: anything but a count is "the raw layer's readinto
+                // failed", which the reference reports as an `OSError` without a message of its own.
+                throw Slots.osError("raw readinto() failed");
             }
             long size = given.getValue().longValue();
             if (size < 0 || size > into.size()) {
-                throw Slots.typeError("readinto() returned invalid length");
+                throw Slots.osError(
+                        "raw readinto() returned invalid length %d (should have been between 0 and %d)",
+                        size, into.size());
             }
             return Arrays.copyOf(into.raw(), (int) size);
         }
@@ -564,6 +584,27 @@ public final class PyBufferedReader extends PyIOStream {
                 return false;
             }
             if (Specials.declared(owner, "read") != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether {@code source} answers {@code readinto} at or above its raw base.
+     *
+     * <p>The C buffer asks {@code readinto} whenever it is not the abstract refusal — a raw that wrote
+     * its own {@code read} and inherited {@code _RawIOBase.readinto} still goes through that row, which
+     * is how a misbehaving {@code readinto} is what the caller sees.
+     */
+    private static boolean declaresReadinto(PyObject source) {
+        for (PyType owner : source.getType().mro()) {
+            if (owner == PyType.RAW_IO_BASE || owner == PyType.IO_BASE || owner == PyType.OBJECT) {
+                // `_RawIOBase.readinto` is the abstract refusal in the reference, so it is not an
+                // override the C buffer would call — only a row written below it counts.
+                return false;
+            }
+            if (Specials.declared(owner, "readinto") != null) {
                 return true;
             }
         }
@@ -1409,8 +1450,12 @@ public final class PyBufferedReader extends PyIOStream {
                 try {
                     // The reference asks the descriptor every time — the cache is only for the seek fast
                     // path — which is what makes `tell` on a closed buffer refuse at all.
-                    long position = Numbers.cLong(buffer.ask("tell")) - buffer.rawOffset();
-                    return PyInt.of(Math.max(position, 0));
+                    long raw = Numbers.cLong(buffer.ask("tell"));
+                    if (raw < 0) {
+                        throw Slots.osError("Raw stream returned invalid position %d", raw);
+                    }
+                    long position = raw - buffer.rawOffset();
+                    return PyInt.of(position);
                 } finally {
                     buffer.leave();
                 }
@@ -1446,8 +1491,17 @@ public final class PyBufferedReader extends PyIOStream {
                 return ((PyBufferedReader) self).ask("isatty");
             })
             .addNoArgument("readable", self -> {
-                ((PyBufferedReader) self).held();
-                return ((PyBufferedReader) self).ask("readable");
+                // The layer answers its own direction, so a `BufferedWriter` over a readable raw is
+                // still not readable. Only a layer that is readable carries `_Buffered.readable`, and
+                // that row asks the raw — which is why a closed reader refuses here while a closed
+                // writer keeps answering False.
+                PyBufferedReader buffer = (PyBufferedReader) self;
+                buffer.held();
+                if (!buffer.readable) {
+                    return PyBool.FALSE;
+                }
+                buffer.checkGetter();
+                return PyBool.TRUE;
             })
             .addNoArgument("seekable", self -> {
                 ((PyBufferedReader) self).held();

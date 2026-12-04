@@ -216,6 +216,16 @@ public final class PyStream extends PyIterator {
     /** The writing stream's own flag, which is what it has instead of the descriptor's. */
     private boolean closed;
 
+    /**
+     * {@code self->telling}: whether {@code tell} may answer.
+     *
+     * <p>The reference clears it when {@code next()} starts reading a line, because the cookie's
+     * snapshot no longer describes the position, and arms it again at the end of the iteration. A
+     * seekable stream asked for its position in between says
+     * {@code telling position disabled by next() call}.
+     */
+    private boolean telling = true;
+
     /** {@code _CHUNK_SIZE}: how many octets a read of the descriptor is worth asking for. */
     private long chunkSize = 8192;
 
@@ -391,6 +401,11 @@ public final class PyStream extends PyIterator {
         // `_textiowrapper_detect_buffer_attributes` asks the buffer once and keeps the three answers; this
         // path is `open`, which has already built the layer and so asks it here rather than in `__init__`.
         this.seekableLayer = Slots.truth(askBuffer("seekable", new PyObject[0]));
+        // `open` builds the layer here rather than in `__init__`, so the two questions `__init__` would
+        // ask of the buffer — whether a markful encoder already sits off the start, and whether `tell`
+        // may answer — are asked here for the same stream.
+        fixEncoderState();
+        this.telling = this.seekableLayer;
         declareMode(mode);
     }
 
@@ -607,6 +622,11 @@ public final class PyStream extends PyIterator {
         String newEncoding = optionalText(values[0], "encoding");
         String newErrors = optionalText(values[1], "errors");
         String newNewline = optionalText(values[2], "newline");
+        // The clinic conversions happen before the body, so a surrogate in any of the three is refused
+        // before the "after the first read" rule is asked.
+        checkedTextArgument("encoding", newEncoding);
+        checkedTextArgument("errors", newErrors);
+        checkedTextArgument("newline", newNewline);
         boolean newlineGiven = values[2] != null;
         Boolean newLineBuffering = optionalCount(values[3]);
         Boolean newWriteThrough = optionalCount(values[4]);
@@ -704,6 +724,9 @@ public final class PyStream extends PyIterator {
         // `errors` is an ordinary object in the impl's signature, and its conversion is the first thing
         // the impl does: it is therefore after `ok = 0` and leaves a stream that a second call must fix.
         String newErrors = textArgument("errors", values[2]);
+        checkedTextArgument("encoding", newEncoding);
+        checkedTextArgument("errors", newErrors);
+        checkedTextArgument("newline", newNewline);
         if (newNewline != null
                 && !newNewline.isEmpty()
                 && !newNewline.equals("\n")
@@ -748,6 +771,7 @@ public final class PyStream extends PyIterator {
         // start when it can ask the position.
         encoderAtStart = true;
         fixEncoderState();
+        telling = seekableLayer;
         initialized = true;
         return PyNone.INSTANCE;
     }
@@ -787,6 +811,7 @@ public final class PyStream extends PyIterator {
         atStart = true;
         utf16Big = false;
         closed = false;
+        telling = true;
         readableLayer = false;
         writableLayer = false;
         seekableLayer = false;
@@ -804,6 +829,33 @@ public final class PyStream extends PyIterator {
                     parameter, Slots.argumentName(value));
         }
         return text.getValue();
+    }
+
+    /**
+     * The reference makes each of the three text arguments an ASCII name before using it, so a surrogate
+     * is a {@code UnicodeEncodeError} and an embedded NUL a {@code ValueError} — not the
+     * {@code LookupError} a failed codec lookup would give.
+     */
+    private static void checkedTextArgument(String parameter, String value) {
+        if (value == null) {
+            return;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char unit = value.charAt(i);
+            if (unit == '\0') {
+                throw Slots.valueError("embedded null character");
+            }
+            if (Character.isHighSurrogate(unit)
+                    && i + 1 < value.length()
+                    && Character.isLowSurrogate(value.charAt(i + 1))) {
+                i++;
+                continue;
+            }
+            if (Character.isSurrogate(unit)) {
+                throw Slots.unicodeEncode(
+                        "utf-8", value, i, i + 1, "surrogates not allowed");
+            }
+        }
     }
 
     /** {@code PyObject_HasAttrWithError}: a missing name is False, any other failure still propagates. */
@@ -1249,21 +1301,33 @@ public final class PyStream extends PyIterator {
 
     /** {@code buffer.read1(n)}, or {@code buffer.read(n)} under a buffer that has no {@code read1}. */
     private byte[] readOctets(long wanted) {
-        return octetsOf(
-                askBuffer(hasRead1 ? "read1" : "read", new PyObject[] {PyInt.of(wanted)}));
+        String row = hasRead1 ? "read1" : "read";
+        return octetsOf(askBuffer(row, new PyObject[] {PyInt.of(wanted)}), row);
     }
 
     /** {@code buffer.read()}: the rest of the store and of the descriptor under it. */
     private byte[] readAllOctets() {
-        return octetsOf(askBuffer("read", new PyObject[0]));
+        return octetsOf(askBuffer("read", new PyObject[0]), "read");
     }
 
-    /** The one answer a chunk can be built from, which is the sentence the reference writes for any other. */
-    private static byte[] octetsOf(PyObject answer) {
-        if (!(answer instanceof PyBytes octets)) {
-            throw Slots.osError("read() should return bytes");
+    /**
+     * The one answer a chunk can be built from: anything the buffer protocol exports.
+     *
+     * <p>{@code _textiowrapper_read_chunk} accepts a bytes-like answer and names the row it asked when
+     * it gets anything else — a `None` or an `int` is a {@code TypeError}, not the {@code OSError} a
+     * descriptor failure would raise.
+     */
+    private static byte[] octetsOf(PyObject answer, String row) {
+        if (answer instanceof PyBytes octets) {
+            return octets.getValue();
         }
-        return octets.getValue();
+        try {
+            return PyFileIO.octetsToWrite(answer);
+        } catch (PyRaise notBytes) {
+            throw Slots.typeError(
+                    "underlying %s() should have returned a bytes-like object, not '%s'",
+                    row, answer.getType().name());
+        }
     }
 
     /**
@@ -1525,6 +1589,9 @@ public final class PyStream extends PyIterator {
         if (buffer == null || !seekableLayer) {
             throw Slots.unsupportedOperation("underlying stream is not seekable");
         }
+        if (!telling) {
+            throw Slots.osError("telling position disabled by next() call");
+        }
         long position = Numbers.cLong(askBuffer("tell", new PyObject[0]));
         if (!chunkMapValid) {
             return PyInt.of(position - carried.length);
@@ -1631,6 +1698,8 @@ public final class PyStream extends PyIterator {
         // A markful encoder writes its mark only while it sits at the start, and a seek is what moves it
         // back there — `_textiowrapper_fix_encoder_state` answers from the buffer's new position.
         fixEncoderState();
+        // `_textiowrapper_seek` re-arms the telling position, which is what lets `tell` answer again.
+        telling = seekableLayer;
         return tellAnswer();
     }
 
@@ -1774,8 +1843,20 @@ public final class PyStream extends PyIterator {
      */
     @Override
     public PyObject nextOrNull() {
+        // `_textiowrapper_next` clears the telling position before the line and arms it again at the
+        // end of the file, which is why `tell` refuses only between the first line and the last.
+        boolean seekable = seekableLayer;
+        if (seekable) {
+            telling = false;
+        }
         String line = readlineText(-1);
-        return line.isEmpty() ? null : PyStr.of(line);
+        if (line.isEmpty()) {
+            if (seekable) {
+                telling = true;
+            }
+            return null;
+        }
+        return PyStr.of(line);
     }
 
     @Override
@@ -1979,7 +2060,10 @@ public final class PyStream extends PyIterator {
         // The mode is read as an attribute too, which is why rewriting the dictionary entry rewrites this
         // line, and why deleting it loses the field altogether.
         PyObject mode = dictionary.get(PyStr.interned("mode"));
-        return "<_io.TextIOWrapper"
+        // `textio.c` prints `Py_TYPE(self)->tp_name`, which is the filed name for the built-in type and
+        // the bare class name for a heap type a program wrote.
+        String typeName = getType() instanceof PyClass ? getType().name() : getType().filedName();
+        return "<" + typeName
                 + (name == null ? "" : " name=" + Slots.repr(name))
                 + (mode == null ? "" : " mode=" + Slots.repr(mode))
                 + " encoding="

@@ -413,7 +413,11 @@ final class Constructors {
             return PyStream.textWrapper(args, keywordNames);
         }
         if (type == PyType.INCREMENTAL_NEWLINE_DECODER) {
-            return PyIncrementalNewlineDecoder.newRow(type, args, keywordNames);
+            // The reference's `tp_new` allocates cleared and `tp_init` reads the three arguments,
+            // which is what keeps `__new__(cls)` legal with none at all.
+            PyObject made = PyIncrementalNewlineDecoder.newRow(type, args, keywordNames);
+            PyIncrementalNewlineDecoder.initRow(made, args, keywordNames);
+            return made;
         }
         if (IoBases.owns(type)) {
             return IoBases.instantiate(type, args, kwNames);

@@ -105,17 +105,25 @@ final class Io {
     }
 
     /**
-     * {@code text_encoding(encoding, stacklevel=2, /)}: the argument when it names an encoding, and
-     * {@code 'utf-8'} when it is {@code None}.
+     * {@code text_encoding(encoding, stacklevel=2, /)}: the argument when it names an encoding,
+     * {@code 'utf-8'} in UTF-8 mode, and {@code 'locale'} otherwise.
      *
-     * <p>The reference consults UTF-8 mode, which this runtime always has on, and warns through
-     * {@code sys.flags.warn_default_encoding}, which is never true here — so the whole of the behaviour
-     * is the choice between the two answers.
+     * <p>Under {@code -X warn_default_encoding} the omitted encoding is an {@code EncodingWarning}
+     * raised at {@code stacklevel}, which is where the reference puts its own call.
      */
     private static PyObject textEncoding(PyObject[] args, String[] kwNames) {
         Arguments.between("text_encoding", args, kwNames, 1, 2);
         PyObject encoding = args[0];
-        return encoding == PyNone.INSTANCE ? PyStr.of("utf-8") : encoding;
+        if (encoding != PyNone.INSTANCE) {
+            return encoding;
+        }
+        int stacklevel = args.length > 1 ? Numbers.cInteger(args[1]) : 2;
+        if (PyRuntime.commandLine().warnDefaultEncoding()) {
+            // The reference's C implementation counts the caller as level 1 — this runtime's `warn`
+            // does the same, so the argument passes through unchanged.
+            PyRuntime.warn("'encoding' argument not specified", "EncodingWarning", stacklevel);
+        }
+        return PyStr.of(PyRuntime.commandLine().utf8Mode() ? "utf-8" : "locale");
     }
 
     /** {@code open_code(path)}: {@code open(path, 'rb')}, with the file object's own errors. */

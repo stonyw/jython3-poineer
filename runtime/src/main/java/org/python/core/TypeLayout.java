@@ -80,6 +80,24 @@ final class TypeLayout {
                     Map.entry("super", 21762L),
                     Map.entry("ExceptionGroup", 1073763848L),
                     Map.entry("_local", 22272L),
+                    // The `_io` types are built with `PyType_FromSpec`, which makes them heap types:
+                    // `copyreg._reduce_ex` walks past every one of them to `object`, so a subclass
+                    // pickled at protocol 0/1 takes `__getstate__` instead of trying to rebuild a
+                    // `TextIOWrapper` from itself. The four ABCs are not immutable spec types; the
+                    // nine concrete ones are.
+                    Map.entry("_IOBase", 22016L),
+                    Map.entry("_RawIOBase", 22016L),
+                    Map.entry("_BufferedIOBase", 22016L),
+                    Map.entry("_TextIOBase", 22016L),
+                    Map.entry("BufferedReader", 22272L),
+                    Map.entry("BufferedWriter", 22272L),
+                    Map.entry("BufferedRandom", 22272L),
+                    Map.entry("BufferedRWPair", 22272L),
+                    Map.entry("FileIO", 22272L),
+                    Map.entry("BytesIO", 22272L),
+                    Map.entry("StringIO", 22272L),
+                    Map.entry("TextIOWrapper", 22272L),
+                    Map.entry("IncrementalNewlineDecoder", 22272L),
                     // `_typing`'s `Generic` is built with `PyType_FromSpec`, so the reference sees a
                     // heap type (HEAPTYPE|BASETYPE|HAVE_GC|READY). `copyreg._reduce_ex` walks the MRO to
                     // the first non-heap base and steps over it only because of that bit.

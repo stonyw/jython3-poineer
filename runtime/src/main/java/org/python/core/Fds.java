@@ -814,7 +814,15 @@ final class Fds {
         try {
             synchronized (slot) {
                 try {
+                    // `ftruncate` leaves the file offset alone, while
+                    // `RandomAccessFile.setLength` moves it down to the new length when it was past
+                    // the end — `os.ftruncate` must not become a seek, or a `tell` after
+                    // `truncate` reads the new length instead of the cursor.
+                    long position = slot.file.getFilePointer();
                     slot.file.setLength(length);
+                    if (slot.file.getFilePointer() != position) {
+                        slot.file.seek(position);
+                    }
                 } catch (IOException error) {
                     throw ioFailure();
                 }
