@@ -34,6 +34,7 @@ class PyStringIO extends PyIOStream {
             .add("tell", PyStringIO::tell)
             .add("truncate", PyStringIO::truncate)
             .add("getvalue", PyStringIO::getvalue)
+            .add("__setstate__", PyStringIO::setState)
             .add("isatty", PyStringIO::isatty)
             .add("readable", PyStringIO::readable)
             .add("writable", PyStringIO::writable)
@@ -406,6 +407,56 @@ class PyStringIO extends PyIOStream {
         PyStringIO stream = (PyStringIO) self;
         stream.checkGetter();
         return PyStr.of(stream.buffer.toString());
+    }
+
+    /**
+     * {@code StringIO.__setstate__}: the reference's pickle restore, which reruns {@code __init__} on
+     * the first two items and then puts back the text it already translated and the position.
+     */
+    private static PyObject setState(PyObject self, PyObject[] args, String[] kwNames) {
+        Arguments.exactlyOne("StringIO.__setstate__()", args, kwNames);
+        PyStringIO stream = (PyStringIO) self;
+        stream.checkOpen();
+        PyObject state = args[0];
+        if (!(state instanceof PyTuple tuple) || tuple.getArray().length < 4) {
+            throw Slots.typeError(
+                    "%.200s.__setstate__ argument should be 4-tuple, got %.200s",
+                    stream.getType().name(), state.getType().name());
+        }
+        PyObject[] items = tuple.getArray();
+        stream.initialize(new PyObject[] {items[0], items[1]}, null);
+        // The text was translated once before being pickled, so it is restored as it stands rather
+        // than through the newline table again.
+        stream.buffer.setLength(0);
+        if (items[0] instanceof PyStr text) {
+            stream.buffer.append(text.getValue());
+        }
+        if (!(items[2] instanceof PyInt)) {
+            throw Slots.typeError(
+                    "third item of state must be an integer, got %.100s",
+                    items[2].getType().name());
+        }
+        java.math.BigInteger positionValue = Numbers.asInteger(items[2]);
+        if (positionValue.signum() < 0) {
+            throw Slots.valueError("position value cannot be negative");
+        }
+        if (positionValue.bitLength() > 31) {
+            throw Slots.overflowError("Python int too large to convert to C ssize_t");
+        }
+        stream.position = positionValue.intValue();
+        PyObject kept = items[3];
+        if (kept != PyNone.INSTANCE) {
+            PyDict extra = PyDict.bodyOf(kept);
+            if (extra == null) {
+                throw Slots.typeError(
+                        "fourth item of state should be a dict, got a %.200s",
+                        kept.getType().name());
+            }
+            for (PyObject key : extra.keys()) {
+                stream.attributeStore().put(key, extra.get(key));
+            }
+        }
+        return PyNone.INSTANCE;
     }
 
     private static PyObject isatty(PyObject self, PyObject[] args, String[] kwNames) {

@@ -3593,15 +3593,10 @@ public final class PyRuntime {
         if (known != null) {
             return PyInt.of(known);
         }
-        PyObject method;
-        try {
-            method = Slots.getAttr(value, "__sizeof__");
-        } catch (PyRaise missing) {
+        PyObject method = Dirs.lookupSpecial(value, "__sizeof__");
+        if (method == null) {
             if (args.length > 1) {
                 return args[1];
-            }
-            if (!isMissingAttribute(missing)) {
-                throw missing;
             }
             throw Slots.typeError(
                     "Type %.100s doesn't define __sizeof__", value.getType().filedName());
@@ -3665,11 +3660,6 @@ public final class PyRuntime {
             return 216L + 24L * ((PySet) value).size();
         }
         return null;
-    }
-
-    /** Whether {@code failure} is the {@code AttributeError} a failed attribute read raises. */
-    private static boolean isMissingAttribute(PyRaise failure) {
-        return failure.value().getType().name().equals("AttributeError");
     }
 
     /**

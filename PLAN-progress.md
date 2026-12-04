@@ -7926,3 +7926,16 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     （本机 `~/Library/Python/3.14` 被先前的 `test_site` 运行创建，会让
     `StdlibDistributionTest` 看到用户 site 目录；用 `PYTHONUSERBASE=/tmp/...` 运行即还原。）
 
+- M6-r 切片 30（第 1 簇收尾 + 第 17 簇开边，2026-12-04）：
+  - 类体 `__static_attributes__` 改由编译器收集：任一 `self.X = ...` 目标登记到最近的类体
+    （方法、方法内嵌套函数、类体自身；嵌套类各归各的），类体尾部按参考写排序元组。
+    `test_compile.TestStaticAttributes` 4 例与 `test_static_attributes_are_sorted` 由 F 转 OK。
+  - `sys.getsizeof` 改走 `Dirs.lookupSpecial`（即 `_PyObject_LookupSpecial`），不再经过实例
+    `__getattribute__`；`test_descr.test_special_method_lookup` 转 OK。
+  - `_io.StringIO.__setstate__` 按参考补齐：4 元组校验、复用 `__init__` 校验初值、还原已翻译
+    文本/位置/实例字典；`test_io.TestIOCTypes.test_stringio_setstate` 转 OK。
+  - 度量：`test_compile` 43F/2E → **38F/2E**（余常量池清理/折叠、`dis` 操作码编号、位置元数据与
+    `_testinternalcapi`）；`test_descr` 5F/2E → **4F/2E**；`test_io` 75F/49E → **75F/48E**；
+    `test_tstring` 经清理 `tempcwd` 残留后实测 **OK**。
+  - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
+

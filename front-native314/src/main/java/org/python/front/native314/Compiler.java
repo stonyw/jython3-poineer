@@ -8,6 +8,7 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -120,6 +121,8 @@ public final class Compiler {
         final Map<String, Integer> freeSlots = new HashMap<>();
         final Set<Symtable.Entry> usedFunctions =
                 Collections.newSetFromMap(new IdentityHashMap<>());
+        /** {@code self.X = ...} names this class body saw, for {@code __static_attributes__}. */
+        final Set<String> staticAttributes = new LinkedHashSet<>();
         /** The entry each definition node already owns; a {@code finally} body is compiled twice. */
         final Map<Ast, Symtable.Entry> entryByNode = new IdentityHashMap<>();
         /** The annotation block each definition node already owns, and whether it was resolved. */
@@ -1250,13 +1253,41 @@ public final class Compiler {
         return false;
     }
 
+    /**
+     * {@code _PyCompile_MaybeAddStaticAttributeToClass}: a {@code self.X = ...} target registers
+     * {@code X} with the nearest enclosing class body, wherever the code sits — a method, a nested
+     * function inside one, or the class body itself.
+     */
+    private void recordStaticAttribute(Ast attribute) {
+        Ast owner = ast(attribute.field("value"));
+        if (!"Name".equals(owner.kind()) || !"self".equals(str(owner.field("id")))) {
+            return;
+        }
+        for (Scope candidate = scope; candidate != null; candidate = candidate.parent) {
+            if (candidate.classBody) {
+                candidate.staticAttributes.add(str(attribute.field("attr")));
+                return;
+            }
+        }
+    }
+
+    /** The class unit's names as the sorted tuple the body stores in {@code __static_attributes__}. */
+    private static PyObject staticAttributesTuple(Scope classScope) {
+        List<String> names = new ArrayList<>(classScope.staticAttributes);
+        Collections.sort(names);
+        PyObject[] values = new PyObject[names.size()];
+        for (int i = 0; i < values.length; i++) {
+            values[i] = PyStr.of(names.get(i));
+        }
+        return PyTuple.of(values);
+    }
+
     /** Emits the implicit {@code return None} at the line the block currently stands on. */
     private void emitImplicitReturn() {
-        if (scope.classBody) {
-            // A class body's return is preceded by the metadata the reference duplicates into every
+        if (scope.classBody) {            // A class body's return is preceded by the metadata the reference duplicates into every
             // branch that can fall off the end: the static-attribute tuple, the classdict cell, and
             // the __class__ cell some bodies hand back. Each copy sits on its own branch's last line.
-            builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyTuple.of()));
+            builder.emit(Opcodes.LOAD_CONST, builder.addConst(staticAttributesTuple(scope)));
             builder.emit(Opcodes.STORE_NAME, builder.addName("__static_attributes__"));
             if (scope.cellVars.contains("__classdict__")) {
                 builder.emit(Opcodes.LOAD_FAST, scope.slot("__classdict__"));
@@ -1302,6 +1333,7 @@ public final class Compiler {
                 storeName(node, str(target.field("id")));
             }
             case "Attribute" -> {
+                recordStaticAttribute(target);
                 String attribute = mangle(str(target.field("attr")));
                 expression(ast(target.field("value")));
                 builder.at(target);
@@ -4544,7 +4576,7 @@ public final class Compiler {
         }
         boolean hasClassCell = inner.cellVars.contains("__class__");
         builder.atLine(classBodyLine);
-        builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyTuple.of()));
+        builder.emit(Opcodes.LOAD_CONST, builder.addConst(staticAttributesTuple(inner)));
         builder.emit(Opcodes.STORE_NAME, builder.addName("__static_attributes__"));
         if (hasClassdict) {
             builder.atLine(classBodyLine);
@@ -5182,6 +5214,7 @@ public final class Compiler {
         switch (target.kind()) {
             case "Name" -> storeName(target, str(target.field("id")));
             case "Attribute" -> {
+                recordStaticAttribute(target);
                 expression(ast(target.field("value")));
                 builder.at(target);
                 builder.emit(Opcodes.STORE_ATTR, builder.addName(mangle(str(target.field("attr")))));
