@@ -7894,3 +7894,35 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     注解作用域 `LOAD_NAME` 与默认值簇）。
   - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
 
+- M6-r 切片 29（第 11 簇收口 + 第 14 簇推进：作用域/闭包，2026-12-04）：
+  - `test_annotationlib` 实测已全绿（118 例）；`test_type_params` 最后一条来自
+    `{7 for *() in 0}`：`storeTarget` 的裸 `Starred` 改抛参考错误
+    `starred assignment target must be in a list or tuple`；`test_unpack_ex` 的
+    `*a` 表达式报 `can't use starred expression here`，star-unpacking 前置/后置目标
+    超过 256 时报 `too many expressions in star-unpacking assignment`（两处均转 OK）。
+  - `PyForwardRef.getAttr` 的默认分支只在 `AnnotationLib.inFakeGlobals()` 时增长表达式：
+    交给 Python 的 `ForwardRef.__origin__` 应为 `AttributeError`，不再展开成
+    `undefined.__origin__` 而无限递归；`test_typing.test_get_type_hints_format` 2E 清零。
+  - `PyFunction` 的 globals 由 `PyDict` 放宽为 `PyObject`，`MAKE_FUNCTION` 保留帧的映射本身，
+    于是 `exec(code, dict子类)` 里定义的函数能经 `__missing__` 解析名字；`__module__`
+    走原始字典（不触发 `__missing__`）。修 `test_type_aliases` 1E、`test_dynamic` 的
+    `MyGlobals` 1E 与 `test_scope` 的 exec 命名空间两例。
+  - `MAKE_CELL` 一律新建 cell（参数本身是 cell 时不复用），修 `test_scope.testCellIsArgAndEscapes`；
+    `eval(code对象)` 含自由变量按参考抛 `TypeError`，修 `test_scope.testEvalFreeVars`。
+  - 模块/类体/函数体内 `global` 声明：符号表记 `GLOBAL_EXPLICIT` 时在模块层也发
+    `LOAD_GLOBAL`/`STORE_GLOBAL`/`DELETE_GLOBAL`（此前误用 `*_NAME`），修
+    `test_scope.testGlobalInParallelNestedFunctions`、`testScopeOfGlobalStmt`；类体 `nonlocal`
+    的赋值/删除改发 `STORE_DEREF`/`DELETE_DEREF`，修 `testNonLocalClass`。
+  - 内联推导式目标：符号表仍按参考记 `LOCAL`（`SymtableDifferentialTest` 全绿），新增
+    `Entry.compTargetOuter` 记录“仅由循环绑定”的名字在外层的真实作用域（`GLOBAL_IMPLICIT`）；
+    编译器的 `effectiveScopeOf` 让循环外（及非该层目标的读取）走全局，循环内仍由
+    `fastHidden` 走隐藏 fast local。修 `test_listcomps.test_multiple_comprehension_name_reuse`。
+  - 度量：`test_typing` 3F/2E → **3F**（`args_kwargs_weakrefs` 两子用例=确定性 weakrefs 硬墙，
+    `lazy_import`=annotationlib 预载硬墙）；`test_type_params`、`test_type_aliases`、
+    `test_annotationlib`、`test_unpack_ex` 全绿；`test_scope` 3F/3E → **1F**（Leaks=`__del__`
+    硬墙）；`test_listcomps` 3F/7E → **2F/6E**（余 f_locals 暴露 4、类体私有名 1、`nested_free`
+    硬墙、异常位置 2）；`test_dynamic` 1F/2E → **1F/1E**（余内置字典缓存语义）。
+  - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
+    （本机 `~/Library/Python/3.14` 被先前的 `test_site` 运行创建，会让
+    `StdlibDistributionTest` 看到用户 site 目录；用 `PYTHONUSERBASE=/tmp/...` 运行即还原。）
+

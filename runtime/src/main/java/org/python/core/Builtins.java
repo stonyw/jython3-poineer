@@ -1942,6 +1942,11 @@ final class Builtins {
      */
     private static PyCode evaluatingCode(PyObject source) {
         if (source instanceof PyCode code) {
+            // `eval` has no closure to copy cells from; the reference refuses before running.
+            if (code.freeVars().size() > 0) {
+                throw Slots.typeError(
+                        "code object passed to eval() may not contain free variables");
+            }
             return code;
         }
         if (isSourceBuffer(source)) {

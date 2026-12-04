@@ -185,18 +185,6 @@ public final class Frame {
     }
 
     /**
-     * The globals as a real {@link PyDict}, for the one thing that requires one: a function object made
-     * by {@code MAKE_FUNCTION}. A dictionary subclass keeps its entries in a dictionary of its own, so
-     * that dictionary is the answer; every other frame is a module frame, whose globals are already it.
-     */
-    PyDict globalsDict() {
-        if (globals instanceof PyDict dict) {
-            return dict;
-        }
-        return globals instanceof PyDictInstance instance ? instance.entries() : PyDict.empty();
-    }
-
-    /**
      * {@code f_builtins}: the mapping a global miss is answered from.
      *
      * <p>CPython reads it out of the globals' {@code __builtins__} when the frame is pushed, and a module

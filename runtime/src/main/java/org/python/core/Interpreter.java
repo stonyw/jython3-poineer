@@ -540,12 +540,9 @@ public final class Interpreter {
 
                     // --- cells and free variables --------------------------------------------
                     case Opcodes.MAKE_CELL: {
-                        PyObject current = frame.slot(arg);
-                        if (!(current instanceof PyCell)) {
-                            // The slot may already hold a value: a parameter captured by an inner
-                            // function arrives bound, and its cell starts life containing it.
-                            frame.setSlot(arg, new PyCell(current));
-                        }
+                        // Always a fresh box: an argument that is itself a cell is a value like any
+                        // other, and must not become this frame's cell (`spam(cell)` keeps `cell`).
+                        frame.setSlot(arg, new PyCell(frame.slot(arg)));
                         break;
                     }
                     case Opcodes.COPY_FREE_VARS: {
@@ -2092,7 +2089,9 @@ public final class Interpreter {
                     "argument to MAKE_FUNCTION must be a code object, not %s",
                     value.getType().name());
         }
-        return new PyFunction(code, frame.globalsDict());
+        // The function keeps the frame's globals object itself, which may be a dict subclass whose
+        // `__missing__` answers names: `exec("def f(): return x", customdict)` reads through it.
+        return new PyFunction(code, frame.globals());
     }
 
     // --- misc ---------------------------------------------------------------------------

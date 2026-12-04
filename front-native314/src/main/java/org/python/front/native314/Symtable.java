@@ -123,6 +123,12 @@ public final class Symtable {
          * inside the comprehension; this list tells the compiler to reserve one.
          */
         final List<String> shadowTargets = new ArrayList<>();
+        /**
+         * Names whose only binding is an inlined comprehension's iteration target, mapped to the
+         * scope they keep outside the loop. The loop writes a hidden fast local and restores the
+         * name afterwards, so an ordinary read still sees the enclosing binding — a global, here.
+         */
+        final Map<String, Integer> compTargetOuter = new LinkedHashMap<>();
         final List<Entry> children = new ArrayList<>();
         final List<Directive> directives = new ArrayList<>();
 
@@ -572,6 +578,16 @@ public final class Symtable {
         }
 
         if (isFunctionLike(ste)) {
+            for (Map.Entry<String, Integer> sym : ste.symbols.entrySet()) {
+                String name = sym.getKey();
+                if ((sym.getValue() & DEF_COMP_ITER) != 0 && !local.contains(name)
+                        && scopes.get(name) == LOCAL) {
+                    // The only reason this name looks local is an inlined comprehension's target.
+                    // Outside that loop it is still a global, which is what the reference's
+                    // temporary symbol swap leaves behind.
+                    ste.compTargetOuter.put(name, GLOBAL_IMPLICIT);
+                }
+            }
             analyzeCells(scopes, newfree, inlinedCells);
         } else if (ste.type == CLASS_BLOCK) {
             dropClassFree(ste, newfree);

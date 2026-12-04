@@ -650,7 +650,10 @@ final class AnnotationLib {
         PyObject closure = Slots.getAttr(annotate, "__closure__");
         PyObject argDefs = Slots.getAttr(annotate, "__defaults__");
         PyObject kwDefaults = Slots.getAttr(annotate, "__kwdefaults__");
-        if (!(code instanceof PyCode compiled) || !(globals instanceof PyDict namespace)) {
+        if (!(code instanceof PyCode compiled)) {
+            throw Slots.typeError("annotate function has an unusable __code__ or __globals__");
+        }
+        if (!(globals instanceof PyDict) && !(globals instanceof PyDictInstance)) {
             throw Slots.typeError("annotate function has an unusable __code__ or __globals__");
         }
         PyCell[] cells = new PyCell[0];
@@ -661,7 +664,7 @@ final class AnnotationLib {
             }
         }
         return PyFunction.rebuilt(
-                compiled, namespace, argDefs,
+                compiled, globals, argDefs,
                 cells, kwDefaults instanceof PyDict dict ? dict : null);
     }
 

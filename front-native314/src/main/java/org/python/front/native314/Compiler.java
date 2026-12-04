@@ -298,6 +298,16 @@ public final class Compiler {
         }
 
         /**
+         * The scope a lookup outside the inlined loop must use. An iteration target that is only
+         * bound by the loop reads its enclosing binding here (a global), while the loop itself
+         * addresses the name through {@link #fastHidden}.
+         */
+        int effectiveScopeOf(String name) {
+            Integer outer = entry.compTargetOuter.get(name);
+            return outer == null ? scopeOf(name) : outer;
+        }
+
+        /**
          * Whether a name occupies a cell slot, which includes an inlined comprehension's iteration
          * target closed over from inside the comprehension: that one keeps a LOCAL scope bit but
          * carries {@code DEF_COMP_CELL}, and every read or write of it dereferences the cell.
@@ -5183,7 +5193,10 @@ public final class Compiler {
                 builder.emit(Opcodes.STORE_SUBSCR);
             }
             case "Tuple", "List" -> unpack(target, seq(target.field("elts")));
-            case "Starred" -> storeTarget(ast(target.field("value")));
+            // `codegen_expr`'s `Starred_kind`/`Store`: only a list or tuple unpack may hold a
+            // starred target; `for *x in ...` and `{x for *x in ...}` stop here.
+            case "Starred" -> throw syntaxError(
+                    target, "starred assignment target must be in a list or tuple");
             default -> throw refuse(target, "assignment to " + target.kind());
         }
     }
@@ -5204,6 +5217,11 @@ public final class Compiler {
         } else {
             int before = star;
             int after = elements.size() - star - 1;
+            // `UNPACK_EX` packs both counts into one oparg byte; the reference rejects the shapes
+            // whose counts would not fit before emitting it.
+            if (before >= (1 << 8) || after >= (Integer.MAX_VALUE >> 8)) {
+                throw syntaxError(node, "too many expressions in star-unpacking assignment");
+            }
             builder.emit(Opcodes.UNPACK_EX, before | (after << 8));
         }
         for (Object element : elements) {
@@ -5261,7 +5279,7 @@ public final class Compiler {
     private void loadName(Ast node, String name) {
         name = mangleForLoad(name);
         builder.at(node);
-        int where = scope.scopeOf(name);
+        int where = scope.effectiveScopeOf(name);
         if (scope.classBody && inlinedComp > 0) {
             // A class namespace is not visible inside an inlined comprehension: only the
             // comprehension's own targets and genuine free variables stay in the frame.
@@ -5316,7 +5334,9 @@ public final class Compiler {
             } else if (scope.classBody && where == Symtable.FREE) {
                 builder.emit(Opcodes.LOAD_LOCALS);
                 builder.emit(Opcodes.LOAD_FROM_DICT_OR_DEREF, scope.slot(name));
-            } else if (scope.classBody && where == Symtable.GLOBAL_EXPLICIT) {
+            } else if (where == Symtable.GLOBAL_EXPLICIT) {
+                // A name a nested scope declared `global` is the module's global even here, so the
+                // module body must not look it up in `locals` (`LOAD_NAME`).
                 builder.emit(Opcodes.LOAD_GLOBAL, builder.addName(name) << 1);
             } else {
                 builder.emit(Opcodes.LOAD_NAME, builder.addName(name));
@@ -5341,7 +5361,7 @@ public final class Compiler {
     private void storeName(Ast node, String name) {
         name = mangle(name);
         builder.at(node);
-        int where = scope.scopeOf(name);
+        int where = scope.effectiveScopeOf(name);
         if (fastHidden(name)) {
             if (scope.isCell(name)) {
                 builder.emit(Opcodes.STORE_DEREF, scope.slot(name));
@@ -5353,6 +5373,8 @@ public final class Compiler {
         if (scope.module) {
             if (where == Symtable.CELL) {
                 builder.emit(Opcodes.STORE_DEREF, scope.slot(name));
+            } else if (where == Symtable.GLOBAL_EXPLICIT) {
+                builder.emit(Opcodes.STORE_GLOBAL, builder.addName(name));
             } else {
                 builder.emit(Opcodes.STORE_NAME, builder.addName(name));
             }
@@ -5360,6 +5382,10 @@ public final class Compiler {
         }
         if (scope.classBody) {
             if (where == Symtable.CELL) {
+                builder.emit(Opcodes.STORE_DEREF, scope.slot(name));
+            } else if (where == Symtable.FREE) {
+                // `nonlocal x` in a class body writes the enclosing function's cell, not the class
+                // dictionary, so the assignment must not go through `STORE_NAME`.
                 builder.emit(Opcodes.STORE_DEREF, scope.slot(name));
             } else if (where == Symtable.GLOBAL_EXPLICIT) {
                 builder.emit(Opcodes.STORE_GLOBAL, builder.addName(name));
@@ -5379,17 +5405,19 @@ public final class Compiler {
     private void deleteName(Ast node, String name) {
         name = mangle(name);
         builder.at(node);
-        int where = scope.scopeOf(name);
+        int where = scope.effectiveScopeOf(name);
         if (scope.module) {
             if (where == Symtable.CELL) {
                 builder.emit(Opcodes.DELETE_DEREF, scope.slot(name));
+            } else if (where == Symtable.GLOBAL_EXPLICIT) {
+                builder.emit(Opcodes.DELETE_GLOBAL, builder.addName(name));
             } else {
                 builder.emit(Opcodes.DELETE_NAME, builder.addName(name));
             }
             return;
         }
         if (scope.classBody) {
-            if (where == Symtable.CELL) {
+            if (where == Symtable.CELL || where == Symtable.FREE) {
                 builder.emit(Opcodes.DELETE_DEREF, scope.slot(name));
             } else if (where == Symtable.GLOBAL_EXPLICIT) {
                 builder.emit(Opcodes.DELETE_GLOBAL, builder.addName(name));
@@ -5512,8 +5540,8 @@ public final class Compiler {
                 builder.emit(Opcodes.BINARY_OP, BinaryOp.SUBSCR_ARG);
             }
             case "List", "Tuple", "Set", "Dict" -> display(node);
-            case "Starred" -> throw refuse(
-                    node, "starred expressions outside calls, displays and targets");
+            case "Starred" -> throw syntaxError(
+                    node, "can't use starred expression here");
             default -> throw refuse(node, node.kind() + " expressions");
         }
     }

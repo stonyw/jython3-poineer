@@ -225,7 +225,10 @@ final class PyForwardRef extends PyObject {
             case "__format__" -> unresolved
                     ? new PyNativeFunction("__format__", PyForwardRef::format).withReceiver(this)
                     : Slots.DECLINED;
-            default -> unresolved
+            // Only the stringifier grows an expression: an annotation's source keeps `a.b` as one
+            // reference while it is being rediscovered. A `ForwardRef` handed back to Python is a
+            // plain object; `ref.__origin__` is an AttributeError there, not a longer reference.
+            default -> unresolved && AnnotationLib.inFakeGlobals()
                     ? grown(argument.getValue() + "." + attribute)
                     : Slots.DECLINED;
         };

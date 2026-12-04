@@ -37,7 +37,7 @@ public final class PyFunction extends PyObject implements Descriptors.Protocol {
      * compiled under.
      */
     private PyCode code;
-    private final PyDict globals;
+    private final PyObject globals;
     private PyObject name;
     private PyObject qualName;
     private PyObject doc = PyNone.INSTANCE;
@@ -85,14 +85,29 @@ public final class PyFunction extends PyObject implements Descriptors.Protocol {
      */
     private PyDict annotations;
 
-    PyFunction(PyCode code, PyDict globals) {
+    PyFunction(PyCode code, PyObject globals) {
         super(PyType.FUNCTION);
         this.code = code;
         this.globals = globals;
         this.name = PyStr.of(code.name());
         this.qualName = code.qualName() == null ? name : PyStr.of(code.qualName());
-        this.module = globals.get(PyStr.interned("__name__"));
+        this.module = globalModuleName(globals);
         this.doc = docstringOf(code);
+    }
+
+    /**
+     * {@code __module__} comes from the raw dictionary, not the mapping protocol: a dict subclass
+     * with {@code __missing__} must not be asked for {@code __name__} when a function is built.
+     */
+    private static PyObject globalModuleName(PyObject globals) {
+        PyStr name = PyStr.interned("__name__");
+        if (globals instanceof PyDict dict) {
+            return dict.get(name);
+        }
+        if (globals instanceof PyDictInstance instance) {
+            return instance.entries().get(name);
+        }
+        return null;
     }
 
     /**
@@ -103,7 +118,7 @@ public final class PyFunction extends PyObject implements Descriptors.Protocol {
      * caller hands over a closure already the length its code expects.
      */
     static PyFunction rebuilt(
-            PyCode code, PyDict globals, PyObject argDefs, PyCell[] closure, PyDict kwDefaults) {
+            PyCode code, PyObject globals, PyObject argDefs, PyCell[] closure, PyDict kwDefaults) {
         PyFunction function = new PyFunction(code, globals);
         if (argDefs instanceof PyTuple tuple) {
             PyObject[] given = new PyObject[tuple.size()];
@@ -146,11 +161,12 @@ public final class PyFunction extends PyObject implements Descriptors.Protocol {
                     "function() argument 'code' must be code, not %s",
                     values[0].getType().name());
         }
-        if (!(values[1] instanceof PyDict namespace)) {
+        if (!(values[1] instanceof PyDict) && !(values[1] instanceof PyDictInstance)) {
             throw Slots.typeError(
                     "function() argument 'globals' must be dict, not %s",
                     values[1].getType().name());
         }
+        PyObject namespace = values[1];
         PyObject given = values[2];
         if (given != null && given != PyNone.INSTANCE && !(given instanceof PyStr)) {
             throw Slots.typeError("arg 3 (name) must be None or string");
@@ -241,7 +257,7 @@ public final class PyFunction extends PyObject implements Descriptors.Protocol {
         code = replacement;
     }
 
-    public PyDict globals() {
+    public PyObject globals() {
         return globals;
     }
 
