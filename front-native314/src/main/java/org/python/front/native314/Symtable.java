@@ -142,16 +142,21 @@ public final class Symtable {
     private String priv;
     private final boolean futureAnnotations;
     private final Loc futureLoc;
+    private final boolean allowTopLevelAwait;
 
     private Symtable(Ast module, String filename, int flags) {
         this.filename = filename;
         Future future = scanFuture(module);
         this.futureAnnotations = (flags & CO_FUTURE_ANNOTATIONS) != 0 || future.annotations;
         this.futureLoc = future.loc;
+        this.allowTopLevelAwait = (flags & CO_ALLOW_TOP_LEVEL_AWAIT) != 0;
     }
 
     /** {@code CO_FUTURE_ANNOTATIONS}, the flag {@code compile()} can pass instead of an import. */
     static final int CO_FUTURE_ANNOTATIONS = 0x1000000;
+
+    /** {@code PyCF_ALLOW_TOP_LEVEL_AWAIT}: a module body may await, async for and async with. */
+    static final int CO_ALLOW_TOP_LEVEL_AWAIT = 0x2000;
 
     /** Builds the symbol table for a {@code Module}, {@code Expression} or {@code Interactive} root. */
     public static Symtable build(Ast module, String filename) {
@@ -829,6 +834,9 @@ public final class Symtable {
                 });
             }
             case "AsyncFor" -> {
+                if (allowsTopLevelAwait()) {
+                    cur.coroutine = true;
+                }
                 raiseIfNotCoroutine("'async for' outside async function", Loc.of(s));
                 visitExpr(ast(s.field("target")));
                 visitExpr(ast(s.field("iter")));
@@ -856,6 +864,9 @@ public final class Symtable {
                 visitSeqStmt(s.field("body"));
             });
             case "AsyncWith" -> {
+                if (allowsTopLevelAwait()) {
+                    cur.coroutine = true;
+                }
                 raiseIfNotCoroutine("'async with' outside async function", Loc.of(s));
                 conditional(() -> {
                     visitSeqWithitem(s.field("items"));
@@ -1339,7 +1350,7 @@ public final class Symtable {
         boolean isAsync = cur.coroutine && !isGenerator;
         exitBlock();
         if (isAsync && !(cur.type == FUNCTION_BLOCK && cur.coroutine)
-                && cur.comprehension == NO_COMPREHENSION) {
+                && cur.comprehension == NO_COMPREHENSION && !allowsTopLevelAwait()) {
             throw error(SYNTAX_ERROR,
                     "asynchronous comprehension outside of an asynchronous function", Loc.of(e));
         }
@@ -1403,12 +1414,14 @@ public final class Symtable {
                     ast(e.field("elt")), null, GENERATOR_EXPRESSION, true);
             case "Await" -> {
                 raiseIfForbiddenScope("await expression", e);
-                if (!isFunctionLike(cur)) {
-                    throw error(SYNTAX_ERROR, "'await' outside function", Loc.of(e));
-                }
-                if (!(cur.type == FUNCTION_BLOCK && cur.coroutine)
-                        && cur.comprehension == NO_COMPREHENSION) {
-                    throw error(SYNTAX_ERROR, "'await' outside async function", Loc.of(e));
+                if (!allowsTopLevelAwait()) {
+                    if (!isFunctionLike(cur)) {
+                        throw error(SYNTAX_ERROR, "'await' outside function", Loc.of(e));
+                    }
+                    if (!(cur.type == FUNCTION_BLOCK && cur.coroutine)
+                            && cur.comprehension == NO_COMPREHENSION) {
+                        throw error(SYNTAX_ERROR, "'await' outside async function", Loc.of(e));
+                    }
                 }
                 visitExpr(ast(e.field("value")));
                 cur.coroutine = true;
@@ -1709,9 +1722,17 @@ public final class Symtable {
         }
     }
 
+    /**
+     * Whether the module body itself may await: {@code PyCF_ALLOW_TOP_LEVEL_AWAIT} turns the whole
+     * module scope into a coroutine, which is what {@code compile(..., flags=...)} asks for.
+     */
+    private boolean allowsTopLevelAwait() {
+        return allowTopLevelAwait && cur.type == MODULE_BLOCK;
+    }
+
     /** {@code IS_ASYNC_DEF}: only a coroutine function block accepts {@code async for/with}. */
     private void raiseIfNotCoroutine(String msg, Loc loc) {
-        if (!(cur.type == FUNCTION_BLOCK && cur.coroutine)) {
+        if (!cur.coroutine) {
             throw error(SYNTAX_ERROR, msg, loc);
         }
     }

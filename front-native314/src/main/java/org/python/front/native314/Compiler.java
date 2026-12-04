@@ -942,6 +942,15 @@ public final class Compiler {
 
         boolean docstringStatement = docString(body) != null;
         String docstring = docstringStatement && optimize < 2 ? docString(body) : null;
+        // A module compiled with PyCF_ALLOW_TOP_LEVEL_AWAIT is itself a coroutine: its body parks
+        // before running, exactly as a function body's does, and the reference's prefix instructions
+        // put RETURN_GENERATOR/POP_TOP ahead of everything the source produces.
+        boolean parkedModule = scope.entry.coroutine;
+        if (parkedModule) {
+            builder.atLine(1);
+            builder.emit(Opcodes.RETURN_GENERATOR);
+            builder.emit(Opcodes.POP_TOP);
+        }
         builder.at(module);
         builder.emit(Opcodes.RESUME, 0);
         AnnotationStore annotation = emitAnnotationPrologue(module, annotate);
@@ -964,7 +973,8 @@ public final class Compiler {
         deadCode = false;
         statements(body, start);
         deadCode = outerDead;
-        return finishModule(module, annotate, annotation, scope, "<module>", 1, 0);
+        return finishModule(module, annotate, annotation, scope, "<module>", 1,
+                scope.entry.coroutine ? CO_COROUTINE : 0);
     }
 
     /** Compiles a parsed {@code eval} expression into a code object. */
@@ -1011,6 +1021,10 @@ public final class Compiler {
                                 annotations);
 
         builder.at(interactive);
+        if (scope.entry.coroutine) {
+            builder.emit(Opcodes.RETURN_GENERATOR);
+            builder.emit(Opcodes.POP_TOP);
+        }
         builder.emit(Opcodes.RESUME, 0);
         interactiveUnit = true;
         AnnotationStore annotation = emitAnnotationPrologue(interactive, annotate);
@@ -1026,7 +1040,8 @@ public final class Compiler {
         for (Object statement : body) {
             statement(ast(statement));
         }
-        return finishModule(interactive, annotate, annotation, scope, "<module>", 1, 0);
+        return finishModule(interactive, annotate, annotation, scope, "<module>", 1,
+                scope.entry.coroutine ? CO_COROUTINE : 0);
     }
 
     /**

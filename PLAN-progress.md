@@ -7837,3 +7837,15 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `pprint` 等按函数身份分派的行为与参考一致。
   - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
 
+- M6-r 切片 25（第 22 簇：`PyCF_ALLOW_TOP_LEVEL_AWAIT`，2026-12-04）：
+  - 符号表按参考 `allows_top_level_await` 放行模块作用域：`await` 跳过“outside function/async
+    function”判定，`async for`/`async with` 先把模块作用域标成 coroutine（`raise_if_not_coroutine`
+    只认 `cur.coroutine`，与参考一致），异步推导式在模块层的“outside async function”也按该标志豁免。
+  - 代码生成：模块与 `single` 体在此标志下带 `CO_COROUTINE`，并在 `RESUME` 前插入参考的
+    `RETURN_GENERATOR`/`POP_TOP` 前缀，于是 `eval(code)` 返回 coroutine、`FunctionType(code)` 的调用
+    也返回 coroutine；`exec()` 照常丢弃。运行期无需改动（`Interpreter.enter` 的
+    `beginsWithReturnGenerator` 已按指令前缀建 coroutine）。
+  - 度量：`test_builtin` 6F/160E → **6F**（`test_compile_top_level_await` 160 条 ERROR 清零）；
+    `test_coroutines` 8F/16E → **8F/10E**（顶层 await 6 例）。
+  - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
+

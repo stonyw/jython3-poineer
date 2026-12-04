@@ -51,7 +51,7 @@
 | 19 | 时间/locale/时区 | 4 | 2% | `test_strptime`（108）、`test__locale`（3） | `strptime` 格式匹配、`%U`/`%G` 计算、`time.clock_settime`、locale 查询 |
 | 20 | XML 解析（pyexpat/minidom） | 5 | 2% | `test_minidom`（98）、`test_pyexpat`（20）、`test_pulldom`（4） | `pyexpat.ParserCreate(intern=...)` 与 `xmlparser.intern` 未实现，实体/回调/错误类型与参考不一致 |
 | 21 | pty/终端/REPL | 4 | 2% | `test_repl`（16）、`test_pyrepl`（6）、`test_pty`（4） | `openpty` 不可用、`fcntl`/termios 缺失，`pyrepl`/`rlcompleter` 行为偏差 |
-| 22 | async/await 语义 | 3 | 1% | `test_builtin`（168）、`test_asyncgen`（28）、`test_contextlib_async`（1） | `PyCF_ALLOW_TOP_LEVEL_AWAIT` 未实现（顶层 `await` 报 `'await' outside function`）、async generator `asend/athrow` 状态机、`aclosing` |
+| 22 | async/await 语义 | 3 | 1% | `test_builtin`（6）、`test_asyncgen`（28）、`test_contextlib_async`（1） | 切片 25 落地 `PyCF_ALLOW_TOP_LEVEL_AWAIT`：模块/`single` 体在允许顶层 await 时成为 coroutine（`RETURN_GENERATOR`/`POP_TOP` 前缀 + `CO_COROUTINE`），`test_builtin` 168→6（`test_compile_top_level_await` 的 160 条 ERROR 全清）。余量：async generator `asend/athrow` 状态机、`aclosing`；`test_builtin` 余 6 条属 exec/cleanup 其他簇 |
 | 23 | `unicodedata` API 缺口 | 3 | 1% | `test_unicodedata`（22）、`test_ucn`（9）、`test_urlparse`（1） | `bidirectional`/`combining`/`decimal`/`digit`/`name`/`lookup`/`decomposition` 未实现（UCD 表未装配） |
 | 24 | 字符串格式化 | 2 | 1% | `test_peepholer`（6554）、`test_format`（6） | `%`-format 拒绝整数精度（`'%.d' % 1234` 抛 `ValueError`），complex `__format__` 的精度/宽度未支持 |
 | 25 | `inspect` 签名面 | 1 | 0% | `test_inspect`（488） | `inspect.signature` 依赖的 `__text_signature__` 未装配：Java 内置类型的 method/类型无签名文本 |
