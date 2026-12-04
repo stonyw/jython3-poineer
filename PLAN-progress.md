@@ -8089,3 +8089,23 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     不存在，按 loader 失败登记。
   - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
 
+- M6-r 切片 40（第 12 簇：`contextvars` 的映射视图与 Token 上下文管理器，2026-12-05）：
+  - `contextvars` 不再由运行时手写同名包装模块：`PyRuntime` 只登记 `_contextvars`，公开名交给
+    参考安装里的 `contextvars.py`（它 `from _contextvars import ...` 后再
+    `_collections_abc.Mapping.register(Context)`），`ContextvarsModule.newWrapper` 随之删除，
+    两个名字的 `ContextVar`/`Context`/`Token`/`copy_context` 仍是同一批对象。
+  - `Context` 的映射面：类型上登记 `__getitem__`/`__iter__`/`__len__`/`__contains__` 四个名字
+    （供 `Mapping` 的结构性检查读取），`iterator()` 按自身变量表的键构造迭代器；补
+    `context_tp_richcompare` 的 `__eq__`/`__ne__`——仅两个精确 `Context` 比较，先比变量数
+    再逐变量比值，其余比较返回 `NotImplemented`。
+  - `Token` 补上下文管理器协议：`__enter__` 返回自身，`__exit__` 收三个参数后走与
+    `ContextVar.reset` 共用的 `resetToken`（重复使用仍报 `has already been used once`）。
+    `ContextVar(name)` 在构造时对名字求一次哈希，`__hash__` 为 `None` 的 `str` 子类因此在
+    构造处即被拒绝，而不是等到首次使用。
+  - `Classes` 的不可子类化名单加入 `Context`/`ContextVar`/`Token`（参考的
+    `_contextvars` 类型均未带 `Py_TPFLAGS_BASETYPE`）。
+  - 度量：`test_context` 58 例 4F/9E → **1F/0E/24S**。余 `test_reset_with_reentrant_finalizer`
+    为 `__del__` 确定性终结硬墙（`reset` 丢掉 token 持有的对象后参考在同语句内触发
+    `__del__` 再 `set`），登记于 hard-walls §1 第 2 条。
+  - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
+

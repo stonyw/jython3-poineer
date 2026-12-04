@@ -21,6 +21,8 @@ final class PyContextToken extends PyObject {
                 return previous == null ? Missing.INSTANCE : previous;
             })
             .addValue("MISSING", Missing.INSTANCE)
+            .addNoArgument("__enter__", self -> self)
+            .add("__exit__", (self, args, kwNames) -> ((PyContextToken) self).exit(args, kwNames))
             .addClassNamed("__class_getitem__", PyGenericAlias::classGetItem);
 
     final PyContextVar var;
@@ -39,6 +41,12 @@ final class PyContextToken extends PyObject {
         this.var = var;
         this.oldValue = oldValue;
         this.context = context;
+    }
+
+    /** {@code token_exit}: the undo of the {@code set} this token came from, and no exception hidden. */
+    private PyObject exit(PyObject[] args, String[] kwNames) {
+        Arguments.exactly("Token.__exit__", args, kwNames, 3);
+        return var.resetToken(this);
     }
 
     @Override

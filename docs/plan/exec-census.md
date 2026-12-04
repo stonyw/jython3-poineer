@@ -422,7 +422,7 @@
 | 66 | `test.test_concurrent_futures` | FAILED | 9 | 0 | 9 | 0 |
 | 67 | `test.test_configparser` | OK | 383 | 0 | 0 | 5 |
 | 68 | `test.test_contains` | FAILED | 4 | 1 | 0 | 0 |
-| 69 | `test.test_context` | FAILED | 58 | 4 | 9 | 24 |
+| 69 | `test.test_context` | FAILED | 58 | 1 | 0 | 24 |
 | 70 | `test.test_contextlib` | OK | 91 | 0 | 0 | 0 |
 | 71 | `test.test_contextlib_async` | FAILED | 58 | 1 | 0 | 0 |
 | 72 | `test.test_copy` | OK | 81 | 0 | 0 | 0 |

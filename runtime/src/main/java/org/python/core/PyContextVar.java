@@ -90,6 +90,9 @@ final class PyContextVar extends PyObject {
         if (!(args[0] instanceof PyStr text)) {
             throw Slots.typeError("context variable name must be a str");
         }
+        // The reference hashes the name while it builds the variable, which is how a str subclass
+        // whose `__hash__` is None is refused here rather than at first use.
+        args[0].hash();
         return new PyContextVar(text.getValue(), defaultValue);
     }
 
@@ -124,6 +127,11 @@ final class PyContextVar extends PyObject {
         if (!(args[0] instanceof PyContextToken token)) {
             throw Slots.typeError("expected an instance of Token, got " + args[0].repr());
         }
+        return resetToken(token);
+    }
+
+    /** The body shared by {@code reset} and by the token's context-manager {@code __exit__}. */
+    PyObject resetToken(PyContextToken token) {
         if (token.used) {
             throw Slots.runtimeError(token.repr() + " has already been used once");
         }

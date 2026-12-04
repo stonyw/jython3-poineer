@@ -42,7 +42,26 @@ final class PyContext extends PyObject {
             .add("get", GET_DOC, (self, args, kwNames) -> ((PyContext) self).get(args, kwNames))
             .addNoArgument("items", ITEMS_DOC, self -> ((PyContext) self).items())
             .addNoArgument("keys", KEYS_DOC, self -> ((PyContext) self).keys())
-            .addNoArgument("values", VALUES_DOC, self -> ((PyContext) self).values());
+            .addNoArgument("values", VALUES_DOC, self -> ((PyContext) self).values())
+            // The three mapping slots are answered by the Java overrides below for an operator, but
+            // `collections.abc.Mapping`'s structural check reads them off the type, so they are also
+            // filed as names a program can reach — with `__contains__` beside them.
+            .add("__getitem__", (self, args, kwNames) -> {
+                Arguments.exactlyOne("__getitem__", args, kwNames);
+                return ((PyContext) self).getItem(args[0]);
+            })
+            .add("__iter__", (self, args, kwNames) -> {
+                Arguments.none("__iter__()", args, kwNames);
+                return ((PyContext) self).iterator();
+            })
+            .add("__len__", (self, args, kwNames) -> {
+                Arguments.none("__len__()", args, kwNames);
+                return ((PyContext) self).length();
+            })
+            .add("__contains__", (self, args, kwNames) -> {
+                Arguments.exactlyOne("__contains__", args, kwNames);
+                return ((PyContext) self).contains(args[0]);
+            });
 
     /** The context of the call running on this thread; a fresh one until something enters a context. */
     private static final ThreadLocal<PyContext> CURRENT = ThreadLocal.withInitial(PyContext::new);
@@ -171,6 +190,12 @@ final class PyContext extends PyObject {
     }
 
     @Override
+    public PyObject iterator() {
+        // `context_tp_iter` walks the keys of the context's own mapping.
+        return PyIterator.of(new ArrayList<>(values.keySet()));
+    }
+
+    @Override
     public PyObject getItem(PyObject key) {
         PyContextVar variable = contextVar(key);
         PyObject found = values.get(variable);
@@ -178,6 +203,36 @@ final class PyContext extends PyObject {
             throw PyRaise.raise(ExceptionTypes.KEY_ERROR, variable);
         }
         return found;
+    }
+
+    /**
+     * {@code context_tp_richcompare}: two exact contexts are equal when their mappings hold the same
+     * variables with equal values, and every other comparison is declined.
+     */
+    @Override
+    public PyObject richCompare(CompareOp cmp, PyObject other) {
+        if ((cmp == CompareOp.EQ || cmp == CompareOp.NE)
+                && other instanceof PyContext theirs
+                && getType() == PyType.CONTEXT
+                && theirs.getType() == PyType.CONTEXT) {
+            boolean same = sameValues(theirs);
+            return PyBool.of(cmp == CompareOp.EQ ? same : !same);
+        }
+        return PyNotImplemented.INSTANCE;
+    }
+
+    private boolean sameValues(PyContext other) {
+        if (values.size() != other.values.size()) {
+            return false;
+        }
+        for (Map.Entry<PyContextVar, PyObject> entry : values.entrySet()) {
+            PyObject theirs = other.values.get(entry.getKey());
+            if (theirs == null
+                    || !Slots.compareTrue(CompareOp.EQ, entry.getValue(), theirs)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     @Override

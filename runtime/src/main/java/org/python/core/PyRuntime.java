@@ -427,7 +427,6 @@ public final class PyRuntime {
         // The one module `warnings` needs at module scope, under both the private and the public
         // name: `_py_warnings` asks for `_contextvars` and a program imports `contextvars`.
         PyModule contextvarsModule = ContextvarsModule.newModule();
-        PyModule contextvarsWrapper = ContextvarsModule.newWrapper();
         // The filesystem and environment calls `os` re-exports, and the one container `collections`
         // cannot import without: `contextlib` imports `deque` from there at module scope.
         PyModule posixModule = PosixModule.newModule();
@@ -555,7 +554,8 @@ public final class PyRuntime {
         // The `_functools` accelerator it imports is filed above, so that module's C-level `partial`
         // is the one a program gets in either case.
         modules.put(PyStr.interned("_contextvars"), contextvarsModule);
-        modules.put(PyStr.interned("contextvars"), contextvarsWrapper);
+        // `contextvars` is not filed here: the reachable standard library supplies its `contextvars.py`,
+        // whose last statement registers `Context` as a `collections.abc.Mapping`.
         modules.put(PyStr.interned("posix"), posixModule);
         modules.put(PyStr.interned("termios"), termiosModule);
         modules.put(PyStr.interned("_symtable"), symtableModule);
@@ -635,7 +635,6 @@ public final class PyRuntime {
         belongTo(timeModule);
         belongTo(sreModule);
         belongTo(contextvarsModule);
-        belongTo(contextvarsWrapper);
         belongTo(posixModule);
         belongTo(csvModule);
         belongTo(queueModule);

@@ -511,7 +511,11 @@ final class Classes {
                 || kind == PyType.SRE_PATTERN
                 // `_io._BytesIOBuffer` is declared without a creator, so the reference has no
                 // `Py_TPFLAGS_BASETYPE` to offer and `class X(BytesIO().getbuffer())`'s type refuses.
-                || kind == PyType.BYTES_IO_BUFFER;
+                || kind == PyType.BYTES_IO_BUFFER
+                // The three `_contextvars` types are declared without `Py_TPFLAGS_BASETYPE` too.
+                || kind == PyType.CONTEXT
+                || kind == PyType.CONTEXT_VAR
+                || kind == PyType.CONTEXT_TOKEN;
     }
 
     /**
