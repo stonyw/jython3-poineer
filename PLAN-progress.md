@@ -7849,3 +7849,19 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `test_coroutines` 8F/16E → **8F/10E**（顶层 await 6 例）。
   - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
 
+- M6-r 切片 26（第 20 簇：pyexpat/minidom，2026-12-04）：
+  - `ParserCreate` 区分“未传 intern”与显式 `intern=None`：前者建新字典（参考 `intern = PyDict_New()`），
+    后者保持无驻留；非字典实参抛 `TypeError("intern must be a dictionary")`。这是 `test_minidom`
+    98 条 ERROR 的唯一根因（`xml.dom.expatbuilder` 直接 `parser.intern.setdefault`）。
+  - DTD 声明顺序：`StartDoctypeDeclHandler` 先于内部子集回调，`EndDoctypeDeclHandler` 最后，
+    与 expat 一致（此前先解析子集，`expatbuilder.entity_decl_handler` 拿不到 `document.doctype`，
+    连带 `cloneNode`/`deepcopy`/`pickle`/`writexml` 4 条 ERROR）。
+  - 新增 `ElementDeclHandler`：内部子集按文档顺序扫描 `<!ENTITY>`/`<!ELEMENT>` 声明，
+    `<!ELEMENT>` 解析为 expat 的 `(type, quantifier, name, children)` 内容模型元组
+    （EMPTY/ANY/MIXED/NAME/CHOICE/SEQ 与 `?`/`*`/`+`）；解析不了的模型不上报，避免猜测。
+    于是 `expatbuilder` 的 `_elem_info` 生效，`isWhitespaceInElementContent` 与
+    “移除可忽略空白文本”两条 FAIL 转绿。
+  - 度量：`test_minidom` 98E+2F → **OK（133 例）**；`test_pulldom`、`test_xml_dom_xmlbuilder` 保持 OK；
+    `test_pyexpat` 15 块（buffer_text 分块/放大上限/外部 DTD/声明种类顺序，未动）。
+  - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
+

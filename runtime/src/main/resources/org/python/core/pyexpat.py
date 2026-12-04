@@ -218,8 +218,13 @@ class xmlparser:
 
 XMLParserType = xmlparser
 
+# ``ParserCreate`` distinguishes "no intern argument" (a fresh dictionary) from
+# an explicit ``intern=None`` (no interning at all), so the default has to be a
+# value no caller can pass.
+_NO_INTERN = object()
 
-def ParserCreate(encoding=None, namespace_separator=None, *, intern=None):
+
+def ParserCreate(encoding=None, namespace_separator=None, *, intern=_NO_INTERN):
     if not isinstance(namespace_separator, str):
         if namespace_separator is not None:
             raise TypeError(
@@ -233,6 +238,10 @@ def ParserCreate(encoding=None, namespace_separator=None, *, intern=None):
             raise TypeError(
                 "ParserCreate() argument 'encoding' must be str or None, not %s"
                 % type(encoding).__name__)
+    if intern is _NO_INTERN:
+        intern = {}
+    elif intern is not None and not isinstance(intern, dict):
+        raise TypeError("intern must be a dictionary")
     parser = xmlparser()
     parser._id = _jy3_new(encoding, namespace_separator, True)
     parser._separator = namespace_separator

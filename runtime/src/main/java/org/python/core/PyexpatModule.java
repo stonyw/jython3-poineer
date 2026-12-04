@@ -1664,6 +1664,16 @@ final class PyexpatModule {
             }
         }
         boolean hasInternalSubset = bracket >= 0;
+        event(state, tokenPos);
+        state.sawContent = true;
+        flushText(state, parser);
+        // expat reports the doctype first and only then walks the internal subset, which is what lets
+        // a handler create the doctype node before the declarations it holds arrive.
+        call(state, parser, "StartDoctypeDeclHandler",
+                PyStr.interned(name),
+                systemId == null ? PyNone.INSTANCE : PyStr.of(systemId),
+                publicId == null ? PyNone.INSTANCE : PyStr.of(publicId),
+                PyInt.of(hasInternalSubset ? 1 : 0));
         if (hasInternalSubset) {
             int close = token.lastIndexOf(']');
             String subset = token.substring(bracket + 1, close < 0 ? token.length() : close);
@@ -1672,77 +1682,30 @@ final class PyexpatModule {
         if (systemId != null) {
             state.unreadSubset = true;
         }
-        event(state, tokenPos);
-        state.sawContent = true;
-        flushText(state, parser);
-        call(state, parser, "StartDoctypeDeclHandler",
-                PyStr.interned(name),
-                systemId == null ? PyNone.INSTANCE : PyStr.of(systemId),
-                publicId == null ? PyNone.INSTANCE : PyStr.of(publicId),
-                PyInt.of(hasInternalSubset ? 1 : 0));
         call(state, parser, "EndDoctypeDeclHandler");
         advance(state, token.length());
         return true;
     }
 
-    /** The internal declarations this reader understands: general entities, internal and external. */
+    /** The internal declarations this reader understands: general entities and element models. */
     private static void readSubset(State state, PyObject parser, String subset) {
         int at = 0;
         while (true) {
-            int start = subset.indexOf("<!ENTITY", at);
+            int start = subset.indexOf("<!", at);
             if (start < 0) {
                 break;
             }
-            int close = subset.indexOf('>', start);
+            int close = declarationEnd(subset, start);
             if (close < 0) {
                 break;
             }
-            String declaration = subset.substring(start + 8, close).trim();
+            String declaration = subset.substring(start + 2, close).trim();
             at = close + 1;
-            boolean parameter = declaration.startsWith("%");
-            if (parameter) {
-                declaration = declaration.substring(1).trim();
+            if (declaration.startsWith("ENTITY")) {
+                readEntityDeclaration(state, parser, declaration.substring(6).trim());
+            } else if (declaration.startsWith("ELEMENT")) {
+                readElementDeclaration(state, parser, declaration.substring(7).trim());
             }
-            int space = 0;
-            while (space < declaration.length() && !Character.isWhitespace(declaration.charAt(space))) {
-                space++;
-            }
-            String name = declaration.substring(0, space);
-            String rest = declaration.substring(space).trim();
-            String value = null;
-            String system = null;
-            String publicId = null;
-            if (rest.startsWith("SYSTEM")) {
-                system = quoted(rest, 6);
-            } else if (rest.startsWith("PUBLIC")) {
-                publicId = quoted(rest, 6);
-                system = quoted(rest, skipQuoted(rest, 6));
-            } else if (rest.startsWith("\"") || rest.startsWith("'")) {
-                char quote = rest.charAt(0);
-                int endQuote = rest.indexOf(quote, 1);
-                if (endQuote > 0) {
-                    value = rest.substring(1, endQuote);
-                }
-            }
-            if (parameter) {
-                if (system != null) {
-                    state.unreadSubset = true;
-                }
-            } else if (system != null) {
-                state.externalEntities.put(name, system);
-            } else if (value != null) {
-                state.entities.put(name, value);
-            }
-            // Expat reports every declaration, parameter or general; `plistlib` rejects any entity
-            // declaration through this callback.
-            call(state, parser, "EntityDeclHandler",
-                    PyStr.interned(name),
-                    PyInt.of(parameter ? 1 : 0),
-                    value == null ? PyNone.INSTANCE : PyStr.of(value),
-                    PyNone.INSTANCE,
-                    system == null ? PyNone.INSTANCE : PyStr.of(system),
-                    publicId == null ? PyNone.INSTANCE : PyStr.of(publicId),
-                    PyNone.INSTANCE);
         }
         int percent = 0;
         while (true) {
@@ -1758,6 +1721,247 @@ final class PyexpatModule {
             state.unreadSubset = true;
         }
         readAttlists(state, subset);
+    }
+
+    /** The {@code >} that closes a markup declaration, skipping quoted text such as an entity value. */
+    private static int declarationEnd(String subset, int start) {
+        char quote = 0;
+        for (int i = start + 2; i < subset.length(); i++) {
+            char c = subset.charAt(i);
+            if (quote != 0) {
+                if (c == quote) {
+                    quote = 0;
+                }
+            } else if (c == '"' || c == '\'') {
+                quote = c;
+            } else if (c == '>') {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** One {@code <!ENTITY ...>} declaration: the entity table entry and the reference's callback. */
+    private static void readEntityDeclaration(State state, PyObject parser, String declaration) {
+        boolean parameter = declaration.startsWith("%");
+        if (parameter) {
+            declaration = declaration.substring(1).trim();
+        }
+        int space = 0;
+        while (space < declaration.length() && !Character.isWhitespace(declaration.charAt(space))) {
+            space++;
+        }
+        String name = declaration.substring(0, space);
+        String rest = declaration.substring(space).trim();
+        String value = null;
+        String system = null;
+        String publicId = null;
+        if (rest.startsWith("SYSTEM")) {
+            system = quoted(rest, 6);
+        } else if (rest.startsWith("PUBLIC")) {
+            publicId = quoted(rest, 6);
+            system = quoted(rest, skipQuoted(rest, 6));
+        } else if (rest.startsWith("\"") || rest.startsWith("'")) {
+            char quote = rest.charAt(0);
+            int endQuote = rest.indexOf(quote, 1);
+            if (endQuote > 0) {
+                value = rest.substring(1, endQuote);
+            }
+        }
+        if (parameter) {
+            if (system != null) {
+                state.unreadSubset = true;
+            }
+        } else if (system != null) {
+            state.externalEntities.put(name, system);
+        } else if (value != null) {
+            state.entities.put(name, value);
+        }
+        // Expat reports every declaration, parameter or general; `plistlib` rejects any entity
+        // declaration through this callback.
+        call(state, parser, "EntityDeclHandler",
+                PyStr.interned(name),
+                PyInt.of(parameter ? 1 : 0),
+                value == null ? PyNone.INSTANCE : PyStr.of(value),
+                PyNone.INSTANCE,
+                system == null ? PyNone.INSTANCE : PyStr.of(system),
+                publicId == null ? PyNone.INSTANCE : PyStr.of(publicId),
+                PyNone.INSTANCE);
+    }
+
+    /**
+     * One {@code <!ELEMENT ...>} declaration: {@code ElementDeclHandler(name, model)} where the model
+     * is expat's four-item content tuple, {@code (type, quantifier, name, children)}.
+     *
+     * <p>The content model drives what {@code xml.dom} calls "element content": a text node that is
+     * only whitespace is ignorable exactly when its parent was declared with an element model other
+     * than {@code ANY} or {@code MIXED}. A model this reader cannot read is left unreported rather
+     * than guessed at, so a caller never acts on a wrong declaration.
+     */
+    private static void readElementDeclaration(State state, PyObject parser, String declaration) {
+        int space = 0;
+        while (space < declaration.length()
+                && !Character.isWhitespace(declaration.charAt(space))) {
+            space++;
+        }
+        String name = declaration.substring(0, space);
+        ContentModelReader reader = new ContentModelReader(declaration.substring(space));
+        PyObject model = reader.read();
+        if (model == null) {
+            return;
+        }
+        call(state, parser, "ElementDeclHandler", PyStr.interned(name), model);
+    }
+
+    /** {@code expat.model}'s content types and quantifiers, as {@code conv_content_model} reports them. */
+    private static final int XML_CTYPE_EMPTY = 1;
+    private static final int XML_CTYPE_ANY = 2;
+    private static final int XML_CTYPE_MIXED = 3;
+    private static final int XML_CTYPE_NAME = 4;
+    private static final int XML_CTYPE_CHOICE = 5;
+    private static final int XML_CTYPE_SEQ = 6;
+    private static final int XML_CQUANT_OPT = 1;
+    private static final int XML_CQUANT_REP = 2;
+    private static final int XML_CQUANT_PLUS = 3;
+
+    /** Reads one element-content specification into the tuple {@code Server} handlers are given. */
+    private static final class ContentModelReader {
+        private final String text;
+        private int index;
+
+        ContentModelReader(String text) {
+            this.text = text;
+        }
+
+        /** The model, or null when the text is not one this reader understands. */
+        PyObject read() {
+            try {
+                skipSpace();
+                if (text.startsWith("EMPTY", index)) {
+                    index += 5;
+                    return model(XML_CTYPE_EMPTY, 0, PyNone.INSTANCE, PyTuple.EMPTY);
+                }
+                if (text.startsWith("ANY", index)) {
+                    index += 3;
+                    return model(XML_CTYPE_ANY, 0, PyNone.INSTANCE, PyTuple.EMPTY);
+                }
+                skipSpace();
+                if (text.startsWith("(#PCDATA", index)) {
+                    return mixed();
+                }
+                return particle();
+            } catch (IllegalArgumentException malformed) {
+                return null;
+            }
+        }
+
+        /** {@code (#PCDATA)} or {@code (#PCDATA|a|b)*}: children are the names of the alternatives. */
+        private PyObject mixed() {
+            index += "(".length();
+            skipSpace();
+            expect("#PCDATA");
+            java.util.List<PyObject> names = new java.util.ArrayList<>();
+            skipSpace();
+            while (index < text.length() && text.charAt(index) == '|') {
+                index++;
+                names.add(model(XML_CTYPE_NAME, 0, PyStr.interned(name()), PyTuple.EMPTY));
+                skipSpace();
+            }
+            expect(")");
+            int quant = quantifier();
+            return model(XML_CTYPE_MIXED, quant,
+                    PyNone.INSTANCE, PyTuple.of(names.toArray(new PyObject[0])));
+        }
+
+        /** One content particle: a name or a parenthesized group, each with an optional quantifier. */
+        private PyObject particle() {
+            skipSpace();
+            PyObject node;
+            if (index < text.length() && text.charAt(index) == '(') {
+                index++;
+                skipSpace();
+                PyObject first = particle();
+                skipSpace();
+                int type = XML_CTYPE_SEQ;
+                java.util.List<PyObject> children = new java.util.ArrayList<>();
+                children.add(first);
+                if (index < text.length() && text.charAt(index) == '|') {
+                    type = XML_CTYPE_CHOICE;
+                }
+                char separator = type == XML_CTYPE_CHOICE ? '|' : ',';
+                while (index < text.length() && text.charAt(index) == separator) {
+                    index++;
+                    children.add(particle());
+                    skipSpace();
+                }
+                expect(")");
+                node = model(type, 0, PyNone.INSTANCE,
+                        PyTuple.of(children.toArray(new PyObject[0])));
+            } else {
+                node = model(XML_CTYPE_NAME, 0, PyStr.interned(name()), PyTuple.EMPTY);
+            }
+            return quantified(node, quantifier());
+        }
+
+        /** Rebuilds a node carrying {@code quant}, which expat attaches to the particle it follows. */
+        private static PyObject quantified(PyObject node, int quant) {
+            if (quant == 0) {
+                return node;
+            }
+            PyTuple tuple = (PyTuple) node;
+            return model(Numbers.asInteger(tuple.at(0)).intValue(), quant, tuple.at(2), tuple.at(3));
+        }
+
+        private int quantifier() {
+            skipSpace();
+            if (index >= text.length()) {
+                return 0;
+            }
+            int quant;
+            switch (text.charAt(index)) {
+                case '?' -> quant = XML_CQUANT_OPT;
+                case '*' -> quant = XML_CQUANT_REP;
+                case '+' -> quant = XML_CQUANT_PLUS;
+                default -> {
+                    return 0;
+                }
+            }
+            index++;
+            return quant;
+        }
+
+        private String name() {
+            int start = index;
+            while (index < text.length() && isNameChar(text.charAt(index))) {
+                index++;
+            }
+            if (start == index) {
+                throw new IllegalArgumentException("empty name");
+            }
+            return text.substring(start, index);
+        }
+
+        private static boolean isNameChar(char c) {
+            return Character.isLetterOrDigit(c) || c == '_' || c == ':' || c == '-' || c == '.';
+        }
+
+        private void expect(String token) {
+            skipSpace();
+            if (!text.startsWith(token, index)) {
+                throw new IllegalArgumentException("expected " + token);
+            }
+            index += token.length();
+        }
+
+        private void skipSpace() {
+            while (index < text.length() && Character.isWhitespace(text.charAt(index))) {
+                index++;
+            }
+        }
+
+        private static PyObject model(int type, int quant, PyObject name, PyObject children) {
+            return PyTuple.of(PyInt.of(type), PyInt.of(quant), name, children);
+        }
     }
 
     /**
