@@ -401,7 +401,13 @@ public final class Interpreter {
                         // answer only what it does not hold.
                         PyObject written = frame.pop();
                         String name = frame.name(arg);
-                        PyObject taken = readMapping(written, PyStr.interned(name));
+                        // A `STRING` evaluation replaces the class dictionary cell with a reference;
+                        // the reference's own `__getitem__` refuses `__classdict__` so the name falls
+                        // through to the global lookup, which is the text.
+                        PyObject taken = written instanceof PyForwardRef reference
+                                        && reference.isUnresolved()
+                                ? null
+                                : readMapping(written, PyStr.interned(name));
                         frame.push(taken != null ? taken : lookupGlobal(frame, name));
                         break;
                     }
@@ -1576,6 +1582,12 @@ public final class Interpreter {
 
     /** Globals, then the frame's own builtins: CPython's order for a name that is not local. */
     private static PyObject lookupGlobal(Frame frame, String name) {
+        // A `STRING` evaluation runs with an empty namespace in the reference, so every name — even
+        // one the module or the builtins carry — is spelled by its text instead of its value.
+        PyObject spelled = AnnotationLib.overridingName(name);
+        if (spelled != null) {
+            return spelled;
+        }
         PyStr key = PyStr.interned(name);
         PyObject value = readMapping(frame.globals(), key);
         if (value != null) {
@@ -1612,7 +1624,9 @@ public final class Interpreter {
     }
 
     private static PySet asSet(PyObject value) {
-        if (value instanceof PySet set) {
+        // A frozenset is a set for reading but not for `SET_ADD`/`SET_UPDATE`: those two build a
+        // set literal or comprehension, and the reference refuses the frozen type by name.
+        if (value instanceof PySet set && !(value instanceof PyFrozenSet)) {
             return set;
         }
         throw Slots.typeError("'%s' object is not a set", value.getType().name());

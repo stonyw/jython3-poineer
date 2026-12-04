@@ -136,7 +136,7 @@ final class AnnotationEval {
 
     /** {@code a, b, c} inside brackets becomes one tuple key, as CPython's subscript does. */
     private PyObject subscript(PyObject globals, PyObject locals) {
-        PyObject first = expression(globals, locals);
+        PyObject first = element(globals, locals);
         skipSpace();
         if (index < source.length() && source.charAt(index) == ',') {
             java.util.List<PyObject> items = new java.util.ArrayList<>();
@@ -147,7 +147,7 @@ final class AnnotationEval {
                 if (index < source.length() && source.charAt(index) == ']') {
                     break;
                 }
-                items.add(expression(globals, locals));
+                items.add(element(globals, locals));
                 skipSpace();
             }
             if (index >= source.length() || source.charAt(index) != ']') {
@@ -161,6 +161,23 @@ final class AnnotationEval {
         }
         index++;
         return first;
+    }
+
+    /**
+     * One element of a subscript: an expression, or a starred one spelling {@code Unpack[X]}.
+     *
+     * <p>{@code tuple[*Ts]} is written with the star the language allows inside a subscript; its value
+     * is {@code tuple[Unpack[Ts]]}, which is what the typing module's own form means.
+     */
+    private PyObject element(PyObject globals, PyObject locals) {
+        skipSpace();
+        if (index < source.length() && source.charAt(index) == '*') {
+            index++;
+            PyObject operand = expression(globals, locals);
+            return Slots.getItem(
+                    PyRuntime.importModule("typing").getAttr("Unpack"), operand);
+        }
+        return expression(globals, locals);
     }
 
     private PyObject name(PyObject globals, PyObject locals) {

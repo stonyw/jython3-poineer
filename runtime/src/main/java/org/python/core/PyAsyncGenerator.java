@@ -40,7 +40,8 @@ final class PyAsyncGenerator extends PyObject {
             // written here rather than in a subclass.
             .addNoArgument("__aiter__", self -> self)
             .addNoArgument(
-                    "__anext__", self -> ((PyAsyncGenerator) self).asend(PyNone.INSTANCE));
+                    "__anext__", self -> ((PyAsyncGenerator) self).asend(PyNone.INSTANCE))
+            .addClassNamed("__class_getitem__", PyGenericAlias::classGetItem);
 
     /**
      * One async generator that may still owe its finalizer.

@@ -29,7 +29,10 @@ final class Formats {
      * with the value and the specification, which is the extension point.
      */
     static PyObject formatValue(PyObject value, String spec) {
-        PyObject answer = Specials.invoke(value, "__format__", PyStr.of(spec));
+        PyObject answer = value.formatSpec(PyStr.of(spec));
+        if (answer == Slots.DECLINED) {
+            answer = Specials.invoke(value, "__format__", PyStr.of(spec));
+        }
         if (answer == Slots.DECLINED) {
             // No class in the order writes one: the built-in family's writer, or object.__format__,
             // which is what {@link #apply} falls back to. The value is handed over as it is rather

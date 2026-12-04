@@ -44,7 +44,8 @@ final class PySreMatch extends PyObject {
             .add("expand", "expand(template) -> str",
                     (self, args, kwNames) -> ((PySreMatch) self).expand(args, kwNames))
             .addNoArgument("__copy__", self -> self)
-            .addOne("__deepcopy__", (self, memo) -> self);
+            .addOne("__deepcopy__", (self, memo) -> self)
+            .addClassNamed("__class_getitem__", PyGenericAlias::classGetItem);
 
     /** The pattern this match belongs to. */
     private final PySrePattern pattern;

@@ -48,6 +48,24 @@ final class Specials {
     }
 
     /**
+     * The first data descriptor this type's order declares under {@code name}, or null.
+     *
+     * <p>CPython's read checks the metatype's data descriptors before it looks in the class's own
+     * order, which is why {@code type.__annotations__}'s getset outranks a dictionary entry a metaclass
+     * happens to hold: the getset is found in the metatype's order even when a nearer member is not a
+     * descriptor. {@link #member} answers the nearest member whatever it is, so it cannot decide this.
+     */
+    static PyObject dataDescriptor(PyType type, String name) {
+        for (PyType owner : type.mro()) {
+            PyObject declared = declared(owner, name);
+            if (declared != null && Descriptors.writes(declared)) {
+                return declared;
+            }
+        }
+        return null;
+    }
+
+    /**
      * The raw member {@code name} in this type's lookup order, descriptor or not.
      *
      * <p>CPython's {@code _PyType_Lookup} is what {@link PyClass}'s four-step attribute read and {@link

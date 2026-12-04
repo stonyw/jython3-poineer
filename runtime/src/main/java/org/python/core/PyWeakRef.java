@@ -22,7 +22,8 @@ final class PyWeakRef extends PyObject implements Weakref.Holder {
             .add("__hash__", (self, args, kwNames) -> PyInt.of(Weakref.hashOf((Weakref.Holder) self)))
             .add("__eq__", PyWeakRef::eqRow)
             .add("__ne__", PyWeakRef::neRow)
-            .add("__call__", PyWeakRef::callRow);
+            .add("__call__", PyWeakRef::callRow)
+            .addClassNamed("__class_getitem__", PyGenericAlias::classGetItem);
 
     private final WeakReference<PyObject> referent;
 

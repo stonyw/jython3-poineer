@@ -1380,6 +1380,7 @@ public final class PyRuntime {
         PyModule module = created instanceof PyModule made ? made : new PyModule(name);
         modules.put(PyStr.interned(name), module);
         initialiseAttributes(module, spec);
+        module.setExecuting(true);
         try {
             Slots.call(Slots.getAttr(loader, "exec_module"), new PyObject[] {module}, null);
         } catch (PyRaise failure) {
@@ -1388,6 +1389,8 @@ public final class PyRuntime {
             // keeps its own entry: only the name being loaded is removed.
             modules.remove(PyStr.interned(name));
             throw failure;
+        } finally {
+            module.setExecuting(false);
         }
         // A module may replace itself while its body runs — `decimal` does exactly that, handing back
         // `_pydecimal` — so the answer is the entry the mapping holds now, not the object built here.

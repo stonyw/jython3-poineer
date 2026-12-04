@@ -96,6 +96,29 @@ public final class PyFunction extends PyObject implements Descriptors.Protocol {
     }
 
     /**
+     * Rebuild a callable from the pieces {@code annotationlib} reads: the reference constructs a
+     * {@code types.FunctionType} from a callable's {@code __code__}, {@code __globals__},
+     * {@code __closure__}, {@code __defaults__} and {@code __kwdefaults__} so that it can run the
+     * code in a rewritten environment. The frame addresses the cells by position, which is why the
+     * caller hands over a closure already the length its code expects.
+     */
+    static PyFunction rebuilt(
+            PyCode code, PyDict globals, PyObject argDefs, PyCell[] closure, PyDict kwDefaults) {
+        PyFunction function = new PyFunction(code, globals);
+        if (argDefs instanceof PyTuple tuple) {
+            PyObject[] given = new PyObject[tuple.size()];
+            for (int i = 0; i < given.length; i++) {
+                given[i] = tuple.at(i);
+            }
+            function.defaults = given;
+            function.defaultsGiven = true;
+        }
+        function.closure = closure;
+        function.kwDefaults = kwDefaults;
+        return function;
+    }
+
+    /**
      * The six parameter names {@code func_new_impl} is declared with, in the order the clinic lists
      * them. {@code name} is still a parameter in 3.14 even though the compiler stopped passing one.
      */
@@ -630,9 +653,26 @@ public final class PyFunction extends PyObject implements Descriptors.Protocol {
             case "__module__" -> module = value;
             case "__type_params__" -> typeParams = value;
             // PEP 649's annotate function is a slot, not a dictionary entry: `functools.wraps`
-            // copies it by name and has to reach the field the read answers from.
-            case "__annotate__" -> annotate =
-                    value == PyNone.INSTANCE ? null : value;
+            // copies it by name and has to reach the field the read answers from. A new callable
+            // invalidates the cached dictionary; clearing the name to None leaves the cache alone.
+            case "__annotate__" -> {
+                if (value != PyNone.INSTANCE && !Slots.isCallable(value)) {
+                    throw Slots.typeError("__annotate__ must be callable or None");
+                }
+                if (value == PyNone.INSTANCE) {
+                    annotate = null;
+                } else {
+                    annotate = value;
+                    annotations = null;
+                }
+            }
+            case "__annotations__" -> {
+                if (!(value instanceof PyDict dict)) {
+                    throw Slots.typeError("__annotations__ must be set to a dict object");
+                }
+                annotations = dict;
+                annotate = null;
+            }
             case "__code__" -> {
                 recode(value);
                 InternalCapiModule.rareFuncModification();

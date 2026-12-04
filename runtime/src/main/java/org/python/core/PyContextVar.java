@@ -42,7 +42,8 @@ final class PyContextVar extends PyObject {
             .add("get", GET_DOC, (self, args, kwNames) -> ((PyContextVar) self).get(args, kwNames))
             .add("set", SET_DOC, (self, args, kwNames) -> ((PyContextVar) self).set(args, kwNames))
             .add("reset", RESET_DOC,
-                    (self, args, kwNames) -> ((PyContextVar) self).reset(args, kwNames));
+                    (self, args, kwNames) -> ((PyContextVar) self).reset(args, kwNames))
+            .addClassNamed("__class_getitem__", PyGenericAlias::classGetItem);
 
     private final String name;
 

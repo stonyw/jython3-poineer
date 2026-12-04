@@ -98,6 +98,18 @@ public abstract class PyObject {
     }
 
     /**
+     * {@code format(self, spec)} for a value whose type is a Java class with no Python-level
+     * {@code __format__} to look up.
+     *
+     * <p>The built-in families answer through {@link Formats#apply}; a value that refuses formatting
+     * — an unresolved forward reference, whose text would be a plausible lie — answers with the
+     * complaint here, before the generic writer runs.
+     */
+    PyObject formatSpec(PyObject spec) {
+        return Slots.DECLINED;
+    }
+
+    /**
      * The name a failed concatenation quotes — {@code list} for {@code [1] + ()} — or null for the
      * types whose refusal is the generic operand message.
      *

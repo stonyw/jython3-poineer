@@ -55,6 +55,15 @@ public final class PyGenericAlias extends PyObject {
         this.arguments = arguments;
     }
 
+    /**
+     * {@code {"__class_getitem__", Py_GenericAlias, METH_O|METH_CLASS}}: the row a type files so that
+     * {@code T[int]} reaches a generic alias, which is what makes {@code generator[int]} work.
+     */
+    static PyObject classGetItem(PyObject type, PyObject[] args, String[] kwNames) {
+        Arguments.exactlyOne("__class_getitem__()", args, kwNames);
+        return of((PyType) type, args[0]);
+    }
+
     /** {@code origin[key]}: a tuple key spreads into arguments and any other key is an argument alone. */
     static PyGenericAlias of(PyType origin, PyObject key) {
         return ofValue(origin, key);

@@ -33,7 +33,8 @@ public final class PyCoroutine extends PyObject {
                         return ((PyCoroutine) self).engine.throwIn(args);
                     })
             .addNoArgument("close", self -> ((PyCoroutine) self).engine.close())
-            .addNoArgument("__await__", self -> ((PyCoroutine) self).awaitWrapper());
+            .addNoArgument("__await__", self -> ((PyCoroutine) self).awaitWrapper())
+            .addClassNamed("__class_getitem__", PyGenericAlias::classGetItem);
 
     /** The frame machine, shared with the generator it was generalised from. */
     private final PyGenerator engine;

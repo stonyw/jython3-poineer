@@ -7792,3 +7792,30 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     PEP 695 泛型作用域等。
   - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
 
+- M6-r 切片 23（第 11 簇：annotationlib 的 STRING/闭包与 PEP 695 泛型作用域，检查点，2026-12-04）：
+  - 编译器：PEP 695 隐式类型参数函数是函数作用域，bounds/defaults/基类表达式清空 `privateName`
+    且只对本作用域真正绑定过的名字做类名改写（`mangleForLoad`）；`class C[__T]` 的绑定按
+    `Symtable.mangle(类名, 名)` 存格；自由变量与同名 fast local 各占一槽（annotate function 的
+    `format` 参数与闭包同名）；默认类型参数之后的非默认参数报 `SyntaxError`；嵌套 `if` 恢复外层
+    `inConditionalBlock`。
+  - `annotationlib`：`STRING`/`FORWARDREF` 的 fake-globals 求值补齐闭包单元投放、owner 与
+    `extra_names` 传递、部分求值、`transmogrify` 与按源码拼写还原；两种格式都不支持时统一
+    `annotations_to_string(VALUE)`（evaluate function 也按映射转换，修复嵌入语料 172 的差异）。
+  - 注解对象模型：模块体执行期间不缓存 `__annotations__`（`executing` + `spec._initializing`）；
+    类型上的 `__annotations__`/`__annotate__` 按参考的删除、写入与缓存失效语义，显式
+    `__annotate__` 优先；metatype 的 data descriptor 先于类字典（`Specials.dataDescriptor`）；
+    `type` 的 metatype `__eq__` 在 `slot_tp_richcompare` 路径上照常调用。
+  - 类型/容器 API：`__class_getitem__` 补到 `functools.reduce`、`generator`、`weakref.ref`
+    （`reduce[int]`、`generator[int]`、`weakref.ReferenceType[int]`）；`TypeVar`/`ParamSpec`/
+    `TypeVarTuple`/`TypeAliasType` 的 `evaluate_bound`/`evaluate_constraints`/`evaluate_default`/
+    `evaluate_value` 与 `_typing._ConstEvaluator`；注解求值的 `tuple[*Ts]` 转 `tuple[Unpack[Ts]]`；
+    `format(value, spec)` 先问值自身的 `formatSpec`；`SET_ADD`/`SET_UPDATE` 拒绝 `frozenset`；
+    泛型别名 metaclass 的 `__prepare__` 反射读按 `_PyObject_GetOptionalAttr` 吞 `AttributeError`；
+    `builtins` 去掉 `function`/`method`/`module`（只经 `types` 暴露）。
+  - 度量：`test_annotationlib` 42F/22E（64 块）→ **6F/2E**（118 例）。余项：
+    `test_partial_evaluation_cell`、`test_stringized_annotations_with_star_unpack`（ERROR）；
+    `test_forward_equality_and_hash_with_cells`、`test_forward_repr_extra_names`、
+    `test_multiple_closure`、`test_nonlocal_in_annotation_scope`、
+    `test_stringized_annotations_on_partial_wrapper`、`test_type_repr`（FAIL）。
+  - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
+

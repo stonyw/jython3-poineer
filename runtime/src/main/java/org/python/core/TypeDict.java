@@ -1874,6 +1874,9 @@ final class TypeDict {
         table.named("__hash__");
         table.named("__eq__");
         table.named("__ne__");
+        // `weakref.ReferenceType[int]` is a generic alias in the reference, and `weakref.ref` is the
+        // same type, so both spellings reach this row.
+        table.genericSubscript(null);
         table.member(
                 "__callback__", null, self -> Weakref.callbackOf((Weakref.Holder) self), null);
         table.value("__doc__", docValue(PyType.WEAK_REFERENCE));
@@ -6149,8 +6152,9 @@ final class TypeDict {
             return written;
         }
         if (!(kind instanceof PyClass)) {
-            throw Slots.typeError(
-                    "type object '%s' has no attribute '__annotations__'", kind.filedName());
+            // A static type has no dictionary to annotate: the reference refuses the read with the
+            // ordinary attribute error rather than answering an empty dictionary.
+            throw Slots.attributeError("__annotations__");
         }
         // PEP 649: the body left an annotate function, not a dictionary, and the dictionary is made
         // when it is first asked for — then kept, which is why the second read hands out the same one.
@@ -6180,15 +6184,20 @@ final class TypeDict {
             }
             PyStr cache = PyStr.interned("__annotations_cache__");
             if (value == null) {
-                // `type_del_annotations` removes the cache only; a class that was never read and never
-                // written has nothing to remove, and the reference reports the ordinary read failure.
-                if (kind.namespace().remove(cache) == null) {
+                // `type_del_annotations` removes the cache and the annotate function, whichever name
+                // the body filed it under. A class that was never read and never written has nothing
+                // to remove, and the reference reports the ordinary read failure.
+                PyObject removed = kind.namespace().remove(cache);
+                kind.namespace().remove(PyStr.interned("__annotate_func__"));
+                kind.namespace().remove(PyStr.interned("__annotate__"));
+                if (removed == null) {
                     throw Slots.attributeError("__annotations__");
                 }
                 return;
             }
             kind.namespace().put(cache, value);
-            kind.namespace().put(PyStr.interned("__annotate_func__"), PyNone.INSTANCE);
+            kind.namespace().remove(PyStr.interned("__annotate_func__"));
+            kind.namespace().remove(PyStr.interned("__annotate__"));
         };
     }
 
@@ -6374,8 +6383,12 @@ final class TypeDict {
                 throw Slots.typeError("__annotate__ must be callable or None");
             }
             PyClass kind = (PyClass) target;
+            kind.namespace().remove(PyStr.interned("__annotate__"));
             kind.namespace().put(PyStr.interned("__annotate_func__"), value);
-            kind.namespace().remove(PyStr.interned("__annotations_cache__"));
+            if (value != PyNone.INSTANCE) {
+                // A new callable answers the next read; `None` leaves the cached dictionary alone.
+                kind.namespace().remove(PyStr.interned("__annotations_cache__"));
+            }
         };
     }
 
@@ -6434,6 +6447,12 @@ final class TypeDict {
         if (!(kind instanceof PyClass)) {
             throw Slots.typeError(
                     "type object '%s' has no attribute '__annotate__'", kind.filedName());
+        }
+        // A class body may write `__annotate__` itself; it stays under that name, and the reference
+        // asks for it before the compiler's `__annotate_func__` entry.
+        PyObject explicit = kind.namespace().get(PyStr.interned("__annotate__"));
+        if (explicit != null) {
+            return explicit;
         }
         PyStr key = PyStr.interned("__annotate_func__");
         PyObject filed = kind.namespace().get(key);

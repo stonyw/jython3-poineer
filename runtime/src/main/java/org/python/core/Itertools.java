@@ -35,7 +35,8 @@ final class Itertools {
                     .addClassNamed(
                             "from_iterable",
                             FROM_ITERABLE_DOC,
-                            (type, args, kwNames) -> fromIterable(args, kwNames));
+                            (type, args, kwNames) -> fromIterable(args, kwNames))
+                    .addClassNamed("__class_getitem__", PyGenericAlias::classGetItem);
 
     /** {@code _tee}'s one method: {@code tee_copy}, which {@code copy.copy} reaches by name. */
     private static final Members TEE_BOOK =

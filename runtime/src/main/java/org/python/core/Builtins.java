@@ -74,9 +74,8 @@ final class Builtins {
         put(out, "frozenset", PyType.FROZENSET);
         put(out, "range", PyType.RANGE);
         put(out, "slice", PyType.SLICE);
-        put(out, "function", PyType.FUNCTION);
-        put(out, "method", PyType.METHOD);
-        put(out, "module", PyType.MODULE);
+        // `function`, `method` and `module` are reached through `types`, not builtins: CPython's
+        // builtins module does not carry them, and a name lookup must not find them.
         put(out, "property", PyType.PROPERTY);
         put(out, "classmethod", PyType.CLASS_METHOD);
         put(out, "staticmethod", PyType.STATIC_METHOD);

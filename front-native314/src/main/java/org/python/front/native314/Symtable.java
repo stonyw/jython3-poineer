@@ -1094,9 +1094,15 @@ public final class Symtable {
     }
 
     private void conditional(Runnable body) {
+        // Nested conditionals restore the statement they were written in: an `if` inside a `try`
+        // leaves the rest of the `try` body conditional too.
+        boolean saved = cur.inConditionalBlock;
         cur.inConditionalBlock = true;
-        body.run();
-        cur.inConditionalBlock = false;
+        try {
+            body.run();
+        } finally {
+            cur.inConditionalBlock = saved;
+        }
     }
 
     private void enterTypeParamBlock(String name, boolean hasDefaults,

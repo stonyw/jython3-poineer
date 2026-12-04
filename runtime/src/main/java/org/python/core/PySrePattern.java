@@ -58,7 +58,8 @@ final class PySrePattern extends PyObject {
             .add("split", "split(string, maxsplit=0) -> list",
                     (self, args, kwNames) -> ((PySrePattern) self).split(args, kwNames))
             .addNoArgument("__copy__", self -> self)
-            .addOne("__deepcopy__", (self, memo) -> self);
+            .addOne("__deepcopy__", (self, memo) -> self)
+            .addClassNamed("__class_getitem__", PyGenericAlias::classGetItem);
 
     /** The pattern as Python wrote it: a {@link PyStr}, or the {@link PyBytes} of a bytes pattern. */
     private final PyObject sourceObject;

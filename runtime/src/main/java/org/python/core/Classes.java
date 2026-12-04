@@ -2265,7 +2265,17 @@ final class Classes {
 
     /** {@code PyObject_GetOptionalAttr}: null for a value with nothing under the name. */
     private static PyObject optional(PyObject target, String name) {
-        return Slots.findAttr(target, name);
+        // `_PyObject_GetOptionalAttr`: one refusal is not a failure. A metaclass written as
+        // `MyMeta[A, B]` is a generic alias whose `__getattr__` refuses `__prepare__`, and the class
+        // statement has to take that for "no namespace hook", not for an error.
+        try {
+            return Slots.getAttr(target, name);
+        } catch (PyRaise failure) {
+            if (!failure.value().matches(ExceptionTypes.ATTRIBUTE_ERROR)) {
+                throw failure;
+            }
+            return null;
+        }
     }
 
     /** The position of {@code name} in a call's keyword names, or -1 when the call did not give it. */

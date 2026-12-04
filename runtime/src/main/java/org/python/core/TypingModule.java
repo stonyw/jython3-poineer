@@ -55,6 +55,10 @@ final class TypingModule {
                     self -> constraintsOf(((TypeVarValue) self).constraints))
             .addField("__default__", null,
                     self -> force(((TypeVarValue) self).defaultValue))
+            .addField("evaluate_bound", null, self -> ((TypeVarValue) self).evaluateBound())
+            .addField("evaluate_constraints", null,
+                    self -> ((TypeVarValue) self).evaluateConstraints())
+            .addField("evaluate_default", null, self -> ((TypeVarValue) self).evaluateDefault())
             .addNoArgument("has_default", self -> PyBool.of(((TypeVarValue) self).hasDefault()))
             .addNoArgument("__reduce__", self -> ((TypeVarValue) self).name)
             // The reference forwards to typing's own check, which rejects an unpacked alias and
@@ -83,6 +87,7 @@ final class TypingModule {
             .addField("args", null, self -> new ParamSpecArgsValue((ParamSpecValue) self))
             .addField("kwargs", null, self -> new ParamSpecKwargsValue((ParamSpecValue) self))
             .addNoArgument("has_default", self -> PyBool.of(((ParamSpecValue) self).hasDefault()))
+            .addField("evaluate_default", null, self -> evaluatorOf(((ParamSpecValue) self).defaultValue))
             .addNoArgument("__reduce__", self -> ((ParamSpecValue) self).name)
             .addOne("__typing_subst__", (self, argument) ->
                     typingCall("_paramspec_subst", new PyObject[] {self, argument}, null))
@@ -99,6 +104,8 @@ final class TypingModule {
                     self -> force(((TypeVarTupleValue) self).defaultValue))
             .addNoArgument("has_default",
                     self -> PyBool.of(((TypeVarTupleValue) self).hasDefault()))
+            .addField("evaluate_default", null,
+                    self -> evaluatorOf(((TypeVarTupleValue) self).defaultValue))
             .addNoArgument("__reduce__", self -> ((TypeVarTupleValue) self).name)
             .addOne("__typing_subst__", (self, argument) -> {
                 throw Slots.typeError("Substitution of bare TypeVarTuple is not supported");
@@ -130,6 +137,7 @@ final class TypingModule {
                     self -> PyTuple.of(((TypeAliasTypeValue) self).typeParams))
             .addField("__parameters__", null,
                     self -> PyTuple.of(((TypeAliasTypeValue) self).typeParams))
+            .addField("evaluate_value", null, self -> evaluatorOf(((TypeAliasTypeValue) self).value))
             .addNoArgument("__reduce__", self -> ((TypeAliasTypeValue) self).name);
 
     /**
@@ -396,6 +404,10 @@ final class TypingModule {
             return value;
         }
 
+        private PyObject function() {
+            return thunk;
+        }
+
         @Override
         public String repr() {
             return "<type parameter thunk>";
@@ -414,6 +426,78 @@ final class TypingModule {
     /** {@code value}, run first if it is a thunk; {@code null} stays {@code null}. */
     static PyObject force(PyObject value) {
         return value instanceof Lazy lazy ? lazy.force() : value;
+    }
+
+    /**
+     * The {@code evaluate_bound} family for a value the compiler kept as a thunk or a plain object.
+     *
+     * <p>A compiler-generated parameter keeps its thunk, which is already a {@code (format=1, /)}
+     * function the caller can invoke. A parameter a person wrote carries the value itself, so the
+     * answer is a {@link ConstEvaluator}, the reference's {@code _typing._ConstEvaluator}.
+     */
+    private static PyObject evaluatorOf(PyObject held) {
+        return held instanceof Lazy lazy ? lazy.function() : new ConstEvaluator(held);
+    }
+
+    /**
+     * {@code _typing._ConstEvaluator}: what an evaluation function holding a constant answers.
+     *
+     * <p>It takes exactly one positional argument, the {@code annotationlib.Format}; every format but
+     * {@code STRING} answers the value, and {@code STRING} answers the source text. The type cannot be
+     * instantiated and cannot be written to, like the reference's C type.
+     */
+    static final class ConstEvaluator extends PyObject {
+
+        private final PyObject value;
+
+        ConstEvaluator(PyObject value) {
+            super(PyType.CONST_EVALUATOR);
+            this.value = value;
+        }
+
+        @Override
+        public PyObject call(PyObject[] args, PyTuple kwNames) {
+            if (kwNames != null && kwNames.size() > 0) {
+                throw Slots.typeError("constevaluator.__call__() takes no keyword arguments");
+            }
+            if (args.length != 1) {
+                throw Slots.typeError(
+                        "constevaluator.__call__() takes exactly 1 argument (%d given)", args.length);
+            }
+            if (Slots.compareTrue(CompareOp.EQ, args[0], PyFormat.STRING)) {
+                return PyStr.of(annotationText(value));
+            }
+            return value;
+        }
+
+        /** The written form of a constraints tuple keeps its parentheses; anything else uses its name. */
+        private static String annotationText(PyObject held) {
+            if (held instanceof PyTuple tuple) {
+                StringBuilder out = new StringBuilder("(");
+                PyObject[] items = tuple.getArray();
+                for (int i = 0; i < items.length; i++) {
+                    if (i > 0) {
+                        out.append(", ");
+                    }
+                    out.append(AnnotationLib.writtenForString(items[i]));
+                }
+                if (items.length == 1) {
+                    out.append(',');
+                }
+                return out.append(')').toString();
+            }
+            return AnnotationLib.writtenForString(held);
+        }
+
+        @Override
+        public String repr() {
+            return "<constevaluator " + value.repr() + ">";
+        }
+
+        @Override
+        public long hash() {
+            return System.identityHashCode(this);
+        }
     }
 
     /** The constraints a {@code TypeVar} was declared with, evaluating them on first read. */
@@ -585,6 +669,25 @@ final class TypingModule {
 
         private boolean hasDefault() {
             return defaultValue != NoDefault.INSTANCE;
+        }
+
+        private PyObject evaluateBound() {
+            return bound == null ? PyNone.INSTANCE : evaluatorOf(bound);
+        }
+
+        /** A constrained parameter's thunk answers the whole tuple; a person's parameters keep theirs. */
+        private PyObject evaluateConstraints() {
+            if (constraints.length == 0) {
+                return PyNone.INSTANCE;
+            }
+            if (constraints.length == 1) {
+                return evaluatorOf(constraints[0]);
+            }
+            return evaluatorOf(PyTuple.of(constraints));
+        }
+
+        private PyObject evaluateDefault() {
+            return evaluatorOf(defaultValue);
         }
 
         @Override

@@ -20,7 +20,8 @@ final class PyContextToken extends PyObject {
                 PyObject previous = ((PyContextToken) self).oldValue;
                 return previous == null ? Missing.INSTANCE : previous;
             })
-            .addValue("MISSING", Missing.INSTANCE);
+            .addValue("MISSING", Missing.INSTANCE)
+            .addClassNamed("__class_getitem__", PyGenericAlias::classGetItem);
 
     final PyContextVar var;
 

@@ -12,6 +12,24 @@ public class PyModule extends PyObject {
     private final String name;
     private final PyDict dictionary;
 
+    /**
+     * Whether this module's body is being run right now.
+     *
+     * <p>The reference exposes this as {@code spec._initializing}, set by its Python import
+     * machinery; this runtime imports in Java, so the state lives on the module the loader is
+     * executing into.
+     */
+    private boolean executing;
+
+    /** {@code True} while this module's body is running, which keeps annotations from being cached. */
+    boolean executing() {
+        return executing;
+    }
+
+    void setExecuting(boolean value) {
+        executing = value;
+    }
+
     public PyModule(String name) {
         this(name, PyNone.INSTANCE, PyDict.empty());
     }
@@ -344,8 +362,37 @@ public class PyModule extends PyObject {
                         "__annotate__ returned non-dict of type '%s'", computed.getType().name());
             }
         }
-        dictionary.put(plural, computed);
+        // A module that is still running has not reached all of its annotations yet. Answering from
+        // the annotate function is fine, but caching that answer would freeze the half-filled
+        // dictionary: `partialexecution.a` reads `{v1}` from inside `b` and `{v1, v2}` afterwards.
+        if (!executing && !specInitializing()) {
+            dictionary.put(plural, computed);
+        }
         return computed;
+    }
+
+    /**
+     * Whether the import machinery marked this module's spec {@code _initializing}.
+     *
+     * <p>The reference sets that flag in {@code _bootstrap._load}; this runtime imports in Java, so
+     * {@link #executing} is the usual answer and this is the fallback for a module loaded by Python
+     * code that did go through the reference's loader.
+     */
+    private boolean specInitializing() {
+        PyObject spec = dictionary.get(PyStr.interned("__spec__"));
+        if (spec == null || spec == PyNone.INSTANCE) {
+            return false;
+        }
+        PyObject flag;
+        try {
+            flag = Slots.getAttr(spec, "_initializing");
+        } catch (PyRaise refusal) {
+            if (!refusal.value().matches(ExceptionTypes.ATTRIBUTE_ERROR)) {
+                throw refusal;
+            }
+            return false;
+        }
+        return flag != null && flag != PyNone.INSTANCE && Slots.truth(flag);
     }
 
     /**
@@ -374,6 +421,10 @@ public class PyModule extends PyObject {
                 throw Slots.typeError("__annotate__ must be callable or None");
             }
             dictionary.put(PyStr.interned(attribute), value);
+            if (value != PyNone.INSTANCE) {
+                // A new callable answers the next read; `None` leaves the cached dictionary alone.
+                dictionary.remove(PyStr.interned("__annotations__"));
+            }
             return PyNone.INSTANCE;
         }
         if ("__annotations__".equals(attribute)) {

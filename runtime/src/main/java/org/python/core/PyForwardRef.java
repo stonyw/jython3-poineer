@@ -1,5 +1,7 @@
 package org.python.core;
 
+import java.util.Map;
+
 /**
  * {@code annotationlib.ForwardRef}: a name whose value was not known when the annotation was read.
  *
@@ -58,13 +60,34 @@ final class PyForwardRef extends PyObject {
     /** The argument compiled as an expression, which {@code __forward_code__} answers once asked. */
     private PyCode code;
 
+    /** {@code __resolved_str__}'s cache, filled the first time a {@code STRING} evaluation asks. */
+    private PyObject resolvedString;
+
+    /**
+     * {@code __cell__}: the closure cell a name stood for when the annotation was read, or a dictionary
+     * of {@code name -> cell} when the expression named several. An evaluation reads a non-empty cell
+     * before it looks anywhere else, which is what lets a reference to a local resolve after the
+     * enclosing function has bound it.
+     */
+    private final PyObject cell;
+
+    /**
+     * {@code __extra_names__}: the names an evaluation invented for values it could not spell — a
+     * resolved class in {@code x[str]} becomes {@code __annotationlib_name_1__} — mapped back to those
+     * values, or null. {@code __resolved_str__} reads them back as {@code type_repr} and an evaluation
+     * binds them as locals.
+     */
+    private final PyObject extraNames;
+
     private PyForwardRef(
             PyStr argument,
             PyObject module,
             PyObject owner,
             boolean isArgument,
             boolean isClass,
-            boolean unresolved) {
+            boolean unresolved,
+            PyObject cell,
+            PyObject extraNames) {
         super(PyType.FORWARD_REF);
         this.argument = argument;
         this.module = module;
@@ -72,18 +95,73 @@ final class PyForwardRef extends PyObject {
         this.isArgument = isArgument;
         this.isClass = isClass;
         this.unresolved = unresolved;
+        this.cell = cell == null ? PyNone.INSTANCE : cell;
+        this.extraNames = extraNames == null ? PyNone.INSTANCE : extraNames;
     }
 
     /** The reference a missing name becomes under {@code FORWARDREF}, carrying the owner it belongs to. */
     static PyForwardRef unresolved(String name, PyObject owner) {
+        return unresolved(name, owner, null, null);
+    }
+
+    /** The same reference carrying the cells and invented names its evaluation may read. */
+    static PyForwardRef unresolved(
+            String name, PyObject owner, PyObject cell, PyObject extraNames) {
         return new PyForwardRef(
                 PyStr.of(name), PyNone.INSTANCE,
-                owner == null ? PyNone.INSTANCE : owner, false, false, true);
+                owner == null ? PyNone.INSTANCE : owner, false, false, true, cell, extraNames);
+    }
+
+    /** Whether {@code __forward_code__} has been compiled, which makes the reference unpicklable. */
+    boolean hasCode() {
+        return code != null;
+    }
+
+    /** {@code __arg__}: the text a reconstruction starts from. */
+    PyStr forwardsArgument() {
+        return argument;
     }
 
     /** The text this reference stands for, which is what {@code __resolved_str__} answers. */
     String resolvedText() {
         return argument.getValue();
+    }
+
+    /**
+     * {@code __resolved_str__}: the text with any invented name replaced by the value's
+     * {@code type_repr}, cached after the first {@code STRING} evaluation.
+     */
+    private PyObject resolvedString() {
+        if (resolvedString == null) {
+            String text = argument.getValue();
+            if (extraNames instanceof PyDict names) {
+                for (java.util.Map.Entry<PyObject, PyObject> entry : names.getItems().entrySet()) {
+                    if (entry.getKey() instanceof PyStr invented) {
+                        text = text.replace(
+                                invented.getValue(), AnnotationLib.typeRepr(entry.getValue()));
+                    }
+                }
+            }
+            resolvedString = PyStr.of(text);
+        }
+        return resolvedString;
+    }
+
+    /** Whether this reference stands in for a name the {@code FORWARDREF} evaluation could not find. */
+    boolean isUnresolved() {
+        return unresolved;
+    }
+
+    /**
+     * Formatting an unresolved reference is refused: its text is what the expression looked like, not
+     * what it means, so an f-string annotation is reported instead of silently spelled.
+     */
+    @Override
+    PyObject formatSpec(PyObject spec) {
+        if (!unresolved) {
+            return Slots.DECLINED;
+        }
+        throw Slots.typeError("Cannot stringify annotation containing string formatting");
     }
 
     /** {@code ForwardRef(arg, *, module=None, owner=None, is_argument=True, is_class=False)}. */
@@ -102,18 +180,32 @@ final class PyForwardRef extends PyObject {
                 values[2] == null ? PyNone.INSTANCE : values[2],
                 isArgument,
                 isClass,
-                false);
+                false,
+                null,
+                null);
+    }
+
+    /** The same reference with its text replaced, keeping the owner, the cells and invented names. */
+    private PyForwardRef grown(String text) {
+        return new PyForwardRef(
+                PyStr.of(text), PyNone.INSTANCE, owner, false, false, true, cell, extraNames);
     }
 
     @Override
     public PyObject getAttr(String attribute) {
         return switch (attribute) {
-            case "__forward_arg__", "__arg__", "__resolved_str_cache__", "__resolved_str__" -> argument;
+            case "__forward_arg__", "__arg__" -> argument;
+            case "__resolved_str__" -> resolvedString();
+            case "__resolved_str_cache__" ->
+                    resolvedString == null ? PyNone.INSTANCE : resolvedString;
+            case "__module__" -> PyStr.of("annotationlib");
             case "__forward_module__" -> module;
             case "__forward_is_argument__" -> PyBool.of(isArgument);
             case "__forward_is_class__" -> PyBool.of(isClass);
             case "__owner__" -> owner;
-            case "__globals__", "__weakref__", "__cell__", "__extra_names__", "__ast_node__",
+            case "__cell__" -> cell;
+            case "__extra_names__" -> extraNames;
+            case "__globals__", "__weakref__", "__ast_node__",
                     "__stringifier_dict__" -> PyNone.INSTANCE;
             case "__code__" -> code == null ? PyNone.INSTANCE : (PyObject) code;
             case "__forward_code__" -> forwardCode();
@@ -121,10 +213,24 @@ final class PyForwardRef extends PyObject {
             case "evaluate" -> new PyNativeFunction("evaluate", PyForwardRef::evaluate).withReceiver(this);
             case "__or__" -> new PyNativeFunction("__or__", this::orRow);
             case "__ror__" -> new PyNativeFunction("__ror__", this::rorRow);
+            case "__format__" -> unresolved
+                    ? new PyNativeFunction("__format__", PyForwardRef::format).withReceiver(this)
+                    : Slots.DECLINED;
             default -> unresolved
-                    ? unresolved(argument.getValue() + "." + attribute, owner)
+                    ? grown(argument.getValue() + "." + attribute)
                     : Slots.DECLINED;
         };
+    }
+
+    /**
+     * {@code format(ref, spec)}: an unresolved reference cannot be formatted, which is the refusal
+     * the reference's {@code __format__} gives so an f-string annotation is reported rather than
+     * turned into text.
+     */
+    private static PyObject format(PyObject[] args, String[] kwNames) {
+        Arguments.exactlyOne("__format__", java.util.Arrays.copyOfRange(args, 1, args.length),
+                kwNames);
+        throw Slots.typeError("Cannot stringify annotation containing string formatting");
     }
 
     /** {@code ref[key]} where the reference stands for a missing name: the text grows a subscript. */
@@ -133,7 +239,16 @@ final class PyForwardRef extends PyObject {
         if (!unresolved) {
             return super.getItem(key);
         }
-        return unresolved(argument.getValue() + "[" + subscriptText(key) + "]", owner);
+        if (key instanceof PyStr name && argument.getValue().equals("__classdict__")) {
+            // A class body's annotations read names through `__classdict__`. When that dictionary is
+            // a reference, the name it would look up is the text: `__classdict__['int']` is `int`.
+            // The dictionary's own cell is not carried — it holds the class namespace, not a value
+            // the name stands for.
+            return new PyForwardRef(
+                    PyStr.of(name.getValue()), PyNone.INSTANCE, owner, false, false, true,
+                    null, extraNames);
+        }
+        return grown(argument.getValue() + "[" + subscriptText(key) + "]");
     }
 
     /** The text a subscript's key spells: a tuple spreads, a string keeps its quotes. */
@@ -144,17 +259,36 @@ final class PyForwardRef extends PyObject {
                 if (i > 0) {
                     text.append(", ");
                 }
-                text.append(subscriptText(tuple.at(i)));
+                PyObject element = tuple.at(i);
+                String part = subscriptText(element);
+                // A tuple nested inside the index keeps the parentheses that make it one element.
+                text.append(element instanceof PyTuple ? "(" + part + ")" : part);
+            }
+            // A one-item tuple index is written with the trailing comma that makes it a tuple:
+            // `tuple[*Ts]` reads back as `tuple[*Ts,]`.
+            if (tuple.size() == 1) {
+                text.append(',');
             }
             return text.toString();
         }
         if (key instanceof PyStr) {
             return key.repr();
         }
+        if (key instanceof PySlice slice) {
+            // `a[b:c:d]` writes each part, and a part the source left out stays empty.
+            StringBuilder text = new StringBuilder();
+            text.append(slice.start() == PyNone.INSTANCE ? "" : AnnotationLib.written(slice.start()));
+            text.append(':');
+            text.append(slice.stop() == PyNone.INSTANCE ? "" : AnnotationLib.written(slice.stop()));
+            if (slice.step() != PyNone.INSTANCE) {
+                text.append(':').append(AnnotationLib.written(slice.step()));
+            }
+            return text.toString();
+        }
         if (key instanceof PyForwardRef reference && reference.unresolved) {
             return reference.argument.getValue();
         }
-        return key.str();
+        return AnnotationLib.written(key);
     }
 
     /** {@code ForwardRef.__or__}: a union for a plain reference, a wider reference while unresolved. */
@@ -171,12 +305,82 @@ final class PyForwardRef extends PyObject {
 
     @Override
     public PyObject binaryOp(BinaryOp op, PyObject other) {
+        if (unresolved) {
+            return grown(argument.getValue() + " " + op.symbol() + " " + operandText(other));
+        }
         return op == BinaryOp.OR ? unionWith(other) : super.binaryOp(op, other);
     }
 
     @Override
     public PyObject reflectedOp(BinaryOp op, PyObject other) {
+        if (unresolved) {
+            return grown(operandText(other) + " " + op.symbol() + " " + argument.getValue());
+        }
         return op == BinaryOp.OR ? reverseUnionWith(other) : super.reflectedOp(op, other);
+    }
+
+    /** {@code -ref}, {@code ~ref}, {@code +ref}: the expression keeps growing while unresolved. */
+    @Override
+    public PyObject unaryOp(UnaryOp op) {
+        if (!unresolved || op == UnaryOp.ABSOLUTE) {
+            return super.unaryOp(op);
+        }
+        return grown(op.symbol() + argument.getValue());
+    }
+
+    /** {@code ref(...)}: a call in an annotation is part of the text, not something to perform. */
+    @Override
+    public PyObject call(PyObject[] args, PyTuple kwNames) {
+        if (!unresolved) {
+            return super.call(args, kwNames);
+        }
+        StringBuilder text = new StringBuilder(argument.getValue()).append('(');
+        int positional = args.length - (kwNames == null ? 0 : kwNames.size());
+        boolean first = true;
+        for (int i = 0; i < positional; i++) {
+            text.append(operandText(args[i]));
+            first = false;
+            if (i + 1 < positional) {
+                text.append(", ");
+            }
+        }
+        if (kwNames != null) {
+            for (int i = 0; i < kwNames.size(); i++) {
+                if (!first) {
+                    text.append(", ");
+                }
+                text.append(((PyStr) kwNames.at(i)).getValue())
+                        .append('=')
+                        .append(operandText(args[positional + i]));
+                first = false;
+            }
+        }
+        return grown(text.append(')').toString());
+    }
+
+    /** {@code *ref} in a subscript unpacks one starred reference, which is another piece of text. */
+    @Override
+    public PyObject iterator() {
+        if (!unresolved) {
+            return super.iterator();
+        }
+        return PyTuple.of(new PyObject[] {grown("*" + argument.getValue())}).iterator();
+    }
+
+    @Override
+    public PyObject richCompare(CompareOp comparison, PyObject other) {
+        if (unresolved) {
+            return grown(
+                    argument.getValue() + " " + comparison.symbol() + " " + operandText(other));
+        }
+        if (!(other instanceof PyForwardRef reference)) {
+            return PyNotImplemented.INSTANCE;
+        }
+        return switch (comparison) {
+            case EQ -> PyBool.of(sameAs(reference));
+            case NE -> PyBool.of(!sameAs(reference));
+            default -> PyNotImplemented.INSTANCE;
+        };
     }
 
     /**
@@ -186,13 +390,13 @@ final class PyForwardRef extends PyObject {
      */
     private PyObject unionWith(PyObject other) {
         return unresolved
-                ? unresolved(argument.getValue() + " | " + operandText(other), owner)
+                ? grown(argument.getValue() + " | " + operandText(other))
                 : PyUnionType.fromTuple(new PyObject[] {this, other});
     }
 
     private PyObject reverseUnionWith(PyObject other) {
         return unresolved
-                ? unresolved(operandText(other) + " | " + argument.getValue(), owner)
+                ? grown(operandText(other) + " | " + argument.getValue())
                 : PyUnionType.fromTuple(new PyObject[] {other, this});
     }
 
@@ -258,13 +462,19 @@ final class PyForwardRef extends PyObject {
                 0);
         PyObject format = values[4] == null ? PyFormat.VALUE : values[4];
         if (isFormat(format, PyFormat.STRING)) {
-            return self.argument;
+            return self.resolvedString();
         }
         if (!isFormat(format, PyFormat.VALUE) && !isFormat(format, PyFormat.FORWARDREF)) {
             throw PyRaise.raise(ExceptionTypes.NOT_IMPLEMENTED_ERROR, format);
         }
+        // A single cell answers before anything else: a name the enclosing function has since bound
+        // reads that value rather than searching the namespaces.
+        if (self.cell instanceof PyCell box && !box.empty()) {
+            return box.value();
+        }
         PyObject globals = values[0] == PyNone.INSTANCE ? null : values[0];
         PyObject locals = values[1] == PyNone.INSTANCE ? null : values[1];
+        PyObject typeParams = values[2] == PyNone.INSTANCE ? null : values[2];
         PyObject owner = values[3] == null ? self.owner : values[3];
         if (globals == null && self.module instanceof PyStr moduleName) {
             PyObject home = PyRuntime.existingModule(moduleName.getValue());
@@ -287,46 +497,108 @@ final class PyForwardRef extends PyObject {
             globals = PyDict.empty();
         }
         if (locals == null) {
-            locals = globals;
+            locals = PyDict.empty();
+        }
+        if (typeParams == null && owner != null && owner != PyNone.INSTANCE) {
+            PyObject declared = Slots.findAttr(owner, "__type_params__");
+            if (declared != null && declared != Slots.DECLINED && declared != PyNone.INSTANCE) {
+                typeParams = declared;
+            }
+        }
+        boolean injectParams = typeParams instanceof PyTuple params && params.size() > 0;
+        boolean injectCells = self.cell instanceof PyDict;
+        boolean injectExtra = self.extraNames instanceof PyDict names && names.size() > 0;
+        if (injectParams || injectCells || injectExtra) {
+            // The parameters and the cells become locals, which emulates the annotation scope `eval`
+            // cannot see. A caller's dictionary is copied first so its contents are not changed.
+            locals = copyMapping(locals);
+        }
+        if (injectParams && locals instanceof PyDict dict) {
+            PyTuple params = (PyTuple) typeParams;
+            for (int i = 0; i < params.size(); i++) {
+                PyObject parameter = params.at(i);
+                PyObject name = Slots.findAttr(parameter, "__name__");
+                if (name instanceof PyStr && dict.get(name) == null) {
+                    dict.put(name, parameter);
+                }
+            }
+        }
+        if (injectCells && locals instanceof PyDict dict) {
+            for (Map.Entry<PyObject, PyObject> entry : ((PyDict) self.cell).getItems().entrySet()) {
+                if (entry.getValue() instanceof PyCell box
+                        && !box.empty()
+                        && dict.get(entry.getKey()) == null) {
+                    dict.put(entry.getKey(), box.value());
+                }
+            }
+        }
+        if (injectExtra && locals instanceof PyDict dict) {
+            // An invented name stands for a value the evaluation could not spell, and it wins over
+            // anything else the namespace carries — the text was written with it.
+            for (Map.Entry<PyObject, PyObject> entry : ((PyDict) self.extraNames).getItems().entrySet()) {
+                dict.put(entry.getKey(), entry.getValue());
+            }
         }
         boolean forwardRefs = isFormat(format, PyFormat.FORWARDREF);
-        // A bare identifier is CPython's special case: a name that is not found answers this very
-        // reference rather than a freshly built one, and only a compound expression is re-evaluated
-        // with the stringifier that builds references for the names it cannot find.
-        boolean compound = !isIdentifier(self.argument.getValue());
-        Boolean previousResolving = AnnotationLib.resolvingForwardReferences.get();
-        PyObject previousOwner = AnnotationLib.forwardReferenceOwner.get();
-        if (forwardRefs && compound) {
-            // Partial evaluation: names that do resolve become their values, and names that do not
-            // become references of their own, so `list[A]` answers `list[ForwardRef('A')]` rather than
-            // one reference for the whole expression.
-            AnnotationLib.resolvingForwardReferences.set(Boolean.TRUE);
-            AnnotationLib.forwardReferenceOwner.set(owner);
-        }
+        PyCode compiled = (PyCode) self.forwardCode();
         try {
-            // `ForwardRef.evaluate` evaluates the compiled `__forward_code__` with the namespaces, which
-            // is what makes a compound reference like `int | list['str']` work; the identifiers alone
-            // take the same path because an eval of a bare name is the same lookup.
-            return PyRuntime.runIn((PyCode) self.forwardCode(), globals, locals);
+            return PyRuntime.runIn(compiled, globals, locals);
         } catch (PyRaise refusal) {
-            if (forwardRefs && refusal.value().matches(ExceptionTypes.NAME_ERROR)) {
+            if (!forwardRefs) {
+                throw refusal;
+            }
+            if (isIdentifier(self.argument.getValue())) {
+                // A bare name the namespaces do not carry is this very reference, not a new one:
+                // equality by identity is what a caller that keeps the reference depends on.
                 return self;
             }
-            throw refusal;
+        }
+        // The first evaluation can fail on a name it cannot find, or on an operation over such a name.
+        // The reference retries with a namespace whose missing names build references; if even that
+        // fails, the reference itself is the answer.
+        Boolean previousResolving = AnnotationLib.resolvingForwardReferences.get();
+        PyObject previousOwner = AnnotationLib.forwardReferenceOwner.get();
+        AnnotationLib.resolvingForwardReferences.set(Boolean.TRUE);
+        AnnotationLib.forwardReferenceOwner.set(owner);
+        try {
+            return PyRuntime.runIn(compiled, globals, locals);
+        } catch (PyRaise refusal) {
+            return self;
         } finally {
-            if (forwardRefs && compound) {
-                if (previousResolving == null) {
-                    AnnotationLib.resolvingForwardReferences.remove();
-                } else {
-                    AnnotationLib.resolvingForwardReferences.set(previousResolving);
-                }
-                if (previousOwner == null) {
-                    AnnotationLib.forwardReferenceOwner.remove();
-                } else {
-                    AnnotationLib.forwardReferenceOwner.set(previousOwner);
-                }
+            if (previousResolving == null) {
+                AnnotationLib.resolvingForwardReferences.remove();
+            } else {
+                AnnotationLib.resolvingForwardReferences.set(previousResolving);
+            }
+            if (previousOwner == null) {
+                AnnotationLib.forwardReferenceOwner.remove();
+            } else {
+                AnnotationLib.forwardReferenceOwner.set(previousOwner);
             }
         }
+    }
+
+    /** A dictionary copy, so that injecting type parameters does not change a caller's mapping. */
+    private static PyObject copyMapping(PyObject mapping) {
+        if (mapping instanceof PyDict dict) {
+            PyDict copy = PyDict.empty();
+            for (java.util.Map.Entry<PyObject, PyObject> entry : dict.getItems().entrySet()) {
+                copy.put(entry.getKey(), entry.getValue());
+            }
+            return copy;
+        }
+        if (mapping instanceof PyMappingProxy window) {
+            return window.copied();
+        }
+        return mapping;
+    }
+
+    /**
+     * {@code ref.evaluate(format=Format.FORWARDREF)} for the core's own calls, which is how a
+     * reference produced by a text-only evaluation turns back into a value where one exists.
+     */
+    PyObject evaluateForwardRef() {
+        return evaluate(new PyObject[] {this, PyFormat.FORWARDREF}, new String[] {"format"});
     }
 
     private static boolean isFormat(PyObject value, PyFormat member) {
@@ -372,31 +644,81 @@ final class PyForwardRef extends PyObject {
                 new String[] {"globals", "locals"});
     }
 
-    @Override
-    public PyObject richCompare(CompareOp comparison, PyObject other) {
-        if (!(other instanceof PyForwardRef reference)) {
-            return PyNotImplemented.INSTANCE;
-        }
-        return switch (comparison) {
-            case EQ -> PyBool.of(sameAs(reference));
-            case NE -> PyBool.of(!sameAs(reference));
-            default -> PyNotImplemented.INSTANCE;
-        };
-    }
-
     /** The reference compares the argument, module, globals identity, the flag, cell, owner and extras. */
     private boolean sameAs(PyForwardRef other) {
         return argument.getValue().equals(other.argument.getValue())
                 && Slots.compareTrue(CompareOp.EQ, module, other.module)
                 && isClass == other.isClass
-                && Slots.compareTrue(CompareOp.EQ, owner, other.owner);
+                && sameCells(cell, other.cell)
+                && Slots.compareTrue(CompareOp.EQ, owner, other.owner)
+                && sameNames(extraNames, other.extraNames);
+    }
+
+    /** Whether two references carry the same {@code name -> value} table, as the reference compares it. */
+    private static boolean sameNames(PyObject mine, PyObject theirs) {
+        if (mine instanceof PyDict left && theirs instanceof PyDict right) {
+            if (left.size() != right.size()) {
+                return false;
+            }
+            for (Map.Entry<PyObject, PyObject> entry : left.getItems().entrySet()) {
+                PyObject value = right.get(entry.getKey());
+                if (value == null
+                        || !Slots.compareTrue(CompareOp.EQ, entry.getValue(), value)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return mine == theirs;
+    }
+
+    /** Whether two references carry the same cell, or the same {@code name -> cell} dictionary. */
+    private static boolean sameCells(PyObject mine, PyObject theirs) {
+        if (mine instanceof PyDict left && theirs instanceof PyDict right) {
+            if (left.size() != right.size()) {
+                return false;
+            }
+            for (Map.Entry<PyObject, PyObject> entry : left.getItems().entrySet()) {
+                if (right.get(entry.getKey()) != entry.getValue()) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return mine == theirs;
     }
 
     /** The tuple hash the reference's {@code __hash__} takes over the same pieces. */
     @Override
     public long hash() {
+        PyObject cellHash = cell;
+        if (cell instanceof PyDict cells) {
+            PyTuple[] pairs = new PyTuple[cells.size()];
+            int i = 0;
+            for (Map.Entry<PyObject, PyObject> entry : cells.getItems().entrySet()) {
+                pairs[i++] = PyTuple.of(new PyObject[] {
+                    entry.getKey(), PyInt.of(System.identityHashCode(entry.getValue()))
+                });
+            }
+            java.util.Arrays.sort(
+                    pairs, (a, b) -> Slots.str(a.at(0)).compareTo(Slots.str(b.at(0))));
+            cellHash = PyTuple.of(pairs);
+        }
+        PyObject namesHash = extraNames;
+        if (extraNames instanceof PyDict names) {
+            PyTuple[] pairs = new PyTuple[names.size()];
+            int i = 0;
+            for (Map.Entry<PyObject, PyObject> entry : names.getItems().entrySet()) {
+                pairs[i++] = PyTuple.of(new PyObject[] {
+                    entry.getKey(), PyInt.of(entry.getValue().hash())
+                });
+            }
+            java.util.Arrays.sort(
+                    pairs, (a, b) -> Slots.str(a.at(0)).compareTo(Slots.str(b.at(0))));
+            namesHash = PyTuple.of(pairs);
+        }
         return PyTuple.of(new PyObject[] {
-            argument, module, PyInt.of(0), PyBool.of(isClass), PyNone.INSTANCE, owner, PyNone.INSTANCE
+            argument, module, PyInt.of(0), PyBool.of(isClass), cellHash, owner, namesHash
         }).hash();
     }
 

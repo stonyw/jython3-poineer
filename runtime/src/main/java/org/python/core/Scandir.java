@@ -70,7 +70,8 @@ final class Scandir {
             })
             .add("stat", "return stat_result object for the entry; cached by scandir()",
                     (self, args, kwNames) -> ((DirEntry) self)
-                            .stat(follows(args, kwNames, "stat")));
+                            .stat(follows(args, kwNames, "stat")))
+            .addClassNamed("__class_getitem__", PyGenericAlias::classGetItem);
 
     static final Members SCANDIR_MEMBERS = Members.of(PyType.SCANDIR_ITERATOR)
             .addNoArgument("close", "close the iterator", self -> {

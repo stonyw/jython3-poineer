@@ -118,7 +118,8 @@ public final class PyGenerator extends PyIterator {
                                 throw stop == null
                                         ? PyRaise.raise(ExceptionTypes.STOP_ITERATION)
                                         : PyRaise.reraise(stop);
-                            });
+                            })
+                    .addClassNamed("__class_getitem__", PyGenericAlias::classGetItem);
 
     /** {@code gen_getsetlist}: five read-only names, four of them undocumented in the reference. */
     private static Members getsets(Members table) {

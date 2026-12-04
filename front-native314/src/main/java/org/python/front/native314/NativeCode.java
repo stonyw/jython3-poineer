@@ -107,7 +107,13 @@ public final class NativeCode extends PyObject implements PyCode {
             local.add(item);
         }
         addMissing(local, cellVars);
-        addMissing(local, freeVars);
+        // A free variable always gets its own slot, even when a local here spells the name the same
+        // way. That is the annotate function whose closure variable is also called `format`: the
+        // parameter and the captured cell are two boxes, and merging them puts the cell in the
+        // parameter's slot.
+        for (PyObject item : freeVars.getArray()) {
+            local.add(item);
+        }
         return PyTuple.of(local.toArray(new PyObject[0]));
     }
 

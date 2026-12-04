@@ -1944,6 +1944,16 @@ public class PyType extends PyObject {
             builtin("TypeAliasType").filedUnder("typing.TypeAliasType");
 
     /**
+     * {@code _typing._ConstEvaluator}: the evaluation function of a type parameter whose value is a
+     * constant, which is what {@code TypeVar('T', bound=int)} hands out as {@code evaluate_bound}.
+     *
+     * <p>The reference's C type cannot be instantiated and cannot be written to, and its instances are
+     * callables taking exactly one positional argument — the {@code annotationlib.Format}.
+     */
+    public static final PyType CONST_EVALUATOR =
+            builtin("_ConstEvaluator").filedUnder("_typing._ConstEvaluator").withoutNew();
+
+    /**
      * {@code NoDefaultType}: the type of the one {@code typing.NoDefault} sentinel.
      *
      * <p>Its module is {@code builtins} because that is where the reference files the C type; asking it
@@ -2703,10 +2713,11 @@ public class PyType extends PyObject {
      *     object having no such attribute
      */
     final PyObject classMember(String attribute) {
-        PyObject fromMeta = Specials.member(type, attribute);
-        if (fromMeta != null && Descriptors.writes(fromMeta) && Descriptors.binds(fromMeta)) {
-            return Descriptors.get(fromMeta, this, type);
+        PyObject metaData = Specials.dataDescriptor(type, attribute);
+        if (metaData != null && Descriptors.binds(metaData)) {
+            return Descriptors.get(metaData, this, type);
         }
+        PyObject fromMeta = Specials.member(type, attribute);
         PyObject declared = Specials.member(this, attribute);
         if (declared != null) {
             return Descriptors.get(declared, null, this);
@@ -2861,7 +2872,9 @@ public class PyType extends PyObject {
             return fromMeta;
         }
         PyObject generic = getAttr("__class_getitem__");
-        return generic == Slots.DECLINED
+        // `__class_getitem__ = None` is how a class turns subscription off: the slot is empty, so the
+        // refusal is the ordinary "type 'C' is not subscriptable" rather than a call of `None`.
+        return generic == Slots.DECLINED || generic == PyNone.INSTANCE
                 ? Slots.DECLINED
                 : Slots.call(generic, new PyObject[] {key}, null);
     }
@@ -2990,7 +3003,36 @@ public class PyType extends PyObject {
         if (declared == null || declared == PyNone.INSTANCE) {
             return this == other;
         }
-        return Slots.truth(Slots.call(declared, new PyObject[] {this, other}, null));
+        PyObject answer = Slots.call(declared, new PyObject[] {this, other}, null);
+        // A metatype that declines leaves the comparison to the other operand, which is what the
+        // reference's `slot_tp_richcompare` does with `NotImplemented`.
+        return answer == PyNotImplemented.INSTANCE ? this == other : Slots.truth(answer);
+    }
+
+    /**
+     * {@code ==} and {@code !=} on a class whose metatype declares {@code __eq__}.
+     *
+     * <p>{@code PyObject.richCompare} answers an identical pair before it asks anything, which is
+     * {@code object_richcompare}'s rule. A class is a value of its metatype, though, and
+     * {@code slot_tp_richcompare} runs the declaration even when the two classes are the same object:
+     * {@code typing._UnionGenericAlias == typing._UnionGenericAlias} is a deprecated comparison that
+     * still warns. Only the metatype's own declaration takes this route; a plain {@code type} keeps the
+     * identity shortcut.
+     */
+    @Override
+    public PyObject richCompare(CompareOp comparison, PyObject other) {
+        if (comparison == CompareOp.EQ || comparison == CompareOp.NE) {
+            PyObject declared = Specials.lookUp(getType(), "__eq__");
+            if (declared != null && declared != PyNone.INSTANCE) {
+                PyObject answer = Slots.call(declared, new PyObject[] {this, other}, null);
+                if (answer == PyNotImplemented.INSTANCE) {
+                    return answer;
+                }
+                boolean truth = Slots.truth(answer);
+                return PyBool.of(comparison == CompareOp.EQ ? truth : !truth);
+            }
+        }
+        return super.richCompare(comparison, other);
     }
 
     @Override

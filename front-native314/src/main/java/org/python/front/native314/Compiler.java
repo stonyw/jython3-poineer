@@ -112,6 +112,12 @@ public final class Compiler {
         final List<String> cellVars = new ArrayList<>();
         final List<String> freeVars = new ArrayList<>();
         final Map<String, Integer> slots = new HashMap<>();
+        /**
+         * Free variables whose name is also a fast local here, which only happens in an annotate
+         * function: its parameter is filed as {@code .format} and emitted as {@code format}, and a
+         * closure the annotations name can carry the same spelling. The two boxes need distinct slots.
+         */
+        final Map<String, Integer> freeSlots = new HashMap<>();
         final Set<Symtable.Entry> usedFunctions =
                 Collections.newSetFromMap(new IdentityHashMap<>());
         /** The entry each definition node already owns; a {@code finally} body is compiled twice. */
@@ -268,6 +274,8 @@ public final class Compiler {
             for (String name : freeVars) {
                 if (!slots.containsKey(name)) {
                     slots.put(name, next++);
+                } else {
+                    freeSlots.put(name, next++);
                 }
             }
         }
@@ -312,6 +320,12 @@ public final class Compiler {
                 throw new IllegalStateException("no slot for '" + name + "' in " + this.qualName);
             }
             return slot;
+        }
+
+        /** The slot a deref of {@code name} uses, accounting for a free variable that shares a spelling. */
+        int derefSlot(String name) {
+            Integer free = freeSlots.get(name);
+            return free == null ? slot(name) : free;
         }
 
         /** The fast slot the name owns here, or {@code -1} when it owns none (global, free, …). */
@@ -609,6 +623,18 @@ public final class Compiler {
      * outer one when its body is done.
      */
     private String privateName;
+
+    /**
+     * The class name a PEP 695 type parameter's <em>binding</em> is mangled with, or {@code null}.
+     *
+     * <p>A generic class's parameters live in the implicit type-parameters function, whose cells are
+     * named with the class — {@code class C[__T]} stores {@code _C__T}, as the reference does. The
+     * expressions that produce their bounds, defaults and the class's bases are compiled with
+     * {@code privateName} cleared, because they run in a function scope and use the enclosing names
+     * ({@code class C[T: __X]} reads the module's {@code __X}, not {@code _C__X}).
+     */
+    private String typeParamBinding;
+
     private Deque<Loop> loops = new ArrayDeque<>();
 
     /**
@@ -3904,7 +3930,9 @@ public final class Compiler {
         // symbol table recorded: inside a class body a type parameter with two leading underscores
         // is mangled like any other name there, which is what `_Py_MaybeMangle` does for
         // `codegen_nameop` in the reference.
-        String slotName = mangle(name);
+        String slotName = typeParamBinding == null
+                ? mangle(name)
+                : Symtable.mangle(typeParamBinding, name);
         if (scope.scopeOf(slotName) == Symtable.CELL) {
             builder.emit(Opcodes.STORE_DEREF, scope.slot(slotName));
         } else {
@@ -3914,8 +3942,18 @@ public final class Compiler {
 
     /** Emits every type parameter and replaces them with the `__type_params__` tuple. */
     private void emitTypeParams(List<Object> typeParams, int firstLine) {
+        boolean seenDefault = false;
         for (Object typeParam : typeParams) {
-            emitTypeParam(null, ast(typeParam), firstLine);
+            Ast parameter = ast(typeParam);
+            boolean hasDefault = parameter.field("default_value") != null;
+            if (seenDefault && !hasDefault) {
+                throw syntaxError(
+                        parameter,
+                        "non-default type parameter '" + str(parameter.field("name"))
+                                + "' follows default type parameter");
+            }
+            seenDefault |= hasDefault;
+            emitTypeParam(null, parameter, firstLine);
         }
         builder.emit(Opcodes.BUILD_TUPLE, typeParams.size());
     }
@@ -4232,12 +4270,19 @@ public final class Compiler {
         // private object, which is what `codegen_enter_scope(..., s->v.ClassDef.name, ...)` passes
         // in the reference; that is why `class C[__T]` mangles `__T` to `_C__T`.
         String outerPrivate = privateName;
+        String outerBinding = typeParamBinding;
         privateName = name;
         Symtable.Entry classEntry = scope.takeClassEntry(name, node);
         String classQualName = qualifiedName(name, true);
         NativeCode classCode =
                 classCode(node, classEntry, name, classQualName, firstLine, seq(node.field("body")));
         List<String> classFree = closureFreeVars(classCode);
+        // The generic-parameters function is a function scope in the reference, entered with no
+        // private object: a lambda written in a bound or a base does not mangle with the class name.
+        // The parameter bindings still mangle (`typeParamBinding`), and `mangleForLoad` keeps that
+        // spelling only for names this scope really binds.
+        privateName = null;
+        typeParamBinding = name;
 
         builder.at(node);
         if (!scope.freeVars.isEmpty()) {
@@ -4362,6 +4407,7 @@ public final class Compiler {
         NativeCode code =
                 buildAuxCode(node, "<generic parameters of " + name + ">", qualName, firstLine, 0);
         privateName = outerPrivate;
+        typeParamBinding = outerBinding;
         popScope(saved);
         return code;
     }
@@ -5161,6 +5207,30 @@ public final class Compiler {
         return privateName == null ? name : Symtable.mangle(privateName, name);
     }
 
+    /**
+     * The spelling a load in a generic scope uses.
+     *
+     * <p>Inside a class, a name with two leading underscores is mangled with the class's name. That is
+     * also how {@code class C[__T, __U: __T]} reaches its sibling parameter's cell: the symbol table
+     * recorded {@code _C__T} there. But a name the generic scope does not bind is not the class's
+     * business — {@code class C[T: __X]} reads the module's {@code __X}, not {@code _C__X}, and the
+     * reference leaves it alone too. So the mangled spelling is kept only when the scope really has
+     * that symbol.
+     */
+    private String mangleForLoad(String name) {
+        if (typeParamBinding == null) {
+            return mangle(name);
+        }
+        String mangled = Symtable.mangle(typeParamBinding, name);
+        if (mangled.equals(name)) {
+            return name;
+        }
+        int where = scope.scopeOf(mangled);
+        return where == Symtable.LOCAL || where == Symtable.CELL || where == Symtable.FREE
+                ? mangled
+                : name;
+    }
+
     private boolean fastHidden(String name) {
         return inlinedComp > 0 && fastHidden.contains(name);
     }
@@ -5174,7 +5244,7 @@ public final class Compiler {
     }
 
     private void loadName(Ast node, String name) {
-        name = mangle(name);
+        name = mangleForLoad(name);
         builder.at(node);
         int where = scope.scopeOf(name);
         if (scope.classBody && inlinedComp > 0) {
@@ -5211,7 +5281,7 @@ public final class Compiler {
                     case Symtable.CELL -> builder.emit(Opcodes.LOAD_DEREF, scope.slot(name));
                     case Symtable.FREE -> {
                         builder.emit(Opcodes.LOAD_DEREF, scope.slot("__classdict__"));
-                        builder.emit(Opcodes.LOAD_FROM_DICT_OR_DEREF, scope.slot(name));
+                        builder.emit(Opcodes.LOAD_FROM_DICT_OR_DEREF, scope.derefSlot(name));
                     }
                     case Symtable.GLOBAL_EXPLICIT ->
                             builder.emit(Opcodes.LOAD_GLOBAL, builder.addName(name) << 1);
@@ -5247,8 +5317,8 @@ public final class Compiler {
         }
         switch (where) {
             case Symtable.LOCAL -> builder.emit(Opcodes.LOAD_FAST, scope.slot(name));
-            case Symtable.CELL, Symtable.FREE ->
-                    builder.emit(Opcodes.LOAD_DEREF, scope.slot(name));
+            case Symtable.CELL -> builder.emit(Opcodes.LOAD_DEREF, scope.slot(name));
+            case Symtable.FREE -> builder.emit(Opcodes.LOAD_DEREF, scope.derefSlot(name));
             default -> builder.emit(Opcodes.LOAD_GLOBAL, builder.addName(name) << 1);
         }
     }
