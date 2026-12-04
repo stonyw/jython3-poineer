@@ -7980,3 +7980,23 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     弱引用（`CIncrementalNewlineDecoder` 等）与少量 TextIOWrapper 重入/告警时序。
   - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
 
+- M6-r 切片 33（第 17 簇续：`test_io` 的读缓冲、描述符与写检查，2026-12-04）：
+  - `IOBase.readline` 的 `peek()` 预读只取 `limit - len(line)` 的剩余量；raw 一次答多于
+    请求字节时 `readline(3)` 不再变成 4 字节。
+  - `BufferedReader.tell` 记下 raw 的答案（字符设备 `tell` 恒 0），逻辑位置按 GH-95782
+    夹到 0，`seek(0, SEEK_CUR)` 因此回 0 而不是 1。
+  - `BytesIO.readinto` 自己从游标拷贝，不再经 `read()`；读缓冲的 `readinto` 历史与参考一致。
+  - raw `readinto` 答非整数时 `OSError` 以 `TypeError` 为 `__cause__`。
+  - `reconfigure(encoding='locale\0')` 报 `LookupError`，`line_buffering=2**1000` 报
+    `OverflowError`；`codecs.lookup` 先按 UTF-8 归一化：孤立代理项 `UnicodeEncodeError`、
+    内嵌 NUL `ValueError`。
+  - `-X dev` 下 TextIOWrapper 构造与 `open` 都查 `errors` 处理器，拼错的名字在构造时报
+    `LookupError`；非文本编解码器（如 `hex`）报参考句子 `... is not a text encoding`。
+  - `write` 的新行翻译交给文本自身的 `replace`（`str` 子类可观察），返回值非 str 报
+    `TypeError`，回调改变流状态后再查 attached/open/writable；整套输出不再二次翻译。
+  - 整段 `read()` 遇非阻塞 raw 的 `None` 报 `BlockingIOError: Read returned None.`。
+  - 度量：`test_io` 58F/28E → **43F/25E/20S**。余量：析构/弱引用/`ResourceWarning`
+    硬墙约 35、增量编解码器适配（`euc_jp`/自定义/`rot13`）约 7、TextIOWrapper 待写缓冲 2、
+    重入 detach 5、`_pyio` 自身 2。
+  - 门禁：`:runtime:test` 759、`:front-native314:test` 575、`:embedding:test` 632，全绿。
+

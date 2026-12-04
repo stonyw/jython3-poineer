@@ -391,8 +391,16 @@ public final class PyStream extends PyIterator {
         this.buffer = buffer;
         this.raw = buffer.fileDescriptor();
         this.encoding = encoding;
-        this.codec = Encoder.codec(encoding);
+        this.codec = codecOrRefuse(encoding);
         this.errors = errors;
+        if (errors != null && PyRuntime.commandLine().devMode()) {
+            // `open` builds the wrapper here rather than through `__init__`, so the same
+            // `io_check_errors` lookup has to happen on this path.
+            Slots.call(
+                    Slots.getAttr(PyRuntime.importModule("codecs"), "lookup_error"),
+                    new PyObject[] {PyStr.of(errors)},
+                    null);
+        }
         this.newline = newline;
         this.lineBuffered = lineBuffered;
         this.fd = fd;
@@ -416,7 +424,11 @@ public final class PyStream extends PyIterator {
 
     /** Write from Java, the way {@code print} does, without going through the {@code write} slot. */
     public void writeText(String text) {
-        text = translateNewlines(text);
+        writeTranslatedText(translateNewlines(text));
+    }
+
+    /** The same write once the newlines are already what the stream writes. */
+    private void writeTranslatedText(String text) {
         if (buffer == null) {
             if (closed) {
                 throw Slots.valueError(CLOSED);
@@ -436,14 +448,49 @@ public final class PyStream extends PyIterator {
      * to stay empty. A '\r' byte in the text is never touched, exactly as the reference leaves it.
      */
     private String translateNewlines(String text) {
+        String separator = writeNewlineSeparator();
+        return separator == null || separator.equals("\n") ? text : text.replace("\n", separator);
+    }
+
+    /**
+     * The separator {@code newline} writes for '\n', or {@code null} when the text is left alone.
+     * {@code None} means the platform's own, and both {@code ''} and {@code '\n'} mean "no translation".
+     */
+    private String writeNewlineSeparator() {
         if (newline == null) {
-            String separator = System.lineSeparator();
-            return separator.equals("\n") ? text : text.replace("\n", separator);
+            return System.lineSeparator();
         }
-        if (newline.isEmpty() || newline.equals("\n")) {
-            return text;
+        return newline.isEmpty() || newline.equals("\n") ? null : newline;
+    }
+
+    /**
+     * {@code _PyCodec_LookupTextEncoding}: a name this runtime writes itself, or a registry name that is
+     * explicitly not a text codec — which is refused in the registry's own sentence about arbitrary codecs.
+     */
+    private static String codecOrRefuse(String encoding) {
+        try {
+            return Encoder.codec(encoding);
+        } catch (PyRaise unknown) {
+            PyObject info;
+            try {
+                info = CodecsModule.lookup(encoding);
+            } catch (PyRaise missing) {
+                throw unknown;
+            }
+            PyObject flag;
+            try {
+                flag = Slots.getAttr(info, "_is_text_encoding");
+            } catch (PyRaise missing) {
+                throw unknown;
+            }
+            if (!Slots.truth(flag)) {
+                throw Slots.lookupError(
+                        ("'%s' is not a text encoding; "
+                                        + "use codecs.encode() to handle arbitrary codecs")
+                                .formatted(encoding));
+            }
+            throw unknown;
         }
-        return text.replace("\n", newline);
     }
 
     /** The writing stream's opening path: the encoder's octets straight into the descriptor. */
@@ -624,6 +671,11 @@ public final class PyStream extends PyIterator {
         String newNewline = optionalText(values[2], "newline");
         // The clinic conversions happen before the body, so a surrogate in any of the three is refused
         // before the "after the first read" rule is asked.
+        if (newEncoding != null && newEncoding.indexOf('\0') >= 0) {
+            // `reconfigure` looks the name up through the registry, which reports a NUL-bearing name as
+            // a lookup failure (the constructor's own check says `embedded null character`).
+            throw Slots.lookupError("unknown encoding: " + newEncoding);
+        }
         checkedTextArgument("encoding", newEncoding);
         checkedTextArgument("errors", newErrors);
         checkedTextArgument("newline", newNewline);
@@ -654,7 +706,7 @@ public final class PyStream extends PyIterator {
             if (newEncoding.equals("locale")) {
                 newEncoding = System.getProperty("native.encoding", "UTF-8");
             }
-            newCodec = Encoder.codec(newEncoding);
+            newCodec = codecOrRefuse(newEncoding);
         }
         if (newCodec != null) {
             encoding = newEncoding;
@@ -727,6 +779,14 @@ public final class PyStream extends PyIterator {
         checkedTextArgument("encoding", newEncoding);
         checkedTextArgument("errors", newErrors);
         checkedTextArgument("newline", newNewline);
+        if (newErrors != null && PyRuntime.commandLine().devMode()) {
+            // `io_check_errors`: development mode looks the handler up, so a misspelt `errors` name is
+            // a `LookupError` at construction rather than at the first undecodable octet.
+            Slots.call(
+                    Slots.getAttr(PyRuntime.importModule("codecs"), "lookup_error"),
+                    new PyObject[] {PyStr.of(newErrors)},
+                    null);
+        }
         if (newNewline != null
                 && !newNewline.isEmpty()
                 && !newNewline.equals("\n")
@@ -753,7 +813,7 @@ public final class PyStream extends PyIterator {
                                 : newEncoding;
         // The lookup runs before the buffer is stored, which is why an unknown name leaves the stream
         // with no encoding at all rather than with the one it had before the call.
-        codec = Encoder.codec(chosen);
+        codec = codecOrRefuse(chosen);
         encoding = chosen;
         buffer = values[0];
         raw = null;
@@ -897,6 +957,11 @@ public final class PyStream extends PyIterator {
         if (value == null || value == PyNone.INSTANCE) {
             return null;
         }
+        if (value instanceof PyInt count && count.getValue().bitLength() > 63) {
+            // `convert_optional_bool` uses `PyLong_AsLong`, so a number wider than a C long overflows
+            // rather than being refused by the index-sized conversion.
+            throw Slots.overflowError("Python int too large to convert to C long");
+        }
         return Numbers.count(value) != 0;
     }
 
@@ -1011,7 +1076,27 @@ public final class PyStream extends PyIterator {
         if (!writableLayer) {
             throw Slots.unsupportedOperation("not writable");
         }
-        writeText(value);
+        String separator = writeNewlineSeparator();
+        if (separator != null && value.indexOf('\n') >= 0) {
+            // The reference asks the text itself to rewrite the newlines, so a `str` subclass can observe
+            // (and act on) the write. What it does to this stream is asked of the stream again.
+            PyObject translated = Slots.call(
+                    Slots.getAttr(text, "replace"),
+                    new PyObject[] {PyStr.of("\n"), PyStr.of(separator)},
+                    null);
+            String replacement = Numbers.asText(translated);
+            if (replacement == null) {
+                throw Slots.typeError(
+                        "replace() should return str, not %s", Slots.argumentName(translated));
+            }
+            value = replacement;
+            checkAttached();
+            checkOpen();
+            if (!writableLayer) {
+                throw Slots.unsupportedOperation("not writable");
+            }
+        }
+        writeTranslatedText(value);
         return PyInt.of(characters(value));
     }
 
@@ -1026,7 +1111,16 @@ public final class PyStream extends PyIterator {
     private PyObject read(long wanted) {
         checkReadable();
         if (wanted < 0) {
-            String rest = take(-1) + settle(decode(readAllOctets(), true), true);
+            PyObject all = askBuffer("read", new PyObject[0]);
+            if (all == PyNone.INSTANCE) {
+                // `_io_TextIOWrapper_read_impl`: a whole-stream read asks the buffer's `read()` and a
+                // non-blocking descriptor with nothing to give is reported as a block, not as a `None`
+                // answer.
+                throw PyRaise.of(PyOSError.create(
+                        ExceptionTypes.BLOCKING_IO_ERROR,
+                        new PyObject[] {PyStr.of("Read returned None.")}));
+            }
+            String rest = take(-1) + settle(decode(octetsOf(all, "read"), true), true);
             // The whole read runs the descriptor dry, and the reference drops the decoded buffer at the
             // end of it, which is why the stream is reconfigurable again afterwards. It drops the
             // snapshot with it, so a later `tell` is the buffer's own position.

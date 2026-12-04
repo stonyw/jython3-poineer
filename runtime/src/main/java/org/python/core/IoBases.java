@@ -267,8 +267,11 @@ final class IoBases {
                 }
                 byte[] readahead = bytes.getValue();
                 if (readahead.length > 0) {
+                    // The lookahead counts octets this line may still take, not the whole limit: a raw
+                    // that answers more than it was asked for must not push the line past `limit`.
+                    long remaining = limit < 0 ? Long.MAX_VALUE : limit - line.size();
                     int n = 0;
-                    while (n < readahead.length && (limit < 0 || n < limit)) {
+                    while (n < readahead.length && n < remaining) {
                         if (readahead[n++] == '\n') {
                             break;
                         }

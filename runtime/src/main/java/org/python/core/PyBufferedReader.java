@@ -553,9 +553,15 @@ public final class PyBufferedReader extends PyIOStream {
                 return null;
             }
             if (!(count instanceof PyInt given)) {
-                // `_bufferedreader_fill_buffer`: anything but a count is "the raw layer's readinto
-                // failed", which the reference reports as an `OSError` without a message of its own.
-                throw Slots.osError("raw readinto() failed");
+                // `_bufferedreader_raw_read` converts the answer with `PyNumber_AsSsize_t`, so a
+                // non-number is a `TypeError` that the surrounding `OSError` keeps as its cause.
+                PyRaise refusal = Slots.osError("raw readinto() failed");
+                refusal.value().setCause(
+                        Slots.typeError(
+                                        "'%s' object cannot be interpreted as an integer",
+                                        count.getType().name())
+                                .value());
+                throw refusal;
             }
             long size = given.getValue().longValue();
             if (size < 0 || size > into.size()) {
@@ -1454,7 +1460,12 @@ public final class PyBufferedReader extends PyIOStream {
                     if (raw < 0) {
                         throw Slots.osError("Raw stream returned invalid position %d", raw);
                     }
-                    long position = raw - buffer.rawOffset();
+                    // `_buffered_raw_tell` always asks and caches the answer, so a later `seek` inside
+                    // the store measures from the descriptor's own cursor (0 for a character device).
+                    buffer.absPos = raw;
+                    // GH-95782: a descriptor whose `tell` stays behind the store (a character device
+                    // answers 0) leaves a negative logical position, which the reference reports as 0.
+                    long position = Math.max(raw - buffer.rawOffset(), 0);
                     return PyInt.of(position);
                 } finally {
                     buffer.leave();

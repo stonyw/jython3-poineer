@@ -537,6 +537,24 @@ final class CodecsModule {
      * names a codec module.
      */
     static PyObject lookup(String name) {
+        // `_PyCodec_Lookup` normalizes the name through its UTF-8 spelling: a lone surrogate is a
+        // `UnicodeEncodeError` and an embedded NUL a `ValueError` before the registry is asked.
+        for (int i = 0; i < name.length(); i++) {
+            char unit = name.charAt(i);
+            if (unit == '\0') {
+                throw Slots.valueError("embedded null character");
+            }
+            if (Character.isHighSurrogate(unit)
+                    && i + 1 < name.length()
+                    && Character.isLowSurrogate(name.charAt(i + 1))) {
+                i++;
+                continue;
+            }
+            if (Character.isSurrogate(unit)) {
+                throw Slots.unicodeEncode(
+                        "utf-8", name, i, i + 1, "surrogates not allowed");
+            }
+        }
         loadEncodings();
         String normalized = Encoder.normalize(name);
         for (PyObject search : SEARCHES) {

@@ -16,6 +16,7 @@ final class PyBytesIO extends PyIOStream {
     private static final Members METHODS = Members.of(PyType.BYTES_IO)
             .add("read", PyBytesIO::read)
             .add("read1", PyBytesIO::read)
+            .add("readinto", PyBytesIO::readinto)
             .add("readline", PyBytesIO::readline)
             .add("readlines", PyBytesIO::readlines)
             .add("write", PyBytesIO::write)
@@ -241,6 +242,25 @@ final class PyBytesIO extends PyIOStream {
         byte[] answer = Arrays.copyOfRange(stream.data, start, end);
         stream.position = end;
         return PyBytes.wrap(answer);
+    }
+
+    /** {@code BytesIO.readinto(buffer)}: fill the caller's writable buffer from the cursor. */
+    private static PyObject readinto(PyObject self, PyObject[] args, String[] kwNames) {
+        Arguments.noKeywords("BytesIO.readinto()", kwNames);
+        Arguments.exactlyOne("BytesIO.readinto()", args, kwNames);
+        PyBytesIO stream = (PyBytesIO) self;
+        stream.checkOpen();
+        WritableBuffer target = WritableBuffer.of(args[0]);
+        if (target == null) {
+            throw Slots.typeError(
+                    "readinto() argument must be read-write bytes-like object, not %s",
+                    Slots.argumentName(args[0]));
+        }
+        int start = Math.min(stream.position, stream.length);
+        int count = Math.min(stream.length - start, target.length());
+        target.write(0, Arrays.copyOfRange(stream.data, start, start + count), count);
+        stream.position = start + count;
+        return PyInt.of(count);
     }
 
     private static PyObject readline(PyObject self, PyObject[] args, String[] kwNames) {
