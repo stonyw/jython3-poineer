@@ -292,12 +292,12 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
 - `test.test_funcattrs` — FAILED，ran=38，F/E/S=1/2/0，块=3；主签名：`TypeError: '<' not supported between instances of 'cell' and 'cell'`（切片 80 前为 16 块；函数的 `__name__`／`__qualname__`／`__type_params__`／`__code__`／`__dict__` 的校验、`__doc__` 删除、`__globals__`／`__closure__` 只读与 `__kwdefaults__` 消息均已按参考落地。余 3 块：`CellTest.test_comparison` 的 cell 比较、`test___builtins__` 的函数 builtins 映射、`test_invalid___code___assignment` 的 DeprecationWarning）
 - `test.test_functools` — FAILED，ran=325，F/E/S=10/2/5，块=12；主签名：`AssertionError: ... is an instance of <class 'collections.abc.Hashable'>`（切片 81 前为 19 块；`_functools.cmp_to_key` 已按参考加速器暴露为非描述符的内建函数，`mycmp=` 与 `key(obj=)` 两种拼写都接受，`K` 暴露 `.obj`，`TestCmpToKeyC` 的 7 个 error 转 ok。余下 12 块：`reduce(initial=)`、`cmp_to_key` 的 `__text_signature__` 与 `K` 的 `__hash__=None`、lru 的 weakref/驱动计数、singledispatch 的包装与引用环、`total_ordering` 作用于元类、`functools.__spec__` 懒导入）
 - `test.test_generators` — FAILED，ran=59，F/E/S=4/2/1，块=6；主签名：`UnboundLocalError: cannot access local variable 'frame' where it is not associated with a value`
-- `test.test_genexps` — FAILED，ran=1，F/E/S=1/0/0，块=1；主签名：`Doctest: test.test_genexps.__test__.doctests`
+- `test.test_genexps` — FAILED，ran=1，F/E/S=1/0/0，块=1；主签名：`Doctest: test.test_genexps.__test__.doctests`（元组身份复用与提示原文，见 hard-walls §3.31）
 - `test.test_htmlparser` — FAILED，ran=68，F/E/S=0/1/0，块=1；主签名：`RecursionError: maximum recursion depth exceeded`（`java.util.regex` 的栈随重复组次数线性增长，见 hard-walls §3.30）
 - `test.test_http_cookies` — FAILED，ran=33，F/E/S=0/2/0，块=2；主签名：`RecursionError: maximum recursion depth exceeded`（同上，见 hard-walls §3.30）
 - `test.test_logging` — FAILED，ran=279，F/E/S=2/2/10，块=4；主签名：`ModuleNotFoundError: No module named '_multiprocessing'`
 - `test.test_mailbox` — FAILED，ran=378，F/E/S=4/0/5，块=4；主签名：`AssertionError: KeyError not raised by <lambda>`
-- `test.test_pep646_syntax` — FAILED，ran=1，F/E/S=1/0/0，块=1；主签名：`Doctest: test.test_pep646_syntax.__test__.doctests`
+- `test.test_pep646_syntax` — FAILED，ran=1，F/E/S=1/0/0，块=1；主签名：`Doctest: test.test_pep646_syntax.__test__.doctests`（星号下标待 native front-end slice 5b）
 - `test.test_random` — FAILED，ran=116，F/E/S=2/4/3，块=6；主签名：`MemoryError`
 - `test.test_re` — FAILED，ran=166，F/E/S=21/12/4，块=33；主签名：`re_tests test suite`
 - `test.test_threading_local` — FAILED，ran=22，F/E/S=1/1/2，块=2；主签名：`TypeError: attribute name must be string, not 'NameCompareTrue'`

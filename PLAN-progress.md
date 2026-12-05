@@ -8935,3 +8935,10 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     均与台账一致，无回归。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 94（`test_genexps`／`test_pep646_syntax` 的硬墙具名，2026-12-06）：
+  - `test_genexps` 的 doctest 量的是 CPython 分配器复用刚死元组地址（`id()` 相同），
+    JVM 堆/GC 没有这个可观察面，登记 §3.31；同段的 `dict(a = i for i in ...)` 提示原文
+    一并列明，但补齐也改变不了聚合 doctest 的状态，不单独追。`test_pep646_syntax` 的
+    星号下标归 native front-end slice 5b，在台账里补了指向。
+  - 度量不变：两套各 1 块；非 OK 仍 140 套，总失败块仍 1851。
+  - 本切片只更新计划文件，无代码改动；门禁沿用切片 93 的绿值。

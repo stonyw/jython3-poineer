@@ -785,3 +785,19 @@ M6-j 把 M2 的三条残差按「先补能直接观察到的面」收口，每�
 - **影响哪些用例**：`test_htmlparser.HTMLParserTestCase.test_eof_no_quadratic_complexity`
   （1 块）与 `test_http_cookies.CookieTests.test_unquote_large` 的两个 subtest（2 块）。
 
+### 3.31 M6-r 切片 94：`test_genexps` 依赖对象地址复用与解析器提示原文（2026-12-06）
+
+- **参考怎么做**：`test_genexps` 的 `tupleids = list(map(id, ((i,i) for i in range(10))))`
+  期望 `max(tupleids) - min(tupleids) == 0`。CPython 的 `BUILD_TUPLE` 每轮新建元组，
+  但上一轮的元组在 `id()` 之后立刻不可达，分配器的 free-list 把同一块地址交回给下一轮，
+  于是十次 `id()` 相同。同一 doctest 里还有 `dict(a = i for i in ...)` 期望的
+  `SyntaxError: invalid syntax. Maybe you meant '==' or ':=' instead of '='?`。
+- **我方为什么做不到**：Jython 的对象由 JVM 堆/GC 管理，`id()` 是对象的身份散列，既不
+  承诺回收后复用地址，也观察不到 `PyTuple` 已死的时机；十轮必然得到十个不同身份。这条
+  断言量的是 CPython 分配器的实现细节，不是语言语义。解析器提示原文属于另一处可选
+  诊断措辞（`Grammar/python.gram:1202`），即使补齐，整个 `__test__.doctests` 仍因元组
+  身份一条而失败，改变不了套件状态，故与硬墙并列登记、不单独追。
+- **影响哪些用例**：`test_genexps` 的 `__test__.doctests`（1 块，聚合整段 doctest）。
+  `test_pep646_syntax` 的星号下标由 native front-end 的 slice 5b 承接（见
+  [native-frontend.md](native-frontend.md)），不在此重复。
+
