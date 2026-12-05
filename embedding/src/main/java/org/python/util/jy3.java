@@ -735,7 +735,19 @@ public final class jy3 {
             // The reference's `__main__` exists before any program runs, and `runpy` writes the module
             // into that very dictionary rather than making a new one.
             PyRuntime.mainModule();
-            int status = runModule(module);
+            int status;
+            try {
+                status = runModule(module);
+            } catch (PyRaise raised) {
+                // A module such as `timeit` ends with `sys.exit(main())`, which the reference
+                // carries as the status of a finished program. `-i` still inspects the `__main__`
+                // that module left behind, so an exit does not skip the prompt.
+                if (!interactive
+                        || !raised.value().exceptionType().matches(ExceptionTypes.SYSTEM_EXIT)) {
+                    throw raised;
+                }
+                status = exitStatus(raised.value());
+            }
             return interactive ? interact(optimize, status) : status;
         }
         if (command != null) {
@@ -1072,7 +1084,7 @@ public final class jy3 {
     private static String dedentCommand(String command) {
         String[] raw = command.split("\n", -1);
         String[] lines = new String[raw.length];
-        int margin = Integer.MAX_VALUE;
+        String margin = null;
         for (int i = 0; i < raw.length; i++) {
             String line = raw[i];
             boolean blank = line.chars()
@@ -1087,14 +1099,28 @@ public final class jy3 {
                 indent++;
             }
             lines[i] = line;
-            margin = Math.min(margin, indent);
+            // The shared prefix is a string, not a count: a tab and a space are different
+            // whitespace, so a command that mixes them keeps its indentation and the parser
+            // reports the TabError the reference reports.
+            String whitespace = line.substring(0, indent);
+            if (margin == null) {
+                margin = whitespace;
+            } else {
+                int common = 0;
+                int limit = Math.min(margin.length(), whitespace.length());
+                while (common < limit && margin.charAt(common) == whitespace.charAt(common)) {
+                    common++;
+                }
+                margin = margin.substring(0, common);
+            }
         }
-        if (margin == Integer.MAX_VALUE || margin == 0) {
+        if (margin == null || margin.isEmpty()) {
             return command;
         }
+        int width = margin.length();
         StringBuilder out = new StringBuilder(command.length());
         for (int i = 0; i < lines.length; i++) {
-            out.append(lines[i].length() >= margin ? lines[i].substring(margin) : lines[i]);
+            out.append(lines[i].length() >= width ? lines[i].substring(width) : lines[i]);
             if (i + 1 < lines.length) {
                 out.append('\n');
             }

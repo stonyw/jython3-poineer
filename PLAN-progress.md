@@ -8377,3 +8377,13 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 台账：非 OK 仍 153 套，总失败块 2165 → **2164**；failure-clusters 153 套归 27 簇。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 58（`-c` 去缩进与 `-i -m` 的收尾，2026-12-05）：
+  - `-c` 的去缩进按参考的 `textwrap.dedent`：共享前缀是字符串而非字符个数，混用制表符
+    与空格时前缀为空、缩进原样保留，编译器报 `TabError`/`IndentationError`，不再把
+    不合法的命令悄悄变成合法代码。
+  - `-i -m mod` 中模块以 `sys.exit()` 收尾时，退出值只作状态，`__main__` 仍进入交互
+    循环，`timeit` 留下的 `Timer` 因此可按 `__main__.Timer` 被点到。
+  - 度量：`test_cmd_line` 21 → **19 块**。
+  - 台账：非 OK 仍 153 套，总失败块 2164 → **2162**；failure-clusters 153 套归 27 簇。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。
