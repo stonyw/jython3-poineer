@@ -8860,3 +8860,22 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 顺带核对：`test_codecs` 复跑 24F/8E 与台账一致，无回归。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 89（`isinstance`/`issubclass` 的 `__bases__` 旧协议，2026-12-06）：
+  - `object_issubclass` 在 `cls` 是精确类型时走 `recursive_issubclass`，后者对
+    非类型的第一个参数做 `check_class` 后沿 `__bases__` 走 `abstract_issubclass`；
+    `type.__subclasscheck__` 也正是这条无 hook 的路。此前 `plainSubclass` 只接受
+    `PyType`，于是 `issubclass(X(), int)`（含 `__bases__` 恒等自指的用例）直接报
+    `arg 1 must be a class` 而不是走进递归。
+  - `plainSubclass` 现在对非类型第一参数做 `check_class` + `abstractIssubclass`；
+    `Classes.instanceOf` 对非类型第二参数也补了 `check_class(classes)` 与
+    `inst.__class__` 的 `__bases__` 走法（`object_isinstance` 的 else 支）。
+    `abstract_issubclass` 的多分支复制按 `PyRuntime.recursionLimit()` 计深，恒不收敛的
+    `__getattr__` 返回新基对时抛 `RecursionError`（`_Py_EnterRecursiveCall` 的对应物）。
+  - 度量：`test_isinstance` 12 → **0 块**并转 **OK**；`test_typing` 3 → **1 块**
+    （F 3→1）。非 OK 144 → **143 套**（OK 226→227、FAILED 140→139）；总失败块
+    1876 → **1862**（F 1100→1098 / E 775→763）；单套件残余簇 **119 块 / 21 套**，
+    typing/PEP 695 簇 1 块。
+  - 顺带核对：`test_abc` OK、`test_collections` 2 块、`test_class` 1 块、
+    `test_descr` 6 块、`test_enum` OK、`test_builtin` 4 块均与台账一致，无回归。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

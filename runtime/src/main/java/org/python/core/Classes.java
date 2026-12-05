@@ -2163,14 +2163,13 @@ final class Classes {
      * {@code recursive_issubclass}: the walk {@code issubclass} falls back to, and the whole of what
      * {@code type.__subclasscheck__} does.
      *
-     * <p>CPython reaches this only when both arguments are classes, or complains about whichever one is
-     * not. A value that merely looks like a class — anything with a {@code __bases__}, which
-     * {@code check_class} accepts — is not modelled, and is refused as the first argument rather than
-     * walked.
+     * <p>{@code recursive_issubclass} walks a first argument that is not a type through its
+     * {@code __bases__} (after {@code check_class}); a real type is a plain subtype test.
      */
     static boolean plainSubclass(PyType kind, PyObject sub) {
         if (!(sub instanceof PyType derived)) {
-            throw Slots.typeError("issubclass() arg 1 must be a class");
+            checkClass(sub, "issubclass() arg 1 must be a class");
+            return abstractIssubclass(sub, kind, 0);
         }
         return derived.matches(kind);
     }
@@ -2224,10 +2223,68 @@ final class Classes {
             return Slots.truth(Slots.call(checker, new PyObject[] {value}, null));
         }
         if (!(classes instanceof PyType kind)) {
-            throw Slots.typeError(
-                    "isinstance() arg 2 must be a type, a tuple of types, or a union");
+            // `object_isinstance` still honours a "class" that is any value with a tuple `__bases__`:
+            // it walks `inst.__class__` through that tuple. `check_class` is the TypeError when there
+            // is no such tuple; anything besides AttributeError propagates.
+            if (tupleBases(classes) == null) {
+                throw Slots.typeError(
+                        "isinstance() arg 2 must be a type, a tuple of types, or a union");
+            }
+            PyObject ownClass = optional(value, "__class__");
+            return ownClass != null && abstractIssubclass(ownClass, classes, 0);
         }
         return plainInstanceOf(kind, value);
+    }
+
+    /**
+     * {@code abstract_get_bases}: the {@code __bases__} tuple, or null when there is none — a missing
+     * attribute, a non-tuple value and an AttributeError all read the same, while any other exception
+     * is the caller's.
+     */
+    private static PyTuple tupleBases(PyObject cls) {
+        PyObject bases = optional(cls, "__bases__");
+        return bases instanceof PyTuple tuple ? tuple : null;
+    }
+
+    /**
+     * {@code abstract_issubclass}: walk {@code derived.__bases__} until {@code cls} turns up.
+     *
+     * <p>This is the protocol behind a second argument that is not a type, and it has no Python frame
+     * of its own, so the fan-out case counts its own depth against {@link PyRuntime#recursionLimit()}
+     * the way {@code _Py_EnterRecursiveCall} does. A range of bases that never narrows
+     * ({@code __getattr__} returning a fresh pair) is the case that needs it.
+     */
+    private static boolean abstractIssubclass(PyObject derived, PyObject cls, int depth) {
+        while (true) {
+            if (derived == cls) {
+                return true;
+            }
+            PyTuple bases = tupleBases(derived);
+            if (bases == null || bases.size() == 0) {
+                return false;
+            }
+            if (bases.size() == 1) {
+                derived = bases.at(0);
+                continue;
+            }
+            if (depth >= PyRuntime.recursionLimit()) {
+                throw PyRaise.raise(
+                        ExceptionTypes.RECURSION_ERROR, "maximum recursion depth exceeded");
+            }
+            for (int i = 0; i < bases.size(); i++) {
+                if (abstractIssubclass(bases.at(i), cls, depth + 1)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    /** {@code check_class}: {@code cls.__bases__} has to be a tuple, or this is the given TypeError. */
+    private static void checkClass(PyObject cls, String complaint) {
+        if (tupleBases(cls) == null) {
+            throw Slots.typeError(complaint);
+        }
     }
 
     /**
@@ -2241,7 +2298,11 @@ final class Classes {
      */
     static boolean subclassOf(PyObject derived, PyObject classes) {
         if (classes == PyType.TYPE) {
-            return derived == classes || plainSubclass(PyType.TYPE, derived);
+            if (derived instanceof PyType) {
+                return derived == classes || plainSubclass(PyType.TYPE, derived);
+            }
+            checkClass(derived, "issubclass() arg 1 must be a class");
+            return abstractIssubclass(derived, classes, 0);
         }
         if (classes instanceof PyTuple tuple) {
             for (int i = 0; i < tuple.size(); i++) {
@@ -2267,11 +2328,16 @@ final class Classes {
             return Slots.truth(Slots.call(checker, new PyObject[] {derived}, null));
         }
         if (!(classes instanceof PyType kind)) {
-            if (!(derived instanceof PyType)) {
-                throw Slots.typeError("issubclass() arg 1 must be a class");
-            }
-            throw Slots.typeError(
+            // `recursive_issubclass`'s slow path: both sides must offer a tuple `__bases__`.
+            checkClass(derived, "issubclass() arg 1 must be a class");
+            checkClass(classes,
                     "issubclass() arg 2 must be a class, a tuple of classes, or a union");
+            return abstractIssubclass(derived, classes, 0);
+        }
+        if (!(derived instanceof PyType)) {
+            // A non-type `derived` is walked through `__bases__` even when the class test is real.
+            checkClass(derived, "issubclass() arg 1 must be a class");
+            return abstractIssubclass(derived, classes, 0);
         }
         return plainSubclass(kind, derived);
     }

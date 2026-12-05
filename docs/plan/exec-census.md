@@ -34,13 +34,15 @@
 > `test_class`／`test_descr`／`test_types`／`test_annotationlib`／`test_dataclasses`／
 > `test_int`／`test_bool`／`test_format`，切片 87 后 `test_argparse`／
 > `test_zipimport_support` 转 OK 并复跑 `test_cmd_line_script`／`test_runpy`／
-> `test_cmd_line`，切片 88 后 `test_email` 复跑并复跑 `test_codecs`，表内为复跑值。
+> `test_cmd_line`，切片 88 后 `test_email` 复跑并复跑 `test_codecs`，切片 89 后
+> `test_isinstance` 转 OK 并复跑 `test_typing`／`test_abc`／`test_collections`／
+> `test_class`／`test_descr`／`test_enum`／`test_builtin`，表内为复跑值。
 > 其余仍是本次普查基线。
 >
-> **370 套：OK 226 / FAILED 140 / timeout 1 / crash 3 / no-summary 0。**
+> **370 套：OK 227 / FAILED 139 / timeout 1 / crash 3 / no-summary 0。**
 > 导入级：ok 370 / err 63（err 为缺 C 模块、平台专属或模块自身 skip 条件，见
 > [regrtest-ledger.md](regrtest-ledger.md)，不构成执行级结论）。
-> 非 OK 的 144 套逐套归簇见 [failure-clusters.md](failure-clusters.md)，两份文件的合计一致。
+> 非 OK 的 143 套逐套归簇见 [failure-clusters.md](failure-clusters.md)，两份文件的合计一致。
 > 原始数据（构建产物，不入库）：`build/scratch/census/import.jsonl`、`exec_final.jsonl`（由 `exec.jsonl` + 复跑合并）、`logs/`。
 
 ## 1. 全量执行结果
@@ -210,7 +212,7 @@
 | 161 | `test.test_interpreters` | OK | 5 | 0 | 0 | 5 | 1.9 |
 | 162 | `test.test_io` | FAILED | 671 | 39 | 14 | 20 | 54.6 |
 | 163 | `test.test_ipaddress` | OK | 211 | 0 | 0 | 0 | 2.7 |
-| 164 | `test.test_isinstance` | FAILED | 23 | 0 | 12 | 4 | 1.8 |
+| 164 | `test.test_isinstance` | OK | 23 | 0 | 0 | 4 | 1.8 |
 | 165 | `test.test_iter` | FAILED | 57 | 4 | 0 | 0 | 2.2 |
 | 166 | `test.test_iterlen` | OK | 22 | 0 | 0 | 0 | 1.5 |
 | 167 | `test.test_itertools` | FAILED | 136 | 11 | 0 | 4 | 6.7 |
@@ -369,7 +371,7 @@
 | 320 | `test.test_type_params` | OK | 109 | 0 | 0 | 0 | 2.5 |
 | 321 | `test.test_typechecks` | OK | 6 | 0 | 0 | 0 | 1.6 |
 | 322 | `test.test_types` | OK | 128 | 0 | 0 | 2 | 4.9 |
-| 323 | `test.test_typing` | FAILED | 715 | 3 | 0 | 1 | 8.1 |
+| 323 | `test.test_typing` | FAILED | 714 | 1 | 0 | 1 | 8.1 |
 | 324 | `test.test_ucn` | OK | 18 | 0 | 0 | 1 | 1.0 |
 | 325 | `test.test_unary` | OK | 6 | 0 | 0 | 0 | 2.0 |
 | 326 | `test.test_unicode_file` | OK | 2 | 0 | 0 | 0 | 2.2 |
