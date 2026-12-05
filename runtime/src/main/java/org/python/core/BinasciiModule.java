@@ -433,6 +433,11 @@ final class BinasciiModule {
         if (data == null) {
             throw Slots.typeError("%s() missing required argument 'data' (pos 1)", qualified);
         }
+        if (data instanceof PyMemoryView view && !view.cContiguous()) {
+            // CPython asks for a PyBUF_SIMPLE export, which a v[e::step] window cannot give.
+            throw Slots.bufferError(
+                    "memoryview: underlying buffer is not C-contiguous");
+        }
         byte[] octets = octets(data);
         byte[] written = formatHex(octets, sep, perSep, qualified);
         return PyBytes.wrap(written);

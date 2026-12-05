@@ -2,8 +2,8 @@
 
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
-> 执行级 370 套：OK 219 / FAILED 147 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 149 套 = 下面 27 个簇之和；失败块合计 1927（timeout/crash 无块，计 0）。**
+> 执行级 370 套：OK 222 / FAILED 144 / timeout 1 / crash 3 / no-summary 0。
+> **非 OK 148 套 = 下面 27 个簇之和；失败块合计 1904（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
@@ -11,7 +11,7 @@
 | 排名 | 簇 | 套件数 | 失败块 | F | E | 主要状态 |
 |---|---|---|---|---|---|---|
 | 1 | CPython 私有/内部 API 与字节码内省 | 14 | 732 | 325 | 407 | FAILED×14 |
-| 2 | 单套件残余（彼此无共同机制） | 26 | 175 | 122 | 53 | FAILED×26 |
+| 2 | 单套件残余（彼此无共同机制） | 25 | 152 | 100 | 52 | FAILED×25 |
 | 3 | 引用计数/弱引用/确定性终结 | 10 | 168 | 105 | 63 | FAILED×10 |
 | 4 | async/await 语义 | 4 | 133 | 81 | 52 | FAILED×4 |
 | 5 | pickle 协议与宿主对象序列化 | 6 | 83 | 65 | 18 | FAILED×6 |
@@ -37,7 +37,7 @@
 | 25 | XML 解析（pyexpat/minidom） | 2 | 16 | 13 | 3 | FAILED×2 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 3 | 3 | 0 | FAILED×1 |
-| | **合计** | **149** | **1927** | **1142** | **784** | |
+| | **合计** | **148** | **1904** | **1120** | **783** | |
 
 ## 2. 体量与选取
 
@@ -280,15 +280,14 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
 - `test.test_positional_only_arg` — FAILED，ran=28，F/E/S=1/0/0，块=1；主签名：`AssertionError: ('IS_OP', 1) not found in [('RESUME', 0), ('LOAD_FAST', 'format'), ('LOAD_SMALL_INT', 2), (...`
 - `test.test_traceback` — FAILED，ran=377，F/E/S=7/88/134，块=95；主签名：`ModuleNotFoundError: No module named '_testcapi'`（复测时 92→88 个 error 转 ok；余下主体是 `_testcapi` 缺失与 traceback 位置硬墙）
 
-### 单套件残余（彼此无共同机制）（26 套 / 175 块）
+### 单套件残余（彼此无共同机制）（25 套 / 152 块）
 
 每套一件的小故障，彼此没有共同机制；逐套原因见下面的签名。
 
 - `test.test_apple` — FAILED，ran=12，F/E/S=2/0/0，块=2；主签名：`AssertionError: [call(42, b'\xf0\x90\x80\x80\n')] != [call(42, b'??\n')]`
 - `test.test_argparse` — FAILED，ran=1654，F/E/S=7/0/1，块=7；主签名：`---`
-- `test.test_binascii` — FAILED，ran=93，F/E/S=4/0/17，块=4；主签名：`AssertionError: BufferError not raised`
-- `test.test_call` — FAILED，ran=189，F/E/S=17/1/131，块=18；主签名：`AssertionError: "Did you mean 'bluchin'?" not found in "TestErrorMessagesSuggestions.test_unexpected_keywor...`
-- `test.test_dataclasses` — FAILED，ran=280，F/E/S=12/1/1，块=13；主签名：`AssertionError: 0 != 1`
+- `test.test_call` — FAILED，ran=189，F/E/S=2/1/131，块=3；主签名：`TypeError: print() got an unexpected keyword argument 'foo'`（切片 83 前为 18 块：unexpected keyword 的近似名建议、`deque.index()` 的限定名、`product`/`min` 的 keyword 计数、模块不可调用的建议均已转 ok；余 2 块是 `str` 子类作关键字名时 `__eq__` 与内容匹配的分歧，属第 3.27 节具名偏差；1 error 是 `_testinternalcapi.get_stack_pointer` 的 JVM 栈硬墙）
+- `test.test_dataclasses` — FAILED，ran=280，F/E/S=9/0/1，块=9；主签名：`AssertionError: 0 != 1`（切片 83 前为 13 块：`TestDescriptors` 的 3 块与 `test_is_dataclass_genericalias` 的 1 块已转 ok —— 描述符检测改为按类型 MRO 中名字是否存在而非必须是 Python 函数，`Mock` 一类的可调用对象也能当 `__get__`/`__set__`；`GenericAlias` 子类实例补上 `__dict__`，dataclass 写字段不再失败。余下 9 块是 `TestSlots` 的弱引用/GC 面，属第 2 节硬墙）
 - `test.test_doctest` — FAILED，ran=73，F/E/S=3/0/0，块=3；主签名：`Doctest: test.test_doctest.test_doctest.test_debug`
 - `test.test_email` — FAILED，ran=1809，F/E/S=2/0/1，块=2；主签名：`UndecodableBytesDefect(...) is not an instance of email.errors.CharsetError`（切片 79 前为 28 块；`BaseThing(str)` 与 `Thing(BaseThing)` 这类二级不可变内建子类现在按 MRO 而非直接父类选择布局，24 个 `TestContentManager.set_content` error 转 ok。余下 2 块是 `test_invalid_character_in_charset` 与 `test_variable_tzname`，与本簇的序列化/布局面无共同机制）
 - `test.test_enum` — FAILED，ran=1081，F/E/S=5/4/4，块=9；主签名：`AssertionError: <NewStrEnum.first: 'first'> != 'FIRST'`

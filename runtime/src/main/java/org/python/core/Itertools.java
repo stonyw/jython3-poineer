@@ -1335,16 +1335,9 @@ final class Itertools {
     /** {@code product(*iterables, repeat=1)}: any number of pools, one keyword. */
     static PyObject producing(PyObject[] args, String[] kwNames) {
         int positional = Arguments.positional(args, kwNames);
-        BigInteger repeat = BigInteger.ONE;
-        if (kwNames != null) {
-            for (int i = 0; i < kwNames.length; i++) {
-                if (!kwNames[i].equals("repeat")) {
-                    throw Slots.typeError(
-                            "product() got an unexpected keyword argument '%s'", kwNames[i]);
-                }
-                repeat = Numbers.asIndex(args[positional + i]);
-            }
-        }
+        PyObject[] named =
+                Arguments.keywordOnly("product", args, kwNames, new String[] {"repeat"});
+        BigInteger repeat = named[0] == null ? BigInteger.ONE : Numbers.asIndex(named[0]);
         if (repeat.signum() < 0) {
             throw Slots.valueError("repeat argument cannot be negative");
         }

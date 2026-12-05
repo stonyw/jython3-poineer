@@ -26,13 +26,14 @@
 > 后按模块审计事件、切片 71 后按导入缓存失效、pyc 头检查与 UTF-7 源码、切片 72 后按 `_ssl`
 > 静态类型协议、切片 73 后按 `unicodedata` 全属性面、切片 74 后按 `_collections._tuplegetter`、
 > 切片 75 后按 `FrameLocalsProxy` 映射面、切片 76 后按 PEP 688 `__buffer__` 与 BytesIO
-> 活导出再复跑，表内为复跑值。
+> 活导出再复跑，表内为复跑值；切片 83 后 `test_call`／`test_dataclasses`／
+> `test_binascii` 再次复跑，表内为复跑值。
 > 其余仍是本次普查基线。
 >
-> **370 套：OK 221 / FAILED 145 / timeout 1 / crash 3 / no-summary 0。**
+> **370 套：OK 222 / FAILED 144 / timeout 1 / crash 3 / no-summary 0。**
 > 导入级：ok 370 / err 63（err 为缺 C 模块、平台专属或模块自身 skip 条件，见
 > [regrtest-ledger.md](regrtest-ledger.md)，不构成执行级结论）。
-> 非 OK 的 149 套逐套归簇见 [failure-clusters.md](failure-clusters.md)，两份文件的合计一致。
+> 非 OK 的 148 套逐套归簇见 [failure-clusters.md](failure-clusters.md)，两份文件的合计一致。
 > 原始数据（构建产物，不入库）：`build/scratch/census/import.jsonl`、`exec_final.jsonl`（由 `exec.jsonl` + 复跑合并）、`logs/`。
 
 ## 1. 全量执行结果
@@ -61,7 +62,7 @@
 | 20 | `test.test_bdb` | FAILED | 37 | 17 | 3 | 0 | 2.5 |
 | 21 | `test.test_bigaddrspace` | OK | 6 | 0 | 0 | 6 | 2.0 |
 | 22 | `test.test_bigmem` | OK | 166 | 0 | 0 | 1 | 2.2 |
-| 23 | `test.test_binascii` | FAILED | 93 | 4 | 0 | 17 | 2.0 |
+| 23 | `test.test_binascii` | OK | 93 | 0 | 0 | 17 | 2.0 |
 | 24 | `test.test_binop` | OK | 12 | 0 | 0 | 0 | 1.9 |
 | 25 | `test.test_bisect` | OK | 46 | 0 | 0 | 0 | 2.5 |
 | 26 | `test.test_bool` | OK | 31 | 0 | 0 | 0 | 2.3 |
@@ -72,7 +73,7 @@
 | 31 | `test.test_bz2` | OK | 102 | 0 | 0 | 1 | 4.9 |
 | 32 | `test.test_c_locale_coercion` | OK | 8 | 0 | 0 | 0 | 42.3 |
 | 33 | `test.test_calendar` | OK | 79 | 0 | 0 | 0 | 75.7 |
-| 34 | `test.test_call` | FAILED | 189 | 17 | 1 | 131 | 2.6 |
+| 34 | `test.test_call` | FAILED | 189 | 2 | 1 | 131 | 2.6 |
 | 35 | `test.test_capi` | FAILED | 134 | 0 | 1 | 133 | 2.8 |
 | 36 | `test.test_cext` | OK | 0 | 0 | 0 | 1 | 2.1 |
 | 37 | `test.test_charmapcodec` | OK | 4 | 0 | 0 | 0 | 1.7 |
@@ -115,7 +116,7 @@
 | 74 | `test.test_coroutines` | FAILED | 100 | 8 | 10 | 3 | 5.6 |
 | 75 | `test.test_cprofile` | FAILED | 27 | 2 | 0 | 0 | 15.6 |
 | 76 | `test.test_csv` | OK | 134 | 0 | 0 | 4 | 6.2 |
-| 77 | `test.test_dataclasses` | FAILED | 280 | 12 | 1 | 1 | 4.1 |
+| 77 | `test.test_dataclasses` | FAILED | 280 | 9 | 0 | 1 | 4.1 |
 | 78 | `test.test_datetime` | FAILED | 3614 | 17 | 0 | 54 | 783.1 |
 | 79 | `test.test_dbm` | OK | 18 | 0 | 0 | 3 | 2.3 |
 | 80 | `test.test_dbm_dumb` | OK | 27 | 0 | 0 | 0 | 2.4 |

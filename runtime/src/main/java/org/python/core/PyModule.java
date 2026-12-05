@@ -242,6 +242,30 @@ public class PyModule extends PyObject {
         return dictionary;
     }
 
+    /**
+     * Calling a module, which is what {@code object_is_not_callable} answers for one.
+     *
+     * <p>{@code pprint(thing)} is a common slip for {@code pprint.pprint(thing)}, so a module whose own
+     * {@code __name__} is also an attribute holding something callable is answered with that spelling.
+     * Only the exact module type takes the extra step — a class Python wrote that inherits it gets the
+     * bare sentence — and a {@code __name__} that is missing or is not text gets it too.
+     */
+    @Override
+    public PyObject call(PyObject[] args, PyTuple kwNames) {
+        if (getType() == PyType.MODULE) {
+            PyObject named = dictionary.get(PyStr.interned("__name__"));
+            if (named instanceof PyStr text) {
+                PyObject member = Slots.findAttr(this, text.getValue());
+                if (member != null && member.isCallable()) {
+                    throw Slots.typeError(
+                            "'%s' object is not callable. Did you mean: '%s.%s(...)'?",
+                            getType().filedName(), text.getValue(), text.getValue());
+                }
+            }
+        }
+        return super.call(args, kwNames);
+    }
+
     public void set(String key, PyObject value) {
         dictionary.put(PyStr.interned(key), value);
     }

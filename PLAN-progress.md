@@ -8735,3 +8735,34 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 顺带核对：`test_traceback` 95、`test_unittest` 21、`test_syntax` 1 与台账一致。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 83（unexpected keyword 的近似名建议与可调用描述符，2026-12-06）：
+  - `Arguments` 把 `error_unexpected_keyword_arg` 的近似名建议抽成 `unexpectedKeyword`，
+    `fill`／`parameters`／`unpackKeywords` 三条路径共用；候选是参数名（跳过空串的
+    positional-only 槽），距离用 `Suggestions.closest`（`Python/suggestions.c` 的
+    UTF-8 字节口径）。`PyFunction.bind` 同样按 `co_varnames[posonly:argcount+kwonly]`
+    给建议，`/` 前的参数与 `*args`／`**kwargs` 的名字不进候选。
+  - `deque.insert`／`deque.index`／`deque.rotate` 的关键字拒绝补上限定名的 `()`；
+    `itertools.product` 与 `min`/`max` 的关键字改用 `Arguments.keywordOnly` 解析，
+    多给的 keyword 因此说 `takes at most N keyword arguments (M given)` 而不是
+    逐名报 unexpected；`PyModule.call` 按 `object_is_not_callable` 对
+    `module.mod(...)` 形态给出 `Did you mean`。
+  - `Descriptors.declared` 从 `Specials.function`（只认 `PyFunction`）改为
+    `Specials.lookUp`：CPython 的 `tp_descr_get`／`tp_descr_set` 按类型序里
+    `__get__`／`__set__`／`__delete__` 的存在与否填槽，可调用对象（`Mock` 一类）
+    同样是描述符。`get`／`set`／`delete`／`set_name` 改用 `Slots.call` 并仍把描述符
+    作为首个参数。
+  - `PyGenericAlias` 为继承它的堆类补上实例字典（`attributeStore`／
+    `replaceAttributeStore`）：精确 `GenericAlias` 仍无 `__dict__`，而
+    `@dataclass class A(types.GenericAlias)` 的 `__init__` 能把字段写进去。
+  - `binascii.b2a_hex` 对非 C 连续的内存视图报 `BufferError`（
+    `memoryview: underlying buffer is not C-contiguous`），与 CPython 的
+    `PyBUF_SIMPLE` 导出一致；`test_binascii` 由 4 块转 OK。
+  - 度量：`test_call` 18 → **3 块**（F 17→2、E 1），`test_dataclasses` 13 → **9 块**
+    （F 12→9、E 1→0），`test_binascii` 4 → **0 块**并转 OK。单套件残余簇
+    175 → **152 块 / 25 套**，总失败块 1927 → **1904**（F 1142→1120 / E 784→783）；
+    非 OK 149 → **148 套**。
+  - 顺带核对：`test_call` 余 2 块是 `str` 子类作关键字名时 `__eq__` 与内容匹配的分歧
+    （`String[]` 丢失键对象），已在 hard-walls §3.27 具名；`test_dataclasses` 余下 9 块
+    全是 `TestSlots` 的弱引用/GC 面（既有硬墙），本套件已无其他可修面。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

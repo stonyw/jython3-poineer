@@ -193,14 +193,14 @@ public class PyDeque extends PyObject {
     }
 
     private static PyObject insertMethod(PyObject self, PyObject[] args, String[] kwNames) {
-        Arguments.noKeywords("deque.insert", kwNames);
+        Arguments.noKeywords("deque.insert()", kwNames);
         Arguments.exactly("insert", args, kwNames, 2);
         ((PyDeque) self).insertAt(Numbers.size(args[0]), args[1]);
         return PyNone.INSTANCE;
     }
 
     private static PyObject indexMethod(PyObject self, PyObject[] args, String[] kwNames) {
-        Arguments.noKeywords("deque.index", kwNames);
+        Arguments.noKeywords("deque.index()", kwNames);
         Arguments.between("index", args, kwNames, 1, 3);
         PyDeque deque = (PyDeque) self;
         BigInteger startBound = Sequences.bound(args.length > 1 ? args[1] : null);
@@ -212,7 +212,7 @@ public class PyDeque extends PyObject {
     }
 
     private static PyObject rotateMethod(PyObject self, PyObject[] args, String[] kwNames) {
-        Arguments.noKeywords("deque.rotate", kwNames);
+        Arguments.noKeywords("deque.rotate()", kwNames);
         Arguments.atMost("rotate", args, kwNames, 1);
         long steps = args.length == 0 ? 1 : Numbers.size(args[0]);
         ((PyDeque) self).rotate(steps);

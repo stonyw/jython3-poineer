@@ -1191,24 +1191,13 @@ final class Builtins {
     private static PyObject extreme(PyObject[] args, String[] kwNames, boolean maximum) {
         String label = maximum ? "max" : "min";
         Arguments.atLeast(label, args, kwNames, 1);
-        PyObject key = null;
-        PyObject fallback = null;
-        boolean hasFallback = false;
         int positional = Arguments.positional(args, kwNames);
-        if (kwNames != null) {
-            for (int i = 0; i < kwNames.length; i++) {
-                PyObject value = args[positional + i];
-                switch (kwNames[i]) {
-                    case "key" -> key = value;
-                    case "default" -> {
-                        fallback = value;
-                        hasFallback = true;
-                    }
-                    default -> throw Slots.typeError(
-                            "%s() got an unexpected keyword argument '%s'", label, kwNames[i]);
-                }
-            }
-        }
+        PyObject[] named =
+                Arguments.keywordOnly(
+                        label, args, kwNames, new String[] {"key", "default"});
+        PyObject key = named[0];
+        PyObject fallback = named[1];
+        boolean hasFallback = fallback != null;
         // `builtin_max` refuses the pair of a default and several positional arguments: the default
         // only answers an empty iterable, and with several arguments there is no iterable to be empty.
         if (hasFallback && positional > 1) {

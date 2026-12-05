@@ -39,6 +39,14 @@ public final class PyGenericAlias extends PyObject {
     private PyTuple parameters;
     /** Whether this is the {@code *tuple[int]} one {@code iter()} hands out, written with a star. */
     private boolean starred;
+    /**
+     * The instance dictionary a class written under the alias inherits.
+     *
+     * <p>An exact {@code GenericAlias} keeps none, which is why {@code list[int].__dict__} refuses; a heap
+     * subclass allocates one the way every class without {@code __slots__} does, and a dataclass over the
+     * alias writes its fields into it.
+     */
+    private PyDict dictionary;
 
     /** The names {@code ga_getattro} answers itself rather than forwarding to the origin. */
     private static final java.util.Set<String> OWN = java.util.Set.of(
@@ -508,6 +516,19 @@ public final class PyGenericAlias extends PyObject {
      */
     PyObject mroEntries() {
         return PyTuple.of(origin);
+    }
+
+    @Override
+    PyDict attributeStore() {
+        if (dictionary == null) {
+            dictionary = PyDict.empty();
+        }
+        return dictionary;
+    }
+
+    @Override
+    void replaceAttributeStore(PyDict store) {
+        dictionary = store;
     }
 
     @Override

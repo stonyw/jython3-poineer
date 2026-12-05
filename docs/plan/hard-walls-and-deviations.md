@@ -726,3 +726,17 @@ M6-j 把 M2 的三条残差按「先补能直接观察到的面」收口，每�
 - **编译期子进程导入**（1 块，`test_failed_import_during_compiling`）——测试让子进程在
   编译源码时导入一个会失败的模块并检查返回码；这依赖子进程导入失败如何传播到编译
   阶段，与文档本身的 Unicode 数据无关。
+
+### 3.27 M6-r 切片 83：关键字名的 `str` 子类身份（2026-12-06）
+
+- **参考怎么做**：`_PyArg_UnpackKeywords` 用 `find_keyword`（`_PyUnicode_Equal`，按内容）
+  匹配参数，失败后由 `error_unexpected_keyword_arg` 用 `PySequence_Contains(kwtuple, key)`
+  （富比较，子类 `__eq__` 优先）决定句子。测试里的 `BadStr` 重写 `__eq__` 恒真，于是
+  内容不匹配、比较却匹配，参考落到兜底句 `invalid keyword argument for print()`。
+- **我方为什么做不到**：向量调用的关键字名以 `String[]` 携带（`PyBoundMethod.keywordNames`
+  把 `PyStr` 拆成 Java 字符串），子类实例与其 `__eq__` 在调用边界前已丢失；`print`/
+  `round` 只能看到内容，因此报 `got an unexpected keyword argument`。要复现需把原始
+  `PyObject` 键一路传到参数表，牵动所有原生体签名，收益仅两条断言，暂不做。
+- **影响哪些用例**：`test_call.CFunctionCallsErrorMessages.test_varargs18_kw` 与
+  `test_varargs19_kw`（2 块）。
+

@@ -167,8 +167,7 @@ final class Arguments {
         for (int i = 0; i < kwNames.length; i++) {
             int at = position(names, kwNames[i]);
             if (at < 0) {
-                throw Slots.typeError(
-                        "%s() got an unexpected keyword argument '%s'", qualified, kwNames[i]);
+                throw unexpectedKeyword(qualified, kwNames[i], names);
             }
             if (at < positional) {
                 throw Slots.typeError(
@@ -224,8 +223,7 @@ final class Arguments {
         for (int i = 0; i < keywords; i++) {
             int at = position(names, kwNames[i]);
             if (at < 0) {
-                throw Slots.typeError(
-                        "%s() got an unexpected keyword argument '%s'", name, kwNames[i]);
+                throw unexpectedKeyword(name, kwNames[i], names);
             }
             if (at < positional) {
                 // CPython counts the receiver as position zero, so `split(" ", sep=...)` is position 1.
@@ -422,25 +420,36 @@ final class Arguments {
      */
     private static void unexpected(
             String name, PyObject[] args, int positional, String[] kwNames, String[] names) {
+        for (String keyword : kwNames) {
+            if (position(names, keyword) < 0) {
+                throw unexpectedKeyword(name, keyword, names);
+            }
+        }
+        throw Slots.typeError("invalid keyword argument for %s()", name);
+    }
+
+    /**
+     * {@code error_unexpected_keyword_arg}'s sentence: the leftover name, and the parameter nearest it.
+     *
+     * <p>{@code _Py_CalculateSuggestions} chooses among the parameters in their own order and refuses a
+     * positional-only slot, which is an empty string rather than a name. CPython writes
+     * {@code '. Did you mean '...'?'} after a full stop, not the colon {@code AttributeError} uses.
+     */
+    private static PyRaise unexpectedKeyword(String qualified, String keyword, String[] names) {
         java.util.List<String> parameters = new java.util.ArrayList<>();
         for (String parameter : names) {
             if (!parameter.isEmpty()) {
                 parameters.add(parameter);
             }
         }
-        for (String keyword : kwNames) {
-            if (position(names, keyword) < 0) {
-                String guess = Suggestions.closest(parameters, keyword);
-                if (guess == null) {
-                    throw Slots.typeError(
-                            "%s() got an unexpected keyword argument '%s'", name, keyword);
-                }
-                throw Slots.typeError(
-                        "%s() got an unexpected keyword argument '%s'. Did you mean '%s'?",
-                        name, keyword, guess);
-            }
+        String guess = Suggestions.closest(parameters, keyword);
+        if (guess == null) {
+            return Slots.typeError(
+                    "%s() got an unexpected keyword argument '%s'", qualified, keyword);
         }
-        throw Slots.typeError("invalid keyword argument for %s()", name);
+        return Slots.typeError(
+                "%s() got an unexpected keyword argument '%s'. Did you mean '%s'?",
+                qualified, keyword, guess);
     }
 
     /** A positional-only signature: {@code getattr() takes no keyword arguments}. */

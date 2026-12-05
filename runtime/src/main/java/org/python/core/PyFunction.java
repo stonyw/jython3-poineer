@@ -437,9 +437,7 @@ public final class PyFunction extends PyObject implements Descriptors.Protocol {
             int at = parameterSlot(key.getValue(), code.posOnlyArgCount(), parameters + keywordOnly);
             if (at < 0) {
                 if (collected == null) {
-                    throw Slots.typeError(
-                            "%s() got an unexpected keyword argument '%s'",
-                            signature(), key.getValue());
+                    throw unexpectedKeyword(key.getValue(), parameters, keywordOnly);
                 }
                 collected.put(key, value);
                 continue;
@@ -463,6 +461,31 @@ public final class PyFunction extends PyObject implements Descriptors.Protocol {
 
         applyDefaults(slots, parameters, keywordOnly);
         return slots;
+    }
+
+    /**
+     * {@code f() got an unexpected keyword argument 'x'. Did you mean 'y'?}, which CPython offers only
+     * when the function gathers no keywords.
+     *
+     * <p>The candidates are the parameters a call may name — {@code co_varnames} from the positional-only
+     * count through the positional and keyword-only parameters — so a name before the {@code /} is never
+     * suggested and neither is the {@code *args} or {@code **kwargs} slot's own name.
+     */
+    private PyRaise unexpectedKeyword(String keyword, int parameters, int keywordOnly) {
+        List<String> candidates = new ArrayList<>();
+        PyTuple names = code.varNames();
+        int total = parameters + keywordOnly;
+        for (int i = code.posOnlyArgCount(); i < total; i++) {
+            candidates.add(((PyStr) names.at(i)).getValue());
+        }
+        String guess = Suggestions.closest(candidates, keyword);
+        if (guess == null) {
+            return Slots.typeError(
+                    "%s() got an unexpected keyword argument '%s'", signature(), keyword);
+        }
+        return Slots.typeError(
+                "%s() got an unexpected keyword argument '%s'. Did you mean '%s'?",
+                signature(), keyword, guess);
     }
 
     /**

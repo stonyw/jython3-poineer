@@ -85,13 +85,12 @@ final class Descriptors {
         if (value instanceof Protocol protocol) {
             return protocol.asAttribute(obj, written);
         }
-        PyFunction method = declared(value, "__get__");
+        PyObject method = declared(value, "__get__");
         return method == null
                 ? value
-                : method.call(
-                        new PyObject[] {
-                            value, obj == null ? PyNone.INSTANCE : obj, written
-                        },
+                : Slots.call(
+                        method,
+                        new PyObject[] {value, obj == null ? PyNone.INSTANCE : obj, written},
                         null);
     }
 
@@ -107,11 +106,11 @@ final class Descriptors {
             protocol.write(obj, item);
             return;
         }
-        PyFunction method = declared(value, "__set__");
+        PyObject method = declared(value, "__set__");
         if (method == null) {
             throw Slots.attributeError("__set__");
         }
-        method.call(new PyObject[] {value, obj, item}, null);
+        Slots.call(method, new PyObject[] {value, obj, item}, null);
     }
 
     /**
@@ -123,11 +122,11 @@ final class Descriptors {
             protocol.write(obj, null);
             return;
         }
-        PyFunction method = declared(value, "__delete__");
+        PyObject method = declared(value, "__delete__");
         if (method == null) {
             throw Slots.attributeError("__delete__");
         }
-        method.call(new PyObject[] {value, obj}, null);
+        Slots.call(method, new PyObject[] {value, obj}, null);
     }
 
     /**
@@ -144,11 +143,11 @@ final class Descriptors {
             property.setName(PyStr.of(name));
             return true;
         }
-        PyFunction method = declared(value, "__set_name__");
+        PyObject method = declared(value, "__set_name__");
         if (method == null) {
             return false;
         }
-        method.call(new PyObject[] {value, owner, PyStr.of(name)}, null);
+        Slots.call(method, new PyObject[] {value, owner, PyStr.of(name)}, null);
         return true;
     }
 
@@ -181,8 +180,16 @@ final class Descriptors {
         return get(target, obj, owner);
     }
 
-    /** The function {@code value}'s own type declares under {@code name}, which CPython reads as a slot. */
-    private static PyFunction declared(PyObject value, String name) {
-        return Specials.function(value.getType(), name);
+    /**
+     * The member {@code value}'s own type declares under {@code name}, whichever object it is.
+     *
+     * <p>CPython fills {@code tp_descr_get} and {@code tp_descr_set} from the <em>presence</em> of
+     * {@code __get__}, {@code __set__} or {@code __delete__} in the type's order, not from whether that
+     * member happens to be a Python function: a callable object — a mock, a {@code functools} wrapper —
+     * is a descriptor just as a {@code def} is. The stored member is called with the descriptor as its
+     * first argument, since an arbitrary callable has nothing to bind it.
+     */
+    private static PyObject declared(PyObject value, String name) {
+        return Specials.lookUp(value.getType(), name);
     }
 }
