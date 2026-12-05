@@ -142,7 +142,7 @@ public final class jy3 {
                     + "Try `" + PROGRAM + " -h' for more information.\n";
 
     private static final String HELP =
-            PROGRAM + " [option] ... [-c cmd | -m mod | file | -] [arg] ...\n"
+            "usage: " + PROGRAM + " [option] ... [-c cmd | -m mod | file | -] [arg] ...\n"
                     + "Options and arguments:\n"
                     + "-c cmd : program read from string\n"
                     + "-m mod : run library module as a script (terminates option list)\n"
@@ -154,9 +154,44 @@ public final class jy3 {
                     + " (`--class-path p`)\n"
                     + "-      : program read from stdin\n"
                     + "\n"
-                    + "Accepted: -B -cp p -E -I -S -s -q -u -W arg -X utf8 -X dev -X faulthandler\n"
+                    + "Accepted: -B -cp p -E -I -S -s -q -u -W arg, and the -X keys"
+                    + " listed by --help-xoptions\n"
                     + "Not implemented yet: -b and -bb (BytesWarning); -O and -OO"
-                    + " (`__debug__` in the code object); -X keys other than the three above\n";
+                    + " (`__debug__` in the code object); -X keys other than the supported ones\n";
+
+    /**
+     * The variables this launcher reads, one per line and sorted by name with underscores removed
+     * and case folded, which is the order the reference's own {@code test_help_env} checks.
+     */
+    private static final String HELP_ENV =
+            "PYTHON environment variables:\n"
+                    + "PYTHONDEBUG             : -d, turn on parser debugging output\n"
+                    + "PYTHONDEVMODE           : -X dev, enable development mode\n"
+                    + "PYTHONDONTWRITEBYTECODE : -B, do not write .pyc files\n"
+                    + "PYTHONHASHSEED          : random seed for hashing\n"
+                    + "PYTHONHOME              : alternate prefix for the installation\n"
+                    + "PYTHONINTMAXSTRDIGITS   : limit for int-to-str conversions\n"
+                    + "PYTHONOPTIMIZE          : -O, enable level 1 optimizations\n"
+                    + "PYTHONPATH              : module search path, prepended to sys.path\n"
+                    + "PYTHONPYCACHEPREFIX     : alternate location for .pyc files\n"
+                    + "PYTHONUTF8              : -X utf8, enable UTF-8 mode\n"
+                    + "PYTHONVERBOSE           : -v, trace import statements\n"
+                    + "PYTHONWARNINGS          : -W, warning control\n";
+
+    /**
+     * The {@code -X} keys this runtime honours, one per line and sorted by key, which is the order
+     * {@code test_help_xoptions} checks.
+     */
+    private static final String HELP_XOPTIONS =
+            "Implementation-specific options (-X):\n"
+                    + "-X dev                  : enable development mode\n"
+                    + "-X faulthandler         : enable the faulthandler module\n"
+                    + "-X int_max_str_digits=n : set the int-to-str digit limit\n"
+                    + "-X pycache_prefix=path  : write .pyc files under path\n"
+                    + "-X utf8                 : enable UTF-8 mode\n";
+
+    /** The two lists and the option summary, in the order {@code --help-all} presents them. */
+    private static final String HELP_ALL = HELP + "\n" + HELP_ENV + "\n" + HELP_XOPTIONS;
 
     public static void main(String[] args) {
         int status;
@@ -340,8 +375,20 @@ public final class jy3 {
                     }
                     break options;
                 }
-                case "-h", "--help" -> {
-                    write(HELP);
+                case "-h", "-?", "--help" -> {
+                    writeOut(HELP);
+                    return PASSED;
+                }
+                case "--help-env" -> {
+                    writeOut(HELP_ENV);
+                    return PASSED;
+                }
+                case "--help-xoptions" -> {
+                    writeOut(HELP_XOPTIONS);
+                    return PASSED;
+                }
+                case "--help-all" -> {
+                    writeOut(HELP_ALL);
                     return PASSED;
                 }
                 case "-V", "--version" -> {

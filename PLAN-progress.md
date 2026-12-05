@@ -8359,3 +8359,13 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 台账：非 OK 仍 153 套，总失败块 2174 → **2169**；failure-clusters 153 套归 27 簇。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 56（启动器帮助面，2026-12-05）：
+  - `-?` 与 `-h`/`--help` 同义；帮助正文改写到标准输出，首行以 `usage:` 开头，短帮助
+    不含 `PYTHONHOME` 与 `-X dev`。
+  - 新增 `--help-env`（逐行列出启动器实际读取的 12 个 `PYTHON*` 变量，按去掉下划线、
+    忽略大小写后的名字排序）、`--help-xoptions`（逐行列出支持的 `-X` 键，按字母排序）
+    与 `--help-all`（选项摘要 + 两者，第一行之后全为 ASCII）。
+  - 度量：`test_cmd_line` 26 → **22 块**；subprocess 簇 69 → **65 块 / 6 套**。
+  - 台账：非 OK 仍 153 套，总失败块 2169 → **2165**；failure-clusters 153 套归 27 簇。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。
