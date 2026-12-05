@@ -2134,9 +2134,19 @@ final class PosixModule {
                 child.destroy();
                 return PyNone.INSTANCE;
             }
-            default -> throw Slots.notImplemented(
-                    "os.kill() can deliver only signal 0, SIGTERM (15) and SIGKILL (9): the JVM has no "
-                            + "arbitrary signal delivery, so signal " + signal + " has no counterpart");
+            default -> {
+                // A signal addressed to this process is delivered to the handler the program
+                // installed, which is the observable half of the reference's kill(2): the runtime
+                // records the handler table and runs it here instead of waiting for the OS.
+                if (pid == ProcessHandle.current().pid()) {
+                    SignalModule.raiseSignal(signal);
+                    return PyNone.INSTANCE;
+                }
+                throw Slots.notImplemented(
+                        "os.kill() can deliver only signal 0, SIGTERM (15) and SIGKILL (9) to another "
+                                + "process: the JVM has no arbitrary signal delivery, so signal "
+                                + signal + " has no counterpart");
+            }
         }
     }
 

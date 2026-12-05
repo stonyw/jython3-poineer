@@ -8178,3 +8178,17 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `test_unittest` 的 218 个错误同源于 `os.kill` 自投递，下一片从这里开工。
   - 计数口径修正：取每份输出的最后一条 `Ran ... / OK|FAILED`，避免子进程捕获的
     “Ran 1 test”覆盖父进程汇总（`test_signal` 由此从误记的 1 ran/1E 校正为 57 ran/3F/38S）。
+- M6-r 切片 45（信号自投递：`os.kill` 接入 Python 处理器表，2026-12-05）：
+  - `SignalModule` 把 handler 表与 wakeup fd 提为模块级状态，抽出 `raiseSignal(int)`，
+    `signal.raise_signal` 复用同一路径；`PosixModule.processSignal` 对
+    `pid == 当前进程` 且不是 0/SIGTERM/SIGKILL 的信号调用 `raiseSignal`，不再抛
+    `NotImplementedError`。发给其它进程仍只支持 0/9/15，消息改为明确指向“另一个进程”。
+  - 度量：`test_unittest` 239 块 → **21 块**（223E → 5E；`TestBreak` 48 例全过、2 skip）；
+    `test_threadsignals` 600s 无汇总 → **FAILED 5.1s**（6 ran，1F/2S）；
+    `test_signal` 3F/38S → **2F/38S**；signal 簇 243 块 → **25 块**，总失败块 2673 → 2455。
+  - 余 1F `test_threadsignals`：`signal_blackboard[SIGUSR1]['tripped_by']` 期望主线程，
+    同步投递在调用线程执行；要跨线程 eval-breaker 投递，按机制具名保留（hard-walls §1 第 2 条
+    同类问题不再追）。`test_unittest` 余 5E 是 refcount/mock tuple/qualname 等其它簇，
+    16F 仍是 RuntimeWarning 面。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿（8m17s）。

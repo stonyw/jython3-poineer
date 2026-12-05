@@ -2,8 +2,8 @@
 
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
-> 执行级 370 套：OK 215 / FAILED 150 / timeout 2 / crash 3 / no-summary 0。
-> **非 OK 155 套 = 下面 27 个簇之和；失败块合计 2673（timeout/crash 无块，计 0）。**
+> 执行级 370 套：OK 215 / FAILED 151 / timeout 1 / crash 3 / no-summary 0。
+> **非 OK 155 套 = 下面 27 个簇之和；失败块合计 2455（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
@@ -12,39 +12,43 @@
 |---|---|---|---|---|---|---|
 | 1 | CPython 私有/内部 API 与字节码内省 | 14 | 737 | 326 | 411 | FAILED×14 |
 | 2 | 单套件残余（彼此无共同机制） | 26 | 255 | 157 | 98 | FAILED×26 |
-| 3 | 信号自投递与中断 | 3 | 243 | 19 | 223 | FAILED×2, timeout×1 |
-| 4 | 引用计数/弱引用/确定性终结 | 10 | 168 | 105 | 63 | FAILED×10 |
-| 5 | 子进程与解释器 flag | 7 | 166 | 160 | 6 | FAILED×7 |
-| 6 | async/await 语义 | 5 | 156 | 89 | 67 | FAILED×5 |
-| 7 | 行号/trace 事件/位置元数据 | 6 | 121 | 107 | 14 | FAILED×6 |
-| 8 | I/O 与 buffer 协议 | 5 | 107 | 66 | 41 | FAILED×5 |
-| 9 | pickle 协议与宿主对象序列化 | 6 | 101 | 70 | 31 | FAILED×6 |
-| 10 | socket/TLS/网络 | 4 | 80 | 51 | 29 | FAILED×4 |
-| 11 | 文件系统语义 | 4 | 69 | 4 | 65 | FAILED×4 |
-| 12 | `sys`/`platform` 与构建元数据 | 7 | 61 | 50 | 11 | FAILED×7 |
-| 13 | codec 注册表与编码表 | 3 | 46 | 32 | 14 | FAILED×3 |
-| 14 | 导入与字节码缓存 | 6 | 42 | 4 | 38 | FAILED×5, crash×1 |
-| 15 | POSIX/os 运行时 API 缺口 | 4 | 42 | 22 | 20 | FAILED×4 |
-| 16 | 编译期诊断、警告与语法面 | 3 | 39 | 37 | 2 | FAILED×3 |
-| 17 | `inspect` 签名面 | 1 | 38 | 33 | 5 | FAILED×1 |
-| 18 | 压缩/归档 | 5 | 34 | 17 | 17 | FAILED×5 |
-| 19 | `unicodedata` API 缺口 | 3 | 32 | 4 | 28 | FAILED×3 |
-| 20 | 时间/locale/时区 | 4 | 28 | 28 | 0 | FAILED×4 |
-| 21 | 容器/迭代/序列协议 | 8 | 27 | 27 | 0 | FAILED×8 |
+| 3 | 引用计数/弱引用/确定性终结 | 10 | 168 | 105 | 63 | FAILED×10 |
+| 4 | 子进程与解释器 flag | 7 | 166 | 160 | 6 | FAILED×7 |
+| 5 | async/await 语义 | 5 | 156 | 89 | 67 | FAILED×5 |
+| 6 | 行号/trace 事件/位置元数据 | 6 | 121 | 107 | 14 | FAILED×6 |
+| 7 | I/O 与 buffer 协议 | 5 | 107 | 66 | 41 | FAILED×5 |
+| 8 | pickle 协议与宿主对象序列化 | 6 | 101 | 70 | 31 | FAILED×6 |
+| 9 | socket/TLS/网络 | 4 | 80 | 51 | 29 | FAILED×4 |
+| 10 | 文件系统语义 | 4 | 69 | 4 | 65 | FAILED×4 |
+| 11 | `sys`/`platform` 与构建元数据 | 7 | 61 | 50 | 11 | FAILED×7 |
+| 12 | codec 注册表与编码表 | 3 | 46 | 32 | 14 | FAILED×3 |
+| 13 | 导入与字节码缓存 | 6 | 42 | 4 | 38 | FAILED×5, crash×1 |
+| 14 | POSIX/os 运行时 API 缺口 | 4 | 42 | 22 | 20 | FAILED×4 |
+| 15 | 编译期诊断、警告与语法面 | 3 | 39 | 37 | 2 | FAILED×3 |
+| 16 | `inspect` 签名面 | 1 | 38 | 33 | 5 | FAILED×1 |
+| 17 | 压缩/归档 | 5 | 34 | 17 | 17 | FAILED×5 |
+| 18 | `unicodedata` API 缺口 | 3 | 32 | 4 | 28 | FAILED×3 |
+| 19 | 时间/locale/时区 | 4 | 28 | 28 | 0 | FAILED×4 |
+| 20 | 容器/迭代/序列协议 | 8 | 27 | 27 | 0 | FAILED×8 |
+| 21 | 信号自投递与中断 | 3 | 25 | 19 | 5 | FAILED×3 |
 | 22 | pty/终端/调试与 REPL | 5 | 24 | 13 | 11 | FAILED×3, crash×2 |
 | 23 | 编译器作用域/闭包 | 6 | 17 | 8 | 9 | FAILED×6 |
 | 24 | Java 宿主对象协议面 | 5 | 16 | 5 | 11 | FAILED×5 |
 | 25 | XML 解析（pyexpat/minidom） | 2 | 16 | 13 | 3 | FAILED×2 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 3 | 3 | 0 | FAILED×1 |
-| | **合计** | **155** | **2673** | **1452** | **1220** | |
+| | **合计** | **155** | **2455** | **1452** | **1002** | |
 
 ## 2. 体量与选取
 
-按失败块数，最大的簇是 **CPython 私有/内部 API 与字节码内省（737 块 / 14 套）**，但它几乎全部是 `_testinternalcapi`/
-`_testcapi` 的 C 层结构探针，属于 [hard-walls-and-deviations.md](hard-walls-and-deviations.md)
-已声明的硬墙，不能在应用层“修好”。按同一排序，最大的**非硬墙、可修**簇是
-**信号自投递与中断（243 块 / 3 套）**；其中 `test_unittest` 的 218 个错误来自同一个原因，本里程碑的下一刀就从这里开工。
+按当前表（已含切片 45 的复测），最大的簇仍是 **CPython 私有/内部 API 与字节码内省（737 块 / 14 套）**，但它几乎全部是
+`_testinternalcapi`/`_testcapi` 的 C 层结构探针，属于 [hard-walls-and-deviations.md](hard-walls-and-deviations.md)
+已声明的硬墙，不能在应用层“修好”。除无共同机制的 `单套件残余（彼此无共同机制）`（255 块）外，最大的机制簇是
+`引用计数/弱引用/确定性终结`（168 块 / 10 套）仍主要是硬墙；`子进程与解释器 flag`（166 块 / 7 套）是非硬墙的下一个候选；
+本次普查时最大的非硬墙可修簇是 `信号自投递与中断`（243 块 / 3 套），切片 45 已落地：
+`test_unittest` 的 218 个 TestBreak 错误清零（223E→5E），`test_threadsignals` 从
+600s 无汇总变为 5s 完成；signal 簇降到 **25 块 / 3 套**。残余 1F 需要跨线程
+eval-breaker 投递，已在该簇说明里具名。
 
 ## 3. 逐簇清单
 
@@ -97,14 +101,6 @@
 - `test.test_threading_local` — FAILED，ran=22，F/E/S=1/1/2，块=2；主签名：`TypeError: attribute name must be string, not 'NameCompareTrue'`
 - `test.test_unparse` — FAILED，ran=79，F/E/S=3/0/0，块=3；主签名：`AssertionError: First list contains 1 additional elements.`
 - `test.test_yield_from` — FAILED，ran=43，F/E/S=0/1/0，块=1；主签名：`Test subiterator with a broken getattr implementation`
-
-### 信号自投递与中断（3 套 / 243 块）
-
-`os.kill(pid, sig)` 只支持 0/SIGTERM/SIGKILL，向本进程投递其它信号会抛 `NotImplementedError`。运行时其实已有 Python 处理器表（`_signal.raise_signal` 在用），缺的是把“发给自己的信号”接到该表；`test_unittest` 的 218 个 TestBreak 错误和 `test_threadsignals` 的挂起都来自这里。
-
-- `test.test_signal` — FAILED，ran=57，F/E/S=3/0/38，块=4；主签名：`E`
-- `test.test_threadsignals` — timeout，600s 内未打印汇总；主签名：`NotImplementedError: os.kill() can deliver only signal 0, SIGTERM (15) and SIGKILL (9): the JVM has no arbi...`
-- `test.test_unittest` — FAILED，ran=952，F/E/S=16/223/4，块=239；主签名：`NotImplementedError: os.kill() can deliver only signal 0, SIGTERM (15) and SIGKILL (9): the JVM has no arbi...`
 
 ### 引用计数/弱引用/确定性终结（10 套 / 168 块）
 
@@ -287,6 +283,14 @@ locale coercion、`time.clock_settime`、`strptime` 的格式与异常差异。
 - `test.test_tuple` — FAILED，ran=39，F/E/S=1/0/1，块=1；主签名：`AssertionError: False is not true`
 - `test.test_userlist` — FAILED，ran=54，F/E/S=1/0/1，块=1；主签名：`AssertionError: False is not true`
 
+### 信号自投递与中断（3 套 / 25 块）
+
+`os.kill(pid, sig)` 原先只支持 0/SIGTERM/SIGKILL，向本进程投递其它信号会抛 `NotImplementedError`。切片 45 已把“发给自己的信号”接到 `_signal` 已有的处理器表；`test_unittest` 的 218 个 TestBreak 错误清零，`test_threadsignals` 从 600s 挂起变为 5s 完成。余下 `test_threadsignals` 1F 是 `signal_blackboard[...]["tripped_by"]`期望主线程、而同步投递在调用线程执行；需要跨线程 eval-breaker 投递，具名保留。
+
+- `test.test_signal` — FAILED，ran=57，F/E/S=2/0/38，块=3；主签名：`E`
+- `test.test_threadsignals` — FAILED，ran=6，F/E/S=1/0/2，块=1；主签名：`AssertionError: 5 != 1`
+- `test.test_unittest` — FAILED，ran=952，F/E/S=16/5/4，块=21；主签名：`AssertionError: RuntimeWarning not triggered`
+
 ### pty/终端/调试与 REPL（5 套 / 24 块）
 
 pty 设备数量限制、`fcntl` 缺失，以及 `pdb`/`pydoc` 的 JVM 崩溃。
@@ -345,5 +349,4 @@ expat 实体/错误处理与 minidom 的 NodeList 拼接。
 | `test.test_math` | timeout | 600.2 | .................................................................................... |
 | `test.test_pdb` | crash | 117.4 | 	at org.python.core.Slots.call(Slots.java:852) |
 | `test.test_pydoc` | crash | 5.3 | 	at org.python.util.jy3.main(jy3.java:164) |
-| `test.test_threadsignals` | timeout | 600.0 | NotImplementedError: os.kill() can deliver only signal 0, SIGTERM (15) and SIGKILL (9): the JVM has no arbitrary signal delivery, so signal  |
 | `test.test_zipimport` | crash | 26.2 | 	at org.python.core.Interpreter.run(Interpreter.java:136) |

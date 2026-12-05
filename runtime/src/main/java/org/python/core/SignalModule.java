@@ -38,6 +38,15 @@ final class SignalModule {
     private static final int NSIG = 32;
 
     /**
+     * The handler installed for each signal number, and the wakeup descriptor, for the runtime that
+     * built this module. Signals never arrive from the operating system, but a program can still ask
+     * the interpreter to raise one for itself ({@code os.kill(os.getpid(), sig)},
+     * {@code signal.raise_signal}), and that call runs the handler recorded here.
+     */
+    private static PyDict handlers;
+    private static int wakeupFd = -1;
+
+    /**
      * macOS's signal numbers, one per name.
      *
      * <p>{@code signal.py} builds {@code signal.Signals} out of every upper-case name this module
@@ -99,7 +108,7 @@ final class SignalModule {
         }));
 
         // One table for this module: keyed by signal number, holding the handler last installed.
-        PyDict handlers = PyDict.empty();
+        handlers = PyDict.empty();
         PyObject defaultIntHandler =
                 new PyNativeFunction("default_int_handler", SignalModule::defaultIntHandler);
         module.set("default_int_handler", defaultIntHandler);
@@ -122,7 +131,7 @@ final class SignalModule {
         // The descriptor a signal handler writes a byte to. A handler this runtime raises through
         // `raise_signal` writes the signal number there, which is the observable part of the reference's
         // wakeup protocol; nothing arrives from the operating system to write on its own.
-        int[] wakeupFd = {-1};
+        wakeupFd = -1;
         module.set("set_wakeup_fd", new PyNativeFunction("set_wakeup_fd", (args, kwNames) -> {
                     int positional = Arguments.positional(args, kwNames);
                     if (positional == 2) {
@@ -159,35 +168,13 @@ final class SignalModule {
                                     "the fd %d must be in non-blocking mode", number);
                         }
                     }
-                    int previous = wakeupFd[0];
-                    wakeupFd[0] = number;
+                    int previous = wakeupFd;
+                    wakeupFd = number;
                     return PyInt.of(previous);
                 }));
         module.set("raise_signal", PyNativeFunction.positional("raise_signal", args -> {
             Arguments.exactlyOne("raise_signal", args, null);
-            int number = signalNumber("raise_signal", args[0]);
-            PyObject handler = handlers.get(PyInt.of(number));
-            if (handler == null) {
-                handler = PyInt.of(SIG_DFL);
-            }
-            if (handler instanceof PyInt sentinel && sentinel.getValue().intValue() == SIG_IGN) {
-                return PyNone.INSTANCE;
-            }
-            if (Slots.isCallable(handler)) {
-                Slots.call(handler, new PyObject[] {PyInt.of(number), PyNone.INSTANCE}, null);
-            } else if (number == SIGINT) {
-                throw PyRaise.raise(ExceptionTypes.KEYBOARD_INTERRUPT);
-            } else {
-                throw PyRaise.of(PyOSError.create(
-                        ExceptionTypes.OS_ERROR,
-                        new PyObject[] {
-                            PyInt.of(22), PyStr.of("Invalid argument"), PyNone.INSTANCE
-                        }));
-            }
-            if (wakeupFd[0] != -1) {
-                writeWakeup(wakeupFd[0], number);
-            }
-            return PyNone.INSTANCE;
+            return raiseSignal(signalNumber("raise_signal", args[0]));
         }));
         module.set("strsignal", PyNativeFunction.positional("strsignal", args -> {
             Arguments.exactlyOne("strsignal", args, null);
@@ -195,6 +182,40 @@ final class SignalModule {
             return PyStr.of(DESCRIPTIONS[number] + ": " + number);
         }));
         return module;
+    }
+
+    /**
+     * Raise {@code number} in the calling thread, running the handler the program installed.
+     *
+     * <p>This is the shared half of {@code signal.raise_signal} and {@code os.kill(os.getpid(), sig)}.
+     * The operating system never delivered the signal in either case; running the recorded handler
+     * here is the observable part of the reference's protocol (the reference queues the number and
+     * services it at the next eval checkpoint, so a handler that raises is seen by the very next
+     * bytecode either way).
+     */
+    static PyObject raiseSignal(int number) {
+        PyObject handler = handlers == null ? null : handlers.get(PyInt.of(number));
+        if (handler == null) {
+            handler = PyInt.of(SIG_DFL);
+        }
+        if (handler instanceof PyInt sentinel && sentinel.getValue().intValue() == SIG_IGN) {
+            return PyNone.INSTANCE;
+        }
+        if (Slots.isCallable(handler)) {
+            Slots.call(handler, new PyObject[] {PyInt.of(number), PyNone.INSTANCE}, null);
+        } else if (number == SIGINT) {
+            throw PyRaise.raise(ExceptionTypes.KEYBOARD_INTERRUPT);
+        } else {
+            throw PyRaise.of(PyOSError.create(
+                    ExceptionTypes.OS_ERROR,
+                    new PyObject[] {
+                        PyInt.of(22), PyStr.of("Invalid argument"), PyNone.INSTANCE
+                    }));
+        }
+        if (wakeupFd != -1) {
+            writeWakeup(wakeupFd, number);
+        }
+        return PyNone.INSTANCE;
     }
 
     /** Write the delivered number to the wakeup descriptor; a broken descriptor is ignored. */

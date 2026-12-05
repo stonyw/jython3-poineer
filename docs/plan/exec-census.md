@@ -9,8 +9,10 @@
 > `no-summary` 为无汇总且无 Java 终止标记。测试线程自己的 Python traceback 不计 crash。
 > 计数取每份输出的最后一条 `Ran ... / OK|FAILED`（父进程汇总），避免被子进程捕获的
 > “Ran 1 test”覆盖。timeout/crash 另以 1200/600/300s 串行复跑，结果并入本表。
+> 切片 45 后，`test_unittest`/`test_threadsignals`/`test_signal` 用安装后的运行时
+> 复跑，表内为复跑值；其余仍是本次普查基线。
 >
-> **370 套：OK 215 / FAILED 150 / timeout 2 / crash 3 / no-summary 0。**
+> **370 套：OK 215 / FAILED 151 / timeout 1 / crash 3 / no-summary 0。**
 > 导入级：ok 370 / err 63（err 为缺 C 模块、平台专属或模块自身 skip 条件，见
 > [regrtest-ledger.md](regrtest-ledger.md)，不构成执行级结论）。
 > 非 OK 的 155 套逐套归簇见 [failure-clusters.md](failure-clusters.md)，两份文件的合计一致。
@@ -283,7 +285,7 @@
 | 261 | `test.test_shelve` | OK | 182 | 0 | 0 | 0 | 3.1 |
 | 262 | `test.test_shlex` | OK | 45 | 0 | 0 | 0 | 4.4 |
 | 263 | `test.test_shutil` | FAILED | 225 | 0 | 8 | 81 | 5.2 |
-| 264 | `test.test_signal` | FAILED | 57 | 3 | 0 | 38 | 8.1 |
+| 264 | `test.test_signal` | FAILED | 57 | 2 | 0 | 38 | 6.1 |
 | 265 | `test.test_site` | FAILED | 43 | 6 | 0 | 4 | 27.5 |
 | 266 | `test.test_slice` | OK | 11 | 0 | 0 | 0 | 2.3 |
 | 267 | `test.test_smtplib` | OK | 85 | 0 | 0 | 0 | 4.1 |
@@ -324,7 +326,7 @@
 | 302 | `test.test_threadedtempfile` | OK | 1 | 0 | 0 | 1 | 2.6 |
 | 303 | `test.test_threading` | FAILED | 230 | 15 | 11 | 26 | 68.8 |
 | 304 | `test.test_threading_local` | FAILED | 22 | 1 | 1 | 2 | 3.5 |
-| 305 | `test.test_threadsignals` | timeout | 0 | 0 | 0 | 0 | 600.0 |
+| 305 | `test.test_threadsignals` | FAILED | 6 | 1 | 0 | 2 | 5.1 |
 | 306 | `test.test_time` | FAILED | 64 | 2 | 0 | 16 | 5.8 |
 | 307 | `test.test_timeit` | OK | 41 | 0 | 0 | 0 | 2.4 |
 | 308 | `test.test_timeout` | OK | 14 | 0 | 0 | 1 | 10.8 |
@@ -349,7 +351,7 @@
 | 327 | `test.test_unicode_file_functions` | OK | 30 | 0 | 0 | 10 | 2.7 |
 | 328 | `test.test_unicode_identifiers` | OK | 3 | 0 | 0 | 0 | 2.2 |
 | 329 | `test.test_unicodedata` | FAILED | 61 | 4 | 18 | 0 | 60.8 |
-| 330 | `test.test_unittest` | FAILED | 952 | 16 | 223 | 4 | 30.1 |
+| 330 | `test.test_unittest` | FAILED | 952 | 16 | 5 | 4 | 22.3 |
 | 331 | `test.test_univnewlines` | OK | 34 | 0 | 0 | 0 | 2.1 |
 | 332 | `test.test_unpack` | OK | 2 | 0 | 0 | 0 | 2.3 |
 | 333 | `test.test_unpack_ex` | OK | 1 | 0 | 0 | 0 | 2.4 |
@@ -397,7 +399,6 @@
 |---|---|---|
 | `test.test_datetime` | FAILED | 783.1 |
 | `test.test_math` | timeout | 600.2 |
-| `test.test_threadsignals` | timeout | 600.0 |
 | `test.test_unparse` | FAILED | 250.6 |
 | `test.test_asyncio` | FAILED | 240.8 |
 | `test.test_statistics` | OK | 234.9 |
@@ -410,6 +411,7 @@
 | `test.test_traceback` | FAILED | 95.6 |
 | `test.test_tokenize` | OK | 91.1 |
 | `test.test_posixpath` | OK | 90.9 |
+| `test.test_support` | FAILED | 89.3 |
 
 ## 3. 非 OK 归因
 
