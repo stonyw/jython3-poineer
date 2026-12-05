@@ -3,7 +3,7 @@
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
 > 执行级 370 套：OK 219 / FAILED 147 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 151 套 = 下面 27 个簇之和；失败块合计 2091（timeout/crash 无块，计 0）。**
+> **非 OK 151 套 = 下面 27 个簇之和；失败块合计 2074（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
@@ -16,7 +16,7 @@
 | 4 | async/await 语义 | 4 | 133 | 81 | 52 | FAILED×4 |
 | 5 | pickle 协议与宿主对象序列化 | 6 | 101 | 70 | 31 | FAILED×6 |
 | 6 | I/O 与 buffer 协议 | 5 | 75 | 49 | 26 | FAILED×5 |
-| 7 | socket/TLS/网络 | 4 | 80 | 51 | 29 | FAILED×4 |
+| 7 | socket/TLS/网络 | 4 | 63 | 36 | 27 | FAILED×4 |
 | 8 | `sys`/`platform` 与构建元数据 | 7 | 61 | 50 | 11 | FAILED×7 |
 | 9 | 子进程与解释器 flag | 5 | 27 | 22 | 5 | FAILED×5 |
 | 10 | 行号/trace 事件/位置元数据 | 6 | 49 | 35 | 14 | FAILED×6 |
@@ -37,7 +37,7 @@
 | 25 | XML 解析（pyexpat/minidom） | 2 | 16 | 13 | 3 | FAILED×2 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 3 | 3 | 0 | FAILED×1 |
-| | **合计** | **151** | **2091** | **1201** | **889** | |
+| | **合计** | **151** | **2074** | **1186** | **887** | |
 
 ## 2. 体量与选取
 
@@ -189,8 +189,19 @@ C `exit(3)` 等价；`-u` 下四种写法（stdout/stderr × 文本/二进制）
 非正 `stacklevel` 平移为 1，正数不变。`support.ignore_deprecations_from()` 因此按被警告模块匹配
 过滤器，`test_support` 从 4 块清零、整套转 OK。
 
-按块数，下一个非硬墙候选是 `pickle 协议与宿主对象序列化`（101 块 / 6 套），其次是 `I/O 与 buffer 协议`（87 块 / 5 套）与
-`子进程与解释器 flag`（40 块 / 5 套）。
+切片 72 让 `_ssl` 的类型面按参考的静态 C 类型走：类型对象封存（写新属性报
+`TypeError: ... immutable type ...`），`_msg_callback` 只收可调用对象且不可删除，
+`_SSLSocket` 记录握手状态后 `session`/`cipher()`/`version()`/`getpeercert()` 在握手前
+按参考返回或报错，`_SSLObject` 发布 `owner`，`server_hostname` 的 NUL 与
+`get_channel_binding("tls-unique")` 的取值也对齐。`test_ssl` 53 → **41 块**
+（`test_ssl_types` ×6、`test_delete_sslobject_attributes`×2、`test_msg_callback`、
+`test_bad_server_hostname`、`test_getpeercert` 前半段与 `test_bio_handshake` 转 ok），
+socket/TLS 簇 80 → **63 块 / 4 套**；同片顺带挡掉了一处 JSSE 在非阻塞通道上隐式握手
+触发的进程级崩溃。余下的会话恢复/SNI 回调/逐消息 hook/tls-unique 具名到
+[hard-walls-and-deviations.md](hard-walls-and-deviations.md) §3.25。
+
+按块数，下一个非硬墙候选是 `pickle 协议与宿主对象序列化`（101 块 / 6 套），其次是
+`I/O 与 buffer 协议`（75 块 / 5 套）与 `sys`/`platform` 与构建元数据（61 块 / 7 套）。
 
 ## 3. 逐簇清单
 
@@ -289,14 +300,14 @@ buffer 协议写穿语义（`array.array` 仍是只读目标）、`sys.exc_info(
 - `test.test_mmap` — FAILED，ran=53，F/E/S=0/2/11，块=2；主签名：`OverflowError: mmap length is too large`
 - `test.test_struct` — FAILED，ran=44，F/E/S=3/2/2，块=5；主签名：`TypeError: object.__new__(_struct.Struct) is not safe, use _struct.Struct.__new__()`
 
-### socket/TLS/网络（4 套 / 80 块）
+### socket/TLS/网络（4 套 / 63 块）
 
 TLS 的警告/异常类型、socket 的 pid/fd 行为、`os.geteuid` 等平台接口缺失。
 
 - `test.test_httpservers` — FAILED，ran=93，F/E/S=0/1/4，块=1；主签名：`AttributeError: module 'os' has no attribute 'geteuid'. Did you mean: 'getpid'?`
 - `test.test_socket` — FAILED，ran=749，F/E/S=7/12/505，块=19；主签名：`ConnectionError: Unexpected peer connection`
 - `test.test_socketserver` — FAILED，ran=27，F/E/S=0/2/7，块=2；主签名：`OSError: [Errno 47] Protocol family not supported`
-- `test.test_ssl` — FAILED，ran=207，F/E/S=44/14/32，块=58；主签名：`AssertionError: TypeError not raised`
+- `test.test_ssl` — FAILED，ran=203，F/E/S=29/12/30，块=41；主签名：`AssertionError: <Options.OP_NO_SSLv2: 0> != <Options.OP_LEGACY_SERVER_CONNECT: 4>`（切片 72 前为 58 块；余项是会话恢复、SNI 回调、逐消息 hook、证书库/AIA、版本与 options 常量）
 
 ### `sys`/`platform` 与构建元数据（7 套 / 61 块）
 

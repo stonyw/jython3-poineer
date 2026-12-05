@@ -686,3 +686,25 @@ M6-j 把 M2 的三条残差按「先补能直接观察到的面」收口，每�
   整体工程，不在应用层可修。
 - **另一处**：`test_modulefinder.test_bytecode` 的 `marshal.loads(data[16:])` 读的是 CPython
   code object；本运行时的缓存载荷是前端自己的形式（§12 的 CPython `.pyc` 硬墙），故仍失败。
+### 3.25 M6-r 切片 72：`_ssl` 静态类型收口后的余项（2026-12-05）
+
+切片 72 把 `_ssl` 的类型对象、成员描述符与握手前状态对齐后，`test_ssl` 的余项按机制具名：
+
+- **会话恢复**——参考的 `SSLSocket.session = SSLSession` 让下一次握手按给定 session 恢复
+  （`session_reused` 为真、`session.id` 不变）；JSSE 没有公开的 `setSession` 入口，会话缓存
+  只在同一个 `SSLContext` 内部自动复用。`test_session_handling` 已通过类型校验与
+  “握手后不可设”两条断言，停在恢复后的 id 比较；跨 context 的
+  `Session refers to a different SSLContext.` 也因此到不了。`test_session` 的
+  `session_stats` 计数同属这一面（JSSE 不暴露 accept/hits）。
+- **SNI 回调的上下文切换与告警映射**——参考在回调里把返回的 `SSLContext` 用于本连接，
+  回调抛异常时以 `TLSV1_ALERT_INTERNAL_ERROR`/`TLSV1_ALERT_ACCESS_DENIED` 中止握手；
+  JSSE 只有 `SNIMatcher`，能读到名字但换不了连接上下文，握手失败也只会落成
+  `CERTIFICATE_VERIFY_FAILED` 一类通用原因。`test_sni_callback*` 8 块全部落在此处。
+- **逐消息 `_msg_callback`**——参考在 OpenSSL 的 record 层按每条握手/告警消息回调；
+  JSSE 没有等价的逐记录钩子，属性本身（类型、可删除性）已按参考工作，
+  `test_msg_callback_tls12` 的“收到 SERVER_KEY_EXCHANGE”仍无法满足。
+- **tls-unique**——`get_channel_binding("tls-unique")` 需要首个 Finished 报文；
+  JSSE 不暴露该字节串，未握手与已握手统一返回 `None`。`tls-server-end-point` 可用。
+- 其余（证书库/AIA、默认 options、`PROTOCOL_TLSv1*` 常量、`OPENSSL_VERSION_NUMBER`）
+  是独立的 X.509/常量面，未在本片处理，按块留在 [failure-clusters.md](failure-clusters.md)
+  的 socket/TLS 簇里。

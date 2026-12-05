@@ -148,12 +148,42 @@ ENCODING_PEM = 1
 ENCODING_DER = 2
 
 
+# --- static types --------------------------------------------------------------------------
+#
+# The reference's `_ssl` classes are static C types: their type objects do not accept new
+# attributes. A Python class normally does, so a metaclass stands in for that. The sealed set is
+# marked after every class body has run (see the bottom of this file); a subclass such as
+# `ssl.SSLContext` is a heap type in the reference too and stays writable.
+#
+# `__module__` remains writable on a C type, and the exception classes below are restamped with
+# the name `ssl` just after their bodies.
+
+_MUTABLE_TYPE_ATTRS = ("__module__", "__doc__", "__qualname__")
+
+
+class _ImmutableType(type):
+
+    def __setattr__(cls, name, value):
+        if name in _MUTABLE_TYPE_ATTRS or not cls.__dict__.get("_sealed_type"):
+            type.__setattr__(cls, name, value)
+            return
+        raise TypeError("cannot set %r attribute of immutable type %r"
+                        % (name, cls.__name__))
+
+    def __delattr__(cls, name):
+        if name in _MUTABLE_TYPE_ATTRS or not cls.__dict__.get("_sealed_type"):
+            type.__delattr__(cls, name)
+            return
+        raise TypeError("cannot delete %r attribute of immutable type %r"
+                        % (name, cls.__name__))
+
+
 # --- exceptions ----------------------------------------------------------------------------
 #
 # The reference creates these with the module name `ssl`, and ssl.py re-exports them under that
 # name, so the classes are stamped accordingly here.
 
-class SSLError(OSError):
+class SSLError(OSError, metaclass=_ImmutableType):
     # CPython's `_ssl` displays the message alone rather than OSError's "[Errno N] message",
     # because the errno of an SSL failure is an OpenSSL error code and not an operating system
     # one. The library/reason pair is not set here: the raising code fills it in, and a value
@@ -286,7 +316,7 @@ def get_default_verify_paths():
 # A real buffer, matching the reference's byte-for-byte: write appends, read drains from the
 # front, write_eof forbids further writes and sets eof.
 
-class MemoryBIO:
+class MemoryBIO(metaclass=_ImmutableType):
     __slots__ = ("_data", "_eof")
 
     def __init__(self):
@@ -326,7 +356,7 @@ class MemoryBIO:
 
 # --- certificates --------------------------------------------------------------------------
 
-class Certificate:
+class Certificate(metaclass=_ImmutableType):
     __slots__ = ("_der",)
 
     def __new__(cls, *args, **kwargs):
@@ -349,7 +379,7 @@ class Certificate:
         return _jy3_cert_info(self._der)
 
 
-class SSLSession:
+class SSLSession(metaclass=_ImmutableType):
     __slots__ = ("id", "time", "timeout", "ticket_lifetime_hint", "has_ticket")
 
     def __new__(cls, *args, **kwargs):
@@ -365,7 +395,34 @@ class SSLSession:
 
 # --- context -------------------------------------------------------------------------------
 
-class _SSLContext:
+class _CallbackMember:
+    """A C member descriptor: accepts only a callable (or None) and cannot be deleted."""
+
+    def __get__(self, obj, owner=None):
+        if obj is None:
+            return self
+        return obj._get("msg_callback")
+
+    def __set__(self, obj, value):
+        if value is not None and not callable(value):
+            raise TypeError("the msg callback must be a callable")
+        obj._set("msg_callback", value)
+
+    def __delete__(self, obj):
+        raise AttributeError("_msg_callback attribute cannot be deleted")
+
+
+def _check_server_hostname(hostname):
+    """Reject the one shape the reference's `es` conversion refuses with TypeError.
+
+    The empty string and a leading dot are ValueError, raised by ssl.py's idna step and the
+    handshake machinery; an embedded NUL only fails when the name is turned into a C string.
+    """
+    if hostname is not None and "\x00" in hostname:
+        raise TypeError("server_hostname cannot contain NUL bytes")
+
+
+class _SSLContext(metaclass=_ImmutableType):
     def __new__(cls, protocol):
         self = object.__new__(cls)
         self._id = _jy3_ctx_new(protocol)
@@ -507,13 +564,7 @@ class _SSLContext:
     def sni_callback(self, value):
         self._set("sni_callback", value)
 
-    @property
-    def _msg_callback(self):
-        return self._get("msg_callback")
-
-    @_msg_callback.setter
-    def _msg_callback(self, value):
-        self._set("msg_callback", value)
+    _msg_callback = _CallbackMember()
 
     def load_cert_chain(self, certfile, keyfile=None, password=None):
         _jy3_ctx_load_cert_chain(self._id, certfile, keyfile, password)
@@ -558,6 +609,7 @@ class _SSLContext:
         raise NotImplementedError("PSK is not supported by the JVM TLS stack")
 
     def _wrap_socket(self, sock, server_side, server_hostname, owner=None, session=None):
+        _check_server_hostname(server_hostname)
         sslid = _jy3_ctx_wrap_socket(self._id, sock, server_side, server_hostname)
         obj = object.__new__(_SSLSocket)
         obj._id = sslid
@@ -567,19 +619,21 @@ class _SSLContext:
         obj.server_hostname = server_hostname
         obj._closed = False
         obj._pending_session = session
+        obj._handshaked = False
         return obj
 
     def _wrap_bio(self, incoming, outgoing, server_side=False, server_hostname=None,
                   owner=None, session=None):
+        _check_server_hostname(server_hostname)
         return _SSLObject._create(self, incoming, outgoing, bool(server_side),
-                                  server_hostname, session)
+                                  server_hostname, session, owner)
 
 
 # --- socket wrapper ------------------------------------------------------------------------
 
-class _SSLSocket:
+class _SSLSocket(metaclass=_ImmutableType):
     __slots__ = ("_id", "_context", "_owner", "server_side", "server_hostname",
-                 "_closed", "_pending_session")
+                 "_closed", "_pending_session", "_handshaked")
 
     def __new__(cls, *args, **kwargs):
         raise TypeError("cannot create '_ssl._SSLSocket' instances")
@@ -599,6 +653,10 @@ class _SSLSocket:
 
     @property
     def session(self):
+        # JSSE hands out a placeholder session even before a handshake, so the state has to be
+        # tracked here: the reference reports no session until the handshake has completed.
+        if not self._handshaked:
+            return self._pending_session
         parts = _jy3_ssl_session(self._id)
         if parts is not None:
             return SSLSession._from_parts(parts)
@@ -606,6 +664,10 @@ class _SSLSocket:
 
     @session.setter
     def session(self, value):
+        if value is not None and not isinstance(value, SSLSession):
+            raise TypeError("Value is not a SSLSession.")
+        if self._handshaked:
+            raise ValueError("Cannot set session after handshake.")
         self._pending_session = value
         _jy3_ssl_set_session(self._id, value)
 
@@ -634,8 +696,11 @@ class _SSLSocket:
     def do_handshake(self):
         self._sync_timeout()
         _jy3_ssl_do_handshake(self._id)
+        self._handshaked = True
 
     def getpeercert(self, binary_form=False):
+        if not self._handshaked:
+            raise ValueError("handshake not done yet")
         return _jy3_ssl_getpeercert(self._id, bool(binary_form))
 
     def get_verified_chain(self):
@@ -650,6 +715,10 @@ class _SSLSocket:
         return _jy3_ssl_alpn(self._id)
 
     def cipher(self):
+        # JSSE's getSession() starts a handshake when none has run, which a non-blocking
+        # channel cannot do; the reference reports no cipher before the handshake.
+        if not self._handshaked:
+            return None
         return _jy3_ssl_cipher(self._id)
 
     def shared_ciphers(self):
@@ -668,6 +737,8 @@ class _SSLSocket:
         return owner
 
     def version(self):
+        if not self._handshaked:
+            return None
         return _jy3_ssl_version(self._id)
 
     def get_channel_binding(self, cb_type="tls-unique"):
@@ -686,13 +757,14 @@ class _SSLSocket:
 # it into `outgoing`. Nothing of that pair reaches the wire -- the caller still moves
 # `outgoing` to the peer and `incoming` back itself.
 
-class _SSLObject:
+class _SSLObject(metaclass=_ImmutableType):
 
     def __new__(cls, *args, **kwargs):
         raise TypeError("cannot create '_ssl._SSLObject' instances")
 
     @classmethod
-    def _create(cls, context, incoming, outgoing, server_side, server_hostname, session):
+    def _create(cls, context, incoming, outgoing, server_side, server_hostname, session,
+                owner=None):
         import socket as _net
         listener = _net.socket(_net.AF_INET, _net.SOCK_STREAM)
         try:
@@ -715,6 +787,7 @@ class _SSLObject:
 
         self = object.__new__(cls)
         self._net = _net
+        self._owner = owner
         self._incoming = incoming
         self._outgoing = outgoing
         self._peer = peer
@@ -1033,6 +1106,10 @@ class _SSLObject:
     # -- state, all of it the engine's ------------------------------------------------------
 
     @property
+    def owner(self):
+        return self._owner
+
+    @property
     def context(self):
         return self._ssl.context
 
@@ -1099,3 +1176,11 @@ class _SSLObject:
 def _test_decode_cert(path):
     """Parse the first certificate in a PEM file and return its dict, as the tests use it."""
     return _jy3_decode_cert(path)
+
+
+# Seal the static types now that every class body has run. `ssl.SSLContext` and the other
+# classes `ssl.py` derives from them are heap types and are deliberately left writable.
+for _sealed in (SSLError, MemoryBIO, Certificate, SSLSession,
+                _SSLContext, _SSLSocket, _SSLObject):
+    type.__setattr__(_sealed, "_sealed_type", True)
+del _sealed

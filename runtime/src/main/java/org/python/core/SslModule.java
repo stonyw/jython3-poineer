@@ -1375,7 +1375,9 @@ final class SslModule {
         Ssl ssl = object(args[0]);
         String type = args[1] instanceof PyNone ? "tls-unique" : text(args[1]);
         if (type.equals("tls-unique")) {
-            throw Slots.valueError("invalid channel binding type");
+            // JSSE does not expose the Finished message that tls-unique is defined as; an
+            // unconnected or connected socket both report "no value" rather than a fabricated one.
+            return PyNone.INSTANCE;
         }
         if (!type.equals("tls-server-end-point")) {
             throw Slots.valueError("invalid channel binding type");

@@ -8555,3 +8555,27 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `hard-walls-and-deviations.md` §3.24（无内联缓存的 `dis` 宽度、CPython marshal 载荷）。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 72（`_ssl` 静态类型协议，2026-12-05）：
+  - `_ImmutableType` 元类：`_ssl` 的 `SSLError`/`MemoryBIO`/`Certificate`/`SSLSession`/
+    `_SSLContext`/`_SSLSocket`/`_SSLObject` 在类体跑完后统一封存，类型对象上的新属性写入
+    报 `TypeError: ... immutable type ...`；`__module__`/`__doc__`/`__qualname__` 仍可写
+    （C 类型也允许），`ssl.py` 派生的 `SSLContext` 等堆类型保持可写。
+  - `_msg_callback` 换成成员描述符：只接受可调用对象或 `None`，失败不改旧值，
+    `__delete__` 报 `AttributeError: ... cannot be deleted`。
+  - `_SSLSocket` 增加 `_handshaked`：握手前 `session` 返回挂起值、`cipher()`/`version()`
+    返回 `None`、`getpeercert()` 报 `ValueError: handshake not done yet`；会话 setter 先按
+    `SSLSession` 校验（`Value is not a SSLSession.`），握手后报
+    `Cannot set session after handshake.`。这块还顺带挡掉 JSSE `getSession()` 在非阻塞
+    通道上隐式握手导致的 `IllegalBlockingModeException` 进程级崩溃。
+  - `_SSLObject` 记住 `ssl.py` 传入的 `owner` 并发布 `owner` 属性；`server_hostname` 含
+    NUL 时在 `_wrap_socket`/`_wrap_bio` 报 `TypeError`；`get_channel_binding("tls-unique")`
+    在未握手/已握手都返回 `None`（JSSE 不暴露 Finished 报文）。
+  - 度量：`test_ssl` 53 → **41 块**（ran=203，F/E/S=29/12/30）。转 ok 的 12 块：
+    `test_ssl_types`×6、`test_delete_sslobject_attributes`×2、`test_msg_callback`、
+    `test_bad_server_hostname`、`test_getpeercert`（前半段）、`test_bio_handshake`；
+    `test_tls_unique_channel_binding` 由 error 降为 fail（同块）。
+  - 台账：非 OK 仍 **151 套**（OK 219 / FAILED 147），总失败块 2091 → **2074**；
+    socket/TLS/网络簇 80 → **63 块 / 4 套**。余项具名到
+    `hard-walls-and-deviations.md` §3.25（会话恢复、SNI 回调、逐消息 hook、tls-unique）。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

@@ -23,13 +23,14 @@
 > 切片 62 后按交互式源码登记、切片 63 后按顶层诊断源码与 NUL/转义位置、切片 64 后按
 > `warnings.warn` 的 `stacklevel=0`、切片 65 后按可重入 `detach`、切片 66 后按 IOBase
 > 迭代与 `os.readinto`、切片 67 后按注册文本 codec、切片 68 后按审计 hook 管理、切片 69
-> 后按模块审计事件、切片 71 后按导入缓存失效、pyc 头检查与 UTF-7 源码再复跑，表内为复跑值。
+> 后按模块审计事件、切片 71 后按导入缓存失效、pyc 头检查与 UTF-7 源码、切片 72 后按 `_ssl`
+> 静态类型协议再复跑，表内为复跑值。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 219 / FAILED 147 / timeout 1 / crash 3 / no-summary 0。**
 > 导入级：ok 370 / err 63（err 为缺 C 模块、平台专属或模块自身 skip 条件，见
 > [regrtest-ledger.md](regrtest-ledger.md)，不构成执行级结论）。
-> 非 OK 的 152 套逐套归簇见 [failure-clusters.md](failure-clusters.md)，两份文件的合计一致。
+> 非 OK 的 151 套逐套归簇见 [failure-clusters.md](failure-clusters.md)，两份文件的合计一致。
 > 原始数据（构建产物，不入库）：`build/scratch/census/import.jsonl`、`exec_final.jsonl`（由 `exec.jsonl` + 复跑合并）、`logs/`。
 
 ## 1. 全量执行结果
@@ -308,7 +309,7 @@
 | 270 | `test.test_socketserver` | FAILED | 27 | 0 | 2 | 7 | 2.2 |
 | 271 | `test.test_sort` | FAILED | 21 | 1 | 0 | 0 | 3.1 |
 | 272 | `test.test_source_encoding` | OK | 94 | 0 | 0 | 1 | 48.5 |
-| 273 | `test.test_ssl` | FAILED | 207 | 44 | 14 | 32 | 41.7 |
+| 273 | `test.test_ssl` | FAILED | 203 | 29 | 12 | 30 | 41.0 |
 | 274 | `test.test_stat` | OK | 22 | 0 | 0 | 2 | 2.2 |
 | 275 | `test.test_statistics` | OK | 400 | 0 | 0 | 0 | 234.9 |
 | 276 | `test.test_str` | FAILED | 139 | 7 | 2 | 7 | 20.6 |
