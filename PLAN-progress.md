@@ -8146,3 +8146,20 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     第 2 条只登记，不再追。
   - 门禁：`:runtime:test`、`:front-native314:test`、`:embedding:test` 全绿（同上，需以干净 `HOME` 运行）。
 
+- M6-r 切片 43（第 3 簇：codec 错误回调的 buffer 与 `surrogatepass` 语义，2026-12-05）：
+  - `UnicodeDecodeError` 按参考 `UnicodeDecodeError_init` 接收任意 buffer：`bytes` 原样保留，
+    其余（`bytearray`/`memoryview`/`array`/`mmap`/`__buffer__`）经 `PyMemoryView.bufferIfAny`
+    复制成新的 `bytes` 再存入 `object`，非 buffer 仍报 `a bytes-like object is required`。
+  - `surrogatepass` 的编码侧按 `_PyCodec_SurrogatePassUnicodeEncodeError` 改正：run 里只要有一个
+    非代理字符就返回 null、由调用方重抛原异常，不再把普通字符写成码元；名称读取改用参考
+    `get_standard_encoding_impl` 的严格规则——只认 utf-8/16/32（可带 `-`/`_` 与 `le`/`be`），
+    `utf-16-` 这类尾随分隔符视为未知（编码查找本身仍宽容）；无显式端序按宿主顺序取 LE/BE。
+    解码侧走同一名称读取，不再接受 `utf-16-`。
+  - 度量：`test_codeccallbacks` 44 例 15F/23E → **5F/6E**（38 块 → 11）。
+  - 余 11 块具名：5 个 `str='\U000103ff'` 的代理对往返与 2 个 `backslashreplace`/`namereplace`
+    同源（Java `String` 把 `\ud800\udfff` 合成一个码点，与参考逐码点视图不可区分，UCS-2 硬墙）；
+    `replace`/`xmlcharrefreplace` 各 1 个 `BadObject*Error` 字段校验；1 个
+    `test_mutating_decode_handler_unicode_escape`；1 个 `unicodedata.name` 缺失（第 23 簇）。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 仅 `StdlibDistributionTest`
+    因家目录 user-site 失败，`HOME=/tmp/jy3-home --no-daemon` 下通过（与切片 40/41 同一基线问题）。
+

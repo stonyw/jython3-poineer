@@ -860,22 +860,67 @@ final class Encoder {
      * for; {@code utf-16} does write one, which is why the code units here carry none.
      */
     static PyBytes surrogateUnits(String text, String encoding) {
-        String name;
-        Codec codec;
-        try {
-            name = codec(encoding);
-            codec = codecOf(encoding);
-        } catch (PyRaise unknown) {
+        String name = standardSurrogateEncoding(encoding);
+        if (name == null) {
             return null;
         }
-        if (name.equals("utf_8_sig") || !codec.carriesSurrogates()) {
-            return null;
-        }
+        Codec codec = codecOf(name);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         for (int codePoint : text.codePoints().toArray()) {
+            if (!isSurrogate(codePoint)) {
+                // `_PyCodec_SurrogatePassUnicodeEncodeError` re-raises the original error as soon as
+                // one character of the run is not a surrogate; it never writes the run.
+                return null;
+            }
             codec.write(out, codePoint);
         }
         return PyBytes.wrap(out.toByteArray());
+    }
+
+    /**
+     * {@code get_standard_encoding_impl}: the utf codecs {@code surrogatepass} understands, or null
+     * where the reference's own name reader gives {@code ENC_UNKNOWN}.
+     *
+     * <p>This is stricter than {@link #codec(String)}: a trailing separator such as {@code utf-16-}
+     * is unknown to the handler even though codec lookup forgives it, which is what makes the handler
+     * re-raise the original exception.
+     */
+    private static String standardSurrogateEncoding(String encoding) {
+        String name = encoding.toLowerCase(java.util.Locale.ROOT);
+        if (!name.startsWith("utf")) {
+            return null;
+        }
+        int at = 3;
+        if (at < name.length() && (name.charAt(at) == '-' || name.charAt(at) == '_')) {
+            at++;
+        }
+        if (name.startsWith("8", at)) {
+            return name.length() == at + 1 ? "utf_8" : null;
+        }
+        String width;
+        if (name.startsWith("16", at)) {
+            width = "16";
+        } else if (name.startsWith("32", at)) {
+            width = "32";
+        } else {
+            return null;
+        }
+        int end = at + 2;
+        if (end == name.length()) {
+            // Unqualified means native order, exactly as `get_standard_encoding_impl` picks it.
+            boolean big = java.nio.ByteOrder.nativeOrder() == java.nio.ByteOrder.BIG_ENDIAN;
+            return "utf_" + width + (big ? "_be" : "_le");
+        }
+        if (name.charAt(end) == '-' || name.charAt(end) == '_') {
+            end++;
+        }
+        if (name.startsWith("le", end) && end + 2 == name.length()) {
+            return "utf_" + width + "_le";
+        }
+        if (name.startsWith("be", end) && end + 2 == name.length()) {
+            return "utf_" + width + "_be";
+        }
+        return null;
     }
 
     /**
@@ -887,16 +932,14 @@ final class Encoder {
      * the way their decoders are.
      */
     static PyStr surrogateCharacter(byte[] data, String encoding, long start, long end) {
-        String name;
-        try {
-            name = codec(encoding);
-        } catch (PyRaise unknown) {
+        String name = standardSurrogateEncoding(encoding);
+        if (name == null) {
             return null;
         }
         int width = switch (name) {
             case "utf_8" -> 3;
-            case "utf_16", "utf_16_le", "utf_16_be" -> 2;
-            case "utf_32", "utf_32_le", "utf_32_be" -> 4;
+            case "utf_16_le", "utf_16_be" -> 2;
+            case "utf_32_le", "utf_32_be" -> 4;
             default -> 0;
         };
         if (width == 0 || end - start != width) {

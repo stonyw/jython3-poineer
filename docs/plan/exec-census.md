@@ -398,7 +398,7 @@
 | 42 | `test.test_cmd_line_script` | FAILED | 49 | 27 | 0 | 0 |
 | 43 | `test.test_code` | FAILED | 37 | 10 | 143 | 5 |
 | 44 | `test.test_code_module` | OK | 18 | 0 | 0 | 0 |
-| 45 | `test.test_codeccallbacks` | FAILED | 44 | 16 | 23 | 0 |
+| 45 | `test.test_codeccallbacks` | FAILED | 44 | 5 | 6 | 0 |
 | 46 | `test.test_codecencodings_cn` | OK | 76 | 0 | 0 | 2 |
 | 47 | `test.test_codecencodings_hk` | OK | 19 | 0 | 0 | 0 |
 | 48 | `test.test_codecencodings_iso2022` | OK | 95 | 0 | 0 | 1 |

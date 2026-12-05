@@ -7387,6 +7387,12 @@ final class TypeDict {
         if (object instanceof PyBytes) {
             return object;
         }
+        byte[] buffered = PyMemoryView.bufferIfAny(object);
+        if (buffered != null) {
+            // `UnicodeDecodeError_init` copies any other buffer into a fresh bytes, so a bytearray
+            // argument is kept as the bytes it exported rather than refused.
+            return PyBytes.wrap(buffered);
+        }
         throw Slots.typeError(
                 "a bytes-like object is required, not '%s'", object.getType().name());
     }
