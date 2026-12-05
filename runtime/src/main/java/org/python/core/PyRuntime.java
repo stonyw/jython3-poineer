@@ -3513,11 +3513,48 @@ public final class PyRuntime {
             throw Slots.runtimeError("lost sys.stdout");
         }
         // `PyFile_WriteObject(o, outf, 0)` writes the repr — quoted, for a string — and the newline that
-        // follows it is a second, separate call with the one character printed raw.
-        write(stream, value.repr());
+        // follows it is a second, separate call with the one character printed raw. A repr the stream's own
+        // encoding and handler refuse is not a failed display: the reference clears that error and writes
+        // the same repr through `backslashreplace`, so an ASCII terminal still shows `\xe9` for `é`.
+        try {
+            write(stream, value.repr());
+        } catch (PyRaise refusal) {
+            if (!refusal.value().exceptionType().matches(ExceptionTypes.UNICODE_ENCODE_ERROR)) {
+                throw refusal;
+            }
+            displayhookUnencodable(stream, value);
+        }
         write(stream, "\n");
         Slots.setAttr(builtins, "_", value);
         return PyNone.INSTANCE;
+    }
+
+    /**
+     * {@code sys_displayhook_unencodable} (Python/sysmodule.c:684): the repr again, encoded under the
+     * stream's own {@code encoding} with {@code backslashreplace}.
+     *
+     * <p>The reference prefers the stream's binary layer: the escaped octets are already what the terminal
+     * should receive, so they go to {@code buffer.write} when that row exists. A stream with no buffer
+     * re-decodes the octets strictly and writes the resulting text through its own {@code write}.
+     */
+    private static void displayhookUnencodable(PyObject stream, PyObject value) {
+        PyObject spelling = Slots.getAttr(stream, "encoding");
+        String encoding = spelling instanceof PyStr name ? name.getValue() : Slots.str(spelling);
+        PyBytes encoded = Encoder.encode(Slots.repr(value), encoding, "backslashreplace");
+        PyObject buffer;
+        try {
+            buffer = Slots.getAttr(stream, "buffer");
+        } catch (PyRaise missing) {
+            if (!missing.value().exceptionType().matches(ExceptionTypes.ATTRIBUTE_ERROR)) {
+                throw missing;
+            }
+            buffer = null;
+        }
+        if (buffer != null) {
+            Slots.call(Slots.getAttr(buffer, "write"), new PyObject[] {encoded}, null);
+            return;
+        }
+        write(stream, Decoder.decode(encoded.getValue(), encoding, "strict"));
     }
 
     /** One {@code sys.stdout.write} of a line of text, reached through the stream's own member. */

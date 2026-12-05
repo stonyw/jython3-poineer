@@ -8399,3 +8399,15 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     failure-clusters 153 套归 27 簇。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 60（标准流 codec 与 displayhook 回退，2026-12-05）：
+  - 标准流的两个构造函数在设置 `encoding` 的同时经 `codecOrRefuse` 解析 `codec`；此前
+    `PYTHONIOENCODING=ascii` 只改了名字、写入循环仍读默认 `utf_8`，于是非 ASCII 字符照样
+    写成 UTF-8。
+  - `sys.displayhook` 补上参考实现的 `UnicodeEncodeError` 回退：repr 在流的
+    encoding/errors 下写不出去时清掉该错误，按同一 encoding + `backslashreplace` 重新
+    编码；流有 `buffer` 时把八位组写到该二进制层，否则严格解码后按文本重写。
+  - 度量：`test_displayhook_unencodable` 转 ok；`test_cmd_line` 18 → **17 块**
+    （ran=79，F/E/S=13/4/12）；subprocess 簇 61 → **60 块 / 6 套**。
+  - 台账：非 OK 仍 153 套，总失败块 2161 → **2160**；failure-clusters 153 套归 27 簇。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

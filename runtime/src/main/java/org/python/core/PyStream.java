@@ -342,6 +342,10 @@ public final class PyStream extends PyIterator {
         this.raw = null;
         if (encoding != null) {
             this.encoding = encoding;
+            // The codec travels with the name: `_io` resolves `encoding` once and the write loop reads the
+            // resolved codec, so a standard stream configured from the locale or `PYTHONIOENCODING` keeps
+            // writing UTF-8 until this row names the same codec.
+            this.codec = codecOrRefuse(encoding);
         }
         this.errors = errors;
         this.lineBuffered = autoFlush;
@@ -362,6 +366,7 @@ public final class PyStream extends PyIterator {
         this.raw = reading.fileDescriptor();
         if (encoding != null) {
             this.encoding = encoding;
+            this.codec = codecOrRefuse(encoding);
         }
         this.errors = errors;
         this.lineBuffered = false;
