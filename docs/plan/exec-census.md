@@ -21,7 +21,7 @@
 > `os._exit`、切片 58 后按 `-c` 去缩进与 `-i -m`、切片 59 后按 `-X cpu_count`、
 > 切片 60 后按标准流 encoding/codec 与 displayhook 回退、切片 61 后按目录/ZIP 与缓存入口、
 > 切片 62 后按交互式源码登记、切片 63 后按顶层诊断源码与 NUL/转义位置、切片 64 后按
-> `warnings.warn` 的 `stacklevel=0` 再复跑，表内为复跑值。
+> `warnings.warn` 的 `stacklevel=0`、切片 65 后按可重入 `detach` 再复跑，表内为复跑值。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 218 / FAILED 148 / timeout 1 / crash 3 / no-summary 0。**
@@ -195,7 +195,7 @@
 | 159 | `test.test_int` | OK | 52 | 0 | 0 | 5 | 13.2 |
 | 160 | `test.test_int_literal` | OK | 6 | 0 | 0 | 0 | 1.5 |
 | 161 | `test.test_interpreters` | OK | 5 | 0 | 0 | 5 | 1.9 |
-| 162 | `test.test_io` | FAILED | 675 | 41 | 24 | 20 | 65.8 |
+| 162 | `test.test_io` | FAILED | 671 | 39 | 21 | 20 | 55.9 |
 | 163 | `test.test_ipaddress` | OK | 211 | 0 | 0 | 0 | 2.7 |
 | 164 | `test.test_isinstance` | FAILED | 23 | 0 | 12 | 4 | 1.8 |
 | 165 | `test.test_iter` | FAILED | 57 | 8 | 7 | 0 | 2.2 |

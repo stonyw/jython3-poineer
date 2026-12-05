@@ -1605,6 +1605,11 @@ public final class PyStream extends PyIterator {
         if (reading() && Slots.truth(Slots.getAttr(attached(), "closed"))) {
             return PyNone.INSTANCE;
         }
+        if (detached) {
+            // gh-142594: asking the buffer whether it is closed can itself detach this stream, and a
+            // close with no buffer left must answer None rather than reach for one.
+            return PyNone.INSTANCE;
+        }
         if (!reading() && closed) {
             return PyNone.INSTANCE;
         }
@@ -1725,7 +1730,9 @@ public final class PyStream extends PyIterator {
         if (!telling) {
             throw Slots.osError("telling position disabled by next() call");
         }
-        flushPendingOctets();
+        // `_io_TextIOWrapper_tell_impl` asks this object to flush before it reads the buffer's
+        // position; a flush that detaches the stream is refused by the `buffer` access below.
+        flushSelf();
         long position = Numbers.cLong(askBuffer("tell", new PyObject[0]));
         if (!chunkMapValid) {
             return PyInt.of(position - carried.length);
@@ -1819,8 +1826,9 @@ public final class PyStream extends PyIterator {
             throw Slots.unsupportedOperation("can't do nonzero end-relative seeks");
         }
         // `_io_TextIOWrapper_seek_impl` flushes this object first (`_PyFile_Flush`), so the bytes the
-        // text layer still holds reach the buffer before the position below moves.
-        flushPendingOctets();
+        // text layer still holds reach the buffer before the position below moves — and a flush that
+        // detaches the stream leaves the guard below to refuse.
+        flushSelf();
         askBuffer(
                 "seek",
                 whence == 0

@@ -1477,18 +1477,19 @@ public final class PyBufferedReader extends PyIOStream {
             .addNoArgument("flush", self -> {
                 PyBufferedReader buffer = (PyBufferedReader) self;
                 buffer.held();
-                buffer.enter();
-                try {
-                    buffer.checkClosed("flush of closed file");
-                    if (buffer.writable) {
+                buffer.checkClosed("flush of closed file");
+                if (buffer.writable) {
+                    buffer.enter();
+                    try {
                         buffer.flushAndRewind();
-                        return PyNone.INSTANCE;
+                    } finally {
+                        buffer.leave();
                     }
-                } finally {
-                    buffer.leave();
+                    return PyNone.INSTANCE;
                 }
                 // A reader's flush is the descriptor's own row, asked without the lock — the reference's
-                // simple flush does not take it either.
+                // simple flush does not take it either. That is what lets a raw stream detach the text
+                // layer above while this reader is still inside its own read.
                 return buffer.ask("flush");
             })
             .addNoArgument("close", self -> ((PyBufferedReader) self).close())

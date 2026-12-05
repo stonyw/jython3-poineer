@@ -8460,3 +8460,16 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     2141 → **2137**；subprocess 簇 44 → **40 块 / 5 套**。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿；`test_warnings` 仍为 3F，块数不变。
+- M6-r 切片 65（`TextIOWrapper` 的可重入 `detach`，2026-12-05）：
+  - 只读缓冲层的 `flush` 不再先取缓冲锁：参考的简单 flush 对读者不取该锁，于是 raw 流
+    可以在自己的 `readinto` 里摘下上层的文本流，本次读仍把已读到的字节返回。
+  - `seek`/`tell` 在碰缓冲区之前先走完整的 `_PyFile_Flush`（此前只交出待写八位组），
+    `close` 在询问 `closed` 的过程中被摘下时直接返回 `None`（gh-142594）；两种情况下
+    被摘下的那次操作都以 `underlying buffer has been detached` 收尾。
+  - 度量：`test_io` 65 → **60 块**（ran=671，F/E/S=39/21/20）；转 ok 的 5 例是
+    `test_reentrant_detach_during_read` 的 `read`/`readline`、
+    `test_reentrant_detach_during_flush` 的 `seek`/`tell`、`test_issue142594`。
+  - 台账：非 OK 仍 152 套（OK 218 / FAILED 148），总失败块 2137 → **2132**；
+    I/O 与 buffer 协议簇 87 → **82 块 / 5 套**。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

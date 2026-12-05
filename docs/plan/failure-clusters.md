@@ -3,7 +3,7 @@
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
 > 执行级 370 套：OK 218 / FAILED 148 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 152 套 = 下面 27 个簇之和；失败块合计 2137（timeout/crash 无块，计 0）。**
+> **非 OK 152 套 = 下面 27 个簇之和；失败块合计 2132（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
@@ -15,7 +15,7 @@
 | 3 | 引用计数/弱引用/确定性终结 | 10 | 168 | 105 | 63 | FAILED×10 |
 | 4 | async/await 语义 | 4 | 133 | 81 | 52 | FAILED×4 |
 | 5 | pickle 协议与宿主对象序列化 | 6 | 101 | 70 | 31 | FAILED×6 |
-| 6 | I/O 与 buffer 协议 | 5 | 87 | 51 | 36 | FAILED×5 |
+| 6 | I/O 与 buffer 协议 | 5 | 82 | 49 | 33 | FAILED×5 |
 | 7 | socket/TLS/网络 | 4 | 80 | 51 | 29 | FAILED×4 |
 | 8 | `sys`/`platform` 与构建元数据 | 7 | 61 | 50 | 11 | FAILED×7 |
 | 9 | 子进程与解释器 flag | 5 | 40 | 34 | 6 | FAILED×5 |
@@ -37,7 +37,7 @@
 | 25 | XML 解析（pyexpat/minidom） | 2 | 16 | 13 | 3 | FAILED×2 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 3 | 3 | 0 | FAILED×1 |
-| | **合计** | **152** | **2137** | **1212** | **924** | |
+| | **合计** | **152** | **2132** | **1210** | **921** | |
 
 ## 2. 体量与选取
 
@@ -279,13 +279,13 @@ property/iterator/weakref 等不可 pickle 对象、reducer 引用环、宿主�
 - `test.test_pickle` — FAILED，ran=1014，F/E/S=29/0/51，块=29；主签名：`AssertionError: <function AbstractHookTests.test_reducer_override_no_reference_cycle.<locals>.f> is not None`
 - `test.test_picklebuffer` — FAILED，ran=9，F/E/S=0/1/3，块=1；主签名：`TypeError: cannot create weak reference to 'PickleBuffer' object`
 
-### I/O 与 buffer 协议（5 套 / 87 块）
+### I/O 与 buffer 协议（5 套 / 82 块）
 
-buffer 协议写穿语义（`array.array` 仍是只读目标）、`sys.exc_info()` 返回 None、ResourceWarning/析构时机等差异。切片 50 让 `FileIO` 在描述符被外部 `close(2)` 后按 errno 报 `EBADF`：`read`/`write`/`seek`/`tell`/`truncate` 统一映射，失败的 close 仍把流标记为已关闭，负 fd 在构造时报 `ValueError`；`test_fileio` 15 块降到 6 块。余下多为析构/GC（引用计数硬墙），以及 `TextIOWrapper` 不认自定义/多字节 codec、可重入 `detach`/`seek` 的调用面。
+buffer 协议写穿语义（`array.array` 仍是只读目标）、`sys.exc_info()` 返回 None、ResourceWarning/析构时机等差异。切片 50 让 `FileIO` 在描述符被外部 `close(2)` 后按 errno 报 `EBADF`：`read`/`write`/`seek`/`tell`/`truncate` 统一映射，失败的 close 仍把流标记为已关闭，负 fd 在构造时报 `ValueError`；`test_fileio` 15 块降到 6 块。切片 65 让可重入 `detach` 在 `TextIOWrapper` 的读/写/关闭路径上与参考一致：只读缓冲层的 `flush` 不再取读锁（raw 可以在自己的 `readinto` 里摘下文本层），`seek`/`tell` 先走完整的 `_PyFile_Flush`，`close` 在询问 `closed` 时被摘下则直接返回 None；`test_io` 65 块降到 **60 块**。余下多为析构/GC（引用计数硬墙），以及 `TextIOWrapper` 不认自定义/多字节 codec 的调用面（`_is_text_encoding` 与增量编解码器尚未接上）。
 
 - `test.test_buffer` — FAILED，ran=95，F/E/S=3/6/80，块=9；主签名：`TypeError: memoryview: a bytes-like object is required, not 'WhatToRelease'`
 - `test.test_fileio` — FAILED，ran=100，F/E/S=4/2/3，块=6；主签名：`AttributeError: '_io.FileIO' object has no attribute '_blksize'`
-- `test.test_io` — FAILED，ran=675，F/E/S=41/24/20，块=65；主签名：`+ [1, 2, 3]`
+- `test.test_io` — FAILED，ran=671，F/E/S=39/21/20，块=60；主签名：`+ [1, 2, 3]`
 - `test.test_mmap` — FAILED，ran=53，F/E/S=0/2/11，块=2；主签名：`OverflowError: mmap length is too large`
 - `test.test_struct` — FAILED，ran=44，F/E/S=3/2/2，块=5；主签名：`TypeError: object.__new__(_struct.Struct) is not safe, use _struct.Struct.__new__()`
 
