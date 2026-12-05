@@ -8957,3 +8957,22 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     均与台账一致，无回归。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 96（`_thread._local` 的写槽与线程字典归属，2026-12-06）：
+  - 两块：① `loop.__setattr__(NameCompareTrue(), 2)` 应走到 `local_setattro`，它用
+    `PyObject_RichCompareBool(name, "__dict__", Py_EQ)` 判名（所以 `__eq__` 恒真的非字符串
+    名也被当成受管字典而报 read-only），原来落到 `object.__setattr__` 的字符串校验；
+    ② `x.local.x = x` 的环在参考里可被回收，原实现把每线程字典放在 `ThreadLocal` 里，
+    活线程的 `ThreadLocalMap` 强引用字典，等于给环加了外部根。
+  - 修法：`_local` 的类型表补 `__setattr__`/`__delattr__` wrapper，按参考做富比较判名、
+    再走 `GenericAttributes` 并显式传入当前线程字典；线程字典从 `ThreadLocal` 改成
+    `Local` 自己持有的 `Map<Thread, PyDict>`（`ConcurrentHashMap`），让唯一强路径穿过
+    local 自身，环因此可回收；首次建字典时清掉已停止线程的旧条目，保持参考
+    `_local_refs` 允许的“最多留最后一条”容差。
+  - 度量：`test_threading_local` 2 → **0 块**并转 **OK**；非 OK 139 → **138 套**
+    （OK 231→232、FAILED 135→134）；总失败块 1848 → **1846**（F 1092→1091 / E 754→753）；
+    单套件残余簇 **103 块 / 16 套**。
+  - 顺带核对：`test_threading` 26 块、`test_thread` 3 块、`test_concurrent_futures` 9 块
+    均与台账一致；`test_asyncio` 本轮未完整重跑（耗时超限），其行仍为普查基线，故不在此
+    声明无回归；`test_threading_local` 连跑 3 次均 OK。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

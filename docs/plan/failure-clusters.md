@@ -2,8 +2,8 @@
 
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
-> 执行级 370 套：OK 231 / FAILED 135 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 139 套 = 下面 27 个簇之和；失败块合计 1848（timeout/crash 无块，计 0）。**
+> 执行级 370 套：OK 232 / FAILED 134 / timeout 1 / crash 3 / no-summary 0。
+> **非 OK 138 套 = 下面 27 个簇之和；失败块合计 1846（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
@@ -11,7 +11,7 @@
 | 排名 | 簇 | 套件数 | 失败块 | F | E | 主要状态 |
 |---|---|---|---|---|---|---|
 | 1 | CPython 私有/内部 API 与字节码内省 | 14 | 731 | 324 | 407 | FAILED×14 |
-| 2 | 单套件残余（彼此无共同机制） | 17 | 105 | 77 | 28 | FAILED×17 |
+| 2 | 单套件残余（彼此无共同机制） | 16 | 103 | 76 | 27 | FAILED×16 |
 | 3 | 引用计数/弱引用/确定性终结 | 10 | 167 | 104 | 63 | FAILED×10 |
 | 4 | async/await 语义 | 4 | 133 | 81 | 52 | FAILED×4 |
 | 5 | pickle 协议与宿主对象序列化 | 6 | 83 | 65 | 18 | FAILED×6 |
@@ -37,7 +37,7 @@
 | 25 | XML 解析（pyexpat/minidom） | 2 | 16 | 13 | 3 | FAILED×2 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 1 | 1 | 0 | FAILED×1 |
-| | **合计** | **139** | **1848** | **1092** | **754** | |
+| | **合计** | **138** | **1846** | **1091** | **753** | |
 
 ## 2. 体量与选取
 
@@ -280,7 +280,7 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
 - `test.test_positional_only_arg` — FAILED，ran=28，F/E/S=1/0/0，块=1；主签名：`AssertionError: ('IS_OP', 1) not found in [('RESUME', 0), ('LOAD_FAST', 'format'), ('LOAD_SMALL_INT', 2), (...`
 - `test.test_traceback` — FAILED，ran=377，F/E/S=7/88/134，块=95；主签名：`ModuleNotFoundError: No module named '_testcapi'`（复测时 92→88 个 error 转 ok；余下主体是 `_testcapi` 缺失与 traceback 位置硬墙）
 
-### 单套件残余（彼此无共同机制）（17 套 / 105 块）
+### 单套件残余（彼此无共同机制）（16 套 / 103 块）
 
 每套一件的小故障，彼此没有共同机制；逐套原因见下面的签名。
 
@@ -299,7 +299,6 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
 - `test.test_pep646_syntax` — FAILED，ran=1，F/E/S=1/0/0，块=1；主签名：`Doctest: test.test_pep646_syntax.__test__.doctests`（星号下标待 native front-end slice 5b）
 - `test.test_random` — FAILED，ran=116，F/E/S=2/4/3，块=6；主签名：`MemoryError`
 - `test.test_re` — FAILED，ran=166，F/E/S=21/12/4，块=33；主签名：`re_tests test suite`
-- `test.test_threading_local` — FAILED，ran=22，F/E/S=1/1/2，块=2；主签名：`TypeError: attribute name must be string, not 'NameCompareTrue'`
 - `test.test_unparse` — FAILED，ran=79，F/E/S=3/0/0，块=3；主签名：`AssertionError: First list contains 1 additional elements.`
 
 ### 引用计数/弱引用/确定性终结（10 套 / 167 块）

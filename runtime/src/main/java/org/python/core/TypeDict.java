@@ -909,6 +909,10 @@ final class TypeDict {
             simpleQueueTable(into);
             return;
         }
+        if (owner == PyType.LOCAL) {
+            localTable(into);
+            return;
+        }
         if (owner == PyType.TUPLE) {
             tupleTable(into);
             return;
@@ -3035,6 +3039,68 @@ final class TypeDict {
         table.named("put", "put_nowait", "get", "get_nowait", "empty", "qsize");
         table.genericSubscript(SIMPLE_QUEUE_CLASS_GETITEM_DOC);
         table.value("__doc__", docValue(owner));
+    }
+
+    /**
+     * {@code _thread._local}'s two write slots.
+     *
+     * <p>{@code local_setattro} is reached by name too — {@code loop.__setattr__(name, value)} — so the
+     * type files a wrapper for it rather than leaving the name to {@code object}. What the wrapper adds
+     * is the managed-dictionary guard: the reference tests the name with
+     * {@code PyObject_RichCompareBool(name, "__dict__", Py_EQ)}, so a non-string whose {@code __eq__}
+     * answers True is refused as the dictionary's name, and only a name that is really a string reaches
+     * the generic write (which is what complains about the others). The dictionary the write lands in is
+     * the running thread's, passed explicitly exactly as {@code local_setattro} passes {@code ldict}.
+     */
+    private static void localTable(PyDict into) {
+        PyType owner = PyType.LOCAL;
+        Table table = new Table(owner, into);
+        table.wrapper("__setattr__", SETATTR_DOC, TypeDict::localSetAttribute);
+        table.wrapper("__delattr__", DELATTR_DOC, TypeDict::localDelAttribute);
+        table.value("__doc__", docValue(owner));
+    }
+
+    private static PyObject localSetAttribute(
+            PyObject[] args, String[] kwNames, String qualified) {
+        ThreadModule.Local local = localReceiver("__setattr__", args[0]);
+        PyObject name = args[1];
+        if (localDictionaryName(name)) {
+            throw localDictionaryReadOnly(local, name);
+        }
+        GenericAttributes.write(local, attributeName(name), args[2], local.threadDict());
+        return PyNone.INSTANCE;
+    }
+
+    private static PyObject localDelAttribute(
+            PyObject[] args, String[] kwNames, String qualified) {
+        ThreadModule.Local local = localReceiver("__delattr__", args[0]);
+        PyObject name = args[1];
+        if (localDictionaryName(name)) {
+            throw localDictionaryReadOnly(local, name);
+        }
+        GenericAttributes.delete(local, attributeName(name), local.threadDict());
+        return PyNone.INSTANCE;
+    }
+
+    private static ThreadModule.Local localReceiver(String name, PyObject receiver) {
+        if (receiver instanceof ThreadModule.Local local) {
+            return local;
+        }
+        throw Slots.typeError(
+                "descriptor '%s' requires a '%s' object but received a '%s'",
+                name, PyType.LOCAL.filedName(), receiver.getType().name());
+    }
+
+    /** {@code PyObject_RichCompareBool(name, "__dict__", Py_EQ)}: a rich test, not a string test. */
+    private static boolean localDictionaryName(PyObject name) {
+        return Slots.compare(CompareOp.EQ, name, PyStr.interned("__dict__")) == PyBool.TRUE;
+    }
+
+    private static PyRaise localDictionaryReadOnly(PyObject local, PyObject name) {
+        return Slots.attributeError(
+                "'%s' object attribute %s is read-only",
+                local.getType().filedName(),
+                named(name));
     }
 
     /** {@code deque.__lt__} and the rest: the contents' comparison, never the virtual slot again. */

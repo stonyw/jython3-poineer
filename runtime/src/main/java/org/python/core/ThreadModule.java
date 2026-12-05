@@ -2,6 +2,7 @@ package org.python.core;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 
@@ -570,8 +571,16 @@ final class ThreadModule {
      */
     static final class Local extends PyInstance {
 
-        /** This value's dictionary in each thread that has touched it. */
-        private final ThreadLocal<PyDict> dicts = new ThreadLocal<>();
+        /**
+         * This value's dictionary in each thread that has touched it.
+         *
+         * <p>The map lives in the value rather than in a {@link ThreadLocal}, and that is what lets a
+         * local be collected: a thread-local keeps its value strongly rooted from the thread, so
+         * {@code x.local.x = x} would stay reachable for as long as the thread does. Here the only path
+         * to the dictionary runs through the local itself, so once nothing else names the local the
+         * whole cycle is unreachable and the collector may take it, as it does in the reference.
+         */
+        private final Map<Thread, PyDict> dicts = new ConcurrentHashMap<>();
 
         /** The arguments {@code __init__} is replayed with in a thread that has not run it yet. */
         private final PyObject[] initArgs;
@@ -582,7 +591,7 @@ final class ThreadModule {
             super(kind, false);
             this.initArgs = args.clone();
             this.initNames = kwNames;
-            dicts.set(PyDict.empty());
+            dicts.put(Thread.currentThread(), PyDict.empty());
         }
 
         @Override
@@ -643,17 +652,25 @@ final class ThreadModule {
         }
 
         /** {@code _ldict}: the current thread's dictionary, made and initialized on the first touch. */
-        private PyDict threadDict() {
-            PyDict held = dicts.get();
+        PyDict threadDict() {
+            Thread thread = Thread.currentThread();
+            PyDict held = dicts.get(thread);
             if (held != null) {
                 return held;
             }
             held = PyDict.empty();
-            dicts.set(held);
+            // A stopped thread's state is gone in the reference, and its dictionary with it; keying by
+            // the Java thread means the map has to drop the entries whose thread has finished, or the
+            // values would outlive the state that owned them (the reference's `_ldict` map is keyed by
+            // the thread state for the same reason). Doing it on each first touch leaves at most the
+            // last stopped thread's dictionary, which is the same tolerance the reference's own test
+            // records for `_threading_local`.
+            dicts.keySet().removeIf(other -> !other.isAlive());
+            dicts.put(thread, held);
             try {
                 replayInitializer();
             } catch (PyRaise failure) {
-                dicts.remove();
+                dicts.remove(thread);
                 throw failure;
             }
             return held;
