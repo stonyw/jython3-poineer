@@ -36,13 +36,15 @@
 > `test_zipimport_support` 转 OK 并复跑 `test_cmd_line_script`／`test_runpy`／
 > `test_cmd_line`，切片 88 后 `test_email` 复跑并复跑 `test_codecs`，切片 89 后
 > `test_isinstance` 转 OK 并复跑 `test_typing`／`test_abc`／`test_collections`／
-> `test_class`／`test_descr`／`test_enum`／`test_builtin`，表内为复跑值。
+> `test_class`／`test_descr`／`test_enum`／`test_builtin`，表内为复跑值；切片 90 后
+> `test_property` 转 OK 并复跑 `test_descr`／`test_funcattrs`／`test_abc`／`test_class`／
+> `test_types`／`test_inspect`／`test_enum`，表内为复跑值。
 > 其余仍是本次普查基线。
 >
-> **370 套：OK 227 / FAILED 139 / timeout 1 / crash 3 / no-summary 0。**
+> **370 套：OK 228 / FAILED 138 / timeout 1 / crash 3 / no-summary 0。**
 > 导入级：ok 370 / err 63（err 为缺 C 模块、平台专属或模块自身 skip 条件，见
 > [regrtest-ledger.md](regrtest-ledger.md)，不构成执行级结论）。
-> 非 OK 的 143 套逐套归簇见 [failure-clusters.md](failure-clusters.md)，两份文件的合计一致。
+> 非 OK 的 142 套逐套归簇见 [failure-clusters.md](failure-clusters.md)，两份文件的合计一致。
 > 原始数据（构建产物，不入库）：`build/scratch/census/import.jsonl`、`exec_final.jsonl`（由 `exec.jsonl` + 复跑合并）、`logs/`。
 
 ## 1. 全量执行结果
@@ -279,7 +281,7 @@
 | 228 | `test.test_pprint` | FAILED | 45 | 0 | 3 | 0 | 5.8 |
 | 229 | `test.test_print` | OK | 9 | 0 | 0 | 0 | 1.7 |
 | 230 | `test.test_profile` | OK | 7 | 0 | 0 | 0 | 7.2 |
-| 231 | `test.test_property` | FAILED | 31 | 5 | 2 | 2 | 1.7 |
+| 231 | `test.test_property` | OK | 31 | 0 | 0 | 2 | 1.7 |
 | 232 | `test.test_pstats` | OK | 13 | 0 | 0 | 0 | 4.1 |
 | 233 | `test.test_pty` | FAILED | 6 | 0 | 4 | 1 | 1.8 |
 | 234 | `test.test_pulldom` | OK | 11 | 3 | 0 | 0 | 2.1 |

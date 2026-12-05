@@ -790,11 +790,26 @@ public final class Slots {
             }
             throw failedRead(target, name, "module has no attribute '%s'", name);
         }
-        // The last question a read asks is the one CPython's generic read asks first for a value whose own
-        // type keeps a dictionary: the MRO is walked and the first entry under the name is run through its
-        // descriptor, which is how a built-in value answers `__doc__` — a plain string its type files — and
-        // how the members a type publishes but this runtime reads from a C field anyway are answered twice
-        // the same way.
+        // The generic read, in CPython's order: a data descriptor the type files under the name answers
+        // first, whatever the dictionary holds; otherwise the instance dictionary is read before the type's
+        // entry, which is what lets a property subclass keep its `__doc__` beside the class's; and only a
+        // miss there reaches the first MRO entry, run through its descriptor. That last step is how a
+        // built-in value answers `__doc__` — a plain string its type files — and how the members a type
+        // publishes but this runtime reads from a C field anyway are answered twice the same way.
+        PyType targetType = target.getType();
+        PyObject member = Specials.member(targetType, name);
+        if (member != null && Descriptors.writes(member) && Descriptors.binds(member)) {
+            return TypeDict.read(target, name);
+        }
+        if (targetType.hasValueDict()) {
+            PyDict store = target.attributeStore();
+            if (store != null) {
+                PyObject found = store.get(PyStr.interned(name));
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
         PyObject published = TypeDict.read(target, name);
         if (published != DECLINED) {
             return published;

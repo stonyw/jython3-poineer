@@ -8879,3 +8879,18 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `test_descr` 6 块、`test_enum` OK、`test_builtin` 4 块均与台账一致，无回归。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 90（`property` 子类的 `__doc__` 与通用读取顺序，2026-12-06）：
+  - `Slots.getAttr` 的最后一段原来直接走 `TypeDict.read`（从 MRO 第一个条目开始套描述符），
+    于是 `property` 子类实例字典里的 `__doc__` 永远被类字典里的文档串遮住。现在按
+    `_PyObject_GenericGetAttrWithDict` 的顺序：数据描述符（`__set__`/`__delete__` 且
+    `__get__`）优先；否则先读实例字典（仅 `hasValueDict()` 的值）；再落到第一个 MRO 条目。
+    `PyProperty.refill` 读取 getter 的 `__doc__` 时，把 `AttributeError` 视为没有句子
+    （`PyObject_GetOptionalAttr` 的 suppress 语义），这样 `__doc__` 是抛错 property 的
+    getter 也被当成无文档。
+  - 度量：`test_property` 7 → **0 块**并转 **OK**；非 OK 143 → **142 套**（OK 227→228、
+    FAILED 139→138）；总失败块 1862 → **1855**（F 1098→1093 / E 763→761）；单套件残余簇
+    **112 块 / 20 套**。
+  - 顺带核对：`test_descr` 6 块、`test_funcattrs` 3 块、`test_class` 1 块、
+    `test_inspect` 32 块、`test_abc` OK、`test_types` OK、`test_enum` OK 均与台账一致，无回归。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

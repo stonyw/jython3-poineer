@@ -98,18 +98,45 @@ public final class PyProperty extends PyObject implements Descriptors.Protocol {
         getterDoc = false;
         if (doc != null && doc != PyNone.INSTANCE) {
             documentation = doc;
-            return;
+        } else if (getter != null) {
+            // The getter's own sentence, read with `PyObject_GetOptionalAttr` and so not a complaint when
+            // the function has nothing under the name — and `None` is what a function with no docstring
+            // says, which is not a sentence either. The optional read clears an `AttributeError` raised by
+            // whatever answered, which is how a getter that defines `__doc__` as a property that refuses
+            // is treated as having no sentence rather than as an error.
+            PyObject found;
+            try {
+                found = Slots.findAttr(getter, "__doc__");
+            } catch (PyRaise missing) {
+                if (!missing.value().matches(ExceptionTypes.ATTRIBUTE_ERROR)) {
+                    throw missing;
+                }
+                found = null;
+            }
+            if (found != null && found != PyNone.INSTANCE) {
+                documentation = found;
+                getterDoc = true;
+            }
         }
-        if (getter == null) {
-            return;
-        }
-        // The getter's own sentence, read with `PyObject_GetOptionalAttr` and so not a complaint when the
-        // function has nothing under the name — and `None` is what a function with no docstring says, which
-        // is not a sentence either.
-        PyObject found = Slots.findAttr(getter, "__doc__");
-        if (found != null && found != PyNone.INSTANCE) {
-            documentation = found;
-            getterDoc = true;
+        if (getType() != PyType.PROPERTY) {
+            // `property_init` cannot keep a subclass instance's docstring in `prop_doc`: the subclass's own
+            // `__doc__` in its class dictionary comes first in the MRO and would shadow the member. It puts
+            // it in the instance dictionary or the `__doc__` slot instead, both of which the ordinary
+            // attribute write reaches. A subclass with neither has no room for it; the reference swallows
+            // that only for a docstring it took from the getter.
+            PyObject value = documentation == null ? PyNone.INSTANCE : documentation;
+            documentation = null;
+            try {
+                Slots.setAttr(this, "__doc__", value);
+            } catch (PyRaise refused) {
+                if (!getterDoc
+                        && refused.value()
+                                .exceptionType()
+                                .matches(ExceptionTypes.ATTRIBUTE_ERROR)) {
+                    return;
+                }
+                throw refused;
+            }
         }
     }
 
