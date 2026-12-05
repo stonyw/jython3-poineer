@@ -8280,3 +8280,16 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 台账：非 OK 仍 153 套，总失败块 2278 → **2269**；failure-clusters 153 套恰好归 27 簇。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿（7m56s）。
+- M6-r 切片 51（`dir_fd` 关键字的接受与拒绝，2026-12-05）：
+  - `PosixModule.singleAt`：`unlink`/`remove`/`rmdir`/`readlink` 接受参考签名里的 `dir_fd`
+    关键字。`None` 表示调用方没有目录句柄，按普通路径解析；真值按平台能力报
+    `NotImplementedError`（与 `stat` 一致，`os.supports_dir_fd` 仍为空）。
+  - `rename` 接受 `src_dir_fd`/`dst_dir_fd`，与 `replace` 同款：`None` 正常，真值拒绝。
+  - 根因：`tempfile.TemporaryDirectory` 清理走 `shutil.rmtree` 的 onexc 路径时，即使没有目录
+    句柄也会调用 `os.unlink(base, dir_fd=None)`；签名缺关键字导致每次清理 `TypeError`，再级联
+    成 “Directory not empty”。
+  - 度量：`test_tempfile` 59 块 → **10 块**；fs 簇 69 → **20 块 / 4 套**；`test_shutil` 8 块、
+    `test_os` 3 块复跑不变。余下 tempfile 是真正的清理/权限语义。
+  - 台账：非 OK 仍 153 套，总失败块 2269 → **2220**；failure-clusters 153 套恰好归 27 簇。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿（8m10s）。

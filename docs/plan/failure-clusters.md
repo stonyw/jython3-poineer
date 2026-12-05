@@ -3,7 +3,7 @@
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
 > 执行级 370 套：OK 217 / FAILED 149 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 153 套 = 下面 27 个簇之和；失败块合计 2269（timeout/crash 无块，计 0）。**
+> **非 OK 153 套 = 下面 27 个簇之和；失败块合计 2220（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
@@ -18,26 +18,26 @@
 | 6 | I/O 与 buffer 协议 | 5 | 98 | 58 | 40 | FAILED×5 |
 | 7 | 子进程与解释器 flag | 6 | 89 | 83 | 6 | FAILED×6 |
 | 8 | socket/TLS/网络 | 4 | 80 | 51 | 29 | FAILED×4 |
-| 9 | 文件系统语义 | 4 | 69 | 4 | 65 | FAILED×4 |
-| 10 | `sys`/`platform` 与构建元数据 | 7 | 61 | 50 | 11 | FAILED×7 |
-| 11 | 行号/trace 事件/位置元数据 | 6 | 49 | 35 | 14 | FAILED×6 |
-| 12 | codec 注册表与编码表 | 3 | 46 | 32 | 14 | FAILED×3 |
-| 13 | 导入与字节码缓存 | 6 | 42 | 4 | 38 | FAILED×5, crash×1 |
-| 14 | POSIX/os 运行时 API 缺口 | 4 | 42 | 22 | 20 | FAILED×4 |
-| 15 | `inspect` 签名面 | 1 | 38 | 33 | 5 | FAILED×1 |
-| 16 | 编译期诊断、警告与语法面 | 3 | 36 | 34 | 2 | FAILED×3 |
-| 17 | 压缩/归档 | 5 | 34 | 17 | 17 | FAILED×5 |
-| 18 | `unicodedata` API 缺口 | 3 | 32 | 4 | 28 | FAILED×3 |
-| 19 | 时间/locale/时区 | 4 | 28 | 28 | 0 | FAILED×4 |
-| 20 | 容器/迭代/序列协议 | 8 | 27 | 27 | 0 | FAILED×8 |
-| 21 | 信号自投递与中断 | 3 | 25 | 19 | 5 | FAILED×3 |
-| 22 | pty/终端/调试与 REPL | 5 | 24 | 13 | 11 | FAILED×3, crash×2 |
+| 9 | `sys`/`platform` 与构建元数据 | 7 | 61 | 50 | 11 | FAILED×7 |
+| 10 | 行号/trace 事件/位置元数据 | 6 | 49 | 35 | 14 | FAILED×6 |
+| 11 | codec 注册表与编码表 | 3 | 46 | 32 | 14 | FAILED×3 |
+| 12 | 导入与字节码缓存 | 6 | 42 | 4 | 38 | FAILED×5, crash×1 |
+| 13 | POSIX/os 运行时 API 缺口 | 4 | 42 | 22 | 20 | FAILED×4 |
+| 14 | `inspect` 签名面 | 1 | 38 | 33 | 5 | FAILED×1 |
+| 15 | 编译期诊断、警告与语法面 | 3 | 36 | 34 | 2 | FAILED×3 |
+| 16 | 压缩/归档 | 5 | 34 | 17 | 17 | FAILED×5 |
+| 17 | `unicodedata` API 缺口 | 3 | 32 | 4 | 28 | FAILED×3 |
+| 18 | 时间/locale/时区 | 4 | 28 | 28 | 0 | FAILED×4 |
+| 19 | 容器/迭代/序列协议 | 8 | 27 | 27 | 0 | FAILED×8 |
+| 20 | 信号自投递与中断 | 3 | 25 | 19 | 5 | FAILED×3 |
+| 21 | pty/终端/调试与 REPL | 5 | 24 | 13 | 11 | FAILED×3, crash×2 |
+| 22 | 文件系统语义 | 4 | 20 | 4 | 16 | FAILED×4 |
 | 23 | 编译器作用域/闭包 | 6 | 17 | 8 | 9 | FAILED×6 |
 | 24 | Java 宿主对象协议面 | 5 | 16 | 5 | 11 | FAILED×5 |
 | 25 | XML 解析（pyexpat/minidom） | 2 | 16 | 13 | 3 | FAILED×2 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 3 | 3 | 0 | FAILED×1 |
-| | **合计** | **153** | **2269** | **1282** | **986** | |
+| | **合计** | **153** | **2220** | **1282** | **937** | |
 
 ## 2. 体量与选取
 
@@ -87,8 +87,14 @@ INIT/ITER 状态机多步驱动 `finally` 里的 await，`await` 只接受 `type
 io 簇从 107 块降到 **98 块 / 5 套**。余下是析构/GC（引用计数硬墙）与
 `TextIOWrapper` 的自定义/多字节 codec、可重入调用面。
 
+切片 51 让 `unlink`/`remove`/`rmdir`/`readlink` 与 `rename` 接受参考签名里的
+`dir_fd`（以及 `src_dir_fd`/`dst_dir_fd`）关键字：`None` 按普通路径解析，
+真值按平台能力报 `NotImplementedError`。`shutil.rmtree` 的 fd 错误处理因此不再
+以 `TypeError` 中断，`test_tempfile` 从 59 块降到 **10 块**，fs 簇从 69 块降到
+**20 块 / 4 套**；`test_shutil`（8 块）与 `test_os`（3 块）复跑不变。
+
 按块数，下一个非硬墙候选是 `pickle 协议与宿主对象序列化`（101 块 / 6 套），其次是 `I/O 与 buffer 协议`（98 块 / 5 套）与
-`socket/TLS/网络`（80 块 / 4 套）。
+`子进程与解释器 flag`（89 块 / 6 套）。
 
 ## 3. 逐簇清单
 
@@ -206,15 +212,6 @@ TLS 的警告/异常类型、socket 的 pid/fd 行为、`os.geteuid` 等平台�
 - `test.test_socket` — FAILED，ran=749，F/E/S=7/12/505，块=19；主签名：`ConnectionError: Unexpected peer connection`
 - `test.test_socketserver` — FAILED，ran=27，F/E/S=0/2/7，块=2；主签名：`OSError: [Errno 47] Protocol family not supported`
 - `test.test_ssl` — FAILED，ran=207，F/E/S=44/14/32，块=58；主签名：`AssertionError: TypeError not raised`
-
-### 文件系统语义（4 套 / 69 块）
-
-`unlink(dir_fd=...)` 等 dir_fd 参数、tarfile 的关闭文件行为、shutil 的 `posix._fcopyfile`/`_COPYFILE_DATA`，以及 zstd 错误语义。
-
-- `test.test_file` — FAILED，ran=36，F/E/S=0/1/2，块=1；主签名：`AttributeError: '_io.FileIO' object has no attribute '_blksize'`
-- `test.test_ntpath` — FAILED，ran=108，F/E/S=0/1/26，块=1；主签名：`FileNotFoundError: [Errno 2] No such file or directory: '/var/folders/ky/t_n222js0j30wpjbgkq6j0t00000gn/T/t...`
-- `test.test_shutil` — FAILED，ran=225，F/E/S=0/8/81，块=8；主签名：`AttributeError: module 'posix' has no attribute '_COPYFILE_DATA'`
-- `test.test_tempfile` — FAILED，ran=121，F/E/S=4/55/8，块=59；主签名：`TypeError: unlink() takes at most 1 argument (2 given)`
 
 ### `sys`/`platform` 与构建元数据（7 套 / 61 块）
 
@@ -338,6 +335,15 @@ pty 设备数量限制、`fcntl` 缺失，以及 `pdb`/`pydoc` 的 JVM 崩溃。
 - `test.test_pydoc` — crash（Java 层终止），5.3s；主签名：`	at org.python.util.jy3.main(jy3.java:164)`
 - `test.test_pyrepl` — FAILED，ran=62，F/E/S=0/6/15，块=6；主签名：`ModuleNotFoundError: No module named 'fcntl'`
 - `test.test_repl` — FAILED，ran=18，F/E/S=13/1/1，块=14；主签名：`AssertionError: 1 != 0`
+
+### 文件系统语义（4 套 / 20 块）
+
+`dir_fd` 相关参数、tarfile 的关闭文件行为、shutil 的 `posix._fcopyfile`/`_COPYFILE_DATA`，以及 zstd 错误语义。切片 51 让 `unlink`/`remove`/`rmdir`/`readlink` 与 `rename` 接受参考签名里的 `dir_fd` 关键字：`None` 表示调用方没有目录句柄、按普通路径解析，真值则按平台能力报 `NotImplementedError`；`test_tempfile` 59 块降到 10 块。
+
+- `test.test_file` — FAILED，ran=36，F/E/S=0/1/2，块=1；主签名：`AttributeError: '_io.FileIO' object has no attribute '_blksize'`
+- `test.test_ntpath` — FAILED，ran=108，F/E/S=0/1/26，块=1；主签名：`FileNotFoundError: [Errno 2] No such file or directory: '/var/folders/ky/t_n222js0j30wpjbgkq6j0t00000gn/T/t...`
+- `test.test_shutil` — FAILED，ran=225，F/E/S=0/8/81，块=8；主签名：`AttributeError: module 'posix' has no attribute '_COPYFILE_DATA'`
+- `test.test_tempfile` — FAILED，ran=121，F/E/S=4/6/8，块=10；主签名：`OSError: [Errno 66] Directory not empty: '/var/folders/ky/t_n222js0j30wpjbgkq6j0t00000gn/T/tmp6monyxw9'`
 
 ### 编译器作用域/闭包（6 套 / 17 块）
 

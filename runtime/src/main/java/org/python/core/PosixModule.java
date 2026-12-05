@@ -1083,7 +1083,7 @@ final class PosixModule {
                 "rmdir",
                 "rmdir($module, path, *, dir_fd=None)\n--\n\nRemove a directory.",
                 (args, kwNames) -> {
-                    FsPath path = single("rmdir", args, kwNames);
+                    FsPath path = singleAt("rmdir", args, kwNames);
                     Path target = resolve(path.text());
                     if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
                         throw failure(new NoSuchFileException(path.text()), path);
@@ -1111,7 +1111,7 @@ final class PosixModule {
                 "readlink($module, path, *, dir_fd=None)\n--\n\n"
                         + "Return a string representing the path to which the symbolic link points.",
                 (args, kwNames) -> {
-                    FsPath path = single("readlink", args, kwNames);
+                    FsPath path = singleAt("readlink", args, kwNames);
                     Path target;
                     try {
                         target = Files.readSymbolicLink(resolve(path.text()));
@@ -1197,9 +1197,15 @@ final class PosixModule {
                         + "Rename a file or directory.",
                 (args, kwNames) -> {
                     PyObject[] values = Arguments.parameters(
-                            "rename", args, kwNames, TWO_PATHS, NO_DEFAULTS, 2);
+                            "rename", args, kwNames,
+                            new String[] {"src", "dst", "src_dir_fd", "dst_dir_fd"},
+                            new PyObject[] {null, null, PyNone.INSTANCE, PyNone.INSTANCE}, 2);
                     FsPath src = fsPath(values[0], "rename");
                     FsPath dst = fsPath(values[1], "rename");
+                    if ((values[2] != null && values[2] != PyNone.INSTANCE)
+                            || (values[3] != null && values[3] != PyNone.INSTANCE)) {
+                        throw dirFdUnavailable();
+                    }
                     try {
                         Files.move(resolve(src.text()), resolve(dst.text()),
                                 StandardCopyOption.REPLACE_EXISTING);
@@ -1527,6 +1533,23 @@ final class PosixModule {
         return fsPath(values[0], name);
     }
 
+    /**
+     * A single path that also names {@code dir_fd}, the relative directory the reference resolves it in.
+     *
+     * <p>There is no directory-relative call to hand the number to, so a real value is refused the way
+     * {@code os.stat} refuses one. {@code None} is not a request to use a directory — it is what the
+     * standard library passes when it has none — and the path is resolved normally.
+     */
+    private static FsPath singleAt(String name, PyObject[] args, String[] kwNames) {
+        PyObject[] values = Arguments.parameters(
+                name, args, kwNames, new String[] {"path", "dir_fd"},
+                new PyObject[] {null, PyNone.INSTANCE}, 1);
+        if (values[1] != null && values[1] != PyNone.INSTANCE) {
+            throw dirFdUnavailable();
+        }
+        return fsPath(values[0], name);
+    }
+
     /** The {@code (atime, mtime)} pair {@code utime} takes, or the reference's refusal. */
     private static PyObject[] pair(PyObject value, String parameter) {
         if (value instanceof PyTuple tuple && tuple.size() == 2) {
@@ -1733,7 +1756,7 @@ final class PosixModule {
     }
 
     private static PyObject remove(String function, PyObject[] args, String[] kwNames) {
-        FsPath path = single(function, args, kwNames);
+        FsPath path = singleAt(function, args, kwNames);
         Path target = resolve(path.text());
         if (Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS)) {
             // macOS `unlink` refuses a directory with EPERM, not EISDIR, and CPython reports exactly

@@ -14,8 +14,8 @@
 > 切片 47 后 `test_sys_settrace`/`test_compile`/`test_dis`/`test_exceptions`，切片 48 后
 > `test_asyncgen`/`test_asyncio`/`test_coroutines`/`test_contextlib_async`/`test_builtin`，
 > 切片 49 后 `test_support`/`test_cmd_line`/`test_cmd_line_script`/`test_venv`/
-> `test_cprofile`/`test_sys`，切片 50 后 `test_fileio` 再次复跑，表内为复跑值。
-> 其余仍是本次普查基线。
+> `test_cprofile`/`test_sys`，切片 50 后 `test_fileio`，切片 51 后 `test_tempfile`/
+> `test_shutil`/`test_os` 再次复跑，表内为复跑值。其余仍是本次普查基线。
 >
 > **370 套：OK 217 / FAILED 149 / timeout 1 / crash 3 / no-summary 0。**
 > 导入级：ok 370 / err 63（err 为缺 C 模块、平台专属或模块自身 skip 条件，见
@@ -234,7 +234,7 @@
 | 205 | `test.test_optimizer` | OK | 6 | 0 | 0 | 1 | 1.6 |
 | 206 | `test.test_optparse` | FAILED | 154 | 0 | 1 | 1 | 4.0 |
 | 207 | `test.test_ordered_dict` | FAILED | 299 | 25 | 0 | 0 | 3.2 |
-| 208 | `test.test_os` | FAILED | 385 | 2 | 1 | 176 | 20.4 |
+| 208 | `test.test_os` | FAILED | 385 | 2 | 1 | 176 | 16.6 |
 | 209 | `test.test_osx_env` | OK | 1 | 0 | 0 | 0 | 3.2 |
 | 210 | `test.test_pathlib` | OK | 1369 | 0 | 0 | 412 | 18.0 |
 | 211 | `test.test_patma` | OK | 328 | 0 | 0 | 0 | 2.1 |
@@ -289,7 +289,7 @@
 | 260 | `test.test_setcomps` | FAILED | 2 | 2 | 0 | 0 | 2.7 |
 | 261 | `test.test_shelve` | OK | 182 | 0 | 0 | 0 | 3.1 |
 | 262 | `test.test_shlex` | OK | 45 | 0 | 0 | 0 | 4.4 |
-| 263 | `test.test_shutil` | FAILED | 225 | 0 | 8 | 81 | 5.2 |
+| 263 | `test.test_shutil` | FAILED | 225 | 0 | 8 | 81 | 3.5 |
 | 264 | `test.test_signal` | FAILED | 57 | 2 | 0 | 38 | 6.1 |
 | 265 | `test.test_site` | FAILED | 43 | 6 | 0 | 4 | 27.5 |
 | 266 | `test.test_slice` | OK | 11 | 0 | 0 | 0 | 2.3 |
@@ -323,7 +323,7 @@
 | 294 | `test.test_sysconfig` | FAILED | 39 | 5 | 1 | 6 | 12.2 |
 | 295 | `test.test_tabnanny` | OK | 20 | 0 | 0 | 0 | 11.1 |
 | 296 | `test.test_tarfile` | FAILED | 768 | 0 | 11 | 39 | 191.2 |
-| 297 | `test.test_tempfile` | FAILED | 121 | 4 | 55 | 8 | 20.9 |
+| 297 | `test.test_tempfile` | FAILED | 121 | 4 | 6 | 8 | 13.1 |
 | 298 | `test.test_termios` | OK | 21 | 0 | 0 | 18 | 2.4 |
 | 299 | `test.test_textwrap` | OK | 68 | 0 | 0 | 0 | 2.5 |
 | 300 | `test.test_thread` | FAILED | 35 | 0 | 3 | 2 | 5.0 |
