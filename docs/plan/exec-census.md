@@ -11,7 +11,8 @@
 > “Ran 1 test”覆盖。timeout/crash 另以 1200/600/300s 串行复跑，结果并入本表。
 > 切片 45 后，`test_unittest`/`test_threadsignals`/`test_signal` 用安装后的运行时
 > 复跑，表内为复跑值；切片 46 后 `test_c_locale_coercion` 同样复跑（52 块→OK）。
-> 其余仍是本次普查基线。
+> 切片 47 后 `test_sys_settrace`/`test_compile`/`test_dis`/`test_exceptions` 复跑，
+> 表内为复跑值。其余仍是本次普查基线。
 >
 > **370 套：OK 216 / FAILED 150 / timeout 1 / crash 3 / no-summary 0。**
 > 导入级：ok 370 / err 63（err 为缺 C 模块、平台专属或模块自身 skip 条件，见
@@ -84,7 +85,7 @@
 | 59 | `test.test_collections` | FAILED | 116 | 2 | 7 | 0 | 36.8 |
 | 60 | `test.test_colorsys` | OK | 8 | 0 | 0 | 0 | 1.9 |
 | 61 | `test.test_compare` | OK | 16 | 0 | 0 | 0 | 2.4 |
-| 62 | `test.test_compile` | FAILED | 185 | 33 | 2 | 34 | 10.3 |
+| 62 | `test.test_compile` | FAILED | 185 | 30 | 2 | 34 | 7.6 |
 | 63 | `test.test_compiler_assemble` | FAILED | 3 | 0 | 3 | 0 | 2.1 |
 | 64 | `test.test_compiler_codegen` | FAILED | 5 | 0 | 5 | 0 | 2.0 |
 | 65 | `test.test_complex` | OK | 38 | 0 | 0 | 1 | 2.8 |
@@ -113,7 +114,7 @@
 | 88 | `test.test_dictcomps` | FAILED | 10 | 2 | 0 | 0 | 2.6 |
 | 89 | `test.test_dictviews` | OK | 16 | 0 | 0 | 1 | 2.4 |
 | 90 | `test.test_difflib` | OK | 59 | 0 | 0 | 0 | 4.5 |
-| 91 | `test.test_dis` | FAILED | 145 | 84 | 0 | 10 | 4.3 |
+| 91 | `test.test_dis` | FAILED | 145 | 83 | 0 | 10 | 3.6 |
 | 92 | `test.test_doctest` | FAILED | 73 | 3 | 0 | 0 | 23.2 |
 | 93 | `test.test_docxmlrpc` | OK | 9 | 0 | 0 | 0 | 6.9 |
 | 94 | `test.test_dtrace` | OK | 0 | 0 | 0 | 5 | 1.9 |
@@ -131,7 +132,7 @@
 | 106 | `test.test_exception_group` | OK | 53 | 0 | 0 | 2 | 1.9 |
 | 107 | `test.test_exception_hierarchy` | OK | 16 | 0 | 0 | 1 | 1.7 |
 | 108 | `test.test_exception_variations` | OK | 30 | 0 | 0 | 0 | 1.8 |
-| 109 | `test.test_exceptions` | FAILED | 113 | 29 | 1 | 13 | 21.2 |
+| 109 | `test.test_exceptions` | FAILED | 113 | 28 | 1 | 13 | 20.8 |
 | 110 | `test.test_extcall` | OK | 1 | 0 | 0 | 0 | 2.3 |
 | 111 | `test.test_file` | FAILED | 36 | 0 | 1 | 2 | 2.4 |
 | 112 | `test.test_file_eintr` | FAILED | 18 | 0 | 18 | 0 | 19.7 |
@@ -315,7 +316,7 @@
 | 290 | `test.test_syntax` | FAILED | 48 | 1 | 0 | 0 | 4.7 |
 | 291 | `test.test_sys` | FAILED | 103 | 14 | 5 | 35 | 37.0 |
 | 292 | `test.test_sys_setprofile` | FAILED | 29 | 2 | 0 | 0 | 2.2 |
-| 293 | `test.test_sys_settrace` | FAILED | 448 | 78 | 0 | 10 | 7.1 |
+| 293 | `test.test_sys_settrace` | FAILED | 448 | 6 | 0 | 10 | 5.1 |
 | 294 | `test.test_sysconfig` | FAILED | 39 | 5 | 1 | 6 | 12.2 |
 | 295 | `test.test_tabnanny` | OK | 20 | 0 | 0 | 0 | 11.1 |
 | 296 | `test.test_tarfile` | FAILED | 768 | 0 | 11 | 39 | 191.2 |

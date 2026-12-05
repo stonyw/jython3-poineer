@@ -8215,3 +8215,17 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     （exec-census 216 OK/150 FAILED/1 timeout/3 crash；failure-clusters 154 套恰好归 27 簇、2403 块）。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿（8m16s）。
+- M6-r 切片 47（`pass` 的 NOP 与隐式 return 行号，2026-12-05）：
+  - 参考实现的 `pass` 会留下一条 `NOP`，尾语句处该 `NOP` 被优化掉、由隐式 `return` 承接
+    同一行号。编译器现在在非尾位置给 `pass` 发 `NOP`（`at(node)`），尾位置的 `pass` 不发，
+    但 `statements(..., tail)` 在发隐式 `return` 前把行号设到 `pass` 的 `end_lineno`，
+    因此 `settrace` 能看到 `pass` 的 line 事件、return 事件也落在正确行。
+  - 度量：`test_sys_settrace` 448 例 78 块 → **6 块**（余下 5 块是 genexpr 被 `any()`
+    提前丢弃时的 close/finally 事件，1 块是 `__del__` 改 trace 的确定性终结，均属引用计数
+    硬墙）；trace 簇 121 → **49 块 / 6 套**。连带的同源收益：`test_compile` 35→32、
+    `test_dis` 84→83、`test_exceptions` 30→29；`test_bdb`（20）、`test_frame`（18）、
+    `test_setcomps`（2）、`test_sys_setprofile`（2）、`test_with`（1）复跑不变。
+  - 台账：总失败块 2403 → **2326**，非 OK 仍 154 套；exec-census 216 OK/150 FAILED/
+    1 timeout/3 crash，failure-clusters 154 套恰好归 27 簇。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿（8m13s）。

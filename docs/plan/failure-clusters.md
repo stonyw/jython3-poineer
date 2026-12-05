@@ -3,29 +3,29 @@
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
 > 执行级 370 套：OK 216 / FAILED 150 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 154 套 = 下面 27 个簇之和；失败块合计 2403（timeout/crash 无块，计 0）。**
+> **非 OK 154 套 = 下面 27 个簇之和；失败块合计 2326（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
 
 | 排名 | 簇 | 套件数 | 失败块 | F | E | 主要状态 |
 |---|---|---|---|---|---|---|
-| 1 | CPython 私有/内部 API 与字节码内省 | 14 | 737 | 326 | 411 | FAILED×14 |
-| 2 | 单套件残余（彼此无共同机制） | 26 | 255 | 157 | 98 | FAILED×26 |
+| 1 | CPython 私有/内部 API 与字节码内省 | 14 | 736 | 325 | 411 | FAILED×14 |
+| 2 | 单套件残余（彼此无共同机制） | 26 | 254 | 156 | 98 | FAILED×26 |
 | 3 | 引用计数/弱引用/确定性终结 | 10 | 168 | 105 | 63 | FAILED×10 |
 | 4 | async/await 语义 | 5 | 156 | 89 | 67 | FAILED×5 |
-| 5 | 行号/trace 事件/位置元数据 | 6 | 121 | 107 | 14 | FAILED×6 |
-| 6 | 子进程与解释器 flag | 6 | 114 | 108 | 6 | FAILED×6 |
-| 7 | I/O 与 buffer 协议 | 5 | 107 | 66 | 41 | FAILED×5 |
-| 8 | pickle 协议与宿主对象序列化 | 6 | 101 | 70 | 31 | FAILED×6 |
-| 9 | socket/TLS/网络 | 4 | 80 | 51 | 29 | FAILED×4 |
-| 10 | 文件系统语义 | 4 | 69 | 4 | 65 | FAILED×4 |
-| 11 | `sys`/`platform` 与构建元数据 | 7 | 61 | 50 | 11 | FAILED×7 |
+| 5 | 子进程与解释器 flag | 6 | 114 | 108 | 6 | FAILED×6 |
+| 6 | I/O 与 buffer 协议 | 5 | 107 | 66 | 41 | FAILED×5 |
+| 7 | pickle 协议与宿主对象序列化 | 6 | 101 | 70 | 31 | FAILED×6 |
+| 8 | socket/TLS/网络 | 4 | 80 | 51 | 29 | FAILED×4 |
+| 9 | 文件系统语义 | 4 | 69 | 4 | 65 | FAILED×4 |
+| 10 | `sys`/`platform` 与构建元数据 | 7 | 61 | 50 | 11 | FAILED×7 |
+| 11 | 行号/trace 事件/位置元数据 | 6 | 49 | 35 | 14 | FAILED×6 |
 | 12 | codec 注册表与编码表 | 3 | 46 | 32 | 14 | FAILED×3 |
 | 13 | 导入与字节码缓存 | 6 | 42 | 4 | 38 | FAILED×5, crash×1 |
 | 14 | POSIX/os 运行时 API 缺口 | 4 | 42 | 22 | 20 | FAILED×4 |
-| 15 | 编译期诊断、警告与语法面 | 3 | 39 | 37 | 2 | FAILED×3 |
-| 16 | `inspect` 签名面 | 1 | 38 | 33 | 5 | FAILED×1 |
+| 15 | `inspect` 签名面 | 1 | 38 | 33 | 5 | FAILED×1 |
+| 16 | 编译期诊断、警告与语法面 | 3 | 36 | 34 | 2 | FAILED×3 |
 | 17 | 压缩/归档 | 5 | 34 | 17 | 17 | FAILED×5 |
 | 18 | `unicodedata` API 缺口 | 3 | 32 | 4 | 28 | FAILED×3 |
 | 19 | 时间/locale/时区 | 4 | 28 | 28 | 0 | FAILED×4 |
@@ -37,13 +37,13 @@
 | 25 | XML 解析（pyexpat/minidom） | 2 | 16 | 13 | 3 | FAILED×2 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 3 | 3 | 0 | FAILED×1 |
-| | **合计** | **154** | **2403** | **1400** | **1002** | |
+| | **合计** | **154** | **2326** | **1323** | **1002** | |
 
 ## 2. 体量与选取
 
-按当前表（已含切片 45、46 的复测），最大的簇仍是 **CPython 私有/内部 API 与字节码内省（737 块 / 14 套）**，但它几乎全部是
+按当前表（已含切片 45、46 的复测），最大的簇仍是 **CPython 私有/内部 API 与字节码内省（736 块 / 14 套）**，但它几乎全部是
 `_testinternalcapi`/`_testcapi` 的 C 层结构探针，属于 [hard-walls-and-deviations.md](hard-walls-and-deviations.md)
-已声明的硬墙，不能在应用层“修好”。除无共同机制的 `单套件残余（彼此无共同机制）`（255 块）外，最大的机制簇是
+已声明的硬墙，不能在应用层“修好”。除无共同机制的 `单套件残余（彼此无共同机制）`（254 块）外，最大的机制簇是
 `引用计数/弱引用/确定性终结`（168 块 / 10 套），仍是引用计数时序的硬墙。
 
 本次普查时最大的非硬墙可修簇是 `信号自投递与中断`（243 块 / 3 套），切片 45 已落地：
@@ -57,12 +57,18 @@ PEP 538 的 C→C.UTF-8 coercion 改写环境并按 `PYTHONCOERCECLOCALE=warn` �
 主体剩下 `test_cmd_line`/`test_cmd_line_script` 的 flag 与子进程行为，以及
 `preexec_fn` 一类 JVM 做不到的 fork 语义。
 
-按块数，下一个非硬墙候选是 `async/await 语义`（156 块 / 5 套），其次是 `行号/trace 事件/位置元数据`（121 块 / 6 套）与
+切片 47 再修了行号来源：`pass` 在参考实现里是一条 `NOP`，尾语句没有它时由隐式
+`return` 承接该行号；`test_sys_settrace` 78 块降到 **6 块**，trace 簇因此从 121
+块降到 **49 块 / 6 套**，同一改动还让 `test_compile`/`test_dis`/`test_exceptions`
+各少 1–3 块。余下 5 块是 genexpr 提前丢弃时的 close/finally，1 块是 `__del__`
+改 trace，都属于引用计数硬墙。
+
+按块数，下一个非硬墙候选是 `async/await 语义`（156 块 / 5 套），其次是 `子进程与解释器 flag`（114 块 / 6 套）与
 `I/O 与 buffer 协议`（107 块 / 5 套）。
 
 ## 3. 逐簇清单
 
-### CPython 私有/内部 API 与字节码内省（14 套 / 737 块）
+### CPython 私有/内部 API 与字节码内省（14 套 / 736 块）
 
 `_testinternalcapi` 的代码对象/字节码探针缺席或被有意留空：`new_instruction_sequence`、`verify_stateless_code`、`get_code_var_counts`、`get_co_localskinds`、`SPECIALIZATION_COOLDOWN`，以及 `_testcapi`、`dis`、`opcache`、`monitoring` 依赖的 CPython C 层布局。Jython 没有对应的 C 结构，这是已声明的硬墙，本切片不动。
 
@@ -73,7 +79,7 @@ PEP 538 的 C→C.UTF-8 coercion 改写环境并按 `PYTHONCOERCECLOCALE=warn` �
 - `test.test_compiler_assemble` — FAILED，ran=3，F/E/S=0/3/0，块=3；主签名：`AttributeError: module '_testinternalcapi' has no attribute 'new_instruction_sequence'`
 - `test.test_compiler_codegen` — FAILED，ran=5，F/E/S=0/5/0，块=5；主签名：`AttributeError: module '_testinternalcapi' has no attribute 'compiler_codegen'`
 - `test.test_concurrent_futures` — FAILED，ran=9，F/E/S=0/9/0，块=9；主签名：`AttributeError: module 'concurrent.futures' has no attribute 'InterpreterPoolExecutor'`
-- `test.test_dis` — FAILED，ran=145，F/E/S=84/0/10，块=84；主签名：`+               RETURN_VALUE`
+- `test.test_dis` — FAILED，ran=145，F/E/S=83/0/10，块=83；主签名：`+               RETURN_VALUE`
 - `test.test_marshal` — FAILED，ran=79，F/E/S=10/23/14，块=33；主签名：`ValueError: unmarshallable object`
 - `test.test_monitoring` — FAILED，ran=89，F/E/S=79/0/0，块=79；主签名：`AssertionError: 16 != 0`
 - `test.test_opcache` — FAILED，ran=73，F/E/S=40/11/0，块=51；主签名：`AttributeError: module '_testinternalcapi' has no attribute 'SPECIALIZATION_COOLDOWN'. Did you mean: 'SPECI...`
@@ -81,7 +87,7 @@ PEP 538 的 C→C.UTF-8 coercion 改写环境并按 `PYTHONCOERCECLOCALE=warn` �
 - `test.test_positional_only_arg` — FAILED，ran=28，F/E/S=1/0/0，块=1；主签名：`AssertionError: ('IS_OP', 1) not found in [('RESUME', 0), ('LOAD_FAST', 'format'), ('LOAD_SMALL_INT', 2), (...`
 - `test.test_traceback` — FAILED，ran=377，F/E/S=7/92/134，块=99；主签名：`ModuleNotFoundError: No module named '_testcapi'`
 
-### 单套件残余（彼此无共同机制）（26 套 / 255 块）
+### 单套件残余（彼此无共同机制）（26 套 / 254 块）
 
 每套一件的小故障，彼此没有共同机制；逐套原因见下面的签名。
 
@@ -93,7 +99,7 @@ PEP 538 的 C→C.UTF-8 coercion 改写环境并按 `PYTHONCOERCECLOCALE=warn` �
 - `test.test_doctest` — FAILED，ran=73，F/E/S=3/0/0，块=3；主签名：`Doctest: test.test_doctest.test_doctest.test_debug`
 - `test.test_email` — FAILED，ran=1809，F/E/S=3/25/1，块=28；主签名：`TypeError: descriptor for 'str' objects doesn't apply to a 'Thing' object`
 - `test.test_enum` — FAILED，ran=1081，F/E/S=5/4/4，块=9；主签名：`AssertionError: <NewStrEnum.first: 'first'> != 'FIRST'`
-- `test.test_exceptions` — FAILED，ran=113，F/E/S=29/1/13，块=30；主签名：`-  'AssertionError']`
+- `test.test_exceptions` — FAILED，ran=113，F/E/S=28/1/13，块=29；主签名：`-  'AssertionError']`
 - `test.test_funcattrs` — FAILED，ran=38，F/E/S=9/7/0，块=16；主签名：`AttributeError: 'function' object has no attribute '__doc__'`
 - `test.test_functools` — FAILED，ran=325，F/E/S=10/9/5，块=19；主签名：`TypeError: cmp_to_key() takes 1 positional argument but 2 were given`
 - `test.test_generators` — FAILED，ran=59，F/E/S=4/2/1，块=6；主签名：`UnboundLocalError: cannot access local variable 'frame' where it is not associated with a value`
@@ -136,17 +142,6 @@ PEP 538 的 C→C.UTF-8 coercion 改写环境并按 `PYTHONCOERCECLOCALE=warn` �
 - `test.test_builtin` — FAILED，ran=147，F/E/S=4/0/8，块=4；主签名：`?  ^^^^`
 - `test.test_contextlib_async` — FAILED，ran=58，F/E/S=1/0/0，块=1；主签名：`AssertionError: RuntimeError not raised`
 - `test.test_coroutines` — FAILED，ran=100，F/E/S=8/10/3，块=18；主签名：`NotImplementedError: sys.getrefcount of a mortal object (the JVM keeps no reference counts) is not implemented`
-
-### 行号/trace 事件/位置元数据（6 套 / 121 块）
-
-frame locals 代理、行号/列号元数据与 `settrace` 事件序列和 CPython 不一致。
-
-- `test.test_bdb` — FAILED，ran=37，F/E/S=17/3/0，块=20；主签名：`TypeError: %d format: a real number is required, not NoneType`
-- `test.test_frame` — FAILED，ran=61，F/E/S=7/11/10，块=18；主签名：`AssertionError: dict_keys(['obj', 'x', 'proxy']) != ['obj', 'x', 'proxy']`
-- `test.test_setcomps` — FAILED，ran=2，F/E/S=2/0/0，块=2；主签名：`AssertionError: None != 167`
-- `test.test_sys_setprofile` — FAILED，ran=29，F/E/S=2/0/0，块=2；主签名：`[(1, 'call', (267, 'g'), None),`
-- `test.test_sys_settrace` — FAILED，ran=448，F/E/S=78/0/10，块=78；主签名：`?  ^`
-- `test.test_with` — FAILED，ran=54，F/E/S=1/0/0，块=1；主签名：`AssertionError: 834 != 833`
 
 ### 子进程与解释器 flag（6 套 / 114 块）
 
@@ -210,6 +205,17 @@ TLS 的警告/异常类型、socket 的 pid/fd 行为、`os.geteuid` 等平台�
 - `test.test_sys` — FAILED，ran=103，F/E/S=14/5/35，块=19；主签名：`---`
 - `test.test_sysconfig` — FAILED，ran=39，F/E/S=5/1/6，块=6；主签名：`FileNotFoundError: [Errno 2] No such file or directory: '/Users/stony/qoder/jython3-poineer/embedding/build...`
 
+### 行号/trace 事件/位置元数据（6 套 / 49 块）
+
+frame locals 代理与行号/列号元数据仍有差异。切片 47 让 `pass` 像参考实现一样产生`NOP`（尾语句由隐式 `return` 承接其行号），`test_sys_settrace` 从 78 块降到 6 块：余下 5 块是生成器表达式被 `any()` 提前丢弃时的 close/finally 事件，1 块是 `__del__` 里改 trace 的确定性终结，二者都属于引用计数硬墙。
+
+- `test.test_bdb` — FAILED，ran=37，F/E/S=17/3/0，块=20；主签名：`TypeError: %d format: a real number is required, not NoneType`
+- `test.test_frame` — FAILED，ran=61，F/E/S=7/11/10，块=18；主签名：`AssertionError: dict_keys(['obj', 'x', 'proxy']) != ['obj', 'x', 'proxy']`
+- `test.test_setcomps` — FAILED，ran=2，F/E/S=2/0/0，块=2；主签名：`AssertionError: None != 167`
+- `test.test_sys_setprofile` — FAILED，ran=29，F/E/S=2/0/0，块=2；主签名：`[(1, 'call', (267, 'g'), None),`
+- `test.test_sys_settrace` — FAILED，ran=448，F/E/S=6/0/10，块=6；主签名：`- (-1, 'return')`
+- `test.test_with` — FAILED，ran=54，F/E/S=1/0/0，块=1；主签名：`AssertionError: 834 != 833`
+
 ### codec 注册表与编码表（3 套 / 46 块）
 
 编解码器的错误处理与状态、utf-16 截断、SAX 的编码名处理。
@@ -238,19 +244,19 @@ TLS 的警告/异常类型、socket 的 pid/fd 行为、`os.geteuid` 等平台�
 - `test.test_posix` — FAILED，ran=180，F/E/S=19/0/130，块=19；主签名：`AssertionError: OSError not raised by open`
 - `test.test_select` — FAILED，ran=6，F/E/S=1/1/1，块=2；主签名：`AttributeError: module 'select' has no attribute 'poll'`
 
-### 编译期诊断、警告与语法面（3 套 / 39 块）
-
-错误消息、列号与警告面：多数字面量/诊断文本比 CPython 少一层位置信息。
-
-- `test.test_compile` — FAILED，ran=185，F/E/S=33/2/34，块=35；主签名：`AssertionError: 7 not less than or equal to 3`
-- `test.test_syntax` — FAILED，ran=48，F/E/S=1/0/0，块=1；主签名：`Doctest: test.test_syntax`
-- `test.test_warnings` — FAILED，ran=201，F/E/S=3/0/8，块=3；主签名：`+ <string>:7: UserWarning: test`
-
 ### `inspect` 签名面（1 套 / 38 块）
 
 `inspect.signature` 对非法签名的校验、闭包/builtins 展示差异。
 
 - `test.test_inspect` — FAILED，ran=363，F/E/S=33/5/8，块=38；主签名：`AssertionError: ValueError not raised by signature`
+
+### 编译期诊断、警告与语法面（3 套 / 36 块）
+
+错误消息、列号与警告面：多数字面量/诊断文本比 CPython 少一层位置信息。
+
+- `test.test_compile` — FAILED，ran=185，F/E/S=30/2/34，块=32；主签名：`AssertionError: 7 not less than or equal to 3`
+- `test.test_syntax` — FAILED，ran=48，F/E/S=1/0/0，块=1；主签名：`Doctest: test.test_syntax`
+- `test.test_warnings` — FAILED，ran=201，F/E/S=3/0/8，块=3；主签名：`+ <string>:7: UserWarning: test`
 
 ### 压缩/归档（5 套 / 34 块）
 

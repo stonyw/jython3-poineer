@@ -1152,7 +1152,14 @@ public final class Compiler {
             case "AnnAssign" -> annAssign(node);
             case "Delete" -> delete(node);
             case "Pass" -> {
-                // `pass` is a no-op in the reference too: it produces no instruction.
+                // The reference gives `pass` an instruction of its own — a `NOP` — so tracing
+                // reports its line. In tail position the implicit return carries that line instead,
+                // and the reference drops the now-redundant `NOP`, so this branch leaves that case
+                // to the caller.
+                if (!tail) {
+                    builder.at(node);
+                    builder.emit(Opcodes.NOP);
+                }
             }
             case "If" -> {
                 return ifStatement(node, tail);
@@ -7116,7 +7123,12 @@ public final class Compiler {
                 boolean handled = statement(node, last);
                 if (last && !handled) {
                     // The reference puts the implicit return on the line the block ends on, which
-                    // is the last statement the block executed.
+                    // is the last statement the block executed. A final `pass` emits nothing, so
+                    // the line has to be set here; every other statement leaves an instruction
+                    // that already carries it.
+                    if ("Pass".equals(node.kind()) && node.endLineno() > 0) {
+                        builder.atLine(node.endLineno());
+                    }
                     emitImplicitReturn();
                 }
             }
