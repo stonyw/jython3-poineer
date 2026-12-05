@@ -1549,8 +1549,10 @@ class Jy3LauncherTest {
     /**
      * A switch is either honoured or refused by name, never quietly swallowed.
      *
-     * <p>A refusal exits 3, the harness's {@code NOT_IMPLEMENTED} code, which is how a caller tells "I
-     * understood the option and cannot honour it" from the usage error a letter it does not know gets.
+     * <p>An unknown {@code -X} key is the reference's third case: it is recorded in
+     * {@code sys._xoptions} even when nothing acts on it. A refusal exits 3, the harness's
+     * {@code NOT_IMPLEMENTED} code, which is how a caller tells "I understood the option and cannot
+     * honour it" from the usage error a letter it does not know gets.
      * The accepted switches are here because accepting one is a claim, and {@code sys.flags} has to
      * back it up: the check runs in the same child, so the flag and the switch cannot drift apart.
      */
@@ -1583,9 +1585,11 @@ class Jy3LauncherTest {
         assertThat(digits.exit()).isZero();
         assertThat(digits.out()).isEqualTo("{'int_max_str_digits': '100'}\n");
 
-        Result refused = jy3(List.of("-X", "bogus", "-c", "print('ran')"));
-        assertThat(refused.exit()).isEqualTo(3);
-        assertThat(refused.err()).contains("-X bogus is not implemented yet");
+        // An unknown `-X` key is recorded rather than refused: the reference reports every key in
+        // `sys._xoptions`, so a key this runtime does not act on is still visible to a program.
+        Result anyKey = jy3(List.of("-X", "bogus", "-c", "import sys; print(sys._xoptions)"));
+        assertThat(anyKey.exit()).isZero();
+        assertThat(anyKey.out()).isEqualTo("{'bogus': True}\n");
 
         Result accepted =
                 jy3(

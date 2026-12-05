@@ -8312,6 +8312,20 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 台账：非 OK 仍 153 套，总失败块 2220 → **2200**；failure-clusters 153 套恰好归 27 簇。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 54（启动器与环境的 flag 面，2026-12-05）：
+  - `-X` 接受任意键并记入 `sys._xoptions`（无 `=` 时值为 `True`），未知键不再以 exit 3
+    退出；`-X utf8` 允许写成带前导空格的单个词；`-R` 被接受（此运行时哈希始终随机化）。
+  - `-Es`/`-IEPs`/`-sm` 等 getopt 簇按字母拆开，`m`/`c`/`W`/`X` 吃掉余下字母或下一个词；
+    `sys.orig_argv` 保留命令行的原拼写，只有 switch 看到拆分后的形式。
+  - `PYTHONDEBUG`/`PYTHONOPTIMIZE`/`PYTHONVERBOSE`/`PYTHONDONTWRITEBYTECODE`/
+    `PYTHONDEVMODE`/`PYTHONPYCACHEPREFIX` 在未给 `-E` 时生效，计数与 `-O`/`-v` 相加；
+    `-X pycache_prefix`（带路径、空值或裸键）覆盖环境变量，空值落到 `None`。
+  - `-c` 命令按参考去掉所有非空行共享的缩进（`textwrap.dedent` 语义），空白行归一为空行。
+  - 度量：`test_audit` 22 → **18 块**、`test_cmd_line` 41 → **31 块**、
+    `test_cmd_line_script` 19 → **18 块**；subprocess 簇 89 → **74 块 / 6 套**。
+  - 台账：非 OK 仍 153 套，总失败块 2189 → **2174**；failure-clusters 153 套归 27 簇。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。
 - M6-r 切片 53（`_struct` 的格式语法与迭代器协议，2026-12-05）：
   - 格式语法按参考收紧：`n`/`N`/`P` 只在原生模式（`@`）存在，`=<>!` 下报
     `bad char in struct format`；`p` 的计数字节取 `min(len, width-1, 255)`、正文拷贝

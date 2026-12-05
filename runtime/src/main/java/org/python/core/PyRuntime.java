@@ -129,13 +129,15 @@ public final class PyRuntime {
             int verbose,
             int bytesWarning,
             boolean safePath,
-            List<String> origArgv) {
+            List<String> origArgv,
+            boolean debug,
+            String pycachePrefix) {
 
         /** What a launcher given no switches at all reports. */
         public static final CommandLine NONE =
                 new CommandLine(
                         List.of(), List.of(), false, false, false, false, false, 0, false, false,
-                        true, false, 0, 0, false, List.of("jy3"));
+                        true, false, 0, 0, false, List.of("jy3"), false, null);
     }
 
     private static CommandLine commandLine = CommandLine.NONE;
@@ -2289,7 +2291,7 @@ public final class PyRuntime {
             "safe_path", "int_max_str_digits"
         };
         PyObject[] items = {
-            PyInt.of(0), // debug
+            PyInt.of(commandLine.debug() ? 1 : 0),
             PyInt.of(0), // inspect
             PyInt.of(0), // interactive
             PyInt.of(commandLine.optimize()),
@@ -2620,7 +2622,6 @@ public final class PyRuntime {
         // Only the `-X` keys the launcher accepted appear here, with the value the reference gives a
         // key that stands alone. A refused key never reaches this far.
         PyDict xOptions = PyDict.empty();
-        String pycachePrefix = null;
         for (String option : commandLine.xOptions()) {
             int equals = option.indexOf('=');
             String key = equals < 0 ? option : option.substring(0, equals);
@@ -2629,13 +2630,12 @@ public final class PyRuntime {
                             ? PyBool.TRUE
                             : PyStr.of(option.substring(equals + 1));
             xOptions.put(PyStr.interned(key), value);
-            if (key.equals("pycache_prefix") && equals >= 0) {
-                pycachePrefix = option.substring(equals + 1);
-            }
         }
         sys.set("_xoptions", xOptions);
-        // `importlib._bootstrap_external.cache_from_source` reads this: `-X pycache_prefix` redirects
-        // the cache directory, and `None` leaves it in the `__pycache__` beside its source.
+        // `importlib._bootstrap_external.cache_from_source` reads this: `-X pycache_prefix` and
+        // `PYTHONPYCACHEPREFIX` redirect the cache directory, and `None` leaves it in the
+        // `__pycache__` beside its source.
+        String pycachePrefix = commandLine.pycachePrefix();
         sys.set(
                 "pycache_prefix",
                 pycachePrefix == null ? PyNone.INSTANCE : PyStr.of(pycachePrefix));

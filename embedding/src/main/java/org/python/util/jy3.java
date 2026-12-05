@@ -234,6 +234,10 @@ public final class jy3 {
         if (setup != PASSED) {
             return setup;
         }
+        // `sys.orig_argv` reports the command line as the shell wrote it, so the clusters a getopt
+        // would split (`-Es`, `-IEPs`, `-sm`) are kept here and split only for the switch below.
+        String[] originalArgs = args;
+        args = splitOptionClusters(args);
         String command = null;
         String module = null;
         boolean stdin = false;
@@ -259,6 +263,11 @@ public final class jy3 {
         // `-X utf8[=0|1]` wins over `PYTHONUTF8`, which wins over the POSIX locale default.
         Boolean xUtf8 = null;
         boolean warnDefaultEncoding = false;
+        // `PYTHONDEBUG` has no switch here; `PYTHONPYCACHEPREFIX` is overridden by `-X pycache_prefix`.
+        boolean debug = false;
+        String pycachePrefix = null;
+        boolean pycacheSpecified = false;
+        String pycacheValue = null;
 
         options:
         while (at < args.length) {
@@ -373,7 +382,10 @@ public final class jy3 {
                     String configuration;
                     int consumed;
                     if (glued != null) {
-                        configuration = glued;
+                        // The standard library's own harness spells the pair as one word
+                        // (`"-X utf8"`), so the reference accepts a leading space here; the key it
+                        // records in `sys._xoptions` has none.
+                        configuration = glued.stripLeading();
                         consumed = 1;
                     } else {
                         if (!argumentExpected(option, args, at)) {
@@ -447,18 +459,19 @@ public final class jy3 {
                         case "lazy_imports", "disable-remote-debug", "no_debug_ranges",
                                 "showrefcount" -> xOptions.add(configuration);
                         case "pycache_prefix" -> {
-                            // `importlib` reads `sys.pycache_prefix`; the launcher hands the value
-                            // over through the key and `sys` splits it back out.
-                            if (value == null) {
-                                return notImplemented("-X pycache_prefix", "the key needs a path");
-                            }
+                            // `importlib` reads `sys.pycache_prefix`. A bare key or an empty value
+                            // clears the setting, which is how the reference spells
+                            // `-X pycache_prefix`; a path redirects the cache directory.
                             xOptions.add(configuration);
+                            pycacheSpecified = true;
+                            pycacheValue = value == null || value.isEmpty() ? null : value;
                         }
                         default -> {
-                            return notImplemented(
-                                    "-X " + configuration,
-                                    "-X utf8, -X dev and -X faulthandler are the keys this runtime"
-                                            + " implements");
+                            // The reference accepts every key and reports it through
+                            // `sys._xoptions`; a key this runtime does not implement is recorded
+                            // rather than refused, which is what lets a harness pass `-X gil=1`
+                            // or `-X frozen_modules=off` and start.
+                            xOptions.add(configuration);
                         }
                     }
                     at += consumed;
@@ -505,6 +518,10 @@ public final class jy3 {
                     // Both streams are already the JVM's own, so unbuffered is what holds.
                     at++;
                 }
+                case "-R" -> {
+                    // Hash randomization is always on here, so the switch asks for what already holds.
+                    at++;
+                }
                 case "-I" -> {
                     // Isolated mode also implies `-E` and `-s`, and takes the working directory off
                     // `sys.path`.
@@ -529,6 +546,24 @@ public final class jy3 {
                     }
                 }
             }
+            // The reference reads these environment variables before the switches, so their counts
+            // add to what `-O`/`-v` asked for and a non-empty value means the boolean is on.
+            debug = environmentCount("PYTHONDEBUG") > 0;
+            optimize += environmentCount("PYTHONOPTIMIZE");
+            verbose += environmentCount("PYTHONVERBOSE");
+            if (environmentCount("PYTHONDONTWRITEBYTECODE") > 0) {
+                dontWriteBytecode = true;
+            }
+            if (environmentCount("PYTHONDEVMODE") > 0) {
+                devMode = true;
+            }
+            String prefix = System.getenv("PYTHONPYCACHEPREFIX");
+            if (prefix != null && !prefix.isEmpty()) {
+                pycachePrefix = prefix;
+            }
+        }
+        if (pycacheSpecified) {
+            pycachePrefix = pycacheValue;
         }
         warnOptions.addAll(optionWarnOptions);
         // `-b`/`-bb` are the warning filter for a bytes/str mix: the reference puts the entry in
@@ -571,7 +606,7 @@ public final class jy3 {
         origArgv.add(launcher.isEmpty()
                 ? "jy3"
                 : Path.of(launcher).toAbsolutePath().normalize().toString());
-        origArgv.addAll(java.util.Arrays.asList(args));
+        origArgv.addAll(java.util.Arrays.asList(originalArgs));
         PyRuntime.CommandLine switches =
                 new PyRuntime.CommandLine(
                         List.copyOf(warnOptions),
@@ -589,7 +624,9 @@ public final class jy3 {
                         verbose,
                         bytesWarning,
                         safePath,
-                        List.copyOf(origArgv));
+                        List.copyOf(origArgv),
+                        debug,
+                        pycachePrefix);
         PyRuntime.setCommandLine(switches);
 
         // `sys.prefix` is the installation the launcher belongs to, or the directory
@@ -619,11 +656,14 @@ public final class jy3 {
         if (command != null) {
             start(importPath(switches, layout), "", switches);
             PyRuntime.setArgv("-c", operands);
-            PyCode compiled = PyRuntime.compileLauncherUnit(command, "<string>", "exec", optimize);
+            // The reference removes the indentation shared by the command's lines, so a block pasted
+            // between quotes runs as written at column zero.
+            String source = dedentCommand(command);
+            PyCode compiled = PyRuntime.compileLauncherUnit(source, "<string>", "exec", optimize);
             // The command is the only copy of this source there is: a report of a failure in it has
             // to quote it, because no file named <string> exists to read. CPython registers the same
             // text in linecache, for the same reason.
-            TracebackReport.registerSource(compiled, command);
+            TracebackReport.registerSource(compiled, source);
             int status = execute(compiled, null);
             return interactive ? interact(optimize, status) : status;
         }
@@ -888,6 +928,127 @@ public final class jy3 {
             }
         }
         return false;
+    }
+
+    /**
+     * The count an environment variable stands for: zero when unset or empty, its decimal value when
+     * it is a number, and one for any other non-empty spelling.
+     */
+    private static int environmentCount(String name) {
+        String value = System.getenv(name);
+        if (value == null || value.isEmpty()) {
+            return 0;
+        }
+        if (value.chars().allMatch(Character::isDigit)) {
+            try {
+                return Integer.parseInt(value);
+            } catch (NumberFormatException tooLarge) {
+                return 1;
+            }
+        }
+        return 1;
+    }
+
+    /**
+     * Remove the indentation every non-blank line of a {@code -c} command shares, which is what the
+     * reference's {@code textwrap.dedent} does to the argument before compiling it.
+     */
+    private static String dedentCommand(String command) {
+        String[] raw = command.split("\n", -1);
+        String[] lines = new String[raw.length];
+        int margin = Integer.MAX_VALUE;
+        for (int i = 0; i < raw.length; i++) {
+            String line = raw[i];
+            boolean blank = line.chars()
+                    .allMatch(c -> c == ' ' || c == '\t' || c == '\r');
+            if (blank) {
+                lines[i] = "";
+                continue;
+            }
+            int indent = 0;
+            while (indent < line.length()
+                    && (line.charAt(indent) == ' ' || line.charAt(indent) == '\t')) {
+                indent++;
+            }
+            lines[i] = line;
+            margin = Math.min(margin, indent);
+        }
+        if (margin == Integer.MAX_VALUE || margin == 0) {
+            return command;
+        }
+        StringBuilder out = new StringBuilder(command.length());
+        for (int i = 0; i < lines.length; i++) {
+            out.append(lines[i].length() >= margin ? lines[i].substring(margin) : lines[i]);
+            if (i + 1 < lines.length) {
+                out.append('\n');
+            }
+        }
+        return out.toString();
+    }
+
+    /**
+     * Split getopt-style option clusters, leaving everything after the first non-option alone.
+     *
+     * <p>{@code -Es}, {@code -IEPs} and {@code -sm} are the reference's spellings of several switches
+     * in one word. The letters are ordinary except that {@code m}, {@code c}, {@code W} and {@code X}
+     * take the rest of the word as their argument (or the next word when nothing follows), which is
+     * how {@code -smquopri} means {@code -s -mquopri}. Options whose argument can be glued without a
+     * cluster being intended — {@code -Xutf8}, {@code -Wd} — are recognised first and kept whole.
+     */
+    private static String[] splitOptionClusters(String[] args) {
+        List<String> out = new ArrayList<>();
+        for (int i = 0; i < args.length; i++) {
+            String arg = args[i];
+            if (!arg.startsWith("-") || arg.equals("-") || arg.equals("--")) {
+                // The program name and everything after it are never options.
+                for (int j = i; j < args.length; j++) {
+                    out.add(args[j]);
+                }
+                break;
+            }
+            if (arg.startsWith("--")) {
+                out.add(arg);
+                continue;
+            }
+            if (arg.equals("-cp")) {
+                out.add(arg);
+                if (i + 1 < args.length) {
+                    out.add(args[++i]);
+                }
+                continue;
+            }
+            if (arg.equals("-X") || arg.equals("-W") || arg.equals("-c") || arg.equals("-m")) {
+                out.add(arg);
+                if (i + 1 < args.length) {
+                    out.add(args[++i]);
+                }
+                continue;
+            }
+            if (arg.startsWith("-X") || arg.startsWith("-W") || arg.startsWith("-c")
+                    || arg.startsWith("-m")) {
+                out.add(arg);
+                continue;
+            }
+            String letters = arg.substring(1);
+            if (arg.length() > 2 && letters.chars().allMatch(Character::isLetter)) {
+                for (int j = 0; j < letters.length(); j++) {
+                    char letter = letters.charAt(j);
+                    out.add("-" + letter);
+                    if (letter == 'm' || letter == 'c' || letter == 'W' || letter == 'X') {
+                        String rest = letters.substring(j + 1);
+                        if (!rest.isEmpty()) {
+                            out.add(rest);
+                        } else if (i + 1 < args.length) {
+                            out.add(args[++i]);
+                        }
+                        break;
+                    }
+                }
+                continue;
+            }
+            out.add(arg);
+        }
+        return out.toArray(new String[0]);
     }
 
     /**

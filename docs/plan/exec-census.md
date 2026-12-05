@@ -16,7 +16,8 @@
 > 切片 49 后 `test_support`/`test_cmd_line`/`test_cmd_line_script`/`test_venv`/
 > `test_cprofile`/`test_sys`，切片 50 后 `test_fileio`，切片 51 后 `test_tempfile`/
 > `test_shutil`/`test_os` 再次复跑，切片 52 后 `test_binascii`，切片 53 后
-> `test_struct`，表内为复跑值。
+> `test_struct`，切片 54 后 `test_audit`/`test_cmd_line`/`test_cmd_line_script`，
+> 表内为复跑值。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 217 / FAILED 149 / timeout 1 / crash 3 / no-summary 0。**
@@ -44,7 +45,7 @@
 | 13 | `test.test_asyncgen` | FAILED | 85 | 5 | 0 | 0 | 3.1 |
 | 14 | `test.test_asyncio` | FAILED | 2587 | 64 | 42 | 94 | 236.1 |
 | 15 | `test.test_atexit` | OK | 8 | 0 | 0 | 5 | 6.4 |
-| 16 | `test.test_audit` | FAILED | 30 | 22 | 0 | 8 | 16.2 |
+| 16 | `test.test_audit` | FAILED | 30 | 17 | 1 | 8 | 30.2 |
 | 17 | `test.test_augassign` | OK | 7 | 0 | 0 | 0 | 2.0 |
 | 18 | `test.test_base64` | OK | 41 | 0 | 0 | 0 | 9.7 |
 | 19 | `test.test_baseexception` | OK | 11 | 0 | 0 | 0 | 1.8 |
@@ -69,8 +70,8 @@
 | 38 | `test.test_class` | FAILED | 42 | 1 | 0 | 3 | 2.1 |
 | 39 | `test.test_cmath` | OK | 33 | 0 | 0 | 1 | 2.5 |
 | 40 | `test.test_cmd` | OK | 5 | 0 | 0 | 1 | 4.4 |
-| 41 | `test.test_cmd_line` | FAILED | 79 | 36 | 5 | 12 | 78.1 |
-| 42 | `test.test_cmd_line_script` | FAILED | 49 | 19 | 0 | 0 | 52.9 |
+| 41 | `test.test_cmd_line` | FAILED | 79 | 27 | 4 | 12 | 91.4 |
+| 42 | `test.test_cmd_line_script` | FAILED | 49 | 18 | 0 | 0 | 56.3 |
 | 43 | `test.test_code` | FAILED | 37 | 9 | 142 | 5 | 6.3 |
 | 44 | `test.test_code_module` | OK | 18 | 0 | 0 | 0 | 2.8 |
 | 45 | `test.test_codeccallbacks` | FAILED | 44 | 5 | 6 | 0 | 2.2 |
@@ -415,10 +416,10 @@
 | `test.test_pdb` | crash | 117.4 |
 | `test.test_json` | OK | 99.3 |
 | `test.test_traceback` | FAILED | 95.6 |
+| `test.test_cmd_line` | FAILED | 91.4 |
 | `test.test_tokenize` | OK | 91.1 |
 | `test.test_posixpath` | OK | 90.9 |
 | `test.test_pickle` | FAILED | 85.7 |
-| `test.test_support` | FAILED | 79.6 |
 
 ## 3. 非 OK 归因
 

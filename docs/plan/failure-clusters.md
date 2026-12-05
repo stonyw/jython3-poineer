@@ -3,7 +3,7 @@
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
 > 执行级 370 套：OK 217 / FAILED 149 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 153 套 = 下面 27 个簇之和；失败块合计 2189（timeout/crash 无块，计 0）。**
+> **非 OK 153 套 = 下面 27 个簇之和；失败块合计 2174（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
@@ -15,9 +15,9 @@
 | 3 | 引用计数/弱引用/确定性终结 | 10 | 168 | 105 | 63 | FAILED×10 |
 | 4 | async/await 语义 | 4 | 133 | 81 | 52 | FAILED×4 |
 | 5 | pickle 协议与宿主对象序列化 | 6 | 101 | 70 | 31 | FAILED×6 |
-| 6 | 子进程与解释器 flag | 6 | 89 | 83 | 6 | FAILED×6 |
-| 7 | I/O 与 buffer 协议 | 5 | 87 | 51 | 36 | FAILED×5 |
-| 8 | socket/TLS/网络 | 4 | 80 | 51 | 29 | FAILED×4 |
+| 6 | I/O 与 buffer 协议 | 5 | 87 | 51 | 36 | FAILED×5 |
+| 7 | socket/TLS/网络 | 4 | 80 | 51 | 29 | FAILED×4 |
+| 8 | 子进程与解释器 flag | 6 | 74 | 68 | 6 | FAILED×6 |
 | 9 | `sys`/`platform` 与构建元数据 | 7 | 61 | 50 | 11 | FAILED×7 |
 | 10 | 行号/trace 事件/位置元数据 | 6 | 49 | 35 | 14 | FAILED×6 |
 | 11 | codec 注册表与编码表 | 3 | 46 | 32 | 14 | FAILED×3 |
@@ -37,7 +37,7 @@
 | 25 | XML 解析（pyexpat/minidom） | 2 | 16 | 13 | 3 | FAILED×2 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 3 | 3 | 0 | FAILED×1 |
-| | **合计** | **153** | **2189** | **1263** | **925** | |
+| | **合计** | **153** | **2174** | **1248** | **925** | |
 
 ## 2. 体量与选取
 
@@ -78,7 +78,7 @@ INIT/ITER 状态机多步驱动 `finally` 里的 await，`await` 只接受 `type
 `sys._xoptions`，`pycache_prefix` 同时写 `sys.pycache_prefix`；`test_support`
 从 22 块降到 **4 块**（`test_args_from_interpreter_flags` 与
 `test_optim_args_from_interpreter_flags` 全部通过），`test_cmd_line` 从 48 块
-降到 **41 块**，subprocess 簇从 114 块降到 **89 块 / 6 套**。
+降到 **31 块**，subprocess 簇从 114 块降到 **74 块 / 6 套**。
 
 切片 50 补齐 `FileIO` 的 errno 面：描述符被外部 `close(2)` 之后，
 `read`/`write`/`seek`/`tell`/`truncate` 都报 `EBADF` 而不是无 errno 的
@@ -110,8 +110,18 @@ CRLF 归一与行尾空白；`test_binascii` 从 24 块降到 **4 块**（余下
 `test_struct` 从 16 块降到 **5 块**（余下 5 块都是半初始化内部布局、子类化、
 `__sizeof__` 的 C 布局与 GC/析构硬墙）。
 
+切片 54 补齐启动器与环境的 flag 面：`-X` 接受任意键并记入 `sys._xoptions`（未知键
+不再报错），`-X utf8` 允许写成带前导空格的单个词，`-R` 被接受；`-Es`/`-IEPs`/`-sm`
+等 getopt 簇按字母拆开（`m`/`c`/`W`/`X` 吃掉余下字母或下一个词），`sys.orig_argv`
+仍保留原拼写；`PYTHONDEBUG`/`PYTHONOPTIMIZE`/`PYTHONVERBOSE`/
+`PYTHONDONTWRITEBYTECODE`/`PYTHONDEVMODE`/`PYTHONPYCACHEPREFIX` 在 `-E` 之外生效，
+`-c` 按参考去掉所有非空行共享的缩进。`test_audit` 22 → **18**、
+`test_cmd_line` 41 → **31**、`test_cmd_line_script` 19 → **18**；
+余下的是帮助文本、frozen importer、关闭标准 fd、`-m`/目录/zip 入口与真实 audit
+事件覆盖等各自独立的面。
+
 按块数，下一个非硬墙候选是 `pickle 协议与宿主对象序列化`（101 块 / 6 套），其次是 `I/O 与 buffer 协议`（87 块 / 5 套）与
-`子进程与解释器 flag`（89 块 / 6 套）。
+`子进程与解释器 flag`（74 块 / 6 套）。
 
 ## 3. 逐簇清单
 
@@ -200,17 +210,6 @@ property/iterator/weakref 等不可 pickle 对象、reducer 引用环、宿主�
 - `test.test_pickle` — FAILED，ran=1014，F/E/S=29/0/51，块=29；主签名：`AssertionError: <function AbstractHookTests.test_reducer_override_no_reference_cycle.<locals>.f> is not None`
 - `test.test_picklebuffer` — FAILED，ran=9，F/E/S=0/1/3，块=1；主签名：`TypeError: cannot create weak reference to 'PickleBuffer' object`
 
-### 子进程与解释器 flag（6 套 / 89 块）
-
-`preexec_fn`/`fork`/`posix_spawn` 等把 Python 跑进 fork 子进程的行为不可用；解释器 flag 与 `PYTHON*` 环境变量面仍有差异。切片 46 已把启动时的 locale 语义接上：有效 `LC_CTYPE` 决定三个标准流的 encoding/errors，PEP 538 的 C→C.UTF-8 coercion 会改写环境并在 `PYTHONCOERCECLOCALE=warn` 时告警，`test_c_locale_coercion` 52 块清零。切片 49 补齐 launcher 的 flag 面：`-v`/`-b`/`-O` 按重复次数写回 `sys.flags`，`-P` 关掉 `sys.path[0]`，`-X` 的已知键（含 `key=value`）记入带值的 `sys._xoptions`，`pycache_prefix` 同时写 `sys.pycache_prefix`；`test_support` 22 块降到 4 块，`test_cmd_line` 48 块降到 41 块。
-
-- `test.test_audit` — FAILED，ran=30，F/E/S=22/0/8，块=22；主签名：`See PLAN.md for the milestone that owns it.`
-- `test.test_cmd_line` — FAILED，ran=79，F/E/S=36/5/12，块=41；主签名：`---`
-- `test.test_cmd_line_script` — FAILED，ran=49，F/E/S=19/0/0，块=19；主签名：`---`
-- `test.test_cprofile` — FAILED，ran=27，F/E/S=2/0/0，块=2；主签名：`---`
-- `test.test_support` — FAILED，ran=72，F/E/S=4/0/4，块=4；主签名：`AssertionError: 'tearDownClass' not found in 'test_dies (test._isolated_sample.ClassExitSample.test_dies)'`
-- `test.test_venv` — FAILED，ran=42，F/E/S=0/1/10，块=1；主签名：`Test that when create venv from non-installed python, the zip path`
-
 ### I/O 与 buffer 协议（5 套 / 87 块）
 
 buffer 协议写穿语义（`array.array` 仍是只读目标）、`sys.exc_info()` 返回 None、ResourceWarning/析构时机等差异。切片 50 让 `FileIO` 在描述符被外部 `close(2)` 后按 errno 报 `EBADF`：`read`/`write`/`seek`/`tell`/`truncate` 统一映射，失败的 close 仍把流标记为已关闭，负 fd 在构造时报 `ValueError`；`test_fileio` 15 块降到 6 块。余下多为析构/GC（引用计数硬墙），以及 `TextIOWrapper` 不认自定义/多字节 codec、可重入 `detach`/`seek` 的调用面。
@@ -229,6 +228,17 @@ TLS 的警告/异常类型、socket 的 pid/fd 行为、`os.geteuid` 等平台�
 - `test.test_socket` — FAILED，ran=749，F/E/S=7/12/505，块=19；主签名：`ConnectionError: Unexpected peer connection`
 - `test.test_socketserver` — FAILED，ran=27，F/E/S=0/2/7，块=2；主签名：`OSError: [Errno 47] Protocol family not supported`
 - `test.test_ssl` — FAILED，ran=207，F/E/S=44/14/32，块=58；主签名：`AssertionError: TypeError not raised`
+
+### 子进程与解释器 flag（6 套 / 74 块）
+
+`preexec_fn`/`fork`/`posix_spawn` 等把 Python 跑进 fork 子进程的行为不可用；解释器 flag 与 `PYTHON*` 环境变量面仍有差异。切片 46 已把启动时的 locale 语义接上：有效 `LC_CTYPE` 决定三个标准流的 encoding/errors，PEP 538 的 C→C.UTF-8 coercion 会改写环境并在 `PYTHONCOERCECLOCALE=warn` 时告警，`test_c_locale_coercion` 52 块清零。切片 49 补齐 launcher 的 flag 面：`-v`/`-b`/`-O` 按重复次数写回 `sys.flags`，`-P` 关掉 `sys.path[0]`，`-X` 的已知键（含 `key=value`）记入带值的 `sys._xoptions`，`pycache_prefix` 同时写 `sys.pycache_prefix`；`test_support` 22 块降到 4 块，`test_cmd_line` 48 块降到 41 块。
+
+- `test.test_audit` — FAILED，ran=30，F/E/S=17/1/8，块=18；主签名：`IndexError: list index out of range`
+- `test.test_cmd_line` — FAILED，ran=79，F/E/S=27/4/12，块=31；主签名：`---`
+- `test.test_cmd_line_script` — FAILED，ran=49，F/E/S=18/0/0，块=18；主签名：`---`
+- `test.test_cprofile` — FAILED，ran=27，F/E/S=2/0/0，块=2；主签名：`---`
+- `test.test_support` — FAILED，ran=72，F/E/S=4/0/4，块=4；主签名：`AssertionError: 'tearDownClass' not found in 'test_dies (test._isolated_sample.ClassExitSample.test_dies)'`
+- `test.test_venv` — FAILED，ran=42，F/E/S=0/1/10，块=1；主签名：`Test that when create venv from non-installed python, the zip path`
 
 ### `sys`/`platform` 与构建元数据（7 套 / 61 块）
 
