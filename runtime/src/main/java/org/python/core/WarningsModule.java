@@ -125,7 +125,9 @@ final class WarningsModule {
         DEFERRED.remove();
         try {
             PyObject result = Slots.call(
-                    pyWarningsFunction(pyWarnings, "warn"), args, keywordNames(keywordNames));
+                    pyWarningsFunction(pyWarnings, "warn"),
+                    alignStacklevel(args, keywordNames),
+                    keywordNames(keywordNames));
             PyBaseException raised = DEFERRED.get();
             if (raised != null) {
                 throw PyRaise.reraise(raised);
@@ -136,6 +138,32 @@ final class WarningsModule {
             DEFERRED.set(outerDeferred);
             Slots.setAttr(pyWarnings, "_wm", savedWm);
         }
+    }
+
+    /**
+     * The C {@code warn} has no Python frame of its own, so {@code setup_context} maps a
+     * {@code stacklevel} of 0 (or below) to its caller; the Python {@code warn} this body forwards to
+     * would map it to itself. Shift only that clamped case, leaving every positive level alone.
+     */
+    private static PyObject[] alignStacklevel(PyObject[] args, String[] keywordNames) {
+        int positional = keywordNames == null ? args.length : args.length - keywordNames.length;
+        int slot = -1;
+        if (positional > 2) {
+            slot = 2;
+        } else if (keywordNames != null) {
+            for (int i = 0; i < keywordNames.length; i++) {
+                if ("stacklevel".equals(keywordNames[i])) {
+                    slot = positional + i;
+                    break;
+                }
+            }
+        }
+        if (slot < 0 || !(args[slot] instanceof PyInt level) || level.getValue().signum() > 0) {
+            return args;
+        }
+        PyObject[] aligned = args.clone();
+        aligned[slot] = PyInt.of(1);
+        return aligned;
     }
 
     private static PyObject pyWarningsFunction(PyObject pyWarnings, String name) {

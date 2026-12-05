@@ -8450,3 +8450,13 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。相关回归：`test_compile` 保持 30F/2E，`test_tokenize`、
     `test_source_encoding` 仍 OK，`test_syntax`/`test_warnings` 块数不变。
+- M6-r 切片 64（`warnings.warn` 的 `stacklevel=0`，2026-12-05）：
+  - 参考的 C `warn` 自身没有 Python 帧，`stacklevel<=0` 落到调用者；本运行时把 `warn`
+    转发给 `_py_warnings.warn` 后多出一帧，0 会落到 `_py_warnings`。转发前只把非正
+    `stacklevel` 平移为 1，正数保持不变。
+  - 度量：`support.ignore_deprecations_from()` 按被警告模块匹配过滤器，
+    `test_support` 4 → **0 块**、整套转 OK（ran=72，skipped=4）。
+  - 台账：非 OK 153 → **152 套**（OK 217 → 218，FAILED 149 → 148），总失败块
+    2141 → **2137**；subprocess 簇 44 → **40 块 / 5 套**。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿；`test_warnings` 仍为 3F，块数不变。

@@ -20,13 +20,14 @@
 > 切片 55 后 `test_cmd_line` 再次复跑，切片 56 后同一套件按帮助面、切片 57 后按
 > `os._exit`、切片 58 后按 `-c` 去缩进与 `-i -m`、切片 59 后按 `-X cpu_count`、
 > 切片 60 后按标准流 encoding/codec 与 displayhook 回退、切片 61 后按目录/ZIP 与缓存入口、
-> 切片 62 后按交互式源码登记、切片 63 后按顶层诊断源码与 NUL/转义位置再复跑，表内为复跑值。
+> 切片 62 后按交互式源码登记、切片 63 后按顶层诊断源码与 NUL/转义位置、切片 64 后按
+> `warnings.warn` 的 `stacklevel=0` 再复跑，表内为复跑值。
 > 其余仍是本次普查基线。
 >
-> **370 套：OK 217 / FAILED 149 / timeout 1 / crash 3 / no-summary 0。**
+> **370 套：OK 218 / FAILED 148 / timeout 1 / crash 3 / no-summary 0。**
 > 导入级：ok 370 / err 63（err 为缺 C 模块、平台专属或模块自身 skip 条件，见
 > [regrtest-ledger.md](regrtest-ledger.md)，不构成执行级结论）。
-> 非 OK 的 153 套逐套归簇见 [failure-clusters.md](failure-clusters.md)，两份文件的合计一致。
+> 非 OK 的 152 套逐套归簇见 [failure-clusters.md](failure-clusters.md)，两份文件的合计一致。
 > 原始数据（构建产物，不入库）：`build/scratch/census/import.jsonl`、`exec_final.jsonl`（由 `exec.jsonl` + 复跑合并）、`logs/`。
 
 ## 1. 全量执行结果
@@ -320,7 +321,7 @@
 | 285 | `test.test_subclassinit` | OK | 17 | 0 | 0 | 0 | 1.7 |
 | 286 | `test.test_sundry` | OK | 1 | 0 | 0 | 0 | 2.2 |
 | 287 | `test.test_super` | FAILED | 40 | 1 | 2 | 0 | 2.7 |
-| 288 | `test.test_support` | FAILED | 72 | 4 | 0 | 4 | 79.6 |
+| 288 | `test.test_support` | OK | 72 | 0 | 0 | 4 | 76.0 |
 | 289 | `test.test_symtable` | OK | 36 | 0 | 0 | 0 | 2.6 |
 | 290 | `test.test_syntax` | FAILED | 48 | 1 | 0 | 0 | 4.7 |
 | 291 | `test.test_sys` | FAILED | 103 | 14 | 5 | 35 | 30.7 |
@@ -426,4 +427,4 @@
 
 ## 3. 非 OK 归因
 
-非 OK 的 153 套不在这里重复展开：逐套归簇、主签名与簇合计见 [failure-clusters.md](failure-clusters.md)。
+非 OK 的 152 套不在这里重复展开：逐套归簇、主签名与簇合计见 [failure-clusters.md](failure-clusters.md)。
