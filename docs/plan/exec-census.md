@@ -329,7 +329,7 @@
 | 288 | `test.test_support` | OK | 72 | 0 | 0 | 4 | 76.0 |
 | 289 | `test.test_symtable` | OK | 36 | 0 | 0 | 0 | 2.6 |
 | 290 | `test.test_syntax` | FAILED | 48 | 1 | 0 | 0 | 4.7 |
-| 291 | `test.test_sys` | FAILED | 103 | 14 | 5 | 35 | 30.7 |
+| 291 | `test.test_sys` | FAILED | 103 | 12 | 5 | 35 | 30.7 |
 | 292 | `test.test_sys_setprofile` | FAILED | 29 | 2 | 0 | 0 | 2.2 |
 | 293 | `test.test_sys_settrace` | FAILED | 448 | 6 | 0 | 10 | 5.1 |
 | 294 | `test.test_sysconfig` | FAILED | 39 | 5 | 1 | 6 | 12.2 |

@@ -8663,3 +8663,18 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     （F 1176→1172 / E 832→825）；非 OK 仍 149 套。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 78（`PYTHONIOENCODING` 的空分段语义，2026-12-06）：
+  - `PYTHONIOENCODING` 的 `encoding:errors` 分段按参考处理：非空 encoding 名字三个流，
+    其 `errors` 缺省或为空时用 `strict`；encoding 段为空时保留 locale 的编码，只有非空
+    `errors` 段才覆盖 locale 的错误处理器。此前 `':'` 与 `':ignore'` 的编码都保留，但
+    `errors` 为空时被误置成 `strict`。
+  - 因此 C/POSIX locale（`LC_ALL=C`、`PYTHONCOERCECLOCALE=0`、`-X utf8=0`）下
+    `sys.stdin.errors`／`sys.stdout.errors` 恢复为 `surrogateescape`；`stderr` 仍是
+    `backslashreplace`。
+  - 度量：`test_sys` 19 → **17 块**（F 14→12、E 5），`test_c_locale_surrogateescape` 与
+    `test_posix_locale_surrogateescape` 转 ok。sys/platform 簇 61 → **59 块 / 7 套**，
+    总失败块 1998 → **1996**（F 1172→1170 / E 825）；非 OK 仍 149 套。
+  - 余下 17 块均登记为硬墙（C 布局 sizeof、GC/终结、`_testcapi`、JVM 栈与递归计数、
+    安装布局、cp424 codec 缺口）。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

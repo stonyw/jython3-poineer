@@ -314,8 +314,9 @@ public final class PyRuntime {
         // `sys.stdin.errors`. The report on stderr keeps `backslashreplace` either way, so writing
         // the exception text cannot itself fail. `reconfigure` writes this same pair into the two
         // writable streams when it is asked without an `errors`. PYTHONIOENCODING replaces both
-        // facts: its encoding names all three streams, and an explicit `:errors` part is what
-        // reading and writing use instead of the locale default.
+        // facts: a non-empty encoding names all three streams (and an absent or empty `:errors`
+        // part means `strict`), while an encoding that is left out, as in `:ignore` or `:`, keeps
+        // the locale's encoding and only an explicit non-empty errors part overrides its handler.
         LocaleModule.Startup locale = LocaleModule.startupLocale(commandLine.ignoreEnvironment());
         if (locale.coerced()) {
             PosixModule.startupEnvironment("LC_CTYPE", locale.ctype());
@@ -335,8 +336,10 @@ public final class PyRuntime {
                 String errors = colon < 0 ? "strict" : spelled.substring(colon + 1);
                 if (!encoding.isEmpty()) {
                     ioEncoding = CodecsModule.displayName(encoding);
+                    ioErrors = errors.isEmpty() ? "strict" : errors;
+                } else if (!errors.isEmpty()) {
+                    ioErrors = errors;
                 }
-                ioErrors = errors.isEmpty() ? "strict" : errors;
             }
         }
         stdout = new PyStream("<stdout>",

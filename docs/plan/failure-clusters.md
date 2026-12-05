@@ -3,7 +3,7 @@
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
 > 执行级 370 套：OK 219 / FAILED 147 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 149 套 = 下面 27 个簇之和；失败块合计 1998（timeout/crash 无块，计 0）。**
+> **非 OK 149 套 = 下面 27 个簇之和；失败块合计 1996（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
@@ -17,7 +17,7 @@
 | 5 | pickle 协议与宿主对象序列化 | 6 | 83 | 65 | 18 | FAILED×6 |
 | 6 | I/O 与 buffer 协议 | 5 | 59 | 45 | 14 | FAILED×5 |
 | 7 | socket/TLS/网络 | 4 | 63 | 36 | 27 | FAILED×4 |
-| 8 | `sys`/`platform` 与构建元数据 | 7 | 61 | 50 | 11 | FAILED×7 |
+| 8 | `sys`/`platform` 与构建元数据 | 7 | 59 | 48 | 11 | FAILED×7 |
 | 9 | 子进程与解释器 flag | 5 | 27 | 22 | 5 | FAILED×5 |
 | 10 | 行号/trace 事件/位置元数据 | 6 | 35 | 30 | 5 | FAILED×6 |
 | 11 | codec 注册表与编码表 | 3 | 46 | 32 | 14 | FAILED×3 |
@@ -37,7 +37,7 @@
 | 25 | XML 解析（pyexpat/minidom） | 2 | 16 | 13 | 3 | FAILED×2 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 3 | 3 | 0 | FAILED×1 |
-| | **合计** | **149** | **1998** | **1172** | **825** | |
+| | **合计** | **149** | **1996** | **1170** | **825** | |
 
 ## 2. 体量与选取
 
@@ -230,7 +230,12 @@ socket/TLS 簇 80 → **63 块 / 4 套**；同片顺带挡掉了一处 JSSE 在�
 可重入耗尽时内层清空 callable/sentinel，外层据 sentinel 已空返回 NULL。
 `test_iter` 15 → **4 块**，pickle 簇 94 → **83 块 / 6 套**。
 
-按块数，下一个非硬墙候选是 `sys`/`platform` 与构建元数据（61 块 / 7 套），其次是
+切片 78 修正 `PYTHONIOENCODING` 的空分段语义：`:ignore` 只替换错误处理器并保留 locale 编码，
+而 `:`（编码与错误处理器都空）完全不覆盖 locale 的默认，C/POSIX locale 的 `surrogateescape`
+不再被误改成 `strict`。`test_sys` 19 → **17 块**（`test_c_locale_surrogateescape`/
+`test_posix_locale_surrogateescape` 转 ok），sys/platform 簇 61 → **59 块 / 7 套**。
+
+按块数，下一个非硬墙候选是 `sys`/`platform` 与构建元数据（59 块 / 7 套，余下多为 C 布局/GC/JVM 栈硬墙），其次是
 `pickle 协议与宿主对象序列化`（83 块 / 6 套，其中 OrderedDict 的 C 链表/GC 面是硬墙）与
 `I/O 与 buffer 协议`（59 块 / 5 套）。
 
@@ -340,7 +345,7 @@ TLS 的警告/异常类型、socket 的 pid/fd 行为、`os.geteuid` 等平台�
 - `test.test_socketserver` — FAILED，ran=27，F/E/S=0/2/7，块=2；主签名：`OSError: [Errno 47] Protocol family not supported`
 - `test.test_ssl` — FAILED，ran=203，F/E/S=29/12/30，块=41；主签名：`AssertionError: <Options.OP_NO_SSLv2: 0> != <Options.OP_LEGACY_SERVER_CONNECT: 4>`（切片 72 前为 58 块；余项是会话恢复、SNI 回调、逐消息 hook、证书库/AIA、版本与 options 常量）
 
-### `sys`/`platform` 与构建元数据（7 套 / 61 块）
+### `sys`/`platform` 与构建元数据（7 套 / 59 块）
 
 `sys`/`platform`/`sysconfig`/`site` 的构建元数据与 CPython 安装布局不同；`array`、`descr`、`str` 的 sizeof/描述符断言也随之偏移。
 
@@ -349,7 +354,7 @@ TLS 的警告/异常类型、socket 的 pid/fd 行为、`os.geteuid` 等平台�
 - `test.test_platform` — FAILED，ran=39，F/E/S=0/1/3，块=1；主签名：`AttributeError: module 'os' has no attribute 'fork'`
 - `test.test_site` — FAILED，ran=43，F/E/S=6/0/4，块=6；主签名：`AssertionError: 1 != 0 : User site still added to path with PYTHONNOUSERSITE`
 - `test.test_str` — FAILED，ran=139，F/E/S=7/2/7，块=9；主签名：`OverflowError: cannot fit 'int' into an index-sized integer`
-- `test.test_sys` — FAILED，ran=103，F/E/S=14/5/35，块=19；主签名：`---`
+- `test.test_sys` — FAILED，ran=103，F/E/S=12/5/35，块=17；主签名：`---`（切片 78 前为 19 块；`PYTHONIOENCODING` 的空 `errors` 段不再把 locale 的 `surrogateescape` 改成 `strict`，`test_c_locale_surrogateescape`／`test_posix_locale_surrogateescape` 转 ok。余下 17 块均为已具名硬墙：`SizeofTest`×3 的 C 布局、`test_original_unraisablehook_err`×2／`test_is_finalizing` 的 GC/终结、`test_jit_is_active`／`test_debugmallocstats` 的 `_testcapi`、`test_current_frames`／`test_current_exceptions`／`test_setrecursionlimit_to_depth` 的 JVM 栈与递归计数、`test_stdlib_dir` 的安装布局，以及 `test_ioencoding` 的 cp424 codec 缺口）
 - `test.test_sysconfig` — FAILED，ran=39，F/E/S=5/1/6，块=6；主签名：`FileNotFoundError: [Errno 2] No such file or directory: '/Users/stony/qoder/jython3-poineer/embedding/build...`
 
 ### 子进程与解释器 flag（5 套 / 27 块）
