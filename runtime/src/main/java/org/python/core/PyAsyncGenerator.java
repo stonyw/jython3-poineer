@@ -75,6 +75,18 @@ final class PyAsyncGenerator extends PyObject {
     /** {@code ag_origin_or_finalizer}: the finalizer captured when the hooks were initialized. */
     private PyObject finalizer = PyNone.INSTANCE;
 
+    /**
+     * {@code ag_running_async}: a drive is in progress.
+     *
+     * <p>Unlike {@code ag_frame}'s state this stays set while the body is parked on something it is
+     * awaiting: the asend or athrow that entered the body is still in the middle of its drive, so a
+     * second awaitable asked to enter it must be refused.
+     */
+    private boolean runningAsync;
+
+    /** {@code ag_closed}: a close has been asked for, or the body ended through an exit. */
+    private boolean closed;
+
     PyAsyncGenerator(Frame frame) {
         super(PyType.ASYNC_GENERATOR);
         this.engine = new PyGenerator(frame, PyGenerator.Kind.ASYNC_GENERATOR);
@@ -104,6 +116,19 @@ final class PyAsyncGenerator extends PyObject {
 
     /** {@code async_gen_athrow}: the awaitable that throws the arguments in when it is stepped. */
     PyObject athrow(PyObject[] arguments) {
+        if (arguments.length > 1) {
+            // The reference warns at the call, before any awaitable is built.
+            PyObject warnings = PyRuntime.importModule("warnings");
+            Slots.call(
+                    Slots.getAttr(warnings, "warn"),
+                    new PyObject[] {
+                        PyStr.of("the (type, exc, tb) signature of athrow() is deprecated, "
+                                + "use the single-arg signature instead."),
+                        ExceptionTypes.DEPRECATION_WARNING,
+                        PyInt.of(1)
+                    },
+                    null);
+        }
         initHooks();
         return new PyAsyncGenAThrow(this, arguments);
     }
@@ -200,8 +225,43 @@ final class PyAsyncGenerator extends PyObject {
     }
 
     /** {@code ag_running_async}: a body being stepped cannot be entered by another awaitable. */
-    boolean isExecuting() {
-        return engine.state() == PyGenerator.State.EXECUTING;
+    boolean isRunning() {
+        return runningAsync;
+    }
+
+    /** Mark the body as being driven, which lasts while it is parked on an inner await too. */
+    void setRunning(boolean running) {
+        runningAsync = running;
+    }
+
+    /** {@code ag_closed}: a body the close protocol has entered, or one that ended through an exit. */
+    boolean isClosed() {
+        return closed;
+    }
+
+    /** {@code ag_closed = 1}, made when {@code aclose()} starts its drive. */
+    void markClosed() {
+        closed = true;
+    }
+
+    /** {@code async_gen_unwrap_value}: the body ended, so a step has nothing left to drive. */
+    void endOfBody() {
+        runningAsync = false;
+        closed = true;
+    }
+
+    /** {@code async_gen_unwrap_value}: a wrapped yield ended this drive without closing the body. */
+    void wrappedYield() {
+        runningAsync = false;
+    }
+
+    /** {@code async_gen_unwrap_value}: the bookkeeping a drive that failed leaves behind. */
+    void unwrapFailure(PyRaise escaped) {
+        if (escaped.value().matches(ExceptionTypes.STOP_ASYNC_ITERATION)
+                || escaped.value().matches(ExceptionTypes.GENERATOR_EXIT)) {
+            closed = true;
+        }
+        runningAsync = false;
     }
 
     /** {@code FRAME_STATE_FINISHED}: the body has nothing left to run. */
@@ -218,7 +278,7 @@ final class PyAsyncGenerator extends PyObject {
             // An async generator parked between steps is standing on nothing: the only awaitables it
             // would be suspended in are the asend-driven ones this slice does not make.
             case "ag_await" -> PyNone.INSTANCE;
-            case "ag_running" -> PyBool.of(engine.state() == PyGenerator.State.EXECUTING);
+            case "ag_running" -> PyBool.of(runningAsync);
             case "ag_suspended" -> PyBool.of(engine.isSuspended());
             case "ag_frame" ->
                     engine.state() == PyGenerator.State.COMPLETED

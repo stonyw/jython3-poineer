@@ -68,23 +68,26 @@ final class PyANextAwaitable extends PyIterator {
 
     /** {@code anextawaitable_iternext}'s body, shared by {@code send}: one step of the inner awaitable. */
     private PyObject step(PyObject value) {
+        PyObject drive = Interpreter.awaitable(awaitable, 0);
         try {
-            return Slots.call(Slots.getAttr(awaitable, "send"), new PyObject[] {value}, null);
+            return Slots.call(Slots.getAttr(drive, "send"), new PyObject[] {value}, null);
         } catch (PyRaise ended) {
             return finished(ended);
         }
     }
 
     private PyObject throwInto(PyObject[] arguments) {
+        PyObject drive = Interpreter.awaitable(awaitable, 0);
         try {
-            return Slots.call(Slots.getAttr(awaitable, "throw"), arguments, null);
+            return Slots.call(Slots.getAttr(drive, "throw"), arguments, null);
         } catch (PyRaise ended) {
             return finished(ended);
         }
     }
 
     private PyObject closeInner() {
-        return Slots.call(Slots.getAttr(awaitable, "close"), new PyObject[0], null);
+        PyObject drive = Interpreter.awaitable(awaitable, 0);
+        return Slots.call(Slots.getAttr(drive, "close"), new PyObject[0], null);
     }
 
     /** The end of the iteration becomes {@code StopIteration(default)}; everything else passes on. */

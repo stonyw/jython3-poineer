@@ -1424,26 +1424,30 @@ public final class Interpreter {
      * <p>This is CPython's {@code _PyEval_GetAwaitable}. A coroutine is its own awaitable — the wrapper a
      * program gets from {@code __await__} is only made when one is asked for — but one that is already
      * standing on a delegation cannot be awaited a second time, and says so rather than being stepped
-     * twice. A generator is its own awaitable too, which generators became without a visible
-     * {@code __await__} — {@code await async_yield(None)} is the shape the standard library uses to make
-     * a generator into a suspension. The two objects an async generator hands out are the same: their
-     * {@code __await__} is themselves, and stepping them is what {@code send} does.
+     * twice. A generator marked by {@code types.coroutine} is its own awaitable too, which is how the
+     * standard library turns a generator into a suspension — {@code await async_yield(None)} — while a
+     * plain generator is not awaitable at all. The two objects an async generator hands out are the
+     * same: their {@code __await__} is themselves, and stepping them is what {@code send} does.
      *
      * <p>Everything else has to name an {@code __await__}, and what it answers with has to be an
      * iterator: a coroutine there is the mistake PEP 492 spells out, and a non-iterator is the other.
      * The argument {@code GET_AWAITABLE} carries says which half of an {@code async with} made the
      * question, which is the whole of the difference in what a type without {@code __await__} is told.
      */
-    private static PyObject awaitable(PyObject value, int arg) {
+    static PyObject awaitable(PyObject value, int arg) {
         if (value instanceof PyCoroutine coroutine) {
             if (coroutine.awaitingDelegate()) {
                 throw Slots.runtimeError("coroutine is being awaited already");
             }
             return coroutine;
         }
-        if (value instanceof PyGenerator
-                || value instanceof PyAsyncGenASend
-                || value instanceof PyAsyncGenAThrow) {
+        // A plain generator is not awaitable: only the code flag `types.coroutine` sets makes it one.
+        if (value instanceof PyGenerator generator) {
+            if (generator.isIterableCoroutine()) {
+                return value;
+            }
+        }
+        if (value instanceof PyAsyncGenASend || value instanceof PyAsyncGenAThrow) {
             return value;
         }
         PyObject getter;

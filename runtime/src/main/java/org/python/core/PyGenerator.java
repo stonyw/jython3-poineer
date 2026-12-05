@@ -696,7 +696,17 @@ public final class PyGenerator extends PyIterator {
         return exception;
     }
 
-    /** CPython's {@code FRAME_STATE_SUSPENDED}: parked, whether on a yield or on a delegation. */
+    /**
+     * {@code gen_is_coroutine}: a generator {@code types.coroutine} marked as an awaitable.
+     *
+     * <p>The decorator rewrites {@code co_flags}; without the bit a plain generator is not something
+     * {@code await} accepts, which is how the reference tells the two apart.
+     */
+    boolean isIterableCoroutine() {
+        return (frame.code().flags() & PyCode.CO_ITERABLE_COROUTINE) != 0;
+    }
+
+    /** {@code FRAME_STATE_SUSPENDED}: parked, whether on a yield or on a delegation. */
     boolean isSuspended() {
         return state == State.SUSPENDED || state == State.SUSPENDED_YIELD_FROM;
     }

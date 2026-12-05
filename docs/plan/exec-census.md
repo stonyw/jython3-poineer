@@ -11,13 +11,14 @@
 > “Ran 1 test”覆盖。timeout/crash 另以 1200/600/300s 串行复跑，结果并入本表。
 > 切片 45 后，`test_unittest`/`test_threadsignals`/`test_signal` 用安装后的运行时
 > 复跑，表内为复跑值；切片 46 后 `test_c_locale_coercion` 同样复跑（52 块→OK）。
-> 切片 47 后 `test_sys_settrace`/`test_compile`/`test_dis`/`test_exceptions` 复跑，
-> 表内为复跑值。其余仍是本次普查基线。
+> 切片 47 后 `test_sys_settrace`/`test_compile`/`test_dis`/`test_exceptions`，切片 48 后
+> `test_asyncgen`/`test_asyncio`/`test_coroutines`/`test_contextlib_async`/`test_builtin`
+> 再次复跑，表内为复跑值。其余仍是本次普查基线。
 >
-> **370 套：OK 216 / FAILED 150 / timeout 1 / crash 3 / no-summary 0。**
+> **370 套：OK 217 / FAILED 149 / timeout 1 / crash 3 / no-summary 0。**
 > 导入级：ok 370 / err 63（err 为缺 C 模块、平台专属或模块自身 skip 条件，见
 > [regrtest-ledger.md](regrtest-ledger.md)，不构成执行级结论）。
-> 非 OK 的 154 套逐套归簇见 [failure-clusters.md](failure-clusters.md)，两份文件的合计一致。
+> 非 OK 的 153 套逐套归簇见 [failure-clusters.md](failure-clusters.md)，两份文件的合计一致。
 > 原始数据（构建产物，不入库）：`build/scratch/census/import.jsonl`、`exec_final.jsonl`（由 `exec.jsonl` + 复跑合并）、`logs/`。
 
 ## 1. 全量执行结果
@@ -36,8 +37,8 @@
 | 10 | `test.test_argparse` | FAILED | 1654 | 7 | 0 | 1 | 33.0 |
 | 11 | `test.test_array` | FAILED | 893 | 14 | 0 | 14 | 7.8 |
 | 12 | `test.test_ast` | FAILED | 217 | 1 | 0 | 4 | 73.5 |
-| 13 | `test.test_asyncgen` | FAILED | 85 | 13 | 15 | 0 | 3.6 |
-| 14 | `test.test_asyncio` | FAILED | 2587 | 63 | 42 | 94 | 240.8 |
+| 13 | `test.test_asyncgen` | FAILED | 85 | 5 | 0 | 0 | 3.1 |
+| 14 | `test.test_asyncio` | FAILED | 2587 | 64 | 42 | 94 | 236.1 |
 | 15 | `test.test_atexit` | OK | 8 | 0 | 0 | 5 | 6.4 |
 | 16 | `test.test_audit` | FAILED | 30 | 22 | 0 | 8 | 16.2 |
 | 17 | `test.test_augassign` | OK | 7 | 0 | 0 | 0 | 2.0 |
@@ -53,7 +54,7 @@
 | 27 | `test.test_buffer` | FAILED | 95 | 3 | 6 | 80 | 2.4 |
 | 28 | `test.test_bufio` | OK | 4 | 0 | 0 | 0 | 4.1 |
 | 29 | `test.test_build_details` | OK | 17 | 0 | 0 | 10 | 2.1 |
-| 30 | `test.test_builtin` | FAILED | 147 | 4 | 0 | 8 | 6.0 |
+| 30 | `test.test_builtin` | FAILED | 147 | 4 | 0 | 8 | 5.1 |
 | 31 | `test.test_bz2` | OK | 102 | 0 | 0 | 1 | 4.9 |
 | 32 | `test.test_c_locale_coercion` | OK | 8 | 0 | 0 | 0 | 42.3 |
 | 33 | `test.test_calendar` | OK | 79 | 0 | 0 | 0 | 75.7 |
@@ -94,10 +95,10 @@
 | 68 | `test.test_contains` | OK | 4 | 0 | 0 | 0 | 2.2 |
 | 69 | `test.test_context` | FAILED | 58 | 1 | 0 | 24 | 2.4 |
 | 70 | `test.test_contextlib` | OK | 91 | 0 | 0 | 0 | 2.1 |
-| 71 | `test.test_contextlib_async` | FAILED | 58 | 1 | 0 | 0 | 2.3 |
+| 71 | `test.test_contextlib_async` | OK | 58 | 0 | 0 | 0 | 2.0 |
 | 72 | `test.test_copy` | OK | 81 | 0 | 0 | 5 | 4.3 |
 | 73 | `test.test_copyreg` | OK | 6 | 0 | 0 | 0 | 4.0 |
-| 74 | `test.test_coroutines` | FAILED | 100 | 8 | 10 | 3 | 8.4 |
+| 74 | `test.test_coroutines` | FAILED | 100 | 8 | 10 | 3 | 5.6 |
 | 75 | `test.test_cprofile` | FAILED | 27 | 2 | 0 | 0 | 21.7 |
 | 76 | `test.test_csv` | OK | 134 | 0 | 0 | 4 | 6.2 |
 | 77 | `test.test_dataclasses` | FAILED | 280 | 12 | 1 | 1 | 4.1 |
@@ -402,7 +403,7 @@
 | `test.test_datetime` | FAILED | 783.1 |
 | `test.test_math` | timeout | 600.2 |
 | `test.test_unparse` | FAILED | 250.6 |
-| `test.test_asyncio` | FAILED | 240.8 |
+| `test.test_asyncio` | FAILED | 236.1 |
 | `test.test_statistics` | OK | 234.9 |
 | `test.test_zipfile64` | OK | 213.1 |
 | `test.test_tarfile` | FAILED | 191.2 |
@@ -417,4 +418,4 @@
 
 ## 3. 非 OK 归因
 
-非 OK 的 154 套不在这里重复展开：逐套归簇、主签名与簇合计见 [failure-clusters.md](failure-clusters.md)。
+非 OK 的 153 套不在这里重复展开：逐套归簇、主签名与簇合计见 [failure-clusters.md](failure-clusters.md)。

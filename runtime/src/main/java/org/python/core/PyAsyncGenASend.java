@@ -94,18 +94,26 @@ final class PyAsyncGenASend extends PyIterator {
         if (closed) {
             throw Slots.runtimeError("cannot reuse already awaited __anext__()/asend()");
         }
-        PyObject value = argument;
         if (!started) {
-            if (generator.isExecuting()) {
+            if (generator.isRunning()) {
                 closed = true;
                 throw Slots.runtimeError("anext(): asynchronous generator is already running");
             }
-            if (value == null || value == PyNone.INSTANCE) {
-                value = sendValue;
+            if (argument == null || argument == PyNone.INSTANCE) {
+                argument = sendValue;
             }
             started = true;
         }
-        return drive(value);
+        generator.setRunning(true);
+        PyObject yielded;
+        try {
+            yielded = generator.stepForAwait(argument);
+        } catch (PyRaise escaped) {
+            generator.unwrapFailure(escaped);
+            closed = true;
+            throw escaped;
+        }
+        return report(yielded);
     }
 
     /** {@code async_gen_asend_throw}: the throw into the body, answered the same way as a step. */
@@ -114,39 +122,39 @@ final class PyAsyncGenASend extends PyIterator {
             throw Slots.runtimeError("cannot reuse already awaited __anext__()/asend()");
         }
         if (!started) {
-            if (generator.isExecuting()) {
+            if (generator.isRunning()) {
                 closed = true;
                 throw Slots.runtimeError("anext(): asynchronous generator is already running");
             }
             started = true;
+            generator.setRunning(true);
         }
         PyObject type = arguments[0];
         PyObject value = arguments.length >= 2 ? arguments[1] : null;
         PyObject trace = arguments.length == 3 ? arguments[2] : null;
+        PyObject yielded;
         try {
-            return report(generator.throwForAwait(type, value, trace));
+            yielded = generator.throwForAwait(type, value, trace);
         } catch (PyRaise escaped) {
-            return failed(escaped);
+            generator.unwrapFailure(escaped);
+            closed = true;
+            throw escaped;
         }
+        return report(yielded);
     }
 
     /**
      * {@code async_gen_asend_close}: there is nothing to end — the awaitable is already over — so this
-     * only closes the async generator, and substitutes the reference's wording for a body that ignored
-     * the exit.
+     * asks the body to exit through a throw and substitutes the reference's wording for a body that
+     * answered with a yield instead.
      */
     PyObject close() {
         if (closed) {
             return PyNone.INSTANCE;
         }
-        closed = true;
         try {
-            generator.close();
+            throwAt(new PyObject[] {ExceptionTypes.GENERATOR_EXIT});
         } catch (PyRaise escaped) {
-            if (escaped.value().matches(ExceptionTypes.RUNTIME_ERROR)
-                    && escaped.value().str().equals("async generator ignored GeneratorExit")) {
-                throw Slots.runtimeError("coroutine ignored GeneratorExit");
-            }
             if (escaped.value().matches(ExceptionTypes.STOP_ITERATION)
                     || escaped.value().matches(ExceptionTypes.STOP_ASYNC_ITERATION)
                     || escaped.value().matches(ExceptionTypes.GENERATOR_EXIT)) {
@@ -154,17 +162,7 @@ final class PyAsyncGenASend extends PyIterator {
             }
             throw escaped;
         }
-        return PyNone.INSTANCE;
-    }
-
-    private PyObject drive(PyObject value) {
-        PyObject yielded;
-        try {
-            yielded = generator.stepForAwait(value);
-        } catch (PyRaise escaped) {
-            return failed(escaped);
-        }
-        return report(yielded);
+        throw Slots.runtimeError("coroutine ignored GeneratorExit");
     }
 
     /**
@@ -173,6 +171,7 @@ final class PyAsyncGenASend extends PyIterator {
      */
     private PyObject report(PyObject yielded) {
         if (yielded == null) {
+            generator.endOfBody();
             closed = true;
             throw PyRaise.raise(ExceptionTypes.STOP_ASYNC_ITERATION);
         }
@@ -181,6 +180,7 @@ final class PyAsyncGenASend extends PyIterator {
             // to report and the step's own answer is the result (CPython's unwrap passes it through).
             return yielded;
         }
+        generator.wrappedYield();
         stopped =
                 (PyBaseException)
                         Slots.call(
@@ -189,20 +189,6 @@ final class PyAsyncGenASend extends PyIterator {
                                 null);
         closed = true;
         throw PyRaise.reraise(stopped);
-    }
-
-    /**
-     * A step that failed ends the awaitable. The body's own {@code StopIteration} is not a failure here
-     * — the frame has already turned it into the error the language names — so the only one converted
-     * is the completion the engine reports.
-     */
-    private PyObject failed(PyRaise escaped) {
-        closed = true;
-        stopped = escaped.value();
-        if (escaped.value().matches(ExceptionTypes.STOP_ITERATION)) {
-            throw PyRaise.raise(ExceptionTypes.STOP_ASYNC_ITERATION);
-        }
-        throw escaped;
     }
 
     @Override

@@ -2,8 +2,8 @@
 
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
-> 执行级 370 套：OK 216 / FAILED 150 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 154 套 = 下面 27 个簇之和；失败块合计 2326（timeout/crash 无块，计 0）。**
+> 执行级 370 套：OK 217 / FAILED 149 / timeout 1 / crash 3 / no-summary 0。
+> **非 OK 153 套 = 下面 27 个簇之和；失败块合计 2303（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
@@ -13,7 +13,7 @@
 | 1 | CPython 私有/内部 API 与字节码内省 | 14 | 736 | 325 | 411 | FAILED×14 |
 | 2 | 单套件残余（彼此无共同机制） | 26 | 254 | 156 | 98 | FAILED×26 |
 | 3 | 引用计数/弱引用/确定性终结 | 10 | 168 | 105 | 63 | FAILED×10 |
-| 4 | async/await 语义 | 5 | 156 | 89 | 67 | FAILED×5 |
+| 4 | async/await 语义 | 4 | 133 | 81 | 52 | FAILED×4 |
 | 5 | 子进程与解释器 flag | 6 | 114 | 108 | 6 | FAILED×6 |
 | 6 | I/O 与 buffer 协议 | 5 | 107 | 66 | 41 | FAILED×5 |
 | 7 | pickle 协议与宿主对象序列化 | 6 | 101 | 70 | 31 | FAILED×6 |
@@ -37,11 +37,11 @@
 | 25 | XML 解析（pyexpat/minidom） | 2 | 16 | 13 | 3 | FAILED×2 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 3 | 3 | 0 | FAILED×1 |
-| | **合计** | **154** | **2326** | **1323** | **1002** | |
+| | **合计** | **153** | **2303** | **1315** | **987** | |
 
 ## 2. 体量与选取
 
-按当前表（已含切片 45、46 的复测），最大的簇仍是 **CPython 私有/内部 API 与字节码内省（736 块 / 14 套）**，但它几乎全部是
+按当前表（已含切片 45–48 的复测），最大的簇仍是 **CPython 私有/内部 API 与字节码内省（736 块 / 14 套）**，但它几乎全部是
 `_testinternalcapi`/`_testcapi` 的 C 层结构探针，属于 [hard-walls-and-deviations.md](hard-walls-and-deviations.md)
 已声明的硬墙，不能在应用层“修好”。除无共同机制的 `单套件残余（彼此无共同机制）`（254 块）外，最大的机制簇是
 `引用计数/弱引用/确定性终结`（168 块 / 10 套），仍是引用计数时序的硬墙。
@@ -63,8 +63,18 @@ PEP 538 的 C→C.UTF-8 coercion 改写环境并按 `PYTHONCOERCECLOCALE=warn` �
 各少 1–3 块。余下 5 块是 genexpr 提前丢弃时的 close/finally，1 块是 `__del__`
 改 trace，都属于引用计数硬墙。
 
-按块数，下一个非硬墙候选是 `async/await 语义`（156 块 / 5 套），其次是 `子进程与解释器 flag`（114 块 / 6 套）与
-`I/O 与 buffer 协议`（107 块 / 5 套）。
+切片 48 把 async generator 协议补齐：`ag_running_async` 在挂起于内部 await 时保持
+置位（并发 asend/athrow 报 `already running`），`aclose`/`athrow` 按 CPython 的
+INIT/ITER 状态机多步驱动 `finally` 里的 await，`await` 只接受 `types.coroutine`
+标记的生成器，`anext()` 的 awaitable 逐步校验内层对象；`test_asyncgen` 从 28 块
+降到 **5 块**，`test_contextlib_async` 的 1 块清零，async 簇从 156 块降到
+**133 块 / 4 套**（`test_asyncio` 复跑 106 块，其中 1 块是
+`test_sendfile_close_peer_in_the_middle_of_receiving` 的全套件顺序相关抖动，
+单套件/单模块复跑均通过）。余下 asyncgen 5 块是 GC 终结/未 await 告警
+（引用计数硬墙）与 asyncio.run 关闭文案。
+
+按块数，下一个非硬墙候选是 `子进程与解释器 flag`（114 块 / 6 套），其次是 `I/O 与 buffer 协议`（107 块 / 5 套）与
+`pickle 协议与宿主对象序列化`（101 块 / 6 套）。
 
 ## 3. 逐簇清单
 
@@ -133,14 +143,13 @@ PEP 538 的 C→C.UTF-8 coercion 改写环境并按 `PYTHONCOERCECLOCALE=warn` �
 - `test.test_weakref` — FAILED，ran=139，F/E/S=24/13/2，块=37；主签名：`TypeError: weak object has gone away`
 - `test.test_weakset` — FAILED，ran=46，F/E/S=9/1/0，块=10；主签名：`AssertionError: False != True`
 
-### async/await 语义（5 套 / 156 块）
+### async/await 语义（4 套 / 133 块）
 
-事件循环/`Future` 的宿主实现细节、`getrefcount`、以及 `RuntimeError`/mock 调用次数等断言的语义差异。
+事件循环/`Future` 的宿主实现细节、`getrefcount`、以及 `RuntimeError`/mock 调用次数等断言的语义差异。切片 48 接上了 async generator 的驱动状态机：`ag_running_async` 在挂起于内部 await 时保持置位，`aclose()`/`athrow()` 按 INIT/ITER 多步驱动 `finally` 里的 await，3 参数 `athrow()` 告警，`await` 只接受 `types.coroutine` 标记的生成器，`anext()` 的 awaitable 逐步校验内层对象；`test_asyncgen` 28 块降到 5 块，`test_contextlib_async` 清零。余下 5 块是 GC 终结/未 await 告警（引用计数硬墙）与 asyncio.run 关闭文案。
 
-- `test.test_asyncgen` — FAILED，ran=85，F/E/S=13/15/0，块=28；主签名：`StopAsyncIteration`
-- `test.test_asyncio` — FAILED，ran=2587，F/E/S=63/42/94，块=105；主签名：`AssertionError: False is not true`
+- `test.test_asyncgen` — FAILED，ran=85，F/E/S=5/0/0，块=5；主签名：`AssertionError: RuntimeWarning not triggered`
+- `test.test_asyncio` — FAILED，ran=2587，F/E/S=64/42/94，块=106；主签名：`AssertionError: False is not true`
 - `test.test_builtin` — FAILED，ran=147，F/E/S=4/0/8，块=4；主签名：`?  ^^^^`
-- `test.test_contextlib_async` — FAILED，ran=58，F/E/S=1/0/0，块=1；主签名：`AssertionError: RuntimeError not raised`
 - `test.test_coroutines` — FAILED，ran=100，F/E/S=8/10/3，块=18；主签名：`NotImplementedError: sys.getrefcount of a mortal object (the JVM keeps no reference counts) is not implemented`
 
 ### 子进程与解释器 flag（6 套 / 114 块）

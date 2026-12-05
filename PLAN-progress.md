@@ -8229,3 +8229,23 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     1 timeout/3 crash，failure-clusters 154 套恰好归 27 簇。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿（8m13s）。
+- M6-r 切片 48（async generator 协议：running 标志、aclose/athrow 多步驱动与 awaitable 校验，2026-12-05）：
+  - `PyAsyncGenerator` 新增 `ag_running_async`/`ag_closed`：驱动开始时置位，只有一次 drive
+    真正结束（wrapped yield、结束或失败）才清掉，因此挂在内部 await 上的生成器对新
+    asend/athrow 报 `already running`；`ag_running` 改读该标志。
+  - `PyAsyncGenASend`/`PyAsyncGenAThrow` 按 CPython 的 INIT/ITER 状态机重写：`aclose()` 以
+    `GeneratorExit` 起步、后续 send 驱动 `finally` 里的 await，`athrow()` 同样多步；aclose
+    路线的 wrapped yield 报 `async generator ignored GeneratorExit`，两者 close 时统一报
+    `coroutine ignored GeneratorExit`；3 参数 `athrow()` 在调用点发 DeprecationWarning。
+  - `PyCode` 补 `CO_ITERABLE_COROUTINE`（0x100）；`await` 只接受被 `types.coroutine` 标记的
+    生成器，普通生成器按参考报 `can't be awaited`；`anext()` 的 awaitable 每次驱动前用同一
+    转换校验内层对象，非 awaitable 报 TypeError 而不是 AttributeError。
+  - 度量：`test_asyncgen` 28 块 → **5 块**（余下 3 个未 await 告警、1 个 GC 终结、1 个
+    asyncio.run 关闭文案）；`test_contextlib_async` 1 块 → **OK**；`test_asyncio` 105 → 106
+    块（多出的 `test_sendfile_close_peer_in_the_middle_of_receiving` 是整套件顺序相关抖动，
+    单套件/单模块复跑均通过）；`test_coroutines` 18 块、`test_builtin` 4 块不变。
+    async 簇 156 → **133 块 / 4 套**。
+  - 台账：非 OK 154 → **153** 套（contextlib_async 转 OK），总失败块 2326 → **2303**；
+    exec-census 217 OK/149 FAILED/1 timeout/3 crash，failure-clusters 153 套恰好归 27 簇。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿（8m02s）。

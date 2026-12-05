@@ -39,6 +39,14 @@ public interface PyCode {
     /** {@code CO_COROUTINE}: the body of an {@code async def}, which is awaited rather than iterated. */
     int CO_COROUTINE = 0x80;
 
+    /**
+     * {@code CO_ITERABLE_COROUTINE}: a generator {@code types.coroutine} has marked as awaitable.
+     *
+     * <p>A plain generator is not awaitable; the decorator rewrites the code object's flags, and
+     * {@code GET_AWAITABLE} reads the bit to decide whether {@code await} applies to it.
+     */
+    int CO_ITERABLE_COROUTINE = 0x100;
+
     /** {@code CO_ASYNC_GENERATOR}: an {@code async def} body with a yield in it. */
     int CO_ASYNC_GENERATOR = 0x200;
 
