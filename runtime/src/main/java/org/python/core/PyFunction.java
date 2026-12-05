@@ -38,6 +38,16 @@ public final class PyFunction extends PyObject implements Descriptors.Protocol {
      */
     private PyCode code;
     private final PyObject globals;
+
+    /**
+     * The builtins namespace this function reads names from, captured when it was created.
+     *
+     * <p>CPython's {@code func_get_builtins} caches the value {@code _PyEval_BuiltinsFromGlobals}
+     * found: the dictionary {@code globals["__builtins__"]} names, or — when the globals carry no such
+     * key — the builtins of the frame that built the function. Capturing it here is what makes
+     * {@code type(f)(f.__code__, {})} inherit the caller's builtins rather than the interpreter's.
+     */
+    private final PyObject builtins;
     private PyObject name;
     private PyObject qualName;
     private PyObject doc = PyNone.INSTANCE;
@@ -89,10 +99,35 @@ public final class PyFunction extends PyObject implements Descriptors.Protocol {
         super(PyType.FUNCTION);
         this.code = code;
         this.globals = globals;
+        this.builtins = builtinsFor(globals);
         this.name = PyStr.of(code.name());
         this.qualName = code.qualName() == null ? name : PyStr.of(code.qualName());
         this.module = globalModuleName(globals);
         this.doc = docstringOf(code);
+    }
+
+    /**
+     * The builtins a function built over {@code globals} reads from, as {@code _PyEval_BuiltinsFromGlobals}
+     * answers it.
+     *
+     * <p>The lookup is a raw dictionary read, not the mapping protocol: a dict subclass with
+     * {@code __missing__} must not be asked for {@code __builtins__} when a function is built. A module
+     * under the name contributes its dictionary, and a globals mapping with no such key inherits the
+     * builtins of the frame building the function.
+     */
+    private static PyObject builtinsFor(PyObject globals) {
+        PyStr key = PyStr.interned("__builtins__");
+        PyObject held = globals instanceof PyDict dict
+                ? dict.get(key)
+                : globals instanceof PyDictInstance instance ? instance.entries().get(key) : null;
+        if (held instanceof PyModule module) {
+            return module.dictionary();
+        }
+        if (held != null) {
+            return held;
+        }
+        Frame creator = Interpreter.currentFrame();
+        return creator != null ? creator.builtins() : PyRuntime.builtins();
     }
 
     /**
@@ -262,8 +297,19 @@ public final class PyFunction extends PyObject implements Descriptors.Protocol {
                     "%s() requires a code object with %d free vars, not %d",
                     name.str(), closure.length, free);
         }
+        // A replacement of another kind — a generator for a plain function and so on — is deprecated
+        // before it is prohibited: the three bits `co_flags` uses to say what sort of body this is.
+        if (((code.flags() ^ replacement.flags()) & KIND_FLAGS) != 0) {
+            PyRuntime.warn(
+                    "Assigning a code object of non-matching type to a function is deprecated "
+                            + "and will be prohibited in a future version",
+                    "DeprecationWarning");
+        }
         code = replacement;
     }
+
+    /** The three {@code co_flags} bits that say what sort of body a code object holds. */
+    private static final int KIND_FLAGS = 0x20 | 0x80 | 0x200;
 
     public PyObject globals() {
         return globals;
@@ -668,6 +714,7 @@ public final class PyFunction extends PyObject implements Descriptors.Protocol {
                     : PyTuple.of(closure.clone());
             case "__dict__" -> attributes();
             case "__globals__" -> globals;
+            case "__builtins__" -> builtins;
             case "__annotate__" -> annotate == null ? PyNone.INSTANCE : annotate;
             case "__annotations__" -> annotations();
             case "__type_params__" -> typeParams;
@@ -724,9 +771,9 @@ public final class PyFunction extends PyObject implements Descriptors.Protocol {
                 }
                 attributes = dict;
             }
-            // CPython files these two as read-only members: a member descriptor with `Py_READONLY`
+            // CPython files these three as read-only members: a member descriptor with `Py_READONLY`
             // refuses both a write and a delete in the same sentence.
-            case "__globals__", "__closure__" ->
+            case "__globals__", "__builtins__", "__closure__" ->
                     throw Slots.attributeError("readonly attribute");
             // PEP 649's annotate function is a slot, not a dictionary entry: `functools.wraps`
             // copies it by name and has to reach the field the read answers from. A new callable
@@ -818,7 +865,7 @@ public final class PyFunction extends PyObject implements Descriptors.Protocol {
             case "__dict__" ->
                     throw Slots.typeError(
                             "__dict__ must be set to a dictionary, not a 'NoneType'");
-            case "__globals__", "__closure__" ->
+            case "__globals__", "__builtins__", "__closure__" ->
                     throw Slots.attributeError("readonly attribute");
             default -> {
                 return super.delAttr(attribute);

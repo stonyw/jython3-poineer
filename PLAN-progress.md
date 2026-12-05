@@ -8942,3 +8942,18 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     星号下标归 native front-end slice 5b，在台账里补了指向。
   - 度量不变：两套各 1 块；非 OK 仍 140 套，总失败块仍 1851。
   - 本切片只更新计划文件，无代码改动；门禁沿用切片 93 的绿值。
+- M6-r 切片 95（`cell` 比较、`function.__builtins__`、`__code__` 类型警告，2026-12-06）：
+  - `test_funcattrs` 的 3 块分别对应三处缺口：① `PyCell` 没有富比较，参考的
+    `cell_compare_impl` 按内容比较、空 cell 排在最前（`Py_RETURN_RICHCOMPARE(b==NULL, a==NULL, op)`）；
+    ② `function.__builtins__` 未实现，参考在函数创建时由 `_PyEval_BuiltinsFromGlobals`
+    缓存 globals 里的 `__builtins__`（模块取字典），没有该键时继承创建帧的 builtins；
+    ③ 换 `__code__` 时若 `co_flags` 的 generator/coroutine/async-generator 位不同，参考会先发
+    `DeprecationWarning: ... code object of non-matching type ...`。三条都已按参考补齐。
+  - 度量：`test_funcattrs` 3 → **0 块**并转 **OK**；非 OK 140 → **139 套**（OK 230→231、
+    FAILED 136→135）；总失败块 1851 → **1848**（F 1093→1092 / E 757→754）；
+    单套件残余簇 **105 块 / 17 套**。
+  - 顺带核对：`test_types` OK、`test_inspect` 32 块、`test_functools` 12 块、
+    `test_descr` 6 块、`test_code` 150 块、`test_scope` 1 块、`test_super` 3 块
+    均与台账一致，无回归。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

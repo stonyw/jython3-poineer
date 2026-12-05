@@ -36,6 +36,34 @@ public final class PyCell extends PyObject {
         this.value = value;
     }
 
+    /**
+     * Cells compare by what they hold, and an empty cell comes before anything — CPython's
+     * {@code cell_compare_impl} over the two contents, with the two "is empty" flags standing in when
+     * either side has none.
+     */
+    @Override
+    public PyObject richCompare(CompareOp comparison, PyObject other) {
+        if (!(other instanceof PyCell cell)) {
+            return PyNotImplemented.INSTANCE;
+        }
+        if (value != null && cell.value != null) {
+            return Slots.compare(comparison, value, cell.value);
+        }
+        // `Py_RETURN_RICHCOMPARE(b == NULL, a == NULL, op)`: the right operand's emptiness is the left
+        // value and this cell's is the right value, which is what puts an empty cell first.
+        int left = cell.value == null ? 1 : 0;
+        int right = value == null ? 1 : 0;
+        return PyBool.of(
+                switch (comparison) {
+                    case LT -> left < right;
+                    case LE -> left <= right;
+                    case GT -> left > right;
+                    case GE -> left >= right;
+                    case EQ -> left == right;
+                    case NE -> left != right;
+                });
+    }
+
     @Override
     public String repr() {
         // `<cell at 0x…: int object at 0x…>`: both the box and its content name their address.

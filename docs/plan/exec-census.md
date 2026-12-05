@@ -43,13 +43,15 @@
 > `test_tuple`／`test_set`／`test_collections`／`test_copy`／`test_reprlib`／
 > `test_weakref`，表内为复跑值；切片 93 后 `test_yield_from` 转 OK 并复跑
 > `test_generators`／`test_coroutines`／`test_asyncgen`／`test_contextlib_async`／
-> `test_exceptions`／`test_generator_stop`，表内为复跑值。
+> `test_exceptions`／`test_generator_stop`，表内为复跑值；切片 95 后 `test_funcattrs`
+> 转 OK 并复跑 `test_types`／`test_inspect`／`test_functools`／`test_descr`／`test_code`／
+> `test_scope`／`test_super`，表内为复跑值。
 > 其余仍是本次普查基线。
 >
-> **370 套：OK 230 / FAILED 136 / timeout 1 / crash 3 / no-summary 0。**
+> **370 套：OK 231 / FAILED 135 / timeout 1 / crash 3 / no-summary 0。**
 > 导入级：ok 370 / err 63（err 为缺 C 模块、平台专属或模块自身 skip 条件，见
 > [regrtest-ledger.md](regrtest-ledger.md)，不构成执行级结论）。
-> 非 OK 的 140 套逐套归簇见 [failure-clusters.md](failure-clusters.md)，两份文件的合计一致。
+> 非 OK 的 139 套逐套归簇见 [failure-clusters.md](failure-clusters.md)，两份文件的合计一致。
 > 原始数据（构建产物，不入库）：`build/scratch/census/import.jsonl`、`exec_final.jsonl`（由 `exec.jsonl` + 复跑合并）、`logs/`。
 
 ## 1. 全量执行结果
@@ -182,7 +184,7 @@
 | 124 | `test.test_frozen` | FAILED | 3 | 2 | 0 | 0 | 1.8 |
 | 125 | `test.test_fstring` | OK | 95 | 0 | 0 | 0 | 10.5 |
 | 126 | `test.test_ftplib` | OK | 96 | 0 | 0 | 1 | 5.6 |
-| 127 | `test.test_funcattrs` | FAILED | 38 | 1 | 2 | 0 | 1.9 |
+| 127 | `test.test_funcattrs` | OK | 38 | 0 | 0 | 0 | 1.9 |
 | 128 | `test.test_functools` | FAILED | 325 | 10 | 2 | 5 | 5.0 |
 | 129 | `test.test_future_stmt` | OK | 31 | 0 | 0 | 0 | 3.5 |
 | 130 | `test.test_gc` | FAILED | 59 | 33 | 7 | 7 | 14.8 |
