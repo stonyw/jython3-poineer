@@ -1824,15 +1824,19 @@ final class Classes {
         // shape the subtype keeps it in is decided by the class being instantiated. `__init__` still runs
         // afterwards (`construct` asks the order for it), which is how an `IntEnum` writes `_value_` and
         // friends beside a number that could not change.
-        if (kind.parent() == PyType.INT) {
+        // `matches` rather than `parent` for all three: a class may sit several levels below the
+        // value base and still be allocated by its creator. `class B(str)` and `class T(B)` both keep
+        // the text layout, exactly as the `float` and `bytes` branches below already say — `parent`
+        // here used to hand `T()` a plain instance on which `str.encode` then refused to bind.
+        if (kind.matches(PyType.INT)) {
             PyInt made = (PyInt) Constructors.parsedInteger(args, names);
             return new PyIntSubclass(made.getValue(), kind);
         }
-        if (kind.parent() == PyType.STR) {
+        if (kind.matches(PyType.STR)) {
             PyStr made = (PyStr) Constructors.instantiate(PyType.STR, args, kwNames);
             return new PyStrSubclass(made.getValue(), kind);
         }
-        if (kind.parent() == PyType.TUPLE) {
+        if (kind.matches(PyType.TUPLE)) {
             // `tuple_new`'s clinic wrapper drops keywords when the initialiser is no longer `object`'s:
             // a class that writes `__init__` gets the keyword and `tuple` reads positionals only, which
             // is why `T([1, 2], newarg=3)` builds `(1, 2)` and hands `newarg` to `T.__init__`.

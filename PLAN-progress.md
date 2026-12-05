@@ -8678,3 +8678,18 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     安装布局、cp424 codec 缺口）。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 79（不可变内建二级子类的布局继承，2026-12-06）：
+  - `Classes.allocate` 为 `int`／`str`／`tuple` 选择值布局时改用 `kind.matches(...)`
+    （走 MRO）而不是 `kind.parent() == ...`（只看直接父类）。`class B(str)` 与
+    `class T(B)` 都分配成 `PyStrSubclass`，`int`／`tuple` 的二级子类同理；此前二级子类
+    退化成普通 `PyInstance`，`str.encode` 一类的内建描述符绑定时报
+    `TypeError: descriptor for 'str' objects doesn't apply to a 'Thing' object`。
+    `float`／`bytes`／`bytearray` 等分支本就用 `matches`，本片把三处遗留补齐。
+  - 度量：`test_email` 28 → **2 块**（24 个 `TestContentManager.set_content` error 转 ok；
+    余 2 块是 `test_invalid_character_in_charset` 的 defect 类型与 `test_variable_tzname`
+    的时区名，与本机制无关）。单套件残余簇 234 → **208 块**，总失败块 1996 → **1970**
+    （F 1170→1169 / E 825→800）；非 OK 仍 149 套。
+  - 顺带核对：`test_enum` 仍 9 块（1 个 E 转 F，块数不变），`test_types`／`test_abc`
+    OK，`test_functools`／`test_collections`／`test_dataclasses` 与台账一致。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

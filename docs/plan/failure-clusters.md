@@ -3,7 +3,7 @@
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
 > 执行级 370 套：OK 219 / FAILED 147 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 149 套 = 下面 27 个簇之和；失败块合计 1996（timeout/crash 无块，计 0）。**
+> **非 OK 149 套 = 下面 27 个簇之和；失败块合计 1970（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
@@ -11,7 +11,7 @@
 | 排名 | 簇 | 套件数 | 失败块 | F | E | 主要状态 |
 |---|---|---|---|---|---|---|
 | 1 | CPython 私有/内部 API 与字节码内省 | 14 | 736 | 325 | 411 | FAILED×14 |
-| 2 | 单套件残余（彼此无共同机制） | 26 | 234 | 144 | 90 | FAILED×26 |
+| 2 | 单套件残余（彼此无共同机制） | 26 | 208 | 143 | 65 | FAILED×26 |
 | 3 | 引用计数/弱引用/确定性终结 | 10 | 168 | 105 | 63 | FAILED×10 |
 | 4 | async/await 语义 | 4 | 133 | 81 | 52 | FAILED×4 |
 | 5 | pickle 协议与宿主对象序列化 | 6 | 83 | 65 | 18 | FAILED×6 |
@@ -37,13 +37,13 @@
 | 25 | XML 解析（pyexpat/minidom） | 2 | 16 | 13 | 3 | FAILED×2 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 3 | 3 | 0 | FAILED×1 |
-| | **合计** | **149** | **1996** | **1170** | **825** | |
+| | **合计** | **149** | **1970** | **1169** | **800** | |
 
 ## 2. 体量与选取
 
 按当前表（已含切片 45–52 的复测），最大的簇仍是 **CPython 私有/内部 API 与字节码内省（736 块 / 14 套）**，但它几乎全部是
 `_testinternalcapi`/`_testcapi` 的 C 层结构探针，属于 [hard-walls-and-deviations.md](hard-walls-and-deviations.md)
-已声明的硬墙，不能在应用层“修好”。除无共同机制的 `单套件残余（彼此无共同机制）`（234 块）外，最大的机制簇是
+已声明的硬墙，不能在应用层“修好”。除无共同机制的 `单套件残余（彼此无共同机制）`（208 块）外，最大的机制簇是
 `引用计数/弱引用/确定性终结`（168 块 / 10 套），仍是引用计数时序的硬墙。
 
 本次普查时最大的非硬墙可修簇是 `信号自投递与中断`（243 块 / 3 套），切片 45 已落地：
@@ -235,6 +235,11 @@ socket/TLS 簇 80 → **63 块 / 4 套**；同片顺带挡掉了一处 JSSE 在�
 不再被误改成 `strict`。`test_sys` 19 → **17 块**（`test_c_locale_surrogateescape`/
 `test_posix_locale_surrogateescape` 转 ok），sys/platform 簇 61 → **59 块 / 7 套**。
 
+切片 79 把不可变内建子类的布局选择从“直接父类”改为“MRO 内命中”：`class B(str)` 与
+`class T(B)` 都保留文本布局（`int`／`tuple` 同理），二级子类的实例不再退化成普通 `PyInstance`，
+`str.encode` 一类的描述符可以正常绑定。`test_email` 的 24 个 `TestContentManager.set_content`
+error 转 ok，`test_email` 28 → **2 块**（单套件残余 234 → **208 块**）。
+
 按块数，下一个非硬墙候选是 `sys`/`platform` 与构建元数据（59 块 / 7 套，余下多为 C 布局/GC/JVM 栈硬墙），其次是
 `pickle 协议与宿主对象序列化`（83 块 / 6 套，其中 OrderedDict 的 C 链表/GC 面是硬墙）与
 `I/O 与 buffer 协议`（59 块 / 5 套）。
@@ -260,7 +265,7 @@ socket/TLS 簇 80 → **63 块 / 4 套**；同片顺带挡掉了一处 JSSE 在�
 - `test.test_positional_only_arg` — FAILED，ran=28，F/E/S=1/0/0，块=1；主签名：`AssertionError: ('IS_OP', 1) not found in [('RESUME', 0), ('LOAD_FAST', 'format'), ('LOAD_SMALL_INT', 2), (...`
 - `test.test_traceback` — FAILED，ran=377，F/E/S=7/92/134，块=99；主签名：`ModuleNotFoundError: No module named '_testcapi'`
 
-### 单套件残余（彼此无共同机制）（26 套 / 234 块）
+### 单套件残余（彼此无共同机制）（26 套 / 208 块）
 
 每套一件的小故障，彼此没有共同机制；逐套原因见下面的签名。
 
@@ -270,7 +275,7 @@ socket/TLS 簇 80 → **63 块 / 4 套**；同片顺带挡掉了一处 JSSE 在�
 - `test.test_call` — FAILED，ran=189，F/E/S=17/1/131，块=18；主签名：`AssertionError: "Did you mean 'bluchin'?" not found in "TestErrorMessagesSuggestions.test_unexpected_keywor...`
 - `test.test_dataclasses` — FAILED，ran=280，F/E/S=12/1/1，块=13；主签名：`AssertionError: 0 != 1`
 - `test.test_doctest` — FAILED，ran=73，F/E/S=3/0/0，块=3；主签名：`Doctest: test.test_doctest.test_doctest.test_debug`
-- `test.test_email` — FAILED，ran=1809，F/E/S=3/25/1，块=28；主签名：`TypeError: descriptor for 'str' objects doesn't apply to a 'Thing' object`
+- `test.test_email` — FAILED，ran=1809，F/E/S=2/0/1，块=2；主签名：`UndecodableBytesDefect(...) is not an instance of email.errors.CharsetError`（切片 79 前为 28 块；`BaseThing(str)` 与 `Thing(BaseThing)` 这类二级不可变内建子类现在按 MRO 而非直接父类选择布局，24 个 `TestContentManager.set_content` error 转 ok。余下 2 块是 `test_invalid_character_in_charset` 与 `test_variable_tzname`，与本簇的序列化/布局面无共同机制）
 - `test.test_enum` — FAILED，ran=1081，F/E/S=5/4/4，块=9；主签名：`AssertionError: <NewStrEnum.first: 'first'> != 'FIRST'`
 - `test.test_exceptions` — FAILED，ran=113，F/E/S=28/1/13，块=29；主签名：`-  'AssertionError']`
 - `test.test_funcattrs` — FAILED，ran=38，F/E/S=9/7/0，块=16；主签名：`AttributeError: 'function' object has no attribute '__doc__'`

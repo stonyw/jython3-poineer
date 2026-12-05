@@ -136,7 +136,7 @@
 | 95 | `test.test_dynamic` | FAILED | 11 | 1 | 1 | 0 | 1.8 |
 | 96 | `test.test_dynamicclassattribute` | OK | 12 | 0 | 0 | 1 | 1.6 |
 | 97 | `test.test_eintr` | OK | 1 | 0 | 0 | 1 | 2.0 |
-| 98 | `test.test_email` | FAILED | 1809 | 3 | 25 | 1 | 14.5 |
+| 98 | `test.test_email` | FAILED | 1809 | 2 | 0 | 1 | 14.5 |
 | 99 | `test.test_embed` | OK | 84 | 0 | 0 | 84 | 1.7 |
 | 100 | `test.test_ensurepip` | OK | 32 | 0 | 0 | 0 | 2.3 |
 | 101 | `test.test_enum` | FAILED | 1081 | 5 | 4 | 4 | 7.9 |
