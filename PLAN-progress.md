@@ -8312,3 +8312,20 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 台账：非 OK 仍 153 套，总失败块 2220 → **2200**；failure-clusters 153 套恰好归 27 簇。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 53（`_struct` 的格式语法与迭代器协议，2026-12-05）：
+  - 格式语法按参考收紧：`n`/`N`/`P` 只在原生模式（`@`）存在，`=<>!` 下报
+    `bad char in struct format`；`p` 的计数字节取 `min(len, width-1, 255)`、正文拷贝
+    `min(len, width-1)`，`1000p` 因此是 `\xff` + 999 字节而 `1p` 是 `\x00`；格式文本内嵌
+    NUL 报 `embedded null character`，`str` 格式含孤立代理项在 UTF-8 编码处报
+    `UnicodeEncodeError`（旧格式保持不变）。
+  - `unpack_from` 的 `buffer`/`offset` 接受关键字（`format` 仍 positional-only），模块函数与
+    `Struct` 方法共用同一解析；`pack_into` 改走 `WritableBuffer`，因而接受 `array.array`、
+    拒绝带步长的 `memoryview`，偏移超出 `ssize_t` 报 `OverflowError`。
+  - `Struct.__init__` 可就地重编译格式，解析失败保留旧格式与旧值；`unpack_iterator` 补
+    `__length_hint__`（剩余元组数），惰性登记到 `collections.abc.Iterator`，并以
+    `withoutNew` 让直接调用类型报 `TypeError`。
+  - 度量：`test_struct` 16 块 → **5 块**（余下 5 块是半初始化 `Struct.__new__`、`Struct`
+    子类化、`__sizeof__` 的 C 布局与 GC/析构硬墙）；io 簇 98 → **87 块 / 5 套**。
+  - 台账：非 OK 仍 153 套，总失败块 2200 → **2189**；failure-clusters 153 套归 27 簇。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

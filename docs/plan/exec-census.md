@@ -15,7 +15,8 @@
 > `test_asyncgen`/`test_asyncio`/`test_coroutines`/`test_contextlib_async`/`test_builtin`，
 > 切片 49 后 `test_support`/`test_cmd_line`/`test_cmd_line_script`/`test_venv`/
 > `test_cprofile`/`test_sys`，切片 50 后 `test_fileio`，切片 51 后 `test_tempfile`/
-> `test_shutil`/`test_os` 再次复跑，切片 52 后 `test_binascii`，表内为复跑值。
+> `test_shutil`/`test_os` 再次复跑，切片 52 后 `test_binascii`，切片 53 后
+> `test_struct`，表内为复跑值。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 217 / FAILED 149 / timeout 1 / crash 3 / no-summary 0。**
@@ -310,7 +311,7 @@
 | 280 | `test.test_stringprep` | OK | 1 | 0 | 0 | 0 | 1.7 |
 | 281 | `test.test_strptime` | FAILED | 57 | 6 | 0 | 48 | 3.1 |
 | 282 | `test.test_strtod` | OK | 9 | 0 | 0 | 1 | 3.3 |
-| 283 | `test.test_struct` | FAILED | 44 | 10 | 6 | 2 | 6.3 |
+| 283 | `test.test_struct` | FAILED | 44 | 3 | 2 | 2 | 5.0 |
 | 284 | `test.test_structseq` | OK | 25 | 0 | 0 | 0 | 4.2 |
 | 285 | `test.test_subclassinit` | OK | 17 | 0 | 0 | 0 | 1.7 |
 | 286 | `test.test_sundry` | OK | 1 | 0 | 0 | 0 | 2.2 |

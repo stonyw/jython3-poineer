@@ -185,29 +185,52 @@ final class StructModule {
             throw Slots.typeError("unpack_from() takes at least 1 positional argument (%d given)",
                     positional);
         }
-        if (positional < 2) {
-            throw Slots.typeError("unpack_from() missing required argument 'buffer' (pos 2)");
-        }
-        if (args.length > 3) {
+        if (positional > 3) {
             throw Slots.typeError("unpack_from() takes at most 3 arguments (%d given)",
-                    args.length);
+                    positional);
         }
-        PyObject offset = PyInt.of(0);
+        PyObject[] pair = bufferAndOffset("unpack_from", args, kwNames, 1,
+                "unpack_from() missing required argument 'buffer' (pos 2)");
+        Spec spec = parse(args[0]);
+        byte[] data = PyMemoryView.bufferOctets(pair[0]);
+        int at = normalize(offsetOf(pair[1]), data.length, spec.size, false, true);
+        return PyTuple.of(readValues(spec, data, at));
+    }
+
+    /**
+     * The {@code buffer} and {@code offset} arguments of an {@code unpack_from}, which may be given by
+     * name: {@code format} stays positional-only, while these two take keywords.
+     */
+    private static PyObject[] bufferAndOffset(
+            String plain, PyObject[] args, String[] kwNames, int bufferAt, String missing) {
+        int positional = Arguments.positional(args, kwNames);
+        PyObject buffer = positional > bufferAt ? args[bufferAt] : null;
+        PyObject offset = positional > bufferAt + 1 ? args[bufferAt + 1] : null;
         if (kwNames != null) {
             for (int i = 0; i < kwNames.length; i++) {
-                if (!kwNames[i].equals("offset")) {
+                PyObject value = args[positional + i];
+                if (kwNames[i].equals("buffer")) {
+                    if (buffer != null) {
+                        throw Slots.typeError(
+                                "%s() argument for 'buffer' given by name and position", plain);
+                    }
+                    buffer = value;
+                } else if (kwNames[i].equals("offset")) {
+                    if (offset != null) {
+                        throw Slots.typeError(
+                                "%s() argument for 'offset' given by name and position", plain);
+                    }
+                    offset = value;
+                } else {
                     throw Slots.typeError(
-                            "unpack_from() got an unexpected keyword argument '%s'", kwNames[i]);
+                            "%s() got an unexpected keyword argument '%s'", plain, kwNames[i]);
                 }
-                offset = args[positional + i];
             }
-        } else if (args.length > 2) {
-            offset = args[2];
         }
-        Spec spec = parse(args[0]);
-        byte[] data = PyMemoryView.bufferOctets(args[1]);
-        int at = normalize(offsetOf(offset), data.length, spec.size, false, true);
-        return PyTuple.of(readValues(spec, data, at));
+        if (buffer == null) {
+            throw Slots.typeError(missing);
+        }
+        return new PyObject[] {buffer, offset == null ? PyInt.of(0) : offset};
     }
 
     private static PyObject iterUnpack(PyObject[] args, String[] kwNames) {
@@ -230,12 +253,43 @@ final class StructModule {
             throw fail("iterative unpacking requires a buffer of a multiple of %d bytes",
                     spec.size);
         }
+        registerAsIterator();
         return new UnpackIterator(spec, data);
+    }
+
+    /** Whether {@code unpack_iterator} has been registered with {@code collections.abc.Iterator}. */
+    private static volatile boolean iteratorRegistered;
+
+    /**
+     * {@code collections.abc.Iterator.register(unpack_iterator)}: this runtime's cursors are Java
+     * values the pure-Python {@code __subclasshook__} cannot inspect, so the registration is what
+     * makes {@code isinstance(it, abc.Iterator)} true, exactly as {@code array} registers itself.
+     */
+    private static void registerAsIterator() {
+        if (iteratorRegistered) {
+            return;
+        }
+        iteratorRegistered = true;
+        PyObject abc;
+        try {
+            abc = PyRuntime.importModule("collections.abc");
+        } catch (PyRaise missing) {
+            if (missing.value().exceptionType() == ExceptionTypes.MODULE_NOT_FOUND_ERROR) {
+                return;
+            }
+            throw missing;
+        }
+        PyObject base = Slots.getAttr(abc, "Iterator");
+        Slots.call(Slots.getAttr(base, "register"), new PyObject[] {PyType.UNPACK_ITERATOR}, null);
     }
 
     /** The {@code offset} of a {@code pack_into} or {@code unpack_from}, as a long. */
     private static long offsetOf(PyObject value) {
-        return Numbers.asIndex(value).longValue();
+        BigInteger index = Numbers.asIndex(value);
+        if (index.bitLength() > 63) {
+            throw Slots.overflowError("Python int too large to convert to C ssize_t");
+        }
+        return index.longValue();
     }
 
     /**
@@ -269,28 +323,24 @@ final class StructModule {
         return (int) at;
     }
 
-    /** The writable length of a {@code pack_into} target, or the buffer-protocol refusal. */
-    private static int writableLength(PyObject buffer) {
-        if (buffer instanceof PyByteArray run) {
-            return run.size();
+    /** The {@code pack_into} target as octets, or the buffer-protocol refusal. */
+    private static WritableBuffer writableTarget(PyObject buffer) {
+        WritableBuffer target = WritableBuffer.of(buffer);
+        // A strided window exports a buffer but has no contiguous run to write: the reference refuses
+        // it at the same point, before the offset or the values are read.
+        if (target == null || (buffer instanceof PyMemoryView view && !view.contiguous())) {
+            throw Slots.typeError("argument must be read-write bytes-like object, not %s",
+                    buffer.getType().filedName());
         }
-        if (buffer instanceof PyMemoryView view && !view.readonly()) {
-            return view.byteLength();
-        }
-        throw Slots.typeError("argument must be read-write bytes-like object, not %s",
-                buffer.getType().filedName());
+        return target;
     }
 
     private static void writeInto(Spec spec, PyObject buffer, long offset, PyObject[] values,
             int from, int count) {
-        int length = writableLength(buffer);
-        int at = normalize(offset, length, spec.size, true, false);
+        WritableBuffer target = writableTarget(buffer);
+        int at = normalize(offset, target.length(), spec.size, true, false);
         byte[] packed = packValues(spec, values, from, count);
-        if (buffer instanceof PyByteArray run) {
-            System.arraycopy(packed, 0, run.raw(), at, packed.length);
-        } else {
-            ((PyMemoryView) buffer).writeWindow(at, packed, 0, packed.length);
-        }
+        target.write(at, packed, packed.length);
     }
 
     // --- packing ----------------------------------------------------------------------------
@@ -387,8 +437,11 @@ final class StructModule {
             int copy = Math.min(width, octets.length);
             System.arraycopy(octets, 0, out, at, copy);
         } else if (width > 0) {
-            int copy = Math.min(width - 1, Math.min(octets.length, 255));
-            out[at] = (byte) copy;
+            // The body keeps as many octets as the width holds behind the count byte; the count byte
+            // itself saturates at 255, which is what makes `1000p` of a thousand octets carry 999 of
+            // them behind `0xff`.
+            int copy = Math.min(width - 1, octets.length);
+            out[at] = (byte) Math.min(copy, 255);
             System.arraycopy(octets, 0, out, at + 1, copy);
         }
     }
@@ -562,6 +615,11 @@ final class StructModule {
 
     private static Spec parse(PyObject format) {
         String text = formatText(format);
+        if (text.indexOf('\0') >= 0) {
+            // The reference reads the format as a C string after encoding it, so a NUL is refused
+            // before the grammar sees it, with a sentence of its own.
+            throw fail("embedded null character");
+        }
         Spec cached = CACHE.get(text);
         if (cached != null) {
             return cached;
@@ -573,7 +631,9 @@ final class StructModule {
 
     private static String formatText(PyObject format) {
         if (format instanceof PyStr text) {
-            return text.getValue();
+            String value = text.getValue();
+            rejectLoneSurrogates(value);
+            return value;
         }
         if (format instanceof PyBytes) {
             return new String(PyBytes.octets(format), StandardCharsets.ISO_8859_1);
@@ -586,6 +646,24 @@ final class StructModule {
         }
         throw Slots.typeError("Struct() argument 1 must be a str or bytes object, not %s",
                 format.getType().filedName());
+    }
+
+    /**
+     * A {@code str} format is encoded to UTF-8 before it is read, so a lone surrogate fails at that
+     * step rather than as a bad format character.
+     */
+    private static void rejectLoneSurrogates(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            char code = text.charAt(i);
+            if (Character.isHighSurrogate(code) && i + 1 < text.length()
+                    && Character.isLowSurrogate(text.charAt(i + 1))) {
+                i++;
+                continue;
+            }
+            if (Character.isSurrogate(code)) {
+                throw Slots.unicodeEncode("utf-8", text, i, i + 1, "surrogates not allowed");
+            }
+        }
     }
 
     private static Spec analyse(Spec spec, String format) {
@@ -628,7 +706,7 @@ final class StructModule {
             if (unit == 0 || "=<>!@".indexOf(code) >= 0) {
                 throw fail("bad char in struct format");
             }
-            if (!nativeMode && (code == 'P' || code == 'N')) {
+            if (!nativeMode && (code == 'P' || code == 'n' || code == 'N')) {
                 throw fail("bad char in struct format");
             }
             if (nativeMode) {
@@ -731,6 +809,11 @@ final class StructModule {
     }
 
     static PyObject compile(PyObject[] args, String[] kwNames) {
+        return new Struct(parse(formatArgument(args, kwNames)));
+    }
+
+    /** The single {@code format} argument {@code Struct} and its {@code __init__} both read. */
+    private static PyObject formatArgument(PyObject[] args, String[] kwNames) {
         if (args.length > 1) {
             throw Slots.typeError("Struct() takes at most 1 argument (%d given)", args.length);
         }
@@ -748,12 +831,23 @@ final class StructModule {
         if (format == null) {
             throw Slots.typeError("Struct() missing required argument 'format' (pos 1)");
         }
-        return new Struct(parse(format));
+        return format;
+    }
+
+    /**
+     * {@code Struct.__init__}: a compiled format replaced in place, so an existing value can be given a
+     * new layout. A format the grammar refuses leaves the old one intact, which is the behaviour
+     * issue 9422's test pins down.
+     */
+    private static PyObject structInit(PyObject self, PyObject[] args, String[] kwNames) {
+        Spec spec = parse(formatArgument(args, kwNames));
+        ((Struct) self).spec = spec;
+        return PyNone.INSTANCE;
     }
 
     static final class Struct extends PyObject {
 
-        final Spec spec;
+        Spec spec;
 
         Struct(Spec spec) {
             super(PyType.STRUCT);
@@ -815,28 +909,15 @@ final class StructModule {
 
     private static PyObject structUnpackFrom(PyObject self, PyObject[] args, String[] kwNames) {
         int positional = Arguments.positional(args, kwNames);
-        if (positional == 0) {
-            throw Slots.typeError("unpack_from() missing required argument 'buffer' (pos 1)");
-        }
-        if (args.length > 2) {
+        if (positional > 2) {
             throw Slots.typeError("unpack_from() takes at most 2 arguments (%d given)",
-                    args.length);
+                    positional);
         }
-        PyObject offset = PyInt.of(0);
-        if (kwNames != null) {
-            for (int i = 0; i < kwNames.length; i++) {
-                if (!kwNames[i].equals("offset")) {
-                    throw Slots.typeError(
-                            "unpack_from() got an unexpected keyword argument '%s'", kwNames[i]);
-                }
-                offset = args[positional + i];
-            }
-        } else if (args.length > 1) {
-            offset = args[1];
-        }
+        PyObject[] pair = bufferAndOffset("unpack_from", args, kwNames, 0,
+                "unpack_from() missing required argument 'buffer' (pos 1)");
         Spec spec = ((Struct) self).spec;
-        byte[] data = PyMemoryView.bufferOctets(args[0]);
-        int at = normalize(offsetOf(offset), data.length, spec.size, false, true);
+        byte[] data = PyMemoryView.bufferOctets(pair[0]);
+        int at = normalize(offsetOf(pair[1]), data.length, spec.size, false, true);
         return PyTuple.of(readValues(spec, data, at));
     }
 
@@ -874,6 +955,11 @@ final class StructModule {
             return value;
         }
 
+        /** How many tuples are left, which is what {@code __length_hint__} answers. */
+        long remaining() {
+            return (data.length - at) / spec.size;
+        }
+
         @Override
         public String repr() {
             return "<_struct.unpack_iterator object at 0x"
@@ -882,7 +968,13 @@ final class StructModule {
     }
 
     static {
+        Members.of(PyType.UNPACK_ITERATOR).addNoArgument(
+                "__length_hint__",
+                "Private method returning an estimate of len(list(it)).",
+                self -> PyInt.of(((UnpackIterator) self).remaining()));
         Members struct = Members.of(PyType.STRUCT);
+        struct.add("__init__", "Initialize self.  See help(type(self)) for accurate signature.",
+                StructModule::structInit);
         struct.addField("format", "format string", self -> ((Struct) self).spec.format);
         struct.addField("size", "size of the struct", self ->
                 PyInt.of(BigInteger.valueOf(((Struct) self).spec.size)));

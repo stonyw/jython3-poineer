@@ -1622,7 +1622,7 @@ public class PyType extends PyObject {
 
     /** {@code _struct.unpack_iterator}: what {@code Struct.iter_unpack} answers. */
     static final PyType UNPACK_ITERATOR =
-            builtin("unpack_iterator").filedUnder("_struct.unpack_iterator");
+            builtin("unpack_iterator").withoutNew().filedUnder("_struct.unpack_iterator");
 
     /**
      * {@code unicodedata.UCD}: the reader IDNA and {@code stringprep} froze at Unicode 3.2.0.

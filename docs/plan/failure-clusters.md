@@ -3,7 +3,7 @@
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
 > 执行级 370 套：OK 217 / FAILED 149 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 153 套 = 下面 27 个簇之和；失败块合计 2200（timeout/crash 无块，计 0）。**
+> **非 OK 153 套 = 下面 27 个簇之和；失败块合计 2189（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
@@ -15,8 +15,8 @@
 | 3 | 引用计数/弱引用/确定性终结 | 10 | 168 | 105 | 63 | FAILED×10 |
 | 4 | async/await 语义 | 4 | 133 | 81 | 52 | FAILED×4 |
 | 5 | pickle 协议与宿主对象序列化 | 6 | 101 | 70 | 31 | FAILED×6 |
-| 6 | I/O 与 buffer 协议 | 5 | 98 | 58 | 40 | FAILED×5 |
-| 7 | 子进程与解释器 flag | 6 | 89 | 83 | 6 | FAILED×6 |
+| 6 | 子进程与解释器 flag | 6 | 89 | 83 | 6 | FAILED×6 |
+| 7 | I/O 与 buffer 协议 | 5 | 87 | 51 | 36 | FAILED×5 |
 | 8 | socket/TLS/网络 | 4 | 80 | 51 | 29 | FAILED×4 |
 | 9 | `sys`/`platform` 与构建元数据 | 7 | 61 | 50 | 11 | FAILED×7 |
 | 10 | 行号/trace 事件/位置元数据 | 6 | 49 | 35 | 14 | FAILED×6 |
@@ -37,7 +37,7 @@
 | 25 | XML 解析（pyexpat/minidom） | 2 | 16 | 13 | 3 | FAILED×2 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 3 | 3 | 0 | FAILED×1 |
-| | **合计** | **153** | **2200** | **1270** | **929** | |
+| | **合计** | **153** | **2189** | **1263** | **925** | |
 
 ## 2. 体量与选取
 
@@ -84,7 +84,7 @@ INIT/ITER 状态机多步驱动 `finally` 里的 await，`await` 只接受 `type
 `read`/`write`/`seek`/`tell`/`truncate` 都报 `EBADF` 而不是无 errno 的
 `OSError`，失败的 `close()` 仍把流标记为已关闭（第二次 close 是 no-op），
 负 fd 在构造时报 `ValueError`；`test_fileio` 从 15 块降到 **6 块**，
-io 簇从 107 块降到 **98 块 / 5 套**。余下是析构/GC（引用计数硬墙）与
+io 簇从 107 块降到 **87 块 / 5 套**。余下是析构/GC（引用计数硬墙）与
 `TextIOWrapper` 的自定义/多字节 codec、可重入调用面。
 
 切片 51 让 `unlink`/`remove`/`rmdir`/`readlink` 与 `rename` 接受参考签名里的
@@ -100,7 +100,17 @@ io 簇从 107 块降到 **98 块 / 5 套**。余下是析构/GC（引用计数�
 CRLF 归一与行尾空白；`test_binascii` 从 24 块降到 **4 块**（余下 4 块都是非连续
 可写 buffer 的 `BufferError`），残余簇从 254 块降到 **234 块 / 26 套**。
 
-按块数，下一个非硬墙候选是 `pickle 协议与宿主对象序列化`（101 块 / 6 套），其次是 `I/O 与 buffer 协议`（98 块 / 5 套）与
+切片 53 补齐 `_struct` 的格式语法与迭代器协议：`n`/`N`/`P` 只在原生模式存在，
+`p` 的计数字节按 `min(len, width-1, 255)` 饱和而正文按 `min(len, width-1)` 拷贝，
+内嵌 NUL 报 `embedded null character`、孤立代理项报 `UnicodeEncodeError`；
+`unpack_from` 接受 `buffer`/`offset` 关键字，`pack_into` 走 `WritableBuffer` 因而接受
+`array.array` 并拒绝带步长的视图，偏移超出 `ssize_t` 报 `OverflowError`；
+`Struct.__init__` 可就地重编译（失败保留旧格式），`unpack_iterator` 补
+`__length_hint__`、登记到 `collections.abc.Iterator`、并以 `withoutNew` 拒绝实例化；
+`test_struct` 从 16 块降到 **5 块**（余下 5 块都是半初始化内部布局、子类化、
+`__sizeof__` 的 C 布局与 GC/析构硬墙）。
+
+按块数，下一个非硬墙候选是 `pickle 协议与宿主对象序列化`（101 块 / 6 套），其次是 `I/O 与 buffer 协议`（87 块 / 5 套）与
 `子进程与解释器 flag`（89 块 / 6 套）。
 
 ## 3. 逐簇清单
@@ -190,16 +200,6 @@ property/iterator/weakref 等不可 pickle 对象、reducer 引用环、宿主�
 - `test.test_pickle` — FAILED，ran=1014，F/E/S=29/0/51，块=29；主签名：`AssertionError: <function AbstractHookTests.test_reducer_override_no_reference_cycle.<locals>.f> is not None`
 - `test.test_picklebuffer` — FAILED，ran=9，F/E/S=0/1/3，块=1；主签名：`TypeError: cannot create weak reference to 'PickleBuffer' object`
 
-### I/O 与 buffer 协议（5 套 / 98 块）
-
-buffer 协议写穿语义（`array.array` 仍是只读目标）、`sys.exc_info()` 返回 None、ResourceWarning/析构时机等差异。切片 50 让 `FileIO` 在描述符被外部 `close(2)` 后按 errno 报 `EBADF`：`read`/`write`/`seek`/`tell`/`truncate` 统一映射，失败的 close 仍把流标记为已关闭，负 fd 在构造时报 `ValueError`；`test_fileio` 15 块降到 6 块。余下多为析构/GC（引用计数硬墙），以及 `TextIOWrapper` 不认自定义/多字节 codec、可重入 `detach`/`seek` 的调用面。
-
-- `test.test_buffer` — FAILED，ran=95，F/E/S=3/6/80，块=9；主签名：`TypeError: memoryview: a bytes-like object is required, not 'WhatToRelease'`
-- `test.test_fileio` — FAILED，ran=100，F/E/S=4/2/3，块=6；主签名：`AttributeError: '_io.FileIO' object has no attribute '_blksize'`
-- `test.test_io` — FAILED，ran=675，F/E/S=41/24/20，块=65；主签名：`+ [1, 2, 3]`
-- `test.test_mmap` — FAILED，ran=53，F/E/S=0/2/11，块=2；主签名：`OverflowError: mmap length is too large`
-- `test.test_struct` — FAILED，ran=44，F/E/S=10/6/2，块=16；主签名：`TypeError: argument must be read-write bytes-like object, not array.array`
-
 ### 子进程与解释器 flag（6 套 / 89 块）
 
 `preexec_fn`/`fork`/`posix_spawn` 等把 Python 跑进 fork 子进程的行为不可用；解释器 flag 与 `PYTHON*` 环境变量面仍有差异。切片 46 已把启动时的 locale 语义接上：有效 `LC_CTYPE` 决定三个标准流的 encoding/errors，PEP 538 的 C→C.UTF-8 coercion 会改写环境并在 `PYTHONCOERCECLOCALE=warn` 时告警，`test_c_locale_coercion` 52 块清零。切片 49 补齐 launcher 的 flag 面：`-v`/`-b`/`-O` 按重复次数写回 `sys.flags`，`-P` 关掉 `sys.path[0]`，`-X` 的已知键（含 `key=value`）记入带值的 `sys._xoptions`，`pycache_prefix` 同时写 `sys.pycache_prefix`；`test_support` 22 块降到 4 块，`test_cmd_line` 48 块降到 41 块。
@@ -210,6 +210,16 @@ buffer 协议写穿语义（`array.array` 仍是只读目标）、`sys.exc_info(
 - `test.test_cprofile` — FAILED，ran=27，F/E/S=2/0/0，块=2；主签名：`---`
 - `test.test_support` — FAILED，ran=72，F/E/S=4/0/4，块=4；主签名：`AssertionError: 'tearDownClass' not found in 'test_dies (test._isolated_sample.ClassExitSample.test_dies)'`
 - `test.test_venv` — FAILED，ran=42，F/E/S=0/1/10，块=1；主签名：`Test that when create venv from non-installed python, the zip path`
+
+### I/O 与 buffer 协议（5 套 / 87 块）
+
+buffer 协议写穿语义（`array.array` 仍是只读目标）、`sys.exc_info()` 返回 None、ResourceWarning/析构时机等差异。切片 50 让 `FileIO` 在描述符被外部 `close(2)` 后按 errno 报 `EBADF`：`read`/`write`/`seek`/`tell`/`truncate` 统一映射，失败的 close 仍把流标记为已关闭，负 fd 在构造时报 `ValueError`；`test_fileio` 15 块降到 6 块。余下多为析构/GC（引用计数硬墙），以及 `TextIOWrapper` 不认自定义/多字节 codec、可重入 `detach`/`seek` 的调用面。
+
+- `test.test_buffer` — FAILED，ran=95，F/E/S=3/6/80，块=9；主签名：`TypeError: memoryview: a bytes-like object is required, not 'WhatToRelease'`
+- `test.test_fileio` — FAILED，ran=100，F/E/S=4/2/3，块=6；主签名：`AttributeError: '_io.FileIO' object has no attribute '_blksize'`
+- `test.test_io` — FAILED，ran=675，F/E/S=41/24/20，块=65；主签名：`+ [1, 2, 3]`
+- `test.test_mmap` — FAILED，ran=53，F/E/S=0/2/11，块=2；主签名：`OverflowError: mmap length is too large`
+- `test.test_struct` — FAILED，ran=44，F/E/S=3/2/2，块=5；主签名：`TypeError: object.__new__(_struct.Struct) is not safe, use _struct.Struct.__new__()`
 
 ### socket/TLS/网络（4 套 / 80 块）
 
