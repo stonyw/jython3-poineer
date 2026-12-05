@@ -3,7 +3,7 @@
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
 > 执行级 370 套：OK 217 / FAILED 149 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 153 套 = 下面 27 个簇之和；失败块合计 2160（timeout/crash 无块，计 0）。**
+> **非 OK 153 套 = 下面 27 个簇之和；失败块合计 2148（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
@@ -18,10 +18,10 @@
 | 6 | I/O 与 buffer 协议 | 5 | 87 | 51 | 36 | FAILED×5 |
 | 7 | socket/TLS/网络 | 4 | 80 | 51 | 29 | FAILED×4 |
 | 8 | `sys`/`platform` 与构建元数据 | 7 | 61 | 50 | 11 | FAILED×7 |
-| 9 | 子进程与解释器 flag | 6 | 60 | 54 | 6 | FAILED×6 |
+| 9 | 子进程与解释器 flag | 6 | 50 | 44 | 6 | FAILED×6 |
 | 10 | 行号/trace 事件/位置元数据 | 6 | 49 | 35 | 14 | FAILED×6 |
 | 11 | codec 注册表与编码表 | 3 | 46 | 32 | 14 | FAILED×3 |
-| 12 | 导入与字节码缓存 | 6 | 42 | 4 | 38 | FAILED×5, crash×1 |
+| 12 | 导入与字节码缓存 | 6 | 39 | 2 | 37 | FAILED×5, crash×1 |
 | 13 | POSIX/os 运行时 API 缺口 | 4 | 42 | 22 | 20 | FAILED×4 |
 | 14 | `inspect` 签名面 | 1 | 38 | 33 | 5 | FAILED×1 |
 | 15 | 编译期诊断、警告与语法面 | 3 | 36 | 34 | 2 | FAILED×3 |
@@ -37,7 +37,7 @@
 | 25 | XML 解析（pyexpat/minidom） | 2 | 16 | 13 | 3 | FAILED×2 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 3 | 3 | 0 | FAILED×1 |
-| | **合计** | **153** | **2160** | **1234** | **925** | |
+| | **合计** | **153** | **2147** | **1222** | **924** | |
 
 ## 2. 体量与选取
 
@@ -162,6 +162,16 @@ C `exit(3)` 等价；`-u` 下四种写法（stdout/stderr × 文本/二进制）
 `backslashreplace` 重新编码，有 `buffer` 就写二进制层，否则严格解码后重写文本。
 `test_cmd_line` 从 18 块降到 **17 块**（`test_displayhook_unencodable` 转 ok）。
 
+切片 61 让启动器把目录、ZIP 与本运行时的字节码缓存都当成入口：目录/ZIP 是参考的
+`main_importer_path`，其名字无条件放进 `sys.path[0]`（`-I`/`-P` 也不移除），
+`sys.argv[0]` 保留命令行拼写，随后 `runpy._run_module_as_main("__main__", False)`
+经导入系统找到 `__main__`；ZIP 按本地文件头 `PK\x03\x04` 识别。`zipimport` 与直接
+执行的 `.pyc` 现在共用 `PyRuntime.readCacheFile` 读本运行时的 16 字节头加 payload，
+用户手里的 CPython `.pyc` 仍按原句拒绝。`test_cmd_line_script` 从 18 块降到
+**8 块**，`test_zipimport_support` 从 3 块降到 **1 块**（`test_doctest_main_issue4197`
+与 `test_pdb_issue4201` 转 ok），`test_runpy` 从 12 块降到 **11 块**
+（`test_zipfile_compiled` 转 ok）。
+
 按块数，下一个非硬墙候选是 `pickle 协议与宿主对象序列化`（101 块 / 6 套），其次是 `I/O 与 buffer 协议`（87 块 / 5 套）与
 `子进程与解释器 flag`（61 块 / 6 套）。
 
@@ -283,13 +293,13 @@ TLS 的警告/异常类型、socket 的 pid/fd 行为、`os.geteuid` 等平台�
 - `test.test_sys` — FAILED，ran=103，F/E/S=14/5/35，块=19；主签名：`---`
 - `test.test_sysconfig` — FAILED，ran=39，F/E/S=5/1/6，块=6；主签名：`FileNotFoundError: [Errno 2] No such file or directory: '/Users/stony/qoder/jython3-poineer/embedding/build...`
 
-### 子进程与解释器 flag（6 套 / 60 块）
+### 子进程与解释器 flag（6 套 / 50 块）
 
 `preexec_fn`/`fork`/`posix_spawn` 等把 Python 跑进 fork 子进程的行为不可用；解释器 flag 与 `PYTHON*` 环境变量面仍有差异。切片 46 已把启动时的 locale 语义接上：有效 `LC_CTYPE` 决定三个标准流的 encoding/errors，PEP 538 的 C→C.UTF-8 coercion 会改写环境并在 `PYTHONCOERCECLOCALE=warn` 时告警，`test_c_locale_coercion` 52 块清零。切片 49 补齐 launcher 的 flag 面：`-v`/`-b`/`-O` 按重复次数写回 `sys.flags`，`-P` 关掉 `sys.path[0]`，`-X` 的已知键（含 `key=value`）记入带值的 `sys._xoptions`，`pycache_prefix` 同时写 `sys.pycache_prefix`；`test_support` 22 块降到 4 块，`test_cmd_line` 48 块降到 41 块。切片 59 让 `-X cpu_count` 与 `PYTHON_CPU_COUNT` 覆盖 `os.cpu_count()`/`os.process_cpu_count()`，`default` 与空环境值恢复 JVM 自己的答案。
 
 - `test.test_audit` — FAILED，ran=30，F/E/S=17/1/8，块=18；主签名：`IndexError: list index out of range`
 - `test.test_cmd_line` — FAILED，ran=79，F/E/S=13/4/12，块=17；主签名：`NotImplementedError: preexec_fn is not supported: the JVM cannot run Python in a forked child`
-- `test.test_cmd_line_script` — FAILED，ran=49，F/E/S=18/0/0，块=18；主签名：`---`
+- `test.test_cmd_line_script` — FAILED，ran=49，F/E/S=8/0/0，块=8；主签名：`---`
 - `test.test_cprofile` — FAILED，ran=27，F/E/S=2/0/0，块=2；主签名：`---`
 - `test.test_support` — FAILED，ran=72，F/E/S=4/0/4，块=4；主签名：`AssertionError: 'tearDownClass' not found in 'test_dies (test._isolated_sample.ClassExitSample.test_dies)'`
 - `test.test_venv` — FAILED，ran=42，F/E/S=0/1/10，块=1；主签名：`Test that when create venv from non-installed python, the zip path`
@@ -313,16 +323,16 @@ frame locals 代理与行号/列号元数据仍有差异。切片 47 让 `pass` 
 - `test.test_codecs` — FAILED，ran=288，F/E/S=24/8/14，块=32；主签名：`+ a�b`
 - `test.test_sax` — FAILED，ran=191，F/E/S=3/0/1，块=3；主签名：`+ [('GIF', '-//CompuServe//NOTATION Graphics Interchange Format 89a//EN', None)]`
 
-### 导入与字节码缓存（6 套 / 42 块）
+### 导入与字节码缓存（6 套 / 39 块）
 
-`PathFinder.invalidate_caches`、frozen importer 身份、pyc 分类/元数据，以及 `zipimport` 的 JVM 崩溃。
+`PathFinder.invalidate_caches`、frozen importer 身份、pyc 分类/元数据，以及 `zipimport` 的 JVM 崩溃。切片 61 让目录/ZIP 入口经 `runpy` 找到 `__main__`，并让 `zipimport` 读取本运行时自己的缓存条目（`test_runpy.test_zipfile_compiled` 转 ok）。
 
 - `test.test_frozen` — FAILED，ran=3，F/E/S=2/0/0，块=2；主签名：`AssertionError: <_frozen_importlib_external.SourceFileLoader object at 0x3c54fab> is not <class '_frozen_im...`
 - `test.test_modulefinder` — FAILED，ran=17，F/E/S=0/17/0，块=17；主签名：`AttributeError: type object '_frozen_importlib_external.PathFinder' has no attribute 'invalidate_caches'`
 - `test.test_py_compile` — FAILED，ran=34，F/E/S=0/8/0，块=8；主签名：`AttributeError: module 'importlib._bootstrap_external' has no attribute '_classify_pyc'`
-- `test.test_runpy` — FAILED，ran=40，F/E/S=0/12/0，块=12；主签名：`FileNotFoundError: [Errno 2] No such file or directory: '/private/var/folders/ky/t_n222js0j30wpjbgkq6j0t000...`
+- `test.test_runpy` — FAILED，ran=40，F/E/S=0/11/0，块=11；主签名：`FileNotFoundError: [Errno 2] No such file or directory: '/private/var/folders/ky/t_n222js0j30wpjbgkq6j0t000...`
 - `test.test_zipimport` — crash（Java 层终止），26.2s；主签名：`	at org.python.core.Interpreter.run(Interpreter.java:136)`
-- `test.test_zipimport_support` — FAILED，ran=4，F/E/S=2/1/0，块=3；主签名：`test.support.TestFailed: 1 of 5 doctests failed`
+- `test.test_zipimport_support` — FAILED，ran=4，F/E/S=0/1/0，块=1；主签名：`test.support.TestFailed: 1 of 5 doctests failed`
 
 ### POSIX/os 运行时 API 缺口（4 套 / 42 块）
 

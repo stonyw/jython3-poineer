@@ -1666,6 +1666,18 @@ public final class PyRuntime {
      *     {@code -c}
      */
     public static void execMain(PyCode code, String fileName) {
+        execMain(code, fileName, false);
+    }
+
+    /**
+     * Run a program whose only copy is this runtime's bytecode cache, the way {@code run_pyc_file}
+     * runs one: {@code __main__} names the cache path and carries a {@code SourcelessFileLoader}.
+     */
+    public static void execMainFromCache(PyCode code, String fileName) {
+        execMain(code, fileName, true);
+    }
+
+    private static void execMain(PyCode code, String fileName, boolean sourceless) {
         PyModule module = mainModule();
         namespace(module);
         if (fileName == null) {
@@ -1677,7 +1689,9 @@ public final class PyRuntime {
             module.set("__cached__", PyNone.INSTANCE);
             module.set("__loader__", fileName.equals("<stdin>")
                     ? BuiltinImporter.type()
-                    : new PySourceFileLoader("__main__", fileName));
+                    : sourceless
+                            ? new PySourcelessFileLoader("__main__", fileName)
+                            : new PySourceFileLoader("__main__", fileName));
         }
         Interpreter.run(frame(code, module));
     }
@@ -1835,6 +1849,32 @@ public final class PyRuntime {
      */
     static PyCode readCachePayload(byte[] payload) {
         return codeCacheFormat == null ? null : codeCacheFormat.decode(payload);
+    }
+
+    /** The 16-byte header of this runtime's cache file: magic, flags, timestamp and source size. */
+    public static final int CACHE_HEADER_SIZE = 16;
+
+    /**
+     * The code object a whole cache file carries, or {@code null} when the bytes are not this runtime's
+     * cache at all.
+     *
+     * <p>One reader for the three places a cache file can be entered — a sourceless import, an entry
+     * inside an archive, and a script the launcher was handed. A file whose marker is this runtime's but
+     * whose payload does not decode is the caller's to report: the
+     * {@link IllegalArgumentException} is thrown rather than folded into the null "not ours".
+     */
+    public static PyCode readCacheFile(byte[] data) {
+        if (data.length < CACHE_HEADER_SIZE) {
+            return null;
+        }
+        byte[] magic = ImportlibExternal.MAGIC_NUMBER;
+        for (int i = 0; i < magic.length; i++) {
+            if (data[i] != magic[i]) {
+                return null;
+            }
+        }
+        return readCachePayload(
+                java.util.Arrays.copyOfRange(data, CACHE_HEADER_SIZE, data.length));
     }
 
     /**

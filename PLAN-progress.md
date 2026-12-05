@@ -8411,3 +8411,19 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 台账：非 OK 仍 153 套，总失败块 2161 → **2160**；failure-clusters 153 套归 27 簇。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 61（目录/ZIP 入口与缓存文件的直接执行，2026-12-05）：
+  - 启动器把目录与 ZIP 当作参考的 `main_importer_path`：其名字无条件放进 `sys.path[0]`
+    （`-I`/`-P` 对普通脚本会移除，但对入口路径不移除），`sys.argv[0]` 保留命令行拼写，
+    然后 `runpy._run_module_as_main("__main__", False)` 经导入系统找到 `__main__`；
+    找不到时由 `runpy` 报 `can't find '__main__' module in ...`。ZIP 按本地文件头
+    `PK\x03\x04` 识别。
+  - `zipimport` 的纯字节码条目与直接执行的 `.pyc` 共用 `PyRuntime.readCacheFile`：
+    16 字节头 + 本运行时 payload；`__main__` 的 `__file__` 是缓存路径、`__loader__` 是
+    `SourcelessFileLoader`。用户手里的 CPython `.pyc` 仍按原句拒绝。
+  - 度量：`test_cmd_line_script` 18 → **8 块**（ran=49，F/E/S=8/0/0），
+    `test_zipimport_support` 3 → **1 块**，`test_runpy` 12 → **11 块**
+    （`test_zipfile_compiled` 转 ok）；subprocess 簇 60 → **50 块 / 6 套**，
+    导入与字节码缓存簇 42 → **39 块 / 6 套**。
+  - 台账：非 OK 仍 153 套，总失败块 2160 → **2147**；failure-clusters 153 套归 27 簇。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

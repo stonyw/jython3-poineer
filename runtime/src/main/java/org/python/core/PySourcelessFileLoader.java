@@ -5,7 +5,6 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Instant;
-import java.util.Arrays;
 
 /**
  * {@code SourcelessFileLoader}: the loader the reference gives a {@code .pyc} that has no source
@@ -173,17 +172,14 @@ public final class PySourcelessFileLoader extends PyObject {
 
     // --- underneath ----------------------------------------------------------------------
 
-    /** The size of the header {@code py_compile} writes: magic, flags, then two stamp fields. */
-    private static final int HEADER_SIZE = 16;
-
     /**
      * Read and decode this loader's file.
      *
-     * <p>The header is the reference's, so what decides whether a file is readable is the payload:
-     * this runtime's own cache form decodes, and anything else — the marshal stream of a CPython
-     * {@code .pyc} above all — is refused by name rather than ignored. A file carrying this runtime's
-     * marker but cut short is refused with the damage named, so "somebody else's format" and "ours,
-     * broken" do not collapse into one silent failure.
+     * <p>{@link PyRuntime#readCacheFile} owns the header, so what decides whether a file is readable is
+     * the payload: this runtime's own cache form decodes, and anything else — the marshal stream of a
+     * CPython {@code .pyc} above all — is refused by name rather than ignored. A file carrying this
+     * runtime's marker but cut short is refused with the damage named, so "somebody else's format" and
+     * "ours, broken" do not collapse into one silent failure.
      */
     private PyCode code(String fullname) {
         byte[] data;
@@ -192,32 +188,17 @@ public final class PySourcelessFileLoader extends PyObject {
         } catch (IOException unreadable) {
             throw Slots.importError("cannot read %s", path());
         }
-        if (data.length < HEADER_SIZE || !hasMagic(data)) {
-            throw bytecodeRefused(path(), fullname);
-        }
-        PyCode decoded;
         try {
-            decoded = PyRuntime.readCachePayload(
-                    Arrays.copyOfRange(data, HEADER_SIZE, data.length));
+            PyCode decoded = PyRuntime.readCacheFile(data);
+            if (decoded != null) {
+                return decoded;
+            }
         } catch (IllegalArgumentException broken) {
             throw Slots.importError(
                     "cannot read the bytecode cache '%s' for %s: %s",
                     path(), fullname, broken.getMessage());
         }
-        if (decoded == null) {
-            throw bytecodeRefused(path(), fullname);
-        }
-        return decoded;
-    }
-
-    private boolean hasMagic(byte[] data) {
-        byte[] magic = ImportlibExternal.MAGIC_NUMBER;
-        for (int i = 0; i < magic.length; i++) {
-            if (data[i] != magic[i]) {
-                return false;
-            }
-        }
-        return true;
+        throw bytecodeRefused(path(), fullname);
     }
 
     /** The refusal {@code get_code} and {@code exec_module} share for a file this runtime cannot read. */

@@ -20,8 +20,9 @@ import java.util.zip.ZipFile;
  *
  * <p>The one deliberate difference is bytecode. The reference prefers {@code .pyc} entries and
  * unmarshals them; this runtime does not read CPython bytecode, so the search order puts the source
- * first, ignores a {@code .pyc} that sits next to a {@code .py}, and refuses an entry that only has
- * bytecode with an {@link ExceptionTypes#ZIP_IMPORT_ERROR} naming the file and the reason. Nothing is
+ * first, ignores a {@code .pyc} that sits next to a {@code .py}, and reads an entry that only has
+ * bytecode when that entry carries this runtime's own cache form. An entry it cannot decode is
+ * refused with an {@link ExceptionTypes#ZIP_IMPORT_ERROR} naming the file and the reason. Nothing is
  * ever written back into an archive: a read-only zip imports exactly as a writable one does.
  *
  * <p>The public surface follows 3.14's {@code zipimport.zipimporter}: {@code archive}, {@code prefix},
@@ -301,7 +302,8 @@ final class PyZipImporter extends PyObject {
 
     /**
      * The source first and bytecode last, so that an archive holding both imports its source and one
-     * holding only {@code .pyc} still finds a name — and then refuses to run it with a sentence.
+     * holding only {@code .pyc} still finds a name — and then decodes it if it is this runtime's own
+     * cache form, or refuses it with a sentence.
      */
     private Entry entry(String modulePath) {
         PyDict listing = files();
@@ -339,8 +341,18 @@ final class PyZipImporter extends PyObject {
         }
         String origin = archive + "/" + modulePath + entry.suffix;
         if (entry.bytecodeOnly) {
-            throw zipError("cannot run CPython bytecode in '" + origin
-                    + "': this runtime reads source, not CPython bytecode cache files");
+            PyCode decoded;
+            try {
+                decoded = PyRuntime.readCacheFile(entryBytes(modulePath + entry.suffix));
+            } catch (IllegalArgumentException broken) {
+                throw zipError("cannot read the bytecode cache in '" + origin
+                        + "': " + broken.getMessage());
+            }
+            if (decoded == null) {
+                throw zipError("cannot run CPython bytecode in '" + origin
+                        + "': this runtime reads source, not CPython bytecode cache files");
+            }
+            return decoded;
         }
         String source = ImportlibExternal.decodeSourceText(
                 PyBytes.of(entryBytes(modulePath + entry.suffix)));

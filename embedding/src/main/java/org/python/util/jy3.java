@@ -2,6 +2,7 @@ package org.python.util;
 
 import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -773,7 +774,7 @@ public final class jy3 {
             PyRuntime.mainModule();
             int status;
             try {
-                status = runModule(module);
+                status = runModule(module, true);
             } catch (PyRaise raised) {
                 // A module such as `timeit` ends with `sys.exit(main())`, which the reference
                 // carries as the status of a finished program. `-i` still inspects the `__main__`
@@ -846,11 +847,29 @@ public final class jy3 {
                     + "': [Errno 2] No such file or directory\n");
             return USAGE_ERROR;
         }
-        if (Files.isDirectory(script)) {
-            return notImplemented(
-                    "running the directory '" + script + "'",
-                    "a directory is entered through its __main__.py, which needs runpy on top of"
-                            + " the import system");
+        if (isMainImporterPath(script)) {
+            // A directory or ZIP is `main_importer_path`: its own name is `sys.path[0]` even when
+            // `-I`/`-P` would keep an ordinary script's directory off the path, and `sys.argv[0]`
+            // keeps the spelling from the command line because the module is run with
+            // `alter_argv=False`. `runpy` then finds `__main__` through that first entry.
+            String directory = operands.get(0);
+            start(importPath(switches, layout), directory, switches);
+            if (switches.isolated() || switches.safePath()) {
+                PyRuntime.insertSysPathFirst(directory);
+            }
+            PyRuntime.setArgv(directory, operands.subList(1, operands.size()));
+            PyRuntime.mainModule();
+            int status;
+            try {
+                status = runModule("__main__", false);
+            } catch (PyRaise raised) {
+                if (!interactive
+                        || !raised.value().exceptionType().matches(ExceptionTypes.SYSTEM_EXIT)) {
+                    throw raised;
+                }
+                status = exitStatus(raised.value());
+            }
+            return interactive ? interact(optimize, status) : status;
         }
         if (!Files.isReadable(script)) {
             // CPython resolves the name before complaining, so the path it prints is the working
@@ -871,6 +890,19 @@ public final class jy3 {
             write(PROGRAM + ": can't open file '" + resolved
                     + "': [Errno 2] No such file or directory\n");
             return USAGE_ERROR;
+        }
+        PyCode cached;
+        try {
+            cached = PyRuntime.readCacheFile(source);
+        } catch (IllegalArgumentException broken) {
+            write("RuntimeError: Bad code object in .pyc file\n");
+            return FAILED;
+        }
+        if (cached != null) {
+            // `run_pyc_file`: the file starts with this runtime's cache marker, so it is this
+            // runtime's own bytecode; `__main__` names the cache path and a SourcelessFileLoader.
+            PyRuntime.execMainFromCache(cached, resolved);
+            return interactive ? interact(optimize, PASSED) : PASSED;
         }
         int status = execute(
                 PyRuntime.compileLauncherBytes(source, resolved, "exec", optimize), resolved);
@@ -1647,6 +1679,28 @@ public final class jy3 {
         return null;
     }
 
+    /**
+     * Whether {@code path} is a {@code main_importer_path} — a directory or a ZIP archive.
+     *
+     * <p>The reference asks {@code PyImport_GetImporter}, whose path hooks answer for both: a directory
+     * through the file finder, an archive through {@code zipimport}. Only the archive's local file
+     * header is inspected here, because the import system is not running yet; a plain script answers
+     * {@code None} there and is compiled as source, exactly as it is here.
+     */
+    private static boolean isMainImporterPath(Path path) {
+        if (Files.isDirectory(path)) {
+            return true;
+        }
+        try (InputStream head = Files.newInputStream(path)) {
+            byte[] magic = new byte[4];
+            int read = head.read(magic);
+            return read == 4
+                    && magic[0] == 'P' && magic[1] == 'K' && magic[2] == 3 && magic[3] == 4;
+        } catch (IOException unreadable) {
+            return false;
+        }
+    }
+
     /** The directory the script lives in, as the reference spells it in {@code sys.path[0]}. */
     private static String scriptDirectory(Path script) {
         try {
@@ -1736,16 +1790,18 @@ public final class jy3 {
      * {@code -m}: run a module the way {@code runpy} does, which is the only implementation there is.
      *
      * <p>The reference's {@code pymain_run_module} does not find the module itself: it imports
-     * {@code runpy} and calls {@code _run_module_as_main(name, alter_argv=True)}, so package handling,
+     * {@code runpy} and calls {@code _run_module_as_main(name, alter_argv)}, so package handling,
      * {@code __spec__} and {@code __package__}, the {@code No module named pkg.__main__} sentence and the
      * {@code Error while finding module specification} prefix all come from one place — the library's own
-     * {@code runpy.py}, which this runtime already runs. The two failures to reach that entry point are
-     * the reference's own two lines, word for word.
+     * {@code runpy.py}, which this runtime already runs. {@code -m} alters {@code sys.argv[0]} to the
+     * module's origin; a directory target passes false, because the reference leaves the command-line
+     * spelling in slot 0 and only borrows the directory as {@code sys.path[0]}. The two failures to reach
+     * that entry point are the reference's own two lines, word for word.
      *
      * <p>The call itself is left to raise: an uncaught error is reported by the ordinary handler above,
      * which is what {@code pymain_exit_err_print} does after {@code pymain_run_module} comes back empty.
      */
-    private static int runModule(String name) {
+    private static int runModule(String name, boolean alterArgv) {
         PyObject runpy;
         try {
             runpy = PyRuntime.importModule("runpy");
@@ -1760,7 +1816,7 @@ public final class jy3 {
             write("Could not access runpy._run_module_as_main\n");
             throw missing;
         }
-        Slots.call(entry, new PyObject[] {PyStr.of(name), PyBool.TRUE}, null);
+        Slots.call(entry, new PyObject[] {PyStr.of(name), PyBool.of(alterArgv)}, null);
         return PASSED;
     }
 
