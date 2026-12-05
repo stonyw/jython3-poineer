@@ -73,6 +73,11 @@ final class PyFrozenSetSubclass extends PyFrozenSet {
         return SubclassValue.repr(this, this::guarded);
     }
 
+    /** {@code frozenset.__repr__(value)} by name: the contents' text, never the class's {@code __repr__}. */
+    String baseRepr() {
+        return guarded();
+    }
+
     /**
      * The base repr's own text under CPython's {@code Py_ReprEnter}, as in {@link PySetSubclass}: an
      * element that reaches this value again sees {@code X(...)} instead of recursing.

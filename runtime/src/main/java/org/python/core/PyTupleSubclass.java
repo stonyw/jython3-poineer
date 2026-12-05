@@ -108,6 +108,17 @@ final class PyTupleSubclass extends PyTuple {
     }
 
     /**
+     * {@code tuple.__repr__(value)} called by name: the items, never the class's own {@code __repr__}.
+     *
+     * <p>The inherited wrapper runs {@code tuple_repr} over the items without looking the name up
+     * again, so a class whose {@code __repr__} calls {@code tuple.__repr__(self)} reads the tuple
+     * instead of calling itself until the stack runs out.
+     */
+    String baseRepr() {
+        return super.repr();
+    }
+
+    /**
      * {@code tuple.__iter__(value)} called by name: the items, never the class's own {@code __iter__}.
      *
      * <p>The two reads are different in the reference. {@code iter(value)} goes through the type's

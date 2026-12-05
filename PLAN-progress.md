@@ -8894,3 +8894,20 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `test_inspect` 32 块、`test_abc` OK、`test_types` OK、`test_enum` OK 均与台账一致，无回归。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 91（内建容器 `__repr__` 的基类直呼，2026-12-06）：
+  - `list`／`tuple`／`dict`／`set`／`frozenset` 的 `__repr__` wrapper 原来调用
+    `args[0].repr()`，对 Python 子类实例会重新分派到子类自己的 `__repr__`；因此
+    `def __repr__(self): return list.__repr__(self)` 这类写法无限递归。参考的
+    wrapper 直接跑 `list_repr` 等基类槽，不再按名字查找。现在五个表各自先判子类实例
+    并走新增的 `baseRepr()`（`PyListInstance`／`PyDictInstance` 取内部存储的文本，
+    `PyTupleSubclass`／`PySetSubclass`／`PyFrozenSetSubclass` 调 `super` 或 `guarded()`），
+    其余值仍走原路径。
+  - 度量：`test_pprint` 3 → **0 块**并转 **OK**；非 OK 142 → **141 套**（OK 228→229、
+    FAILED 138→137）；总失败块 1855 → **1852**（E 761→758）；单套件残余簇
+    **109 块 / 19 套**。
+  - 顺带核对：`test_descr` 6 块、`test_class` 1 块、`test_dict` 3 块、`test_list` 1 块、
+    `test_tuple` 1 块、`test_set` 8 块、`test_collections` 2 块、`test_types` OK、
+    `test_copy` OK、`test_reprlib` OK 均与台账一致；`test_weakref` 24F/11E（error 较基线
+    少 2，属弱引用/GC 面，无新增块）。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

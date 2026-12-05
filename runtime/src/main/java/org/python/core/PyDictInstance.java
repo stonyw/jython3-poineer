@@ -58,6 +58,11 @@ final class PyDictInstance extends PyInstance {
 
     // --- container protocol ---------------------------------------------------------------
 
+    /** {@code dict.__repr__(value)} called by name: the entries' text, never the class's {@code __repr__}. */
+    String baseRepr() {
+        return entries.repr();
+    }
+
     /**
      * {@code len(self)}: {@code __len__} when the class declares one, otherwise the entries.
      *

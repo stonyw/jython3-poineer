@@ -93,6 +93,11 @@ final class PySetSubclass extends PySet {
         }
     }
 
+    /** {@code set.__repr__(value)} called by name: the contents' text, never the class's {@code __repr__}. */
+    String baseRepr() {
+        return guarded();
+    }
+
     /** {@code str(self)} follows {@code repr} unless the class wrote a {@code __str__}. */
     @Override
     public String str() {

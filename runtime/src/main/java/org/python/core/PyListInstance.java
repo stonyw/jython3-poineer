@@ -45,6 +45,18 @@ final class PyListInstance extends PyInstance {
 
     // --- container protocol ---------------------------------------------------------------
 
+    /**
+     * {@code list.__repr__(value)} called by name: the entries' own text, never the class's
+     * {@code __repr__}.
+     *
+     * <p>The inherited wrapper runs {@code list_repr} over the items rather than looking the name up
+     * again, so a class whose {@code __repr__} calls {@code list.__repr__(self)} gets the plain list text
+     * instead of calling itself until the stack runs out.
+     */
+    String baseRepr() {
+        return items.repr();
+    }
+
     @Override
     public PyObject length() {
         if (Specials.lookUp(type, "__len__") == PyNone.INSTANCE) {

@@ -2928,7 +2928,13 @@ final class TypeDict {
         PyType owner = PyType.LIST;
         Table table = new Table(owner, into);
         table.raw("__new__", NEW_DOC, TypeDict::listsNew);
-        table.wrapper("__repr__", REPR_DOC, args -> PyStr.of(args[0].repr()));
+        table.wrapper(
+                "__repr__",
+                REPR_DOC,
+                args -> PyStr.of(
+                        args[0] instanceof PyListInstance instance
+                                ? instance.baseRepr()
+                                : args[0].repr()));
         table.value("__hash__", PyNone.INSTANCE);
         table.wrapper("__lt__", LT_DOC, comparing(CompareOp.LT));
         table.wrapper("__le__", LE_DOC, comparing(CompareOp.LE));
@@ -3054,7 +3060,13 @@ final class TypeDict {
         PyType owner = PyType.TUPLE;
         Table table = new Table(owner, into);
         table.raw("__new__", NEW_DOC, TypeDict::tuplesNew);
-        table.wrapper("__repr__", REPR_DOC, args -> PyStr.of(args[0].repr()));
+        table.wrapper(
+                "__repr__",
+                REPR_DOC,
+                args -> PyStr.of(
+                        args[0] instanceof PyTupleSubclass subclass
+                                ? subclass.baseRepr()
+                                : args[0].repr()));
         table.wrapper("__hash__", HASH_DOC, args -> PyInt.of(args[0].hash()));
         table.wrapper("__lt__", LT_DOC, comparing(CompareOp.LT));
         table.wrapper("__le__", LE_DOC, comparing(CompareOp.LE));
@@ -3136,7 +3148,13 @@ final class TypeDict {
         PyType owner = PyType.DICT;
         Table table = new Table(owner, into);
         table.raw("__new__", NEW_DOC, TypeDict::dictsNew);
-        table.wrapper("__repr__", REPR_DOC, args -> PyStr.of(args[0].repr()));
+        table.wrapper(
+                "__repr__",
+                REPR_DOC,
+                args -> PyStr.of(
+                        args[0] instanceof PyDictInstance instance
+                                ? instance.baseRepr()
+                                : args[0].repr()));
         table.value("__hash__", PyNone.INSTANCE);
         table.wrapper("__lt__", LT_DOC, dictComparing(CompareOp.LT));
         table.wrapper("__le__", LE_DOC, dictComparing(CompareOp.LE));
@@ -3248,7 +3266,13 @@ final class TypeDict {
         PyType owner = PyType.SET;
         Table table = new Table(owner, into);
         table.raw("__new__", NEW_DOC, TypeDict::setsNew);
-        table.wrapper("__repr__", REPR_DOC, args -> PyStr.of(args[0].repr()));
+        table.wrapper(
+                "__repr__",
+                REPR_DOC,
+                args -> PyStr.of(
+                        args[0] instanceof PySetSubclass subclass
+                                ? subclass.baseRepr()
+                                : args[0].repr()));
         table.value("__hash__", PyNone.INSTANCE);
         table.wrapper("__lt__", LT_DOC, comparing(CompareOp.LT));
         table.wrapper("__le__", LE_DOC, comparing(CompareOp.LE));
@@ -3302,7 +3326,13 @@ final class TypeDict {
         PyType owner = PyType.FROZENSET;
         Table table = new Table(owner, into);
         table.raw("__new__", NEW_DOC, TypeDict::frozenSetsNew);
-        table.wrapper("__repr__", REPR_DOC, args -> PyStr.of(args[0].repr()));
+        table.wrapper(
+                "__repr__",
+                REPR_DOC,
+                args -> PyStr.of(
+                        args[0] instanceof PyFrozenSetSubclass subclass
+                                ? subclass.baseRepr()
+                                : args[0].repr()));
         table.wrapper("__hash__", HASH_DOC, args -> PyInt.of(args[0].hash()));
         table.wrapper("__lt__", LT_DOC, comparing(CompareOp.LT));
         table.wrapper("__le__", LE_DOC, comparing(CompareOp.LE));
