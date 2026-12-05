@@ -1580,10 +1580,23 @@ class Jy3LauncherTest {
 
         Result digits =
                 jy3(List.of(
-                        "-X", "int_max_str_digits=100",
-                        "-c", "import sys; print(sys._xoptions)"));
+                        "-X", "int_max_str_digits=640",
+                        "-c", "import sys;"
+                                + " print(sys._xoptions, sys.flags.int_max_str_digits)"));
         assertThat(digits.exit()).isZero();
-        assertThat(digits.out()).isEqualTo("{'int_max_str_digits': '100'}\n");
+        assertThat(digits.out())
+                .isEqualTo("{'int_max_str_digits': '640'} 640\n");
+
+        // The reference accepts 0 (unlimited) or a limit of at least 640 digits, and refuses both a
+        // bare key and a smaller value while reading the configuration.
+        for (String spelling : List.of("int_max_str_digits", "int_max_str_digits=100")) {
+            Result refused =
+                    jy3(List.of("-X", spelling, "-c", "print('ran')"));
+            assertThat(refused.exit()).as(spelling).isEqualTo(2);
+            assertThat(refused.err()).as(spelling)
+                    .contains("config_init_int_max_str_digits")
+                    .contains("must be >= 640 or 0 for unlimited");
+        }
 
         // An unknown `-X` key is recorded rather than refused: the reference reports every key in
         // `sys._xoptions`, so a key this runtime does not act on is still visible to a program.

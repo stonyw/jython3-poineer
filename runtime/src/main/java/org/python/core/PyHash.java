@@ -11,10 +11,13 @@ import java.math.BigInteger;
  * the reference's: {@link #siphash13} over the bytes of a {@code str}'s internal representation, a
  * {@code bytes} value, or a {@code memoryview} window, keyed from the 24-byte {@code _Py_HashSecret}.
  *
- * <p>The secret is read once, by a static initializer: {@code PYTHONHASHSEED=0} leaves it zero and
- * turns randomization off, any other number is expanded through the reference's LCG, and an unset
- * value (or {@code random}) asks the operating system for 24 bytes. Python 3.14 hashes with
- * SipHash13, which is why {@code sys.hash_info} names that algorithm and reports 128 seed bits.
+ * <p>The secret is chosen once, when this class is first touched: {@code PYTHONHASHSEED=0} leaves it
+ * zero and turns randomization off, any other number is expanded through the reference's LCG, and an
+ * unset value (or {@code random}) asks the operating system for 24 bytes. {@code -R} forces
+ * randomization, while {@code -E}/{@code -I} keep the environment's seed out of the decision; the
+ * launcher publishes those two switches as system properties before anything Python-level runs,
+ * so the choice is made before a map can cache a hash. Python 3.14 hashes with SipHash13, which is
+ * why {@code sys.hash_info} names that algorithm and reports 128 seed bits.
  */
 public final class PyHash {
 
@@ -121,20 +124,41 @@ public final class PyHash {
     // --- the hash secret ---------------------------------------------------------------------
 
     /** The elements of {@code _Py_HashSecret_t}: {@code k0}, {@code k1}, and the DJBX33A suffix. */
-    private static final long SIPHASH_K0;
-    private static final long SIPHASH_K1;
-    private static final boolean RANDOMIZED;
+    private static long SIPHASH_K0;
+    private static long SIPHASH_K1;
+    private static boolean RANDOMIZED;
 
     static {
+        // The launcher must settle the policy before any type is built, because a Java map keyed by
+        // a Python object caches the object's hash. It publishes the two switches that decide the
+        // seed as system properties; an embedding that sets neither gets the environment's rule.
+        boolean ignoreEnvironment =
+                Boolean.getBoolean("jy3.hashseed.ignoreEnvironment");
+        boolean forceRandomization =
+                Boolean.getBoolean("jy3.hashseed.forceRandomization");
+        configure(ignoreEnvironment ? null : System.getenv("PYTHONHASHSEED"),
+                forceRandomization);
+    }
+
+    /**
+     * Choose the secret the way the reference's configuration does.
+     *
+     * <p>{@code seed} is {@code PYTHONHASHSEED} as the launcher decided to read it, or null when
+     * {@code -E}/{@code -I} keep the variable out of the configuration. A zero seed pins the secret
+     * to zeros and turns randomization off, any other number is expanded through the reference's LCG,
+     * and everything else — an absent seed, {@code random}, or a spelling that is not a number —
+     * falls back to the operating system's bytes. {@code forceRandom} is {@code -R}, which asks for
+     * randomization even when the environment pinned the seed to zero.
+     */
+    static void configure(String seed, boolean forceRandom) {
         byte[] secret = new byte[24];
-        boolean randomized = true;
-        String seed = System.getenv("PYTHONHASHSEED");
-        if (seed != null && !seed.isEmpty() && !seed.equals("random")) {
+        boolean pinnedToZero = false;
+        if (!forceRandom && seed != null && !seed.isEmpty() && !seed.equals("random")) {
             Long value = decimalSeed(seed);
             if (value != null && value == 0) {
                 // `hash_seed == 0` is the one spelling that disables randomization: the secret stays
                 // all zero and `sys.flags.hash_randomization` reports 0.
-                randomized = false;
+                pinnedToZero = true;
             } else if (value != null) {
                 lcgSecret(value, secret);
             } else {
@@ -147,10 +171,10 @@ public final class PyHash {
         }
         SIPHASH_K0 = littleEndianLong(secret, 0);
         SIPHASH_K1 = littleEndianLong(secret, 8);
-        RANDOMIZED = randomized;
+        RANDOMIZED = !pinnedToZero;
     }
 
-    /** Whether {@code sys.flags.hash_randomization} is 1, which it is unless the seed was zero. */
+    /** Whether {@code sys.flags.hash_randomization} is 1, which it is unless the seed was pinned to zero. */
     public static boolean randomized() {
         return RANDOMIZED;
     }

@@ -230,6 +230,11 @@ public final class jy3 {
 
     /** Parse the command line, compile whatever it names, run it. Returns the exit status. */
     private static int run(String[] args) {
+        // The hash secret is fixed the moment the first Python-level object is created, which is
+        // before the parse below has finished — building `sys` caches type hashes. The two switches
+        // that decide whether the environment's seed is read, and whether it is overridden, are
+        // therefore read first and published where `PyHash` looks at class load.
+        preconfigureHashing(args);
         int setup = selectCompiler();
         if (setup != PASSED) {
             return setup;
@@ -258,6 +263,9 @@ public final class jy3 {
         boolean isolated = false;
         boolean ignoreEnvironment = false;
         boolean safePath = false;
+        // The decimal digit limit named by `-X int_max_str_digits` or the environment, or -1 for
+        // the runtime's default; the launcher validates it before any Python code runs.
+        int intMaxStrDigits = -1;
         int verbose = 0;
         int bytesWarning = 0;
         // `-X utf8[=0|1]` wins over `PYTHONUTF8`, which wins over the POSIX locale default.
@@ -337,7 +345,9 @@ public final class jy3 {
                     return PASSED;
                 }
                 case "-V", "--version" -> {
-                    write(version() + "\n");
+                    // The reference writes its version to standard output, and the first line names
+                    // the Python level rather than the launcher; both consumers read that line.
+                    writeOut(version() + "\n");
                     return PASSED;
                 }
                 case "-m" -> {
@@ -448,9 +458,19 @@ public final class jy3 {
                             xOptions.add(configuration);
                         }
                         case "int_max_str_digits" -> {
-                            // There is no int-to-text limit to configure in this runtime; the key is
-                            // reported for programs that branch on it.
+                            // The reference accepts 0 (unlimited) or any limit of at least 640
+                            // digits, and refuses both a bare key and an out-of-range value while
+                            // reading the configuration. The runtime really enforces it, so the
+                            // check belongs here rather than in `sys.set_int_max_str_digits`.
+                            Integer digits = maxStrDigits(value);
+                            if (digits == null) {
+                                write("Fatal Python error: config_init_int_max_str_digits: "
+                                        + "-X int_max_str_digits: invalid limit; "
+                                        + "must be >= 640 or 0 for unlimited.\n");
+                                return USAGE_ERROR;
+                            }
                             xOptions.add(configuration);
+                            intMaxStrDigits = digits;
                         }
                         case "cpu_count" -> {
                             // `os.cpu_count()` answers from the JVM; the override is only recorded.
@@ -519,15 +539,17 @@ public final class jy3 {
                     at++;
                 }
                 case "-R" -> {
-                    // Hash randomization is always on here, so the switch asks for what already holds.
+                    // Randomization is the default; `-R` only overrides an environment seed of zero,
+                    // and `preconfigureHashing` has already passed that on to `PyHash`.
                     at++;
                 }
                 case "-I" -> {
-                    // Isolated mode also implies `-E` and `-s`, and takes the working directory off
-                    // `sys.path`.
+                    // Isolated mode also implies `-E`, `-s` and `-P`, and takes the working
+                    // directory off `sys.path`.
                     isolated = true;
                     noUserSite = true;
                     ignoreEnvironment = true;
+                    safePath = true;
                     at++;
                 }
                 default -> {
@@ -560,6 +582,21 @@ public final class jy3 {
             String prefix = System.getenv("PYTHONPYCACHEPREFIX");
             if (prefix != null && !prefix.isEmpty()) {
                 pycachePrefix = prefix;
+            }
+            // The environment's digit limit is validated even when `-X` names another one, because
+            // the reference reads both and refuses either; `-X` still wins when both are valid.
+            String digits = System.getenv("PYTHONINTMAXSTRDIGITS");
+            if (digits != null && !digits.isEmpty()) {
+                Integer fromEnvironmentDigits = maxStrDigits(digits);
+                if (fromEnvironmentDigits == null) {
+                    write("Fatal Python error: config_init_int_max_str_digits: "
+                            + "PYTHONINTMAXSTRDIGITS: invalid limit; "
+                            + "must be >= 640 or 0 for unlimited.\n");
+                    return USAGE_ERROR;
+                }
+                if (intMaxStrDigits < 0) {
+                    intMaxStrDigits = fromEnvironmentDigits;
+                }
             }
         }
         if (pycacheSpecified) {
@@ -626,7 +663,8 @@ public final class jy3 {
                         safePath,
                         List.copyOf(origArgv),
                         debug,
-                        pycachePrefix);
+                        pycachePrefix,
+                        intMaxStrDigits);
         PyRuntime.setCommandLine(switches);
 
         // `sys.prefix` is the installation the launcher belongs to, or the directory
@@ -950,6 +988,37 @@ public final class jy3 {
     }
 
     /**
+     * The decimal digit limit {@code -X int_max_str_digits} or {@code PYTHONINTMAXSTRDIGITS} names,
+     * or null when the spelling is not one the reference accepts.
+     *
+     * <p>Zero means unlimited; any other limit must be at least 640 digits. Surrounding whitespace
+     * is ignored, as the reference's integer parser ignores it, and a value that does not fit a C
+     * {@code int} is refused rather than truncated.
+     */
+    private static Integer maxStrDigits(String text) {
+        if (text == null) {
+            return null;
+        }
+        String trimmed = text.strip();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        long value;
+        try {
+            value = Long.parseLong(trimmed);
+        } catch (NumberFormatException notANumber) {
+            return null;
+        }
+        if (value != 0 && value < 640) {
+            return null;
+        }
+        if (value > Integer.MAX_VALUE) {
+            return null;
+        }
+        return (int) value;
+    }
+
+    /**
      * Remove the indentation every non-blank line of a {@code -c} command shares, which is what the
      * reference's {@code textwrap.dedent} does to the argument before compiling it.
      */
@@ -984,6 +1053,70 @@ public final class jy3 {
             }
         }
         return out.toString();
+    }
+
+    /**
+     * Publish the switches that decide the hash seed, before anything Python-level is built.
+     *
+     * <p>{@code -E} and {@code -I} keep {@code PYTHONHASHSEED} out of the configuration, and
+     * {@code -R} asks for randomization even over a seed of zero. A Java map keyed by a Python object
+     * caches that object's hash, so the secret has to be final before the first type object exists;
+     * {@code PyRuntime.setCommandLine} cannot be called that early because touching the runtime is
+     * what builds the types. The scan reads the switches the way the real parse does — a word after
+     * {@code -X}, {@code -W} or {@code -cp} is an argument, and {@code -c}/{@code -m} end the list —
+     * so {@code -X faulthandler -E} and the cluster {@code -IEPs} both find their letters.
+     */
+    private static void preconfigureHashing(String[] args) {
+        boolean ignoreEnvironment = false;
+        boolean forceRandomization = false;
+        for (int i = 0; i < args.length; i++) {
+            String arg = args[i];
+            if (!arg.startsWith("-") || arg.equals("-") || arg.equals("--")) {
+                // The program name and everything after it are never options.
+                break;
+            }
+            if (arg.startsWith("--")) {
+                if (arg.equals("--class-path") && i + 1 < args.length) {
+                    i++;
+                }
+                continue;
+            }
+            if (arg.equals("-cp")) {
+                i++;
+                continue;
+            }
+            if (arg.equals("-X") || arg.equals("-W")) {
+                // The word after these is an argument, not an option of its own.
+                i++;
+                continue;
+            }
+            if (arg.equals("-c") || arg.equals("-m")) {
+                // These end the option list; whatever follows belongs to the program.
+                break;
+            }
+            if (arg.startsWith("-X") || arg.startsWith("-W")) {
+                continue;
+            }
+            if (arg.startsWith("-c") || arg.startsWith("-m")) {
+                break;
+            }
+            String letters = arg.substring(1);
+            if (!letters.chars().allMatch(Character::isLetter)) {
+                continue;
+            }
+            for (int j = 0; j < letters.length(); j++) {
+                switch (letters.charAt(j)) {
+                    case 'E', 'I' -> ignoreEnvironment = true;
+                    case 'R' -> forceRandomization = true;
+                    default -> {
+                    }
+                }
+            }
+        }
+        System.setProperty("jy3.hashseed.ignoreEnvironment",
+                Boolean.toString(ignoreEnvironment));
+        System.setProperty("jy3.hashseed.forceRandomization",
+                Boolean.toString(forceRandomization));
     }
 
     /**
@@ -1528,9 +1661,13 @@ public final class jy3 {
         return "C".equals(category) || "POSIX".equals(category);
     }
 
+    /**
+     * The one line {@code -V} writes: the reference's {@code Python x.y.z} first, because that is the
+     * prefix callers read, with the launcher's own identity in parentheses behind it.
+     */
     private static String version() {
-        return PROGRAM + " " + PROGRAM_VERSION + " (Python " + PyRuntime.pythonVersion()
-                + ") on Java " + System.getProperty("java.version", "unknown");
+        return "Python " + PyRuntime.pythonVersion() + " (" + PROGRAM + " " + PROGRAM_VERSION
+                + " on Java " + System.getProperty("java.version", "unknown") + ")";
     }
 
     /**
@@ -1647,6 +1784,11 @@ public final class jy3 {
 
     private static void write(String text) {
         PyRuntime.stderr().writeText(text);
+    }
+
+    /** Write to the program's standard output, which is where the reference puts {@code -V}. */
+    private static void writeOut(String text) {
+        PyRuntime.stdout().writeText(text);
     }
 
     private jy3() {}

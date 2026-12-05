@@ -8343,3 +8343,19 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 台账：非 OK 仍 153 套，总失败块 2200 → **2189**；failure-clusters 153 套归 27 簇。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 55（启动器报出的 `sys.flags` 与版本行，2026-12-05）：
+  - `-I` 同时置 `sys.flags.safe_path`（脚本目录/工作目录本就不进 `sys.path[0]`），与
+    `-P` 报同一个值；`test_isolatedmode` 的脚本目录隔离因此整例转 ok。
+  - `-R` 覆盖 `PYTHONHASHSEED=0` 的固定种子，`-E`/`-I` 让环境变量完全不参与决定；因为
+    Java 里以 Python 对象为键的映射会缓存该对象的哈希，这两个开关在解析前先以
+    `jy3.hashseed.*` 系统属性交给 `PyHash`，密钥只定一次、之后不再改。
+  - `-X int_max_str_digits=N` 与 `PYTHONINTMAXSTRDIGITS` 按参考校验（0 为无上限，其余须
+    ≥640），合法值真正落到 `Numbers.maxStrDigits`，`sys.flags.int_max_str_digits` 与
+    `sys.get_int_max_str_digits()` 同源；裸键、非数字与越界值在配置阶段报
+    `config_init_int_max_str_digits` 并以 2 退出，环境与 `-X` 都校验、合法时 `-X` 优先。
+  - `-V`/`--version` 改写到标准输出，首行为 `Python 3.14.0 (jy3 … on Java …)`；参考只读
+    `Python x.y` 前缀，启动器身份留在括号里。
+  - 度量：`test_cmd_line` 31 → **26 块**；subprocess 簇 74 → **69 块 / 6 套**。
+  - 台账：非 OK 仍 153 套，总失败块 2174 → **2169**；failure-clusters 153 套归 27 簇。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

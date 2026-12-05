@@ -131,20 +131,30 @@ public final class PyRuntime {
             boolean safePath,
             List<String> origArgv,
             boolean debug,
-            String pycachePrefix) {
+            String pycachePrefix,
+            int intMaxStrDigits) {
 
         /** What a launcher given no switches at all reports. */
         public static final CommandLine NONE =
                 new CommandLine(
                         List.of(), List.of(), false, false, false, false, false, 0, false, false,
-                        true, false, 0, 0, false, List.of("jy3"), false, null);
+                        true, false, 0, 0, false, List.of("jy3"), false, null, -1);
     }
 
     private static CommandLine commandLine = CommandLine.NONE;
 
-    /** Record what the launcher parsed; called once, before {@link #startup()}. */
+    /**
+     * Record what the launcher parsed; called once, before {@link #startup()}.
+     *
+     * <p>The decimal digit limit is applied here rather than read back later, because the runtime
+     * enforces it before any Python code runs. {@code intMaxStrDigits} is -1 when neither {@code -X
+     * int_max_str_digits} nor {@code PYTHONINTMAXSTRDIGITS} named one, which leaves the default.
+     */
     public static void setCommandLine(CommandLine switches) {
         commandLine = switches;
+        if (switches.intMaxStrDigits() >= 0) {
+            Numbers.setMaxStrDigits(switches.intMaxStrDigits());
+        }
     }
 
     /**
@@ -2267,8 +2277,9 @@ public final class PyRuntime {
      * {@code PYTHONWARNINGS} out of the configuration; {@code isolated}, {@code safe_path} and
      * {@code no_user_site} report {@code -I}, which adds {@code -E} and keeps the first entry off
      * {@code sys.path}. {@code hash_randomization} is 0 only when {@code PYTHONHASHSEED=0} pinned
-     * the secret to zero; unset, {@code random} and every other seed leave it randomized, which is
-     * what {@link PyHash#randomized()} answers. {@code optimize} is what {@code -O} or
+     * the secret to zero; an unset, {@code random} or numeric seed leaves it randomized, {@code -R}
+     * asks for randomization even over a zero seed, and {@code -E}/{@code -I} keep the variable out
+     * of the decision entirely. {@code optimize} is what {@code -O} or
      * {@code -OO} asked for, because the level really does reach the code objects.
      * {@code dev_mode}, {@code safe_path} and {@code isolated} are booleans in the reference.
      *
