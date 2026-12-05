@@ -1701,6 +1701,24 @@ public final class jy3 {
         if (Files.isDirectory(path)) {
             return true;
         }
+        if (Files.exists(path)) {
+            return isZipArchive(path);
+        }
+        // `pymain_get_importer` asks `PyImport_GetImporter`, which is the path hooks talking: a path
+        // that does not exist can still be a directory inside an archive, and `zipimporter` walks up
+        // to the archive and keeps the rest as its prefix. Only an existing archive on that walk makes
+        // the argument an import path entry; an ordinary missing script under a real directory does
+        // not.
+        for (Path parent = path.getParent(); parent != null; parent = parent.getParent()) {
+            if (Files.exists(parent)) {
+                return isZipArchive(parent);
+            }
+        }
+        return false;
+    }
+
+    /** Whether {@code path} starts with a local ZIP file header. */
+    private static boolean isZipArchive(Path path) {
         try (FileChannel channel = FileChannel.open(path, StandardOpenOption.READ)) {
             // Positional read: `/dev/fd/N` descriptors share their offset with the parent, so an
             // ordinary read here would eat the script's first four bytes.

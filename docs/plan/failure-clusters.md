@@ -2,8 +2,8 @@
 
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
-> 执行级 370 套：OK 224 / FAILED 142 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 146 套 = 下面 27 个簇之和；失败块合计 1885（timeout/crash 无块，计 0）。**
+> 执行级 370 套：OK 226 / FAILED 140 / timeout 1 / crash 3 / no-summary 0。
+> **非 OK 144 套 = 下面 27 个簇之和；失败块合计 1877（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
@@ -11,7 +11,7 @@
 | 排名 | 簇 | 套件数 | 失败块 | F | E | 主要状态 |
 |---|---|---|---|---|---|---|
 | 1 | CPython 私有/内部 API 与字节码内省 | 14 | 731 | 324 | 407 | FAILED×14 |
-| 2 | 单套件残余（彼此无共同机制） | 23 | 139 | 91 | 48 | FAILED×23 |
+| 2 | 单套件残余（彼此无共同机制） | 22 | 132 | 84 | 48 | FAILED×22 |
 | 3 | 引用计数/弱引用/确定性终结 | 10 | 167 | 104 | 63 | FAILED×10 |
 | 4 | async/await 语义 | 4 | 133 | 81 | 52 | FAILED×4 |
 | 5 | pickle 协议与宿主对象序列化 | 6 | 83 | 65 | 18 | FAILED×6 |
@@ -21,7 +21,7 @@
 | 9 | 子进程与解释器 flag | 5 | 27 | 22 | 5 | FAILED×5 |
 | 10 | 行号/trace 事件/位置元数据 | 6 | 33 | 30 | 3 | FAILED×6 |
 | 11 | codec 注册表与编码表 | 3 | 46 | 32 | 14 | FAILED×3 |
-| 12 | 导入与字节码缓存 | 5 | 18 | 5 | 13 | FAILED×4, crash×1 |
+| 12 | 导入与字节码缓存 | 4 | 17 | 5 | 12 | FAILED×3, crash×1 |
 | 13 | POSIX/os 运行时 API 缺口 | 4 | 42 | 22 | 20 | FAILED×4 |
 | 14 | `inspect` 签名面 | 1 | 32 | 27 | 5 | FAILED×1 |
 | 15 | 编译期诊断、警告与语法面 | 3 | 35 | 33 | 2 | FAILED×3 |
@@ -37,7 +37,7 @@
 | 25 | XML 解析（pyexpat/minidom） | 2 | 16 | 13 | 3 | FAILED×2 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 3 | 3 | 0 | FAILED×1 |
-| | **合计** | **146** | **1885** | **1108** | **776** | |
+| | **合计** | **144** | **1877** | **1101** | **775** | |
 
 ## 2. 体量与选取
 
@@ -280,12 +280,11 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
 - `test.test_positional_only_arg` — FAILED，ran=28，F/E/S=1/0/0，块=1；主签名：`AssertionError: ('IS_OP', 1) not found in [('RESUME', 0), ('LOAD_FAST', 'format'), ('LOAD_SMALL_INT', 2), (...`
 - `test.test_traceback` — FAILED，ran=377，F/E/S=7/88/134，块=95；主签名：`ModuleNotFoundError: No module named '_testcapi'`（复测时 92→88 个 error 转 ok；余下主体是 `_testcapi` 缺失与 traceback 位置硬墙）
 
-### 单套件残余（彼此无共同机制）（23 套 / 139 块）
+### 单套件残余（彼此无共同机制）（22 套 / 132 块）
 
 每套一件的小故障，彼此没有共同机制；逐套原因见下面的签名。
 
 - `test.test_apple` — FAILED，ran=12，F/E/S=1/0/0，块=1；主签名：`AssertionError: [call(42, b'\xf0\x90\x80\x80\n')] != [call(42, b'??\n')]`（切片 84 前为 2 块：`SystemLog.__repr__` 改写被 `TextIOWrapper` 的 Java `repr` 忽略的 1 块已转 ok；余 1 块是 `"\ud800\udc00"` 在 UTF-16 中与 `"\U00010000"` 同形，见 hard-walls §3.28）
-- `test.test_argparse` — FAILED，ran=1654，F/E/S=7/0/1，块=7；主签名：`---`
 - `test.test_call` — FAILED，ran=189，F/E/S=2/1/131，块=3；主签名：`TypeError: print() got an unexpected keyword argument 'foo'`（切片 83 前为 18 块：unexpected keyword 的近似名建议、`deque.index()` 的限定名、`product`/`min` 的 keyword 计数、模块不可调用的建议均已转 ok；余 2 块是 `str` 子类作关键字名时 `__eq__` 与内容匹配的分歧，属第 3.27 节具名偏差；1 error 是 `_testinternalcapi.get_stack_pointer` 的 JVM 栈硬墙）
 - `test.test_dataclasses` — FAILED，ran=280，F/E/S=9/0/1，块=9；主签名：`AssertionError: 0 != 1`（切片 83 前为 13 块：`TestDescriptors` 的 3 块与 `test_is_dataclass_genericalias` 的 1 块已转 ok —— 描述符检测改为按类型 MRO 中名字是否存在而非必须是 Python 函数，`Mock` 一类的可调用对象也能当 `__get__`/`__set__`；`GenericAlias` 子类实例补上 `__dict__`，dataclass 写字段不再失败。余下 9 块是 `TestSlots` 的弱引用/GC 面，属第 2 节硬墙）
 - `test.test_email` — FAILED，ran=1809，F/E/S=2/0/1，块=2；主签名：`UndecodableBytesDefect(...) is not an instance of email.errors.CharsetError`（切片 79 前为 28 块；`BaseThing(str)` 与 `Thing(BaseThing)` 这类二级不可变内建子类现在按 MRO 而非直接父类选择布局，24 个 `TestContentManager.set_content` error 转 ok。余下 2 块是 `test_invalid_character_in_charset` 与 `test_variable_tzname`，与本簇的序列化/布局面无共同机制）
@@ -403,7 +402,7 @@ frame locals 代理与行号/列号元数据仍有差异。切片 47 让 `pass` 
 - `test.test_codecs` — FAILED，ran=288，F/E/S=24/8/14，块=32；主签名：`+ a�b`
 - `test.test_sax` — FAILED，ran=191，F/E/S=3/0/1，块=3；主签名：`+ [('GIF', '-//CompuServe//NOTATION Graphics Interchange Format 89a//EN', None)]`
 
-### 导入与字节码缓存（5 套 / 18 块）
+### 导入与字节码缓存（4 套 / 17 块）
 
 `PathFinder.invalidate_caches`、frozen importer 身份、pyc 分类/元数据，以及 `zipimport` 的 JVM 崩溃。切片 61 让目录/ZIP 入口经 `runpy` 找到 `__main__`，并让 `zipimport` 读取本运行时自己的缓存条目（`test_runpy.test_zipfile_compiled` 转 ok）。切片 71 补上 `PathFinder.invalidate_caches`（按参考清理相对/失败条目并交给 `importlib.metadata`）、`SourceFileLoader.is_package` 的“模块尾名不是 `__init__`”这一半、`_classify_pyc`（magic/长度/flags 检查）、相对路径的 `get_data`/`path_stats`/`_write_atomic`，以及源码 cookie 的 UTF-7 解码；`test_modulefinder` 17 块降到 **4 块**，`test_py_compile` 8 块清零、整套餐件转 OK。
 
@@ -411,7 +410,6 @@ frame locals 代理与行号/列号元数据仍有差异。切片 47 让 `pass` 
 - `test.test_modulefinder` — FAILED，ran=17，F/E/S=3/1/0，块=4；3 个编码用例是 `dis._find_imports` 按 CPython 的内联缓存宽度跳过字节，而本运行时的字节码没有缓存位（D2），语句在 `CALL` 之后时 `IMPORT_NAME` 被跳过；1 个 `test_bytecode` 是 CPython marshal 载荷（硬墙），二者均见 `hard-walls-and-deviations.md` §3.24
 - `test.test_runpy` — FAILED，ran=40，F/E/S=0/11/0，块=11；主签名：`FileNotFoundError: [Errno 2] No such file or directory: '/private/var/folders/ky/t_n222js0j30wpjbgkq6j0t000...`
 - `test.test_zipimport` — crash（Java 层终止），26.2s；主签名：`	at org.python.core.Interpreter.run(Interpreter.java:136)`
-- `test.test_zipimport_support` — FAILED，ran=4，F/E/S=0/1/0，块=1；主签名：`test.support.TestFailed: 1 of 5 doctests failed`
 
 ### POSIX/os 运行时 API 缺口（4 套 / 42 块）
 

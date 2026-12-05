@@ -32,13 +32,15 @@
 > `test_frame`／`test_sys_settrace`／`test_traceback`／`test_exceptions`／`test_dis`，
 > 切片 86 后 `test_enum` 转 OK 并复跑 `test_str`／`test_inspect`／`test_frame`／
 > `test_class`／`test_descr`／`test_types`／`test_annotationlib`／`test_dataclasses`／
-> `test_int`／`test_bool`／`test_format`，表内为复跑值。
+> `test_int`／`test_bool`／`test_format`，切片 87 后 `test_argparse`／
+> `test_zipimport_support` 转 OK 并复跑 `test_cmd_line_script`／`test_runpy`／
+> `test_cmd_line`，表内为复跑值。
 > 其余仍是本次普查基线。
 >
-> **370 套：OK 224 / FAILED 142 / timeout 1 / crash 3 / no-summary 0。**
+> **370 套：OK 226 / FAILED 140 / timeout 1 / crash 3 / no-summary 0。**
 > 导入级：ok 370 / err 63（err 为缺 C 模块、平台专属或模块自身 skip 条件，见
 > [regrtest-ledger.md](regrtest-ledger.md)，不构成执行级结论）。
-> 非 OK 的 146 套逐套归簇见 [failure-clusters.md](failure-clusters.md)，两份文件的合计一致。
+> 非 OK 的 144 套逐套归簇见 [failure-clusters.md](failure-clusters.md)，两份文件的合计一致。
 > 原始数据（构建产物，不入库）：`build/scratch/census/import.jsonl`、`exec_final.jsonl`（由 `exec.jsonl` + 复跑合并）、`logs/`。
 
 ## 1. 全量执行结果
@@ -54,7 +56,7 @@
 | 7 | `test.test_abstract_numbers` | OK | 7 | 0 | 0 | 0 | 2.3 |
 | 8 | `test.test_annotationlib` | OK | 118 | 0 | 0 | 0 | 4.6 |
 | 9 | `test.test_apple` | FAILED | 12 | 1 | 0 | 0 | 2.8 |
-| 10 | `test.test_argparse` | FAILED | 1654 | 7 | 0 | 1 | 33.0 |
+| 10 | `test.test_argparse` | OK | 1654 | 0 | 0 | 1 | 33.0 |
 | 11 | `test.test_array` | FAILED | 893 | 14 | 0 | 14 | 7.8 |
 | 12 | `test.test_ast` | FAILED | 217 | 1 | 0 | 4 | 73.5 |
 | 13 | `test.test_asyncgen` | FAILED | 85 | 5 | 0 | 0 | 3.1 |
@@ -411,7 +413,7 @@
 | 364 | `test.test_zipfile` | OK | 388 | 0 | 0 | 3 | 42.1 |
 | 365 | `test.test_zipfile64` | OK | 4 | 0 | 0 | 0 | 213.1 |
 | 366 | `test.test_zipimport` | crash | 0 | 0 | 0 | 0 | 26.2 |
-| 367 | `test.test_zipimport_support` | FAILED | 4 | 0 | 1 | 0 | 7.5 |
+| 367 | `test.test_zipimport_support` | OK | 4 | 0 | 0 | 0 | 7.5 |
 | 368 | `test.test_zlib` | FAILED | 79 | 2 | 3 | 2 | 2.4 |
 | 369 | `test.test_zoneinfo` | OK | 277 | 0 | 0 | 30 | 9.7 |
 | 370 | `test.test_zstd` | FAILED | 121 | 12 | 3 | 3 | 3.5 |

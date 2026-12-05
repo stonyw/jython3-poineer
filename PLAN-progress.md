@@ -8827,3 +8827,21 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `test_format` 均 OK、`test_dataclasses` 9 块（既有硬墙），无回归。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 87（ZIP 内目录作为入口，2026-12-06）：
+  - 启动器的 `isMainImporterPath` 原先只认“目录”和“本身带 `PK\x03\x04` 的文件”，
+    于是 `test_zip.zip/package/subpackage` 这种 ZIP 内目录被当成普通文件去打开并报
+    `can't open file`。参考的 `pymain_get_importer` 问 `PyImport_GetImporter`，也就是
+    问 `sys.path_hooks`；`zipimporter` 会向上走到归档文件、把余下部分当 prefix，
+    因此任意“存在的 ZIP + 子路径”都是 import path entry。
+  - 现在路径自身存在时按目录/ZIP 头判断；自身不存在时向上找第一个存在的祖先，
+    只有它是 ZIP 归档才算入口（真实目录下缺失的脚本仍是 `can't open file`）。
+    读文件头仍用定位读，`/dev/fd/N` 的共享偏移不受影响。
+  - 度量：`test_argparse` 7 → **0 块**并转 **OK**（`test_directory_in_zipfile`
+    与 `_compiled` 转 ok）；`test_zipimport_support` 1 → **0 块**并转 **OK**。
+    非 OK 146 → **144 套**（OK 224→226、FAILED 142→140）；总失败块 1885 → **1877**
+    （F 1108→1101 / E 776→775）；单套件残余簇 **132 块 / 22 套**，导入与字节码缓存
+    簇 17 块 / 4 套。
+  - 顺带核对：`test_cmd_line_script` 2 块、`test_runpy` 11 块、`test_cmd_line` 17 块
+    与台账一致，无回归。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。
