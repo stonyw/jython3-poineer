@@ -2,29 +2,29 @@
 
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
-> 执行级 370 套：OK 222 / FAILED 144 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 148 套 = 下面 27 个簇之和；失败块合计 1903（timeout/crash 无块，计 0）。**
+> 执行级 370 套：OK 223 / FAILED 143 / timeout 1 / crash 3 / no-summary 0。
+> **非 OK 147 套 = 下面 27 个簇之和；失败块合计 1895（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
 
 | 排名 | 簇 | 套件数 | 失败块 | F | E | 主要状态 |
 |---|---|---|---|---|---|---|
-| 1 | CPython 私有/内部 API 与字节码内省 | 14 | 732 | 325 | 407 | FAILED×14 |
-| 2 | 单套件残余（彼此无共同机制） | 25 | 151 | 99 | 52 | FAILED×25 |
-| 3 | 引用计数/弱引用/确定性终结 | 10 | 168 | 105 | 63 | FAILED×10 |
+| 1 | CPython 私有/内部 API 与字节码内省 | 14 | 731 | 324 | 407 | FAILED×14 |
+| 2 | 单套件残余（彼此无共同机制） | 24 | 148 | 96 | 52 | FAILED×24 |
+| 3 | 引用计数/弱引用/确定性终结 | 10 | 167 | 104 | 63 | FAILED×10 |
 | 4 | async/await 语义 | 4 | 133 | 81 | 52 | FAILED×4 |
 | 5 | pickle 协议与宿主对象序列化 | 6 | 83 | 65 | 18 | FAILED×6 |
 | 6 | I/O 与 buffer 协议 | 5 | 59 | 45 | 14 | FAILED×5 |
 | 7 | socket/TLS/网络 | 4 | 63 | 36 | 27 | FAILED×4 |
 | 8 | `sys`/`platform` 与构建元数据 | 7 | 59 | 48 | 11 | FAILED×7 |
 | 9 | 子进程与解释器 flag | 5 | 27 | 22 | 5 | FAILED×5 |
-| 10 | 行号/trace 事件/位置元数据 | 6 | 35 | 30 | 5 | FAILED×6 |
+| 10 | 行号/trace 事件/位置元数据 | 6 | 33 | 30 | 3 | FAILED×6 |
 | 11 | codec 注册表与编码表 | 3 | 46 | 32 | 14 | FAILED×3 |
 | 12 | 导入与字节码缓存 | 5 | 18 | 5 | 13 | FAILED×4, crash×1 |
 | 13 | POSIX/os 运行时 API 缺口 | 4 | 42 | 22 | 20 | FAILED×4 |
 | 14 | `inspect` 签名面 | 1 | 32 | 27 | 5 | FAILED×1 |
-| 15 | 编译期诊断、警告与语法面 | 3 | 36 | 34 | 2 | FAILED×3 |
+| 15 | 编译期诊断、警告与语法面 | 3 | 35 | 33 | 2 | FAILED×3 |
 | 16 | 压缩/归档 | 5 | 34 | 17 | 17 | FAILED×5 |
 | 17 | `unicodedata` API 缺口 | 1 | 4 | 4 | 0 | FAILED×1 |
 | 18 | 时间/locale/时区 | 4 | 28 | 28 | 0 | FAILED×4 |
@@ -37,7 +37,7 @@
 | 25 | XML 解析（pyexpat/minidom） | 2 | 16 | 13 | 3 | FAILED×2 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 3 | 3 | 0 | FAILED×1 |
-| | **合计** | **148** | **1903** | **1119** | **783** | |
+| | **合计** | **147** | **1895** | **1113** | **781** | |
 
 ## 2. 体量与选取
 
@@ -261,14 +261,14 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
 
 ## 3. 逐簇清单
 
-### CPython 私有/内部 API 与字节码内省（14 套 / 732 块）
+### CPython 私有/内部 API 与字节码内省（14 套 / 731 块）
 
 `_testinternalcapi` 的代码对象/字节码探针缺席或被有意留空：`new_instruction_sequence`、`verify_stateless_code`、`get_code_var_counts`、`get_co_localskinds`、`SPECIALIZATION_COOLDOWN`，以及 `_testcapi`、`dis`、`opcache`、`monitoring` 依赖的 CPython C 层布局。Jython 没有对应的 C 结构，这是已声明的硬墙，本切片不动。
 
 - `test.test__opcode` — FAILED，ran=7，F/E/S=0/2/0，块=2；主签名：`NotImplementedError: stack_effect is not available in this runtime: it needs the interpreter's per-opcode p...`
 - `test.test_ast` — FAILED，ran=217，F/E/S=1/0/4，块=1；主签名：`AssertionError: TypeError not raised by parse`
 - `test.test_capi` — FAILED，ran=134，F/E/S=0/1/133，块=1；主签名：`ModuleNotFoundError: No module named '_testcapi'`
-- `test.test_code` — FAILED，ran=37，F/E/S=9/142/5，块=151；主签名：`AttributeError: module '_testinternalcapi' has no attribute 'verify_stateless_code'`
+- `test.test_code` — FAILED，ran=37，F/E/S=8/142/5，块=150；主签名：`AttributeError: module '_testinternalcapi' has no attribute 'verify_stateless_code'`（切片 85 后 9F→8F）
 - `test.test_compiler_assemble` — FAILED，ran=3，F/E/S=0/3/0，块=3；主签名：`AttributeError: module '_testinternalcapi' has no attribute 'new_instruction_sequence'`
 - `test.test_compiler_codegen` — FAILED，ran=5，F/E/S=0/5/0，块=5；主签名：`AttributeError: module '_testinternalcapi' has no attribute 'compiler_codegen'`
 - `test.test_concurrent_futures` — FAILED，ran=9，F/E/S=0/9/0，块=9；主签名：`AttributeError: module 'concurrent.futures' has no attribute 'InterpreterPoolExecutor'`
@@ -280,7 +280,7 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
 - `test.test_positional_only_arg` — FAILED，ran=28，F/E/S=1/0/0，块=1；主签名：`AssertionError: ('IS_OP', 1) not found in [('RESUME', 0), ('LOAD_FAST', 'format'), ('LOAD_SMALL_INT', 2), (...`
 - `test.test_traceback` — FAILED，ran=377，F/E/S=7/88/134，块=95；主签名：`ModuleNotFoundError: No module named '_testcapi'`（复测时 92→88 个 error 转 ok；余下主体是 `_testcapi` 缺失与 traceback 位置硬墙）
 
-### 单套件残余（彼此无共同机制）（25 套 / 152 块）
+### 单套件残余（彼此无共同机制）（24 套 / 148 块）
 
 每套一件的小故障，彼此没有共同机制；逐套原因见下面的签名。
 
@@ -288,7 +288,6 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
 - `test.test_argparse` — FAILED，ran=1654，F/E/S=7/0/1，块=7；主签名：`---`
 - `test.test_call` — FAILED，ran=189，F/E/S=2/1/131，块=3；主签名：`TypeError: print() got an unexpected keyword argument 'foo'`（切片 83 前为 18 块：unexpected keyword 的近似名建议、`deque.index()` 的限定名、`product`/`min` 的 keyword 计数、模块不可调用的建议均已转 ok；余 2 块是 `str` 子类作关键字名时 `__eq__` 与内容匹配的分歧，属第 3.27 节具名偏差；1 error 是 `_testinternalcapi.get_stack_pointer` 的 JVM 栈硬墙）
 - `test.test_dataclasses` — FAILED，ran=280，F/E/S=9/0/1，块=9；主签名：`AssertionError: 0 != 1`（切片 83 前为 13 块：`TestDescriptors` 的 3 块与 `test_is_dataclass_genericalias` 的 1 块已转 ok —— 描述符检测改为按类型 MRO 中名字是否存在而非必须是 Python 函数，`Mock` 一类的可调用对象也能当 `__get__`/`__set__`；`GenericAlias` 子类实例补上 `__dict__`，dataclass 写字段不再失败。余下 9 块是 `TestSlots` 的弱引用/GC 面，属第 2 节硬墙）
-- `test.test_doctest` — FAILED，ran=73，F/E/S=3/0/0，块=3；主签名：`Doctest: test.test_doctest.test_doctest.test_debug`
 - `test.test_email` — FAILED，ran=1809，F/E/S=2/0/1，块=2；主签名：`UndecodableBytesDefect(...) is not an instance of email.errors.CharsetError`（切片 79 前为 28 块；`BaseThing(str)` 与 `Thing(BaseThing)` 这类二级不可变内建子类现在按 MRO 而非直接父类选择布局，24 个 `TestContentManager.set_content` error 转 ok。余下 2 块是 `test_invalid_character_in_charset` 与 `test_variable_tzname`，与本簇的序列化/布局面无共同机制）
 - `test.test_enum` — FAILED，ran=1081，F/E/S=5/4/4，块=9；主签名：`AssertionError: <NewStrEnum.first: 'first'> != 'FIRST'`
 - `test.test_exceptions` — FAILED，ran=113，F/E/S=15/1/13，块=16；主签名：`-  'AssertionError']`（切片 82 前为 29 块；`assert` 失败指令的位置改用测试表达式而非整条语句，traceback 因此能画出 `^^^^` 下划线，`AssertionErrorTests` 的 13 个 subtest 转 ok。余下是 SyntaxError 的 offset/file/encoding 面与 `test_unraisable`/`testExceptionCleanupState` 的 GC/清理面）
@@ -310,7 +309,7 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
 - `test.test_unparse` — FAILED，ran=79，F/E/S=3/0/0，块=3；主签名：`AssertionError: First list contains 1 additional elements.`
 - `test.test_yield_from` — FAILED，ran=43，F/E/S=0/1/0，块=1；主签名：`Test subiterator with a broken getattr implementation`
 
-### 引用计数/弱引用/确定性终结（10 套 / 168 块）
+### 引用计数/弱引用/确定性终结（10 套 / 167 块）
 
 `sys.getrefcount` 对 mortal 对象未实现，弱引用在 JVM 上不保证确定性清理，GC/终结器相关断言无法按 CPython 的引用计数时序满足。属于硬墙，不在本切片。
 
@@ -321,7 +320,7 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
 - `test.test_optparse` — FAILED，ran=154，F/E/S=0/1/1，块=1；主签名：`NotImplementedError: sys.getrefcount of a mortal object (the JVM keeps no reference counts) is not implemented`
 - `test.test_thread` — FAILED，ran=35，F/E/S=0/3/2，块=3；主签名：`TypeError: cannot create weak reference to 'lock' object`
 - `test.test_threading` — FAILED，ran=230，F/E/S=15/11/26，块=26；主签名：`---`
-- `test.test_trace` — FAILED，ran=27，F/E/S=4/6/0，块=10；主签名：`NotImplementedError: gc.get_referrers() cannot see the JVM heap; it is not implemented (M6-a) is not implem...`
+- `test.test_trace` — FAILED，ran=27，F/E/S=3/6/0，块=9；主签名：`NotImplementedError: gc.get_referrers() cannot see the JVM heap; it is not implemented (M6-a) is not implem...`（切片 85 后 4F→3F）
 - `test.test_weakref` — FAILED，ran=139，F/E/S=24/13/2，块=37；主签名：`TypeError: weak object has gone away`
 - `test.test_weakset` — FAILED，ran=46，F/E/S=9/1/0，块=10；主签名：`AssertionError: False != True`
 
@@ -386,11 +385,11 @@ TLS 的警告/异常类型、socket 的 pid/fd 行为、`os.geteuid` 等平台�
 - `test.test_cprofile` — FAILED，ran=27，F/E/S=2/0/0，块=2；两处都是 `multiprocessing` 的 spawn/forkserver 子进程在 `resource_tracker` 处 `ModuleNotFoundError: _multiprocessing`（该模块未实现，硬墙）
 - `test.test_venv` — FAILED，ran=42，F/E/S=0/1/10，块=1；唯一 error 是 `test_zippath_from_non_installed_posix`：测试把 `sys.path` 里每个含 `os.py` 的目录逐棵树复制进假安装目录，而本环境同时有 `PYTHONPATH=refs/cpython/Lib` 与安装目录自带的 stdlib 两份，`shutil.copytree` 第二次创建 `encodings/` 时 `FileExistsError`；属测试环境重复 stdlib 的产物（与 CPython 源码树同目录测试时的假设不同），非运行时缺口
 
-### 行号/trace 事件/位置元数据（6 套 / 49 块）
+### 行号/trace 事件/位置元数据（6 套 / 33 块）
 
 frame locals 代理与行号/列号元数据仍有差异。切片 47 让 `pass` 像参考实现一样产生`NOP`（尾语句由隐式 `return` 承接其行号），`test_sys_settrace` 从 78 块降到 6 块：余下 5 块是生成器表达式被 `any()` 提前丢弃时的 close/finally 事件，1 块是 `__del__` 里改 trace 的确定性终结，二者都属于引用计数硬墙。
 
-- `test.test_bdb` — FAILED，ran=37，F/E/S=17/3/0，块=20；主签名：`TypeError: %d format: a real number is required, not NoneType`
+- `test.test_bdb` — FAILED，ran=36，F/E/S=17/1/0，块=18；主签名：`TypeError: %d format: a real number is required, not NoneType`（切片 85 后模块帧的 `f_lineno` 不再是 None，3E→1E）
 - `test.test_frame` — FAILED，ran=61，F/E/S=2/2/10，块=4；主签名：`AttributeError: 'FrameLocalsProxy' object has no attribute '__getitem__'`（切片 75 前为 18 块；余下是类体命名空间 1 块与 GC/终结 3 块）
 - `test.test_setcomps` — FAILED，ran=2，F/E/S=2/0/0，块=2；主签名：`AssertionError: None != 167`
 - `test.test_sys_setprofile` — FAILED，ran=29，F/E/S=2/0/0，块=2；主签名：`[(1, 'call', (267, 'g'), None),`
@@ -430,11 +429,11 @@ frame locals 代理与行号/列号元数据仍有差异。切片 47 让 `pass` 
 
 - `test.test_inspect` — FAILED，ran=363，F/E/S=27/5/8，块=32；主签名：`AssertionError: ValueError not raised by signature`（复测时 33→27 个 failure 转 ok，余下是 signature 校验与位置参数面）
 
-### 编译期诊断、警告与语法面（3 套 / 36 块）
+### 编译期诊断、警告与语法面（3 套 / 35 块）
 
 错误消息、列号与警告面：多数字面量/诊断文本比 CPython 少一层位置信息。
 
-- `test.test_compile` — FAILED，ran=185，F/E/S=30/2/34，块=32；主签名：`AssertionError: 7 not less than or equal to 3`
+- `test.test_compile` — FAILED，ran=185，F/E/S=29/2/34，块=31；主签名：`AssertionError: 7 not less than or equal to 3`（切片 85 后 30F→29F）
 - `test.test_syntax` — FAILED，ran=48，F/E/S=1/0/0，块=1；主签名：`Doctest: test.test_syntax`
 - `test.test_warnings` — FAILED，ran=201，F/E/S=3/0/8，块=3；主签名：`+ <string>:7: UserWarning: test`
 

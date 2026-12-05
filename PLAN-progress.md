@@ -8782,3 +8782,25 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     hard-walls §3.28 具名；本套件已无其他可修面。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 85（模块帧的 `f_lineno` 与隐式 `return` 位置，2026-12-06）：
+  - 模块作用域的 `RESUME` 按参考 `codegen_enter_scope` 的写法置为
+    `lineno=0`、`end_lineno=co_firstlineno`（函数仍用 def 行），新增
+    `CodeBuilder.atModuleEntry`；`compileModule`／`compileInteractive` 的
+    `RESUME` 不再落在一块没有位置的模块 AST 上。模块帧的 `call` 事件因此报
+    `0` 而不是 `None`（`Tracing.line` 本来就跳过 `line <= 0`，不会多出 line 事件）。
+  - 模块末尾的隐式 `return None` 按参考 `_PyCodegen_AddReturnAtEnd`（无位置）加
+    `propagate_line_numbers`（从同块前一条指令继承）处理：`finishModule` 不再
+    `builder.at(模块节点)`，返回指令于是带最后一条语句的位置；空模块则继承
+    `RESUME` 的 0..1。此前模块帧的 `return` 事件 `f_lineno` 是 `None`，`bdb`／
+    `pdb` 的 `stop_here`、`f_lineno - 5` 都会抛 `TypeError`。
+  - 度量：`test_doctest` 3 → **0 块**并转 **OK**（`test_debug` 与
+    `test_pdb_set_trace` 转 ok）；`test_bdb` 20 → **18 块**（E 3→1）、
+    `test_compile` 32 → **31 块**（F 30→29）、`test_code` 151 → **150 块**
+    （F 9→8）、`test_trace` 10 → **9 块**（F 4→3）。非 OK 148 → **147 套**
+    （OK 222→223、FAILED 144→143）；总失败块 1903 → **1895**
+    （F 1119→1113 / E 783→781）；簇：私有 API 731、单套件残余 **148 块 / 24 套**、
+    引用计数 167、行号/trace 33、编译期诊断 35。
+  - 顺带核对：`test_frame` 4 块、`test_sys_settrace` 6 块、`test_traceback` 95 块、
+    `test_exceptions` 16 块、`test_dis` 83F 均与台账一致，无回归。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

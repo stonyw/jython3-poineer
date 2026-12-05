@@ -200,6 +200,20 @@ final class CodeBuilder {
         endColumn = -1;
     }
 
+    /**
+     * The module scope's {@code RESUME} location: line 0 with the first line as its end.
+     *
+     * <p>{@code codegen_enter_scope} rewrites a module's resume location to {@code lineno = 0} while
+     * keeping {@code end_lineno = lineno}, so the instruction reports 0 from {@code f_lineno} and never
+     * a line event. A function's resume keeps the def line instead.
+     */
+    void atModuleEntry(int firstLine) {
+        line = 0;
+        endLine = firstLine;
+        column = 0;
+        endColumn = 0;
+    }
+
     Label newLabel() {
         return new Label();
     }

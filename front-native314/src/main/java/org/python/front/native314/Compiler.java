@@ -964,7 +964,7 @@ public final class Compiler {
             builder.emit(Opcodes.RETURN_GENERATOR);
             builder.emit(Opcodes.POP_TOP);
         }
-        builder.at(module);
+        builder.atModuleEntry(1);
         builder.emit(Opcodes.RESUME, 0);
         AnnotationStore annotation = emitAnnotationPrologue(module, annotate);
         if (scope.entry.hasConditionalAnnotations) {
@@ -986,7 +986,7 @@ public final class Compiler {
         deadCode = false;
         statements(body, start);
         deadCode = outerDead;
-        return finishModule(module, annotate, annotation, scope, "<module>", 1,
+        return finishModule(annotate, annotation, scope, "<module>", 1,
                 scope.entry.coroutine ? CO_COROUTINE : 0);
     }
 
@@ -1033,11 +1033,12 @@ public final class Compiler {
                                 null,
                                 annotations);
 
-        builder.at(interactive);
         if (scope.entry.coroutine) {
+            builder.atLine(1);
             builder.emit(Opcodes.RETURN_GENERATOR);
             builder.emit(Opcodes.POP_TOP);
         }
+        builder.atModuleEntry(1);
         builder.emit(Opcodes.RESUME, 0);
         interactiveUnit = true;
         AnnotationStore annotation = emitAnnotationPrologue(interactive, annotate);
@@ -1053,7 +1054,7 @@ public final class Compiler {
         for (Object statement : body) {
             statement(ast(statement));
         }
-        return finishModule(interactive, annotate, annotation, scope, "<module>", 1,
+        return finishModule(annotate, annotation, scope, "<module>", 1,
                 scope.entry.coroutine ? CO_COROUTINE : 0);
     }
 
@@ -1083,7 +1084,6 @@ public final class Compiler {
 
     /** The {@code None} return and the deferred annotation constant that close a module body. */
     private NativeCode finishModule(
-            Ast node,
             Annotation annotate,
             AnnotationStore annotation,
             Scope owner,
@@ -1094,7 +1094,10 @@ public final class Compiler {
             builder.setArg(annotation.load(), builder.addConst(annotate.code));
             builder.setArg(annotation.store(), builder.addName("__annotate__"));
         }
-        builder.at(node);
+        // `_PyCodegen_AddReturnAtEnd` gives this return no location, and the reference's
+        // `propagate_line_numbers` fills it from the instruction before it — the last statement the
+        // body ran, or the module's line-0 resume when the body is empty. Leaving the builder's
+        // location alone is that inheritance for the linear case.
         builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyNone.INSTANCE));
         builder.emit(Opcodes.RETURN_VALUE);
         return build(owner, qualName, firstLine, flags);

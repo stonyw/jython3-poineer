@@ -27,13 +27,16 @@
 > 静态类型协议、切片 73 后按 `unicodedata` 全属性面、切片 74 后按 `_collections._tuplegetter`、
 > 切片 75 后按 `FrameLocalsProxy` 映射面、切片 76 后按 PEP 688 `__buffer__` 与 BytesIO
 > 活导出再复跑，表内为复跑值；切片 83 后 `test_call`／`test_dataclasses`／
-> `test_binascii` 再次复跑，切片 84 后 `test_apple` 再次复跑，表内为复跑值。
+> `test_binascii` 再次复跑，切片 84 后 `test_apple` 再次复跑，切片 85 后 `test_doctest`
+> 转 OK 并复跑 `test_compile`／`test_bdb`／`test_code`／`test_trace`／
+> `test_frame`／`test_sys_settrace`／`test_traceback`／`test_exceptions`／`test_dis`，
+> 表内为复跑值。
 > 其余仍是本次普查基线。
 >
-> **370 套：OK 222 / FAILED 144 / timeout 1 / crash 3 / no-summary 0。**
+> **370 套：OK 223 / FAILED 143 / timeout 1 / crash 3 / no-summary 0。**
 > 导入级：ok 370 / err 63（err 为缺 C 模块、平台专属或模块自身 skip 条件，见
 > [regrtest-ledger.md](regrtest-ledger.md)，不构成执行级结论）。
-> 非 OK 的 148 套逐套归簇见 [failure-clusters.md](failure-clusters.md)，两份文件的合计一致。
+> 非 OK 的 147 套逐套归簇见 [failure-clusters.md](failure-clusters.md)，两份文件的合计一致。
 > 原始数据（构建产物，不入库）：`build/scratch/census/import.jsonl`、`exec_final.jsonl`（由 `exec.jsonl` + 复跑合并）、`logs/`。
 
 ## 1. 全量执行结果
@@ -59,7 +62,7 @@
 | 17 | `test.test_augassign` | OK | 7 | 0 | 0 | 0 | 2.0 |
 | 18 | `test.test_base64` | OK | 41 | 0 | 0 | 0 | 9.7 |
 | 19 | `test.test_baseexception` | OK | 11 | 0 | 0 | 0 | 1.8 |
-| 20 | `test.test_bdb` | FAILED | 37 | 17 | 3 | 0 | 2.5 |
+| 20 | `test.test_bdb` | FAILED | 36 | 17 | 1 | 0 | 2.5 |
 | 21 | `test.test_bigaddrspace` | OK | 6 | 0 | 0 | 6 | 2.0 |
 | 22 | `test.test_bigmem` | OK | 166 | 0 | 0 | 1 | 2.2 |
 | 23 | `test.test_binascii` | OK | 93 | 0 | 0 | 17 | 2.0 |
@@ -82,7 +85,7 @@
 | 40 | `test.test_cmd` | OK | 5 | 0 | 0 | 1 | 4.4 |
 | 41 | `test.test_cmd_line` | FAILED | 79 | 13 | 4 | 12 | 102.5 |
 | 42 | `test.test_cmd_line_script` | FAILED | 49 | 2 | 0 | 0 | 59.9 |
-| 43 | `test.test_code` | FAILED | 37 | 9 | 142 | 5 | 6.3 |
+| 43 | `test.test_code` | FAILED | 37 | 8 | 142 | 5 | 6.3 |
 | 44 | `test.test_code_module` | OK | 18 | 0 | 0 | 0 | 2.8 |
 | 45 | `test.test_codeccallbacks` | FAILED | 44 | 5 | 6 | 0 | 2.2 |
 | 46 | `test.test_codecencodings_cn` | OK | 76 | 0 | 0 | 2 | 3.3 |
@@ -101,7 +104,7 @@
 | 59 | `test.test_collections` | FAILED | 116 | 1 | 1 | 0 | 20.1 |
 | 60 | `test.test_colorsys` | OK | 8 | 0 | 0 | 0 | 1.9 |
 | 61 | `test.test_compare` | OK | 16 | 0 | 0 | 0 | 2.4 |
-| 62 | `test.test_compile` | FAILED | 185 | 30 | 2 | 34 | 7.6 |
+| 62 | `test.test_compile` | FAILED | 185 | 29 | 2 | 34 | 7.6 |
 | 63 | `test.test_compiler_assemble` | FAILED | 3 | 0 | 3 | 0 | 2.1 |
 | 64 | `test.test_compiler_codegen` | FAILED | 5 | 0 | 5 | 0 | 2.0 |
 | 65 | `test.test_complex` | OK | 38 | 0 | 0 | 1 | 2.8 |
@@ -131,7 +134,7 @@
 | 89 | `test.test_dictviews` | OK | 16 | 0 | 0 | 1 | 2.4 |
 | 90 | `test.test_difflib` | OK | 59 | 0 | 0 | 0 | 4.5 |
 | 91 | `test.test_dis` | FAILED | 145 | 83 | 0 | 10 | 3.6 |
-| 92 | `test.test_doctest` | FAILED | 73 | 3 | 0 | 0 | 23.2 |
+| 92 | `test.test_doctest` | OK | 73 | 0 | 0 | 0 | 23.2 |
 | 93 | `test.test_docxmlrpc` | OK | 9 | 0 | 0 | 0 | 6.9 |
 | 94 | `test.test_dtrace` | OK | 0 | 0 | 0 | 5 | 1.9 |
 | 95 | `test.test_dynamic` | FAILED | 11 | 1 | 1 | 0 | 1.8 |
@@ -351,7 +354,7 @@
 | 309 | `test.test_tokenize` | OK | 132 | 0 | 0 | 0 | 91.1 |
 | 310 | `test.test_tomllib` | OK | 18 | 0 | 0 | 0 | 2.1 |
 | 311 | `test.test_tools` | OK | 8 | 0 | 0 | 8 | 2.0 |
-| 312 | `test.test_trace` | FAILED | 27 | 4 | 6 | 0 | 33.1 |
+| 312 | `test.test_trace` | FAILED | 27 | 3 | 6 | 0 | 33.1 |
 | 313 | `test.test_traceback` | FAILED | 377 | 7 | 88 | 134 | 95.6 |
 | 314 | `test.test_tstring` | OK | 17 | 0 | 0 | 0 | 5.2 |
 | 315 | `test.test_tty` | OK | 4 | 0 | 0 | 4 | 2.1 |
