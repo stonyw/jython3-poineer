@@ -1642,6 +1642,10 @@ final class Classes {
             // `tp_descr_get` before the call: a property filed as `__init__` refuses here exactly as
             // reading it would, and a descriptor that binds to a function is called without the receiver.
             answer = Slots.call(Descriptors.get(declared, self, made), arguments, passedKeywords);
+        } else if (declared instanceof PyBoundMethod || declared instanceof PyBoundBuiltin) {
+            // A value already bound to its receiver, such as `__init__ = A().call`, is what
+            // `lookup_maybe_method` hands back untouched; the new instance is not prepended a second time.
+            answer = Slots.call(declared, arguments, passedKeywords);
         } else {
             answer = Slots.call(declared, withReceiver, passedKeywords);
         }
@@ -1711,9 +1715,19 @@ final class Classes {
             PyObject creator = declared instanceof PyClassMethod
                     ? Descriptors.get(declared, null, kind)
                     : declared;
+            PyObject[] arguments = withClass;
+            if (!(declared instanceof PyClassMethod) && Descriptors.binds(declared)) {
+                // `slot_tp_new` binds anything that is neither a plain function nor a type before
+                // calling it: `functools.partialmethod` arrives with the class already consumed. A value
+                // that came back already bound to a receiver is called as-is instead.
+                creator = Descriptors.get(declared, null, kind);
+                if (creator instanceof PyBoundMethod || creator instanceof PyBoundBuiltin) {
+                    arguments = args;
+                }
+            }
             return creator instanceof PyFunction plain
-                    ? plain.call(withClass, kwNames)
-                    : Slots.call(creator, withClass, kwNames);
+                    ? plain.call(arguments, kwNames)
+                    : Slots.call(creator, arguments, kwNames);
         }
         String[] names = PyBoundMethod.keywordNames(kwNames);
         if (kind.matches(PyType.TYPE)) {

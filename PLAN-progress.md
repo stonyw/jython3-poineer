@@ -8129,3 +8129,20 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 门禁：`:runtime:test`、`:front-native314:test`、`:embedding:test` 全绿（本沙箱的
     `StdlibDistributionTest` 受家目录 user-site 影响，需以干净 `HOME` 运行；基线同样失败）。
 
+- M6-r 切片 42（第 25 簇续：已绑定的 `__init__`/`__new__` 构造语义，2026-12-05）：
+  - `Classes.construct` 按 `slot_tp_init` 的 `lookup_method` 读法区分 `__init__` 的形态：普通函数前置
+    实例；带 `__get__` 的描述符先绑定再以原参数表调用；`PyBoundMethod`/`PyBoundBuiltin`（如
+    `__init__ = A().call`）由 `lookup_maybe_method` 原样交回，不再把新实例重复前置。
+  - `Classes.allocate` 补 `slot_tp_new`：非 classmethod 且 `Descriptors.binds` 的 `__new__` 先经
+    `Descriptors.get(declared, null, kind)` 绑定；`functools.partialmethod` 这类绑定后已消费类的名字
+    不再前置类，绑定结果直接按原参数调用。classmethod 仍绑定后接收 `(cls, *args)`。
+  - 度量：`test_inspect` 363 例 32F/10E/8S → **32F/5E/8S**（42 块 → 37）：`A().call`、`partial`、
+    `partialmethod` 作 `__init__`/`__new__` 的 5 个构造 ERROR 块转绿；`test_signature_on_class_with_new`
+    整例通过，`..._with_init`/`..._with_wrapped_init` 只余 `[partial]` 子用例（签名文本报 `a` 而非
+    `b` 的剩余参数顺序）。
+  - 余 5E 为具名硬墙：`_testinternalcapi.compiler_cleandoc`、`faulthandler`、`_tracemalloc` 三个缺模块，
+    `__dict__` 只收 dict（`test_custom_object_dict`），frame 缺 `f_locals`（`test_excluding_predicates`）。
+    `test_cache_does_not_cause_classes_to_persist` 等弱引用/`__del__` 确定性时点用例按 hard-walls §1
+    第 2 条只登记，不再追。
+  - 门禁：`:runtime:test`、`:front-native314:test`、`:embedding:test` 全绿（同上，需以干净 `HOME` 运行）。
+
