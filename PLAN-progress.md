@@ -8514,3 +8514,19 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     子进程与解释器 flag 簇 40 → **36 块 / 5 套**。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 69（模块入口的审计事件，2026-12-05）：
+  - 按参考在以下入口发出事件：`time.sleep`（先审计再拒绝负数）、`socket.gethostname`、
+    `socket.__new__`（字段就绪后带 `self`）、`socket.bind`、`marshal.dumps`（`dump` 与
+    `dumps` 同一事件）、`marshal.loads`/`load`、`mmap.__new__`、`_thread.start_new_thread`、
+    `_thread.start_joinable_thread`、`sys._getframe`、`sys._getframemodulename`、
+    `sys.monitoring.register_callback`。
+  - 度量：`test_audit` 14 → **5 块**（ran=30，F/E/S=5/0/8）；转 ok 的是 `test_time`、
+    `test_time_fail`、`test_marshal`、`test_mmap`、`test_socket`、`test_threading`、
+    `test_sys_getframe`、`test_sys_getframemodulename`、
+    `test_sys_monitoring_register_callback`。
+  - 余下 5 块全部具名到 `hard-walls-and-deviations.md` §3.23：`gc.get_objects` 的 JVM 堆
+    枚举、`_posixsubprocess`、类型变更的 `object.__setattr__` 事件、`__cantrace__` 抑制。
+  - 台账：非 OK 仍 152 套（OK 218 / FAILED 148），总失败块 2121 → **2112**；
+    子进程与解释器 flag 簇 36 → **27 块 / 5 套**。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

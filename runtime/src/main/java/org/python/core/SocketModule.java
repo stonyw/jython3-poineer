@@ -1466,6 +1466,7 @@ final class SocketModule {
 
     private static PyObject hostName(PyObject[] args) {
         Arguments.none("gethostname", args, null);
+        PyRuntime.raiseAuditEvent("socket.gethostname");
         try {
             return PyStr.of(InetAddress.getLocalHost().getHostName());
         } catch (UnknownHostException e) {

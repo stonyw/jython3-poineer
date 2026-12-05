@@ -3528,7 +3528,9 @@ public final class PyRuntime {
         if (frame == null) {
             throw Slots.valueError("call stack is not deep enough");
         }
-        return frame.frameObject();
+        PyObject found = frame.frameObject();
+        raiseAuditEvent("sys._getframe", found);
+        return found;
     }
 
     /** {@code sys._getframemodulename}: the {@code __name__} global of the frame {@code depth} above. */
@@ -3536,6 +3538,7 @@ public final class PyRuntime {
         Arguments.noKeywords("sys._getframemodulename()", kwNames);
         Arguments.atMost("_getframemodulename", args, kwNames, 1);
         int depth = args.length == 0 ? 0 : Numbers.cInteger(args[0]);
+        raiseAuditEvent("sys._getframemodulename", PyInt.of(depth));
         Frame frame = Interpreter.currentFrame();
         while (depth > 0 && frame != null) {
             frame = frame.back();

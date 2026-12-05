@@ -141,6 +141,10 @@ class PyMmap extends PyObject {
         // reports it as ACCESS_READ rather than as the default.
         access = asked == ACCESS_DEFAULT && (prot & PROT_WRITE) == 0 ? ACCESS_READ : asked;
         offset = start;
+        // `mmap_new` announces the mapping after it has settled `access` and before the pages exist.
+        PyRuntime.raiseAuditEvent(
+                "mmap.__new__", PyInt.of(descriptor), PyInt.of(length), PyInt.of(access),
+                PyInt.of(offset));
 
         if (descriptor == -1) {
             anonymous(length);

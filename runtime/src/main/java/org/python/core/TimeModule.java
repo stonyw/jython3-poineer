@@ -214,6 +214,9 @@ final class TimeModule {
 
     private static PyObject sleep(PyObject[] args) {
         Arguments.exactlyOne("sleep", args, null);
+        // The event precedes the range check, as `time_sleep` audits first and then refuses a
+        // negative duration; a hook that raises therefore stops the call either way.
+        PyRuntime.raiseAuditEvent("time.sleep", args[0]);
         double seconds = numeric(args[0]);
         if (seconds < 0) {
             throw Slots.valueError("sleep length must be non-negative");

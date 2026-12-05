@@ -656,3 +656,18 @@ M6-j 把 M2 的三条残差按「先补能直接观察到的面」收口，每�
   `PyTextIOWrapperTest` 走 `_pyio`，不受此限。其余注册 codec 用例（`test_illegal_encoder`/
   `test_illegal_decoder`、`test_multibyte_seek_and_tell`、`test_seek_with_encoder_state`、
   `test_reentrant_seek_during_tell`）已按一次性路径通过。
+### 3.23 M6-r 切片 69：审计事件的余项（2026-12-05）
+
+`test_audit` 在切片 68–69 从 18 块降到 5 块后，余项全部具名：
+
+- **`test_gc` / `test_not_in_gc`**——参考的 `gc.get_objects`/`get_referrers`/`get_referents`
+  遍历解释器自己管理的对象链表；本运行时没有这张表，`gc.get_objects` 按 M6-a 的约定抛
+  `NotImplementedError`（JVM 堆不可枚举）。用例需要它来确认审计 hook 不在 GC 可见集合里。
+- **`test_posixsubprocess`**——参考在 `_posixsubprocess.fork_exec` 里发出
+  `_posixsubprocess.fork_exec`；本运行时不实现该 C 模块，子进程走 `ProcessBuilder`（硬墙第 5 条）。
+- **`test_monkeypatch`**——参考在 `type.__setattr__`（`__name__`/`__bases__`）与
+  `object.__setattr__`（`__class__`）里发出 `object.__setattr__` 事件。本运行时的类型属性写入
+  尚未接这条事件面，故 hook 看不到任何记录。
+- **`test_cantrace`**——参考在调用审计 hook 时按 `hook.__cantrace__` 临时进入/离开 tracing；
+  本运行时的审计循环尚未做这层抑制，因此 `sys.settrace` 仍能看到 hook 帧的 `call` 事件。
+  参考语义见 `Python/sysmodule.c` 的 `sys_audit_tstate`（`PyThreadState_EnterTracing`）。

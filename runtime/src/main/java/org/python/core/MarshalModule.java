@@ -137,6 +137,7 @@ final class MarshalModule {
         PyObject[] given =
                 Arguments.unpackKeywords("dumps", args, kwNames, DUMPS_NAMES, 1, 2);
         BigInteger version = given[1] == null ? BigInteger.valueOf(VERSION) : versionOf(given[1]);
+        PyRuntime.raiseAuditEvent("marshal.dumps", given[0], PyInt.of(version.longValue()));
         return PyBytes.of(write(given[0], version, allowCode(given[2])));
     }
 
@@ -144,6 +145,8 @@ final class MarshalModule {
         PyObject[] given =
                 Arguments.unpackKeywords("dump", args, kwNames, DUMP_NAMES, 2, 3);
         BigInteger version = given[2] == null ? BigInteger.valueOf(VERSION) : versionOf(given[2]);
+        // `marshal.dump` announces the same `marshal.dumps` event the in-memory spelling does.
+        PyRuntime.raiseAuditEvent("marshal.dumps", given[0], PyInt.of(version.longValue()));
         byte[] octets = write(given[0], version, allowCode(given[3]));
         writeTo(given[1], octets);
         return PyInt.of(octets.length);
@@ -153,12 +156,14 @@ final class MarshalModule {
         PyObject[] given =
                 Arguments.unpackKeywords("loads", args, kwNames, LOADS_NAMES, 1, 1);
         byte[] octets = PyMemoryView.bufferOctets(given[0]);
+        PyRuntime.raiseAuditEvent("marshal.loads", PyBytes.of(octets));
         return read(new Input(octets), allowCode(given[1]));
     }
 
     private static PyObject load(PyObject[] args, String[] kwNames) {
         PyObject[] given =
                 Arguments.unpackKeywords("load", args, kwNames, LOAD_NAMES, 1, 1);
+        PyRuntime.raiseAuditEvent("marshal.load");
         return read(Input.ofFile(given[0]), allowCode(given[1]));
     }
 

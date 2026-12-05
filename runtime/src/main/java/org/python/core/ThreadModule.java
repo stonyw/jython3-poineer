@@ -306,6 +306,11 @@ final class ThreadModule {
         } else {
             throw Slots.typeError("handle must be a thread handle");
         }
+        PyRuntime.raiseAuditEvent(
+                "_thread.start_joinable_thread",
+                values[0],
+                PyInt.of(Slots.truth(values[2]) ? 1 : 0),
+                values[1]);
         return launch(values[0], new PyObject[0], null, handle, Slots.truth(values[2]));
     }
 
@@ -349,6 +354,11 @@ final class ThreadModule {
         // rule: only `threading.Thread` objects that are not daemons hold shutdown up, and a raw
         // `_thread` thread is one `threading` never heard of. `test_leak_without_join` leaks one on
         // purpose and expects the interpreter to exit anyway.
+        PyRuntime.raiseAuditEvent(
+                "_thread.start_new_thread",
+                args[0],
+                given,
+                args.length > 2 && args[2] != PyNone.INSTANCE ? args[2] : PyNone.INSTANCE);
         return PyInt.of(launch(args[0], values, names, null, true).ident());
     }
 

@@ -221,6 +221,8 @@ final class Monitoring {
         if ((event & ~ALL_EVENTS) != 0) {
             throw Slots.valueError("invalid event %d", event);
         }
+        // The event names only the callback, as `sys_monitoring_register_callback` audits it.
+        PyRuntime.raiseAuditEvent("sys.monitoring.register_callback", args[2]);
         Map<Integer, PyObject> filed = callbacks[tool];
         if (filed == null) {
             filed = new HashMap<>();

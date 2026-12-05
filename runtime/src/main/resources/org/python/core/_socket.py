@@ -9,6 +9,8 @@
 #
 # errno values and messages are the macOS ones, which is what this runtime is measured against.
 
+import sys
+
 AF_UNSPEC = 0
 AF_UNIX = 1
 AF_INET = 2
@@ -147,6 +149,9 @@ class socket:
         self._family = family
         self._type = type
         self._proto = proto
+        # The event goes out with the fields `repr` needs already set, as the reference's `self` has
+        # its family, type and protocol by the time a hook can look at it.
+        sys.audit("socket.__new__", self, family, type, proto)
         self._timeout = getdefaulttimeout()
         # CPython's sock_dealloc closes the descriptor when the last reference goes. A JVM has no
         # such moment, so the Java side guards this wrapper and closes the descriptor when the
@@ -198,6 +203,7 @@ class socket:
         return fd
 
     def bind(self, address):
+        sys.audit("socket.bind", self, address)
         _jy3_bind(self._fd, address)
 
     def listen(self, backlog=None):
