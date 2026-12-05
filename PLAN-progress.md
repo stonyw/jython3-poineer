@@ -8709,3 +8709,15 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     与台账一致，`test_copy`／`test_types` OK。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 81（`_functools.cmp_to_key` 的加速器面，2026-12-06）：
+  - 之前 `_functools` 刻意不导出 `cmp_to_key`，`functools.py` 因此退回 Python 实现；而把
+    Python 函数当类属性赋值时实例读会绑接收者，`TestCmpToKeyC` 的 `self.cmp_to_key(cmp1)`
+    就多了一个 `self`。现在按参考加速器暴露为内建函数（非描述符），实例读不再绑定。
+  - `cmp_to_key` 接受 `mycmp=`（clinic 未写 `/`），返回的 `K` 接受 `obj=`，并暴露 `.obj`；
+    参数个数按参考拒绝。`TestCmpToKeyC` 的 7 个块转 ok。
+  - 度量：`test_functools` 19 → **12 块**（F 10 不变、E 9→2）。单套件残余簇 195 → **188 块**，
+    总失败块 1947 → **1940**（F 1155 / E 791→784）；非 OK 仍 149 套。
+  - 顺带核对：`test_unittest` 21、`test_enum` 9、`test_inspect` 32、`test_dataclasses` 13
+    与台账一致。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

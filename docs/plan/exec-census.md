@@ -166,7 +166,7 @@
 | 125 | `test.test_fstring` | OK | 95 | 0 | 0 | 0 | 10.5 |
 | 126 | `test.test_ftplib` | OK | 96 | 0 | 0 | 1 | 5.6 |
 | 127 | `test.test_funcattrs` | FAILED | 38 | 1 | 2 | 0 | 1.9 |
-| 128 | `test.test_functools` | FAILED | 325 | 10 | 9 | 5 | 5.0 |
+| 128 | `test.test_functools` | FAILED | 325 | 10 | 2 | 5 | 5.0 |
 | 129 | `test.test_future_stmt` | OK | 31 | 0 | 0 | 0 | 3.5 |
 | 130 | `test.test_gc` | FAILED | 59 | 33 | 7 | 7 | 14.8 |
 | 131 | `test.test_generator_stop` | OK | 2 | 0 | 0 | 0 | 1.7 |

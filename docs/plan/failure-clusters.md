@@ -3,7 +3,7 @@
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
 > 执行级 370 套：OK 219 / FAILED 147 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 149 套 = 下面 27 个簇之和；失败块合计 1947（timeout/crash 无块，计 0）。**
+> **非 OK 149 套 = 下面 27 个簇之和；失败块合计 1940（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
@@ -11,7 +11,7 @@
 | 排名 | 簇 | 套件数 | 失败块 | F | E | 主要状态 |
 |---|---|---|---|---|---|---|
 | 1 | CPython 私有/内部 API 与字节码内省 | 14 | 732 | 325 | 407 | FAILED×14 |
-| 2 | 单套件残余（彼此无共同机制） | 26 | 195 | 135 | 60 | FAILED×26 |
+| 2 | 单套件残余（彼此无共同机制） | 26 | 188 | 135 | 53 | FAILED×26 |
 | 3 | 引用计数/弱引用/确定性终结 | 10 | 168 | 105 | 63 | FAILED×10 |
 | 4 | async/await 语义 | 4 | 133 | 81 | 52 | FAILED×4 |
 | 5 | pickle 协议与宿主对象序列化 | 6 | 83 | 65 | 18 | FAILED×6 |
@@ -37,13 +37,13 @@
 | 25 | XML 解析（pyexpat/minidom） | 2 | 16 | 13 | 3 | FAILED×2 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 3 | 3 | 0 | FAILED×1 |
-| | **合计** | **149** | **1947** | **1155** | **791** | |
+| | **合计** | **149** | **1940** | **1155** | **784** | |
 
 ## 2. 体量与选取
 
 按当前表（已含切片 45–52 的复测），最大的簇仍是 **CPython 私有/内部 API 与字节码内省（736 块 / 14 套）**，但它几乎全部是
 `_testinternalcapi`/`_testcapi` 的 C 层结构探针，属于 [hard-walls-and-deviations.md](hard-walls-and-deviations.md)
-已声明的硬墙，不能在应用层“修好”。除无共同机制的 `单套件残余（彼此无共同机制）`（195 块）外，最大的机制簇是
+已声明的硬墙，不能在应用层“修好”。除无共同机制的 `单套件残余（彼此无共同机制）`（188 块）外，最大的机制簇是
 `引用计数/弱引用/确定性终结`（168 块 / 10 套），仍是引用计数时序的硬墙。
 
 本次普查时最大的非硬墙可修簇是 `信号自投递与中断`（243 块 / 3 套），切片 45 已落地：
@@ -246,6 +246,11 @@ tuple，`__code__` 换入时校验自由变量数，`__dict__` 可整体替换�
 16 → **3 块**；同一复测里 `test_inspect` 38 → **32 块**、`test_traceback` 99 → **95 块**，
 单套件残余 208 → **195 块**。
 
+切片 81 把 `_functools.cmp_to_key` 作为加速器暴露出来（此前刻意缺失，`functools.py` 退回
+Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _functools.cmp_to_key` 的实例读
+不会绑接收者，`TestCmpToKeyC` 才拿到参考 C 加速器的行为；`mycmp=` 与 `key(obj=)` 两种拼写都
+接受，`K` 暴露 `.obj`。`test_functools` 19 → **12 块**，单套件残余 195 → **188 块**。
+
 按块数，下一个非硬墙候选是 `sys`/`platform` 与构建元数据（59 块 / 7 套，余下多为 C 布局/GC/JVM 栈硬墙），其次是
 `pickle 协议与宿主对象序列化`（83 块 / 6 套，其中 OrderedDict 的 C 链表/GC 面是硬墙）与
 `I/O 与 buffer 协议`（59 块 / 5 套）。
@@ -271,7 +276,7 @@ tuple，`__code__` 换入时校验自由变量数，`__dict__` 可整体替换�
 - `test.test_positional_only_arg` — FAILED，ran=28，F/E/S=1/0/0，块=1；主签名：`AssertionError: ('IS_OP', 1) not found in [('RESUME', 0), ('LOAD_FAST', 'format'), ('LOAD_SMALL_INT', 2), (...`
 - `test.test_traceback` — FAILED，ran=377，F/E/S=7/88/134，块=95；主签名：`ModuleNotFoundError: No module named '_testcapi'`（复测时 92→88 个 error 转 ok；余下主体是 `_testcapi` 缺失与 traceback 位置硬墙）
 
-### 单套件残余（彼此无共同机制）（26 套 / 195 块）
+### 单套件残余（彼此无共同机制）（26 套 / 188 块）
 
 每套一件的小故障，彼此没有共同机制；逐套原因见下面的签名。
 
@@ -285,7 +290,7 @@ tuple，`__code__` 换入时校验自由变量数，`__dict__` 可整体替换�
 - `test.test_enum` — FAILED，ran=1081，F/E/S=5/4/4，块=9；主签名：`AssertionError: <NewStrEnum.first: 'first'> != 'FIRST'`
 - `test.test_exceptions` — FAILED，ran=113，F/E/S=28/1/13，块=29；主签名：`-  'AssertionError']`
 - `test.test_funcattrs` — FAILED，ran=38，F/E/S=1/2/0，块=3；主签名：`TypeError: '<' not supported between instances of 'cell' and 'cell'`（切片 80 前为 16 块；函数的 `__name__`／`__qualname__`／`__type_params__`／`__code__`／`__dict__` 的校验、`__doc__` 删除、`__globals__`／`__closure__` 只读与 `__kwdefaults__` 消息均已按参考落地。余 3 块：`CellTest.test_comparison` 的 cell 比较、`test___builtins__` 的函数 builtins 映射、`test_invalid___code___assignment` 的 DeprecationWarning）
-- `test.test_functools` — FAILED，ran=325，F/E/S=10/9/5，块=19；主签名：`TypeError: cmp_to_key() takes 1 positional argument but 2 were given`
+- `test.test_functools` — FAILED，ran=325，F/E/S=10/2/5，块=12；主签名：`AssertionError: ... is an instance of <class 'collections.abc.Hashable'>`（切片 81 前为 19 块；`_functools.cmp_to_key` 已按参考加速器暴露为非描述符的内建函数，`mycmp=` 与 `key(obj=)` 两种拼写都接受，`K` 暴露 `.obj`，`TestCmpToKeyC` 的 7 个 error 转 ok。余下 12 块：`reduce(initial=)`、`cmp_to_key` 的 `__text_signature__` 与 `K` 的 `__hash__=None`、lru 的 weakref/驱动计数、singledispatch 的包装与引用环、`total_ordering` 作用于元类、`functools.__spec__` 懒导入）
 - `test.test_generators` — FAILED，ran=59，F/E/S=4/2/1，块=6；主签名：`UnboundLocalError: cannot access local variable 'frame' where it is not associated with a value`
 - `test.test_genexps` — FAILED，ran=1，F/E/S=1/0/0，块=1；主签名：`Doctest: test.test_genexps.__test__.doctests`
 - `test.test_htmlparser` — FAILED，ran=68，F/E/S=0/1/0，块=1；主签名：`RecursionError: maximum recursion depth exceeded`

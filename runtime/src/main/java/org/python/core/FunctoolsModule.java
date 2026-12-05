@@ -49,8 +49,7 @@ final class FunctoolsModule {
         module.set("update_wrapper", new PyNativeFunction("update_wrapper",
                 FunctoolsModule::updateWrapper));
         module.set("wraps", new PyNativeFunction("wraps", FunctoolsModule::wraps));
-        module.set("cmp_to_key", PyNativeFunction.positional("cmp_to_key",
-                callArgs -> cmpToKey(callArgs)));
+        module.set("cmp_to_key", new PyNativeFunction("cmp_to_key", FunctoolsModule::cmpToKey));
         return module;
     }
 
@@ -75,6 +74,11 @@ final class FunctoolsModule {
         module.set("Placeholder", PLACEHOLDER);
         module.set("_PlaceholderType", PyType.PLACEHOLDER_TYPE);
         module.set("reduce", PyNativeFunction.positional("reduce", FunctoolsModule::reduce));
+        // `functools.py` imports this name when it exists and otherwise keeps its own `K`-building
+        // function. Exposing it matters beyond the speed-up: a built-in function is not a descriptor,
+        // so `class C: cmp_to_key = _functools.cmp_to_key` binds a receiver the way the reference's
+        // accelerated class expects, while the Python function would bind one and take two arguments.
+        module.set("cmp_to_key", new PyNativeFunction("cmp_to_key", FunctoolsModule::cmpToKey));
         return module;
     }
 
@@ -131,12 +135,23 @@ final class FunctoolsModule {
      * {@code list.sort} asks only {@code <} (see {@code PyList.versus}), so that is the one the sorting
      * path reaches, and the other five come free from the same comparison.
      */
-    private static PyObject cmpToKey(PyObject[] args) {
-        Arguments.exactlyOne("cmp_to_key", args, null);
-        PyObject comparator = args[0];
+    private static PyObject cmpToKey(PyObject[] args, String[] kwNames) {
+        // Clinic leaves `mycmp` positional-or-keyword, and the key object's own `obj` likewise, so
+        // both spellings reach the same value: `cmp_to_key(mycmp=f)` and `key(obj=3)`.
+        int given = Arguments.count(args, kwNames);
+        if (given != 1) {
+            throw Slots.typeError("cmp_to_key() takes exactly one argument (%d given)", given);
+        }
+        PyObject comparator =
+                Arguments.fill("cmp_to_key", args, kwNames, new String[] {"mycmp"}, new PyObject[0])[0];
         return new PyNativeFunction("K", (callArgs, callNames) -> {
-            Arguments.exactlyOne("K", callArgs, callNames);
-            return new CmpKey(comparator, callArgs[0]);
+            int count = Arguments.count(callArgs, callNames);
+            if (count != 1) {
+                throw Slots.typeError("K() takes exactly one argument (%d given)", count);
+            }
+            PyObject item =
+                    Arguments.fill("K", callArgs, callNames, new String[] {"obj"}, new PyObject[0])[0];
+            return new CmpKey(comparator, item);
         });
     }
 
@@ -342,6 +357,15 @@ final class FunctoolsModule {
             super(PyType.OBJECT);
             this.comparator = comparator;
             this.item = item;
+        }
+
+        /** {@code K.obj}: the item the comparator was handed, which the reference's struct exposes. */
+        @Override
+        public PyObject getAttr(String name) {
+            if (name.equals("obj")) {
+                return item;
+            }
+            return super.getAttr(name);
         }
 
         @Override
