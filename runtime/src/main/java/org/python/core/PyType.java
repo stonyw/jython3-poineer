@@ -1850,6 +1850,16 @@ public class PyType extends PyObject {
     public static final PyType LRU_CACHE_WRAPPER =
             builtin("_lru_cache_wrapper").filedUnder("functools._lru_cache_wrapper");
 
+    /**
+     * {@code functools.cmp_to_key}'s key class.
+     *
+     * <p>The reference spells the key as a class {@code K} whose dictionary says {@code __hash__ = None};
+     * a value of this type refuses the hash the same way, and the type's dictionary carries the
+     * {@code None} that {@code collections.abc.Hashable} reads.
+     */
+    public static final PyType CMP_KEY =
+            builtin("K").filedUnder("functools.K");
+
     /** {@code functools.partial}: a callable with some of its arguments already bound. */
     public static final PyType PARTIAL =
             builtin("partial").filedUnder("functools.partial");
@@ -3063,6 +3073,25 @@ public class PyType extends PyObject {
                 }
                 boolean truth = Slots.truth(answer);
                 return PyBool.of(comparison == CompareOp.EQ ? truth : !truth);
+            }
+        } else {
+            // `slot_tp_richcompare`: a heap metatype that declares an ordering method owns the
+            // comparison of the classes it builds. Only a Python-written declaration takes this route;
+            // `type`'s own slot keeps the identity-and-refusal behaviour below.
+            String name = switch (comparison) {
+                case LT -> "__lt__";
+                case LE -> "__le__";
+                case GT -> "__gt__";
+                case GE -> "__ge__";
+                default -> null;
+            };
+            PyObject declared = name == null ? null : Specials.lookUp(getType(), name);
+            if (declared instanceof PyFunction) {
+                PyObject answer = Slots.call(declared, new PyObject[] {this, other}, null);
+                if (answer == PyNotImplemented.INSTANCE) {
+                    return answer;
+                }
+                return PyBool.of(Slots.truth(answer));
             }
         }
         return super.richCompare(comparison, other);

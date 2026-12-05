@@ -801,3 +801,25 @@ M6-j 把 M2 的三条残差按「先补能直接观察到的面」收口，每�
   `test_pep646_syntax` 的星号下标由 native front-end 的 slice 5b 承接（见
   [native-frontend.md](native-frontend.md)），不在此重复。
 
+### 3.32 M6-r 切片 97：`test_functools` 收口后的三个回收/启动面（2026-12-06）
+
+- **参考怎么做**：`test_lru_cache_weakrefable` 在 `del A` 之后 `gc.collect()`，期望
+  `A` 的类字典里的 lru wrapper 随之消失；`test_method_no_reference_loops` 在
+  `del a` 之后期望 `singledispatchmethod` 的临时包装不再持有实例。两者都以
+  `support.check_impl_detail(cpython=True)` 分叉：CPython 靠引用计数即时回收，其他
+  实现才显式 `gc.collect()`。
+- **我方为什么做不到**：`PyType.MADE`（`PyType.java` 的 `MADE` 静态表）是堆类型的强
+  引用登记表，类对象本身永不进入 JVM 的可回收状态，挂在类字典上的函数（含 lru wrapper
+  与 `staticmethod` 里的 wrapper）因此也不会消失；这是“类型对象不朽”的设计选择，不是
+  一次 GC 时序问题。`singledispatchmethod` 那条在被测分支里因为我们报告
+  `sys.implementation.name == 'cpython'` 而**不调用** `gc_collect()`，只靠 JVM 的
+  引用计数时机，`del a` 本身不会触发回收；把 `check_impl_detail` 改成非 CPython 会
+  翻转大量 `@cpython_only` 用例，代价远大于这一块。`test_lazy_import` 量的是启动时
+  `sys.modules` 里不得有 `annotationlib`：本运行时在启动期就登记内置的 `annotationlib`
+  （参考文件依赖 dict 子类 `globals` 与 `function.__builtins__`，这两点本运行时尚未
+  完整具备），所以带 `-S` 启动也能看到它；`test_typing` 的同名检查同源。
+- **影响哪些用例**：`test_functools` 的 `TestLRU.test_lru_cache_weakrefable`（两个
+  subtest）、`TestSingleDispatch.test_method_no_reference_loops` 与
+  `test_lazy_import`（合计 4 块），以及 `test_typing.test_lazy_import`（1 块，已计入
+  typing/PEP 695 簇的 1 块）。
+

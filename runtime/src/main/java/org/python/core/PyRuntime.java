@@ -365,7 +365,9 @@ public final class PyRuntime {
         // file leans on a dict-subclass `globals` every function accepts and on `function.__builtins__`,
         // neither of which this runtime has yet, so the module it loads is the built-in one. The
         // module-metadata corpus compares it against the reference by shape (`__name__`, parent, loader
-        // identity, the spec's fields), which the built-in answers the same way a file would.
+        // identity, the spec's fields), which the built-in answers the same way a file would. Filing it
+        // at startup is what `test_functools`'s `@cpython_only` lazy-import probe measures as a
+        // deviation; the built-in module is the answer every other reader needs.
         PyModule annotationLib = AnnotationLib.newModule();
         // `string.templatelib` is deliberately not filed here: it is a Python module in the reference,
         // so a reachable standard library supplies it, and only a run with no such library falls back

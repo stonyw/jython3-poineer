@@ -3,7 +3,7 @@
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
 > 执行级 370 套：OK 232 / FAILED 134 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 138 套 = 下面 27 个簇之和；失败块合计 1846（timeout/crash 无块，计 0）。**
+> **非 OK 138 套 = 下面 27 个簇之和；失败块合计 1838（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
@@ -11,7 +11,7 @@
 | 排名 | 簇 | 套件数 | 失败块 | F | E | 主要状态 |
 |---|---|---|---|---|---|---|
 | 1 | CPython 私有/内部 API 与字节码内省 | 14 | 731 | 324 | 407 | FAILED×14 |
-| 2 | 单套件残余（彼此无共同机制） | 16 | 103 | 76 | 27 | FAILED×16 |
+| 2 | 单套件残余（彼此无共同机制） | 16 | 95 | 70 | 25 | FAILED×16 |
 | 3 | 引用计数/弱引用/确定性终结 | 10 | 167 | 104 | 63 | FAILED×10 |
 | 4 | async/await 语义 | 4 | 133 | 81 | 52 | FAILED×4 |
 | 5 | pickle 协议与宿主对象序列化 | 6 | 83 | 65 | 18 | FAILED×6 |
@@ -37,13 +37,13 @@
 | 25 | XML 解析（pyexpat/minidom） | 2 | 16 | 13 | 3 | FAILED×2 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 1 | 1 | 0 | FAILED×1 |
-| | **合计** | **138** | **1846** | **1091** | **753** | |
+| | **合计** | **138** | **1838** | **1085** | **751** | |
 
 ## 2. 体量与选取
 
 按当前表（已含切片 45–52 的复测），最大的簇仍是 **CPython 私有/内部 API 与字节码内省（736 块 / 14 套）**，但它几乎全部是
 `_testinternalcapi`/`_testcapi` 的 C 层结构探针，属于 [hard-walls-and-deviations.md](hard-walls-and-deviations.md)
-已声明的硬墙，不能在应用层“修好”。除无共同机制的 `单套件残余（彼此无共同机制）`（175 块）外，最大的机制簇是
+已声明的硬墙，不能在应用层“修好”。除无共同机制的 `单套件残余（彼此无共同机制）`（95 块）外，最大的机制簇是
 `引用计数/弱引用/确定性终结`（168 块 / 10 套），仍是引用计数时序的硬墙。
 
 本次普查时最大的非硬墙可修簇是 `信号自投递与中断`（243 块 / 3 套），切片 45 已落地：
@@ -255,6 +255,20 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
 因此能在单行测试表达式下画出 `^^^^` 下划线，并在表达式跨行时保持不画。`test_exceptions`
 29 → **16 块**（`AssertionErrorTests` 的 13 个 subtest 转 ok），单套件残余 188 → **175 块**。
 
+切片 97 补齐 `functools` 的五个协议面：`_functools.reduce` 接受仅关键字 `initial`；
+`cmp_to_key` 报 `__text_signature__ = "(mycmp)"`、它造出的 `K` 报 `(obj)` 并把
+`__hash__ = None` 写进类型字典（`collections.abc.Hashable` 因此判 False）；
+`PyTuple.hash` 按参考把结果缓存在元组上（一次 lru 查找对同一键问三次只算一次哈希，
+`test_lru_hash_only_once` 的两个实现同时转 ok）；`PyBoundMethod.__name__` 读
+`im_func.__name__` 而不是构造时的代码对象名，`functools.wraps` 改过名的 classmethod
+因此报对被包装函数的真名（`test_double_wrapped_methods` 的两个 subtest 转 ok）；
+元类在 Python 里声明的 `__lt__`/`__le__`/`__gt__`/`__ge__` 按 `slot_tp_richcompare`
+接管类对象的比较（`test_total_ordering_for_metaclasses_issue_44605` 转 ok）。
+`test_functools` 12 → **4 块**，单套件残余 103 → **95 块**。余下 4 块具名到
+[hard-walls-and-deviations.md](hard-walls-and-deviations.md) §3.32：lru 的 weakref
+（堆类型永不回收）、`singledispatchmethod` 的引用环（`@cpython_only` 分支靠引用计数、
+不调 `gc_collect`）与启动即登记 `annotationlib` 的懒导入检查。
+
 按块数，下一个非硬墙候选是 `sys`/`platform` 与构建元数据（59 块 / 7 套，余下多为 C 布局/GC/JVM 栈硬墙），其次是
 `pickle 协议与宿主对象序列化`（83 块 / 6 套，其中 OrderedDict 的 C 链表/GC 面是硬墙）与
 `I/O 与 buffer 协议`（59 块 / 5 套）。
@@ -280,7 +294,7 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
 - `test.test_positional_only_arg` — FAILED，ran=28，F/E/S=1/0/0，块=1；主签名：`AssertionError: ('IS_OP', 1) not found in [('RESUME', 0), ('LOAD_FAST', 'format'), ('LOAD_SMALL_INT', 2), (...`
 - `test.test_traceback` — FAILED，ran=377，F/E/S=7/88/134，块=95；主签名：`ModuleNotFoundError: No module named '_testcapi'`（复测时 92→88 个 error 转 ok；余下主体是 `_testcapi` 缺失与 traceback 位置硬墙）
 
-### 单套件残余（彼此无共同机制）（16 套 / 103 块）
+### 单套件残余（彼此无共同机制）（16 套 / 95 块）
 
 每套一件的小故障，彼此没有共同机制；逐套原因见下面的签名。
 
@@ -289,7 +303,7 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
 - `test.test_dataclasses` — FAILED，ran=280，F/E/S=9/0/1，块=9；主签名：`AssertionError: 0 != 1`（切片 83 前为 13 块：`TestDescriptors` 的 3 块与 `test_is_dataclass_genericalias` 的 1 块已转 ok —— 描述符检测改为按类型 MRO 中名字是否存在而非必须是 Python 函数，`Mock` 一类的可调用对象也能当 `__get__`/`__set__`；`GenericAlias` 子类实例补上 `__dict__`，dataclass 写字段不再失败。余下 9 块是 `TestSlots` 的弱引用/GC 面，属第 2 节硬墙）
 - `test.test_email` — FAILED，ran=1809，F/E/S=1/0/1，块=1；主签名：`AssertionError: 'EET' != 'MSK'`（切片 79 前为 28 块；`BaseThing(str)` 与 `Thing(BaseThing)` 这类二级不可变内建子类现在按 MRO 而非直接父类选择布局，24 个 `TestContentManager.set_content` error 转 ok。切片 88 后 `test_invalid_character_in_charset` 转 ok；余 1 块是 `test_variable_tzname` 的历史时区缩写，见 hard-walls §3.29）
 - `test.test_exceptions` — FAILED，ran=113，F/E/S=15/1/13，块=16；主签名：`-  'AssertionError']`（切片 82 前为 29 块；`assert` 失败指令的位置改用测试表达式而非整条语句，traceback 因此能画出 `^^^^` 下划线，`AssertionErrorTests` 的 13 个 subtest 转 ok。余下是 SyntaxError 的 offset/file/encoding 面与 `test_unraisable`/`testExceptionCleanupState` 的 GC/清理面）
-- `test.test_functools` — FAILED，ran=325，F/E/S=10/2/5，块=12；主签名：`AssertionError: ... is an instance of <class 'collections.abc.Hashable'>`（切片 81 前为 19 块；`_functools.cmp_to_key` 已按参考加速器暴露为非描述符的内建函数，`mycmp=` 与 `key(obj=)` 两种拼写都接受，`K` 暴露 `.obj`，`TestCmpToKeyC` 的 7 个 error 转 ok。余下 12 块：`reduce(initial=)`、`cmp_to_key` 的 `__text_signature__` 与 `K` 的 `__hash__=None`、lru 的 weakref/驱动计数、singledispatch 的包装与引用环、`total_ordering` 作用于元类、`functools.__spec__` 懒导入）
+- `test.test_functools` — FAILED，ran=325，F/E/S=4/0/5，块=4；主签名：`AssertionError: <weakref at ...; to 'function' at ...> is not None`（切片 97 后 12→4 块：`reduce(initial=)`、`cmp_to_key` 的 `__text_signature__`／`K.__hash__=None`、lru 的哈希次数、singledispatch 的包装命名、`total_ordering` 作用于元类均已转 ok；余 4 块为 lru weakref、`singledispatchmethod` 引用环与 `test_lazy_import`，见 hard-walls §3.32）
 - `test.test_generators` — FAILED，ran=59，F/E/S=4/2/1，块=6；主签名：`UnboundLocalError: cannot access local variable 'frame' where it is not associated with a value`
 - `test.test_genexps` — FAILED，ran=1，F/E/S=1/0/0，块=1；主签名：`Doctest: test.test_genexps.__test__.doctests`（元组身份复用与提示原文，见 hard-walls §3.31）
 - `test.test_htmlparser` — FAILED，ran=68，F/E/S=0/1/0，块=1；主签名：`RecursionError: maximum recursion depth exceeded`（`java.util.regex` 的栈随重复组次数线性增长，见 hard-walls §3.30）

@@ -222,6 +222,9 @@ final class Members {
             // The wrapper `functools.lru_cache` returns files three rows, and `cache_clear` is asked
             // through the type by `re.purge` even before a template has been cached.
             Map.entry(PyType.LRU_CACHE_WRAPPER, FunctoolsModule.Wrapper.class),
+            // `cmp_to_key`'s key class files only the `__hash__ = None` that makes it unhashable, and
+            // `collections.abc.Hashable` reads that table before any key has been made.
+            Map.entry(PyType.CMP_KEY, FunctoolsModule.class),
             // `partial` files three read-only fields over its value class, so the table is loaded
             // whenever a program asks the type for `func`, `args` or `keywords`.
             Map.entry(PyType.PARTIAL, FunctoolsModule.Partial.class),

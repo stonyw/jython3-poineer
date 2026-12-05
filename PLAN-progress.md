@@ -8976,3 +8976,30 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     声明无回归；`test_threading_local` 连跑 3 次均 OK。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 97（`functools` 协议面，2026-12-06）
+  - `_functools.reduce` 接受仅关键字 `initial`（`function`/`iterable` 仍 positional-only），
+    重复值与未知关键字按参考报 `TypeError`。
+  - `_functools.cmp_to_key` 的文档按 `functools.c` 的 clinic 文本写成
+    `cmp_to_key(mycmp)`，由 `PyNativeFunction.signatureOf` 读出 `__text_signature__`；
+    它造出的 `K` 同样登记 `(obj)`。`K` 改用新静态类型 `PyType.CMP_KEY`，其 `Members`
+    表在类型字典里写 `__hash__ = None`，`collections.abc.Hashable.__subclasshook__`
+    因此判 False，而 `CmpKey.hash()` 本身继续报 `TypeError`。
+  - `PyTuple.hash` 按参考把结果缓存在元组对象上（一次 lru 查找对同一个键问三次只算一次
+    哈希），`test_lru_hash_only_once` 的 C/Python 两个实现同时转 ok。
+  - `PyBoundMethod.__name__` 改读 `im_func.__name__` 而不是构造时记下的代码对象名，
+    `functools.wraps` 给 classmethod 内层函数改过名后，绑定方法报的是被包装函数的真名
+    （`test_double_wrapped_methods` 的两个 subtest）。
+  - `PyType.richCompare` 在 `EQ`/`NE` 之外接上 `slot_tp_richcompare`：堆元类在 Python
+    里声明的 `__lt__`/`__le__`/`__gt__`/`__ge__` 接管类对象的比较（只认 `PyFunction`
+    声明，`type` 自己的槽仍走身份比较），`total_ordering` 作用于元类的用例转 ok。
+  - 度量：`test_functools` 12 → **4 块**（F 10→4、E 2→0，S 5）；非 OK 套件仍 138 套，
+    总失败块 1846 → **1838**（F 1091→1085 / E 753→751）；单套件残余簇 **95 块 / 16 套**。
+  - 余下 4 块具名到 [hard-walls-and-deviations.md](docs/plan/hard-walls-and-deviations.md)
+    §3.32：lru 的 weakref（`PyType.MADE` 让堆类型不朽）、`singledispatchmethod` 的
+    引用环（`@cpython_only` 分支不调 `gc_collect`）、启动即登记 `annotationlib` 的懒导入
+    检查（`test_typing` 同源 1 块）。
+  - 顺带核对：`test_typing` 1 块、`test_annotationlib` OK、`test_enum` OK、`test_compare`
+    OK、`test_class` 1 块、`test_descr` 4F/2E、`test_inspect` 27F/5E、`test_types` OK、
+    `test_funcattrs` OK、`test_sys` 12F/5E，均与台账一致。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

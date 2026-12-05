@@ -168,8 +168,10 @@ public final class PyBoundMethod extends PyObject {
             case "__func__" -> function != null
                     ? function
                     : wrapped != null ? wrapped : Slots.DECLINED;
+            // `method_get___name__` hands back `im_func.__name__`, which is the name a `functools.wraps`
+            // may have changed after the code object was built; the field above is only the code name.
             case "__name__" -> function != null
-                    ? PyStr.of(name)
+                    ? function.getAttr("__name__")
                     : PyStr.of(wrapped != null ? wrappedName(wrapped) : name);
             case "__qualname__" -> function != null
                     ? function.getAttr("__qualname__")

@@ -32,6 +32,19 @@ final class FunctoolsModule {
 
     private static final PyTuple WRAPPER_UPDATES = PyTuple.of(PyStr.of("__dict__"));
 
+    /**
+     * {@code cmp_to_key}'s {@code K}: the reference's key class makes itself unhashable by putting
+     * {@code __hash__ = None} in its own dictionary, which is what
+     * {@code collections.abc.Hashable.__subclasshook__} reads. {@link CmpKey} refuses the hash itself;
+     * this table says the same thing to the abstract-base machinery.
+     */
+    private static final Members CMP_KEY_MEMBERS =
+            Members.of(PyType.CMP_KEY).addValue("__hash__", PyNone.INSTANCE);
+
+    /** {@code cmp_to_key}'s text, spelled as {@code functools.c} writes it. */
+    private static final String CMP_TO_KEY_DOC =
+            "cmp_to_key(mycmp)\n--\n\nConvert a cmp= function into a key= function.";
+
     private FunctoolsModule() {
     }
 
@@ -49,7 +62,8 @@ final class FunctoolsModule {
         module.set("update_wrapper", new PyNativeFunction("update_wrapper",
                 FunctoolsModule::updateWrapper));
         module.set("wraps", new PyNativeFunction("wraps", FunctoolsModule::wraps));
-        module.set("cmp_to_key", new PyNativeFunction("cmp_to_key", FunctoolsModule::cmpToKey));
+        module.set("cmp_to_key", new PyNativeFunction("cmp_to_key", FunctoolsModule::cmpToKey)
+                .documented(CMP_TO_KEY_DOC));
         return module;
     }
 
@@ -73,20 +87,39 @@ final class FunctoolsModule {
         module.set("partial", PyType.PARTIAL);
         module.set("Placeholder", PLACEHOLDER);
         module.set("_PlaceholderType", PyType.PLACEHOLDER_TYPE);
-        module.set("reduce", PyNativeFunction.positional("reduce", FunctoolsModule::reduce));
+        module.set("reduce", new PyNativeFunction("reduce", FunctoolsModule::reduce));
         // `functools.py` imports this name when it exists and otherwise keeps its own `K`-building
         // function. Exposing it matters beyond the speed-up: a built-in function is not a descriptor,
         // so `class C: cmp_to_key = _functools.cmp_to_key` binds a receiver the way the reference's
         // accelerated class expects, while the Python function would bind one and take two arguments.
-        module.set("cmp_to_key", new PyNativeFunction("cmp_to_key", FunctoolsModule::cmpToKey));
+        module.set("cmp_to_key", new PyNativeFunction("cmp_to_key", FunctoolsModule::cmpToKey)
+                .documented(CMP_TO_KEY_DOC));
         return module;
     }
 
     /** {@code _functools.reduce}: {@code functools_reduce_impl} in the reference. */
-    private static PyObject reduce(PyObject[] args) {
-        Arguments.between("reduce", args, null, 2, 3);
+    private static PyObject reduce(PyObject[] args, String[] kwNames) {
+        int keywords = kwNames == null ? 0 : kwNames.length;
+        int positional = args.length - keywords;
+        // `function` and `iterable` are positional-only, so only `initial` may arrive by name.
+        if (positional < 2) {
+            throw Slots.typeError("reduce() takes at least 2 arguments (%d given)", args.length);
+        }
+        if (positional > 3) {
+            throw Slots.typeError("reduce() takes at most 3 arguments (%d given)", args.length);
+        }
+        PyObject result = positional == 3 ? args[2] : null;
+        for (int i = 0; i < keywords; i++) {
+            if (!"initial".equals(kwNames[i])) {
+                throw Slots.typeError(
+                        "reduce() got an unexpected keyword argument '%s'", kwNames[i]);
+            }
+            if (result != null) {
+                throw Slots.typeError("reduce() got multiple values for argument 'initial'");
+            }
+            result = args[positional + i];
+        }
         PyObject function = args[0];
-        PyObject result = args.length == 3 ? args[2] : null;
         PyIterator iterator = Slots.iteratorOrNull(args[1]);
         if (iterator == null) {
             throw Slots.typeError("reduce() arg 2 must support iteration");
@@ -152,7 +185,7 @@ final class FunctoolsModule {
             PyObject item =
                     Arguments.fill("K", callArgs, callNames, new String[] {"obj"}, new PyObject[0])[0];
             return new CmpKey(comparator, item);
-        });
+        }).documented("K(obj)\n--\n\n");
     }
 
     /**
@@ -354,7 +387,7 @@ final class FunctoolsModule {
         private final PyObject item;
 
         CmpKey(PyObject comparator, PyObject item) {
-            super(PyType.OBJECT);
+            super(PyType.CMP_KEY);
             this.comparator = comparator;
             this.item = item;
         }

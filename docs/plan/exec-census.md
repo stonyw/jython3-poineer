@@ -46,7 +46,10 @@
 > `test_exceptions`／`test_generator_stop`，表内为复跑值；切片 95 后 `test_funcattrs`
 > 转 OK 并复跑 `test_types`／`test_inspect`／`test_functools`／`test_descr`／`test_code`／
 > `test_scope`／`test_super`，表内为复跑值；切片 96 后 `test_threading_local` 转 OK 并复跑
-> `test_threading`／`test_thread`／`test_concurrent_futures`，表内为复跑值。
+> `test_threading`／`test_thread`／`test_concurrent_futures`，表内为复跑值；切片 97 后
+> `test_functools` 复跑（12→4 块）并复跑 `test_typing`／`test_annotationlib`／`test_enum`／
+> `test_compare`／`test_class`／`test_descr`／`test_inspect`／`test_types`／
+> `test_funcattrs`／`test_sys`，表内为复跑值。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 232 / FAILED 134 / timeout 1 / crash 3 / no-summary 0。**
@@ -186,7 +189,7 @@
 | 125 | `test.test_fstring` | OK | 95 | 0 | 0 | 0 | 10.5 |
 | 126 | `test.test_ftplib` | OK | 96 | 0 | 0 | 1 | 5.6 |
 | 127 | `test.test_funcattrs` | OK | 38 | 0 | 0 | 0 | 1.9 |
-| 128 | `test.test_functools` | FAILED | 325 | 10 | 2 | 5 | 5.0 |
+| 128 | `test.test_functools` | FAILED | 325 | 4 | 0 | 5 | 5.0 |
 | 129 | `test.test_future_stmt` | OK | 31 | 0 | 0 | 0 | 3.5 |
 | 130 | `test.test_gc` | FAILED | 59 | 33 | 7 | 7 | 14.8 |
 | 131 | `test.test_generator_stop` | OK | 2 | 0 | 0 | 0 | 1.7 |

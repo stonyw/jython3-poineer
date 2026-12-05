@@ -18,6 +18,12 @@ public class PyTuple extends PyObject {
 
     private final PyObject[] items;
 
+    /** The hash once it has been asked for, which is what CPython caches on a tuple. */
+    private long cachedHash;
+
+    /** Whether {@link #cachedHash} holds an answer; a tuple is hashed at most once. */
+    private boolean hashCached;
+
     PyTuple(PyObject[] items, PyType kind) {
         super(kind);
         this.items = items;
@@ -216,6 +222,9 @@ public class PyTuple extends PyObject {
 
     @Override
     public long hash() {
+        if (hashCached) {
+            return cachedHash;
+        }
         long[] lanes = new long[items.length];
         try {
             for (int i = 0; i < items.length; i++) {
@@ -227,7 +236,11 @@ public class PyTuple extends PyObject {
             throw PyRaise.raise(
                     ExceptionTypes.RECURSION_ERROR, "Stack overflow while hashing a tuple");
         }
-        return PyHash.tupleHash(lanes);
+        // CPython computes a tuple's hash once and answers every later question from the object, which
+        // is what `test_lru_hash_only_once` measures: one cache lookup asks the same key three times.
+        cachedHash = PyHash.tupleHash(lanes);
+        hashCached = true;
+        return cachedHash;
     }
 
     @Override
