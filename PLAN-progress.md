@@ -8920,3 +8920,18 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 度量不变：`test_htmlparser` 1 块、`test_http_cookies` 2 块；非 OK 仍 141 套，
     总失败块仍 1852。
   - 本切片只更新计划文件，无代码改动；门禁沿用切片 91 的绿值。
+- M6-r 切片 93（`yield from` 的 delegate `close` 查找失败，2026-12-06）：
+  - `gi.close()` 在委托对象上找 `close` 时，如果 `__getattr__` 抛出非
+    `AttributeError`（用例里是 `ZeroDivisionError`），参考的 `gen_close_iter` 会把它交给
+    `sys.unraisablehook` 并继续关闭；只有 `AttributeError` 静默忽略。原来
+    `PyGenerator.closeDelegate` 直接把查找异常抛给调用者，`gi.close()` 因此失败。现在按参考
+    语义分三种：`AttributeError` 当作没有 `close`；其它异常 `Unraisable.report` 后当作
+    没有；调用 `close` 本身抛出的异常仍留给帧。
+  - 度量：`test_yield_from` 1 → **0 块**并转 **OK**；非 OK 141 → **140 套**
+    （OK 229→230、FAILED 137→136）；总失败块 1852 → **1851**（E 758→757）；
+    单套件残余簇 **108 块 / 18 套**。
+  - 顺带核对：`test_generators` 6 块、`test_coroutines` 18 块、`test_asyncgen` 5 块、
+    `test_exceptions` 16 块、`test_contextlib_async` OK、`test_generator_stop` OK
+    均与台账一致，无回归。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

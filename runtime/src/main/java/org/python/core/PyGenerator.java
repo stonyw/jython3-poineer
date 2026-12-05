@@ -612,8 +612,9 @@ public final class PyGenerator extends PyIterator {
      *
      * <p>A generator is closed through its own {@code close}, and any other delegate is asked for a
      * {@code close} attribute — one it may not have, which is not a complaint but the answer that nothing
-     * needs closing. What the call raises is kept rather than reported: it is the exception the delegating
-     * frame is entered with.
+     * needs closing. A read that raises has the same answer, and the error is reported as unraisable
+     * when it is not an {@code AttributeError}. What the call itself raises is kept rather than
+     * reported: it is the exception the delegating frame is entered with.
      */
     private static PyRaise closeDelegate(PyObject delegate) {
         try {
@@ -621,7 +622,19 @@ public final class PyGenerator extends PyIterator {
                 inner.close();
                 return null;
             }
-            PyObject method = Slots.findAttr(delegate, "close");
+            PyObject method;
+            try {
+                method = Slots.findAttr(delegate, "close");
+            } catch (PyRaise refused) {
+                // `gen_close_iter` reads `close` with `PyObject_GetAttr` and treats a failed read as
+                // "nothing to close": an `AttributeError` is cleared silently, and anything else the
+                // read raised — a broken `__getattr__` — goes to `sys.unraisablehook` and the close
+                // still carries on. Only the call itself raises into the frame.
+                if (!refused.value().matches(ExceptionTypes.ATTRIBUTE_ERROR)) {
+                    Unraisable.report(delegate, null, refused.value());
+                }
+                return null;
+            }
             if (method == null) {
                 return null;
             }
