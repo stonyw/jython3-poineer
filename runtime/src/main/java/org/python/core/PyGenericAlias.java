@@ -140,7 +140,7 @@ public final class PyGenericAlias extends PyObject {
         PyObject reduction() {
             PyObject iter = PyRuntime.builtins().get(PyStr.interned("iter"));
             return source == null
-                    ? PyTuple.of(iter, PyTuple.EMPTY)
+                    ? PyTuple.of(iter, PyTuple.of(PyTuple.EMPTY))
                     : PyTuple.of(iter, PyTuple.of(source));
         }
     }

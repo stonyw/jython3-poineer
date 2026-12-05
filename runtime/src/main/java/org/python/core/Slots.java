@@ -603,28 +603,106 @@ public final class Slots {
 
     private static final class Indexed extends PyIterator {
 
-        private final PyObject source;
+        private static final Members METHODS = Members.of(PyType.SEQ_ITERATOR)
+                .addNoArgument(
+                        "__iter__",
+                        "Implement iter(self).",
+                        self -> self.iterator())
+                .addNoArgument(
+                        "__next__",
+                        "Implement next(self).",
+                        self -> ((PyIterator) self).stepped())
+                .addNoArgument(
+                        "__length_hint__",
+                        "Private method returning an estimate of len(list(it)).",
+                        self -> ((Indexed) self).hint())
+                .addNoArgument(
+                        "__reduce__",
+                        "Return state information for pickling.",
+                        self -> ((Indexed) self).reduce())
+                .addOne(
+                        "__setstate__",
+                        "Set state information for unpickling.",
+                        (self, state) -> {
+                            ((Indexed) self).setState(state);
+                            return PyNone.INSTANCE;
+                        });
 
-        private int at;
+        /** Null once a step has run past the end, which is CPython's spent {@code it_seq}. */
+        private PyObject source;
+
+        private long at;
 
         Indexed(PyObject source) {
+            super(PyType.SEQ_ITERATOR);
             this.source = source;
         }
 
         @Override
+        public PyObject getAttr(String name) {
+            return Members.find(this, name);
+        }
+
+        @Override
         public PyObject nextOrNull() {
+            if (source == null) {
+                return null;
+            }
+            if (at == Long.MAX_VALUE) {
+                throw Slots.overflowError("iter index too large");
+            }
+            PyObject value;
             try {
-                return Slots.getItem(source, PyInt.of(at++));
+                value = Slots.getItem(source, PyInt.of(at));
             } catch (PyRaise past) {
                 // `PySeqIter_Next` clears both refusals: `IndexError` is the sequence running out, and
                 // `StopIteration` from a `__getitem__` is the older spelling of the same thing — which is
-                // what `test_enumerate`'s hand-written `A.__getitem__` writes.
+                // what `test_enumerate`'s hand-written `A.__getitem__` writes. Running out is a sink
+                // state: the source is dropped, so growing it later does not revive this iterator.
                 PyType kind = past.value().exceptionType();
                 if (!kind.matches(ExceptionTypes.INDEX_ERROR)
                         && !kind.matches(ExceptionTypes.STOP_ITERATION)) {
                     throw past;
                 }
+                source = null;
                 return null;
+            }
+            at++;
+            return value;
+        }
+
+        /**
+         * {@code iter_len}: the source's length minus the index, or {@code NotImplemented} when the
+         * source has no length at all. A spent iterator estimates nothing left.
+         */
+        private PyObject hint() {
+            if (source == null) {
+                return PyInt.of(0);
+            }
+            PyObject size = source.length();
+            if (size == DECLINED) {
+                return PyNotImplemented.INSTANCE;
+            }
+            long left = Numbers.size(size) - at;
+            return PyInt.of(left >= 0 ? left : 0);
+        }
+
+        /**
+         * {@code iter_reduce}: the builtin is fetched before the source is read, because looking it up
+         * may compare keys with an {@code __eq__} that exhausts this very iterator (issue #101765).
+         */
+        private PyObject reduce() {
+            PyObject builtin = PyRuntime.builtin("iter");
+            return source != null
+                    ? PyTuple.of(builtin, PyTuple.of(source), PyInt.of(at))
+                    : PyTuple.of(builtin, PyTuple.of(PyTuple.EMPTY));
+        }
+
+        /** {@code iter_setstate}: the index is read as a {@code Py_ssize_t} even when spent. */
+        private void setState(PyObject state) {
+            long index = Numbers.size(state);
+            if (source != null) {
+                at = index < 0 ? 0 : index;
             }
         }
     }

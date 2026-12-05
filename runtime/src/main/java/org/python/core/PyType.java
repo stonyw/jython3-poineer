@@ -621,6 +621,15 @@ public class PyType extends PyObject {
     public static final PyType MODULE = builtin("module");
     public static final PyType CELL = builtin("cell").documented(CELL_DOC);
     public static final PyType ITERATOR = builtin("iterator");
+
+    /**
+     * CPython's {@code PySeqIter_Type}: the old-protocol cursor, whose printed name is also
+     * {@code iterator} but whose methods are its own.
+     */
+    public static final PyType SEQ_ITERATOR = builtin("iterator");
+
+    /** CPython's {@code PyCallIter_Type}: what {@code iter(callable, sentinel)} builds. */
+    public static final PyType CALLABLE_ITERATOR = builtin("callable_iterator");
     /**
      * What {@code list[int]} is: the one value of a parameterized built-in type this runtime makes.
      *

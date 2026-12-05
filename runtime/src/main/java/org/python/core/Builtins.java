@@ -1021,16 +1021,50 @@ final class Builtins {
      */
     private static final class Repeated extends PyIterator {
 
-        private final PyObject callable;
-        private final PyObject sentinel;
+        private static final Members METHODS = Members.of(PyType.CALLABLE_ITERATOR)
+                .addNoArgument(
+                        "__iter__",
+                        "Implement iter(self).",
+                        self -> self.iterator())
+                .addNoArgument(
+                        "__next__",
+                        "Implement next(self).",
+                        self -> ((PyIterator) self).stepped())
+                .addNoArgument(
+                        "__reduce__",
+                        "Return state information for pickling.",
+                        self -> ((Repeated) self).reduce());
+
+        private PyObject callable;
+        private PyObject sentinel;
 
         Repeated(PyObject callable, PyObject sentinel) {
+            super(PyType.CALLABLE_ITERATOR);
             this.callable = callable;
             this.sentinel = sentinel;
         }
 
         @Override
+        public PyObject getAttr(String name) {
+            return Members.find(this, name);
+        }
+
+        /**
+         * {@code calliter_reduce}: the builtin is fetched before the pair is read, because looking it
+         * up may run a {@code __eq__} that exhausts this very iterator (issue #101765).
+         */
+        private PyObject reduce() {
+            PyObject builtin = PyRuntime.builtin("iter");
+            return callable != null
+                    ? PyTuple.of(builtin, PyTuple.of(callable, sentinel))
+                    : PyTuple.of(builtin, PyTuple.of(PyTuple.EMPTY));
+        }
+
+        @Override
         public PyObject nextOrNull() {
+            if (callable == null) {
+                return null;
+            }
             PyObject value;
             try {
                 value = Slots.call(callable, new PyObject[0], null);
@@ -1038,9 +1072,21 @@ final class Builtins {
                 if (!refusal.value().exceptionType().matches(ExceptionTypes.STOP_ITERATION)) {
                     throw refusal;
                 }
+                callable = null;
+                sentinel = null;
                 return null;
             }
-            return Slots.compareTrue(CompareOp.EQ, value, sentinel) ? null : value;
+            // A reentrant step may have exhausted this iterator while the callable ran; the reference
+            // notices by finding the sentinel gone and ends the outer step too (gh-101892).
+            if (sentinel == null) {
+                return null;
+            }
+            if (Slots.compareTrue(CompareOp.EQ, sentinel, value)) {
+                callable = null;
+                sentinel = null;
+                return null;
+            }
+            return value;
         }
     }
 

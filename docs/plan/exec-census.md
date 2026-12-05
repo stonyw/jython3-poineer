@@ -203,7 +203,7 @@
 | 162 | `test.test_io` | FAILED | 671 | 39 | 14 | 20 | 54.6 |
 | 163 | `test.test_ipaddress` | OK | 211 | 0 | 0 | 0 | 2.7 |
 | 164 | `test.test_isinstance` | FAILED | 23 | 0 | 12 | 4 | 1.8 |
-| 165 | `test.test_iter` | FAILED | 57 | 8 | 7 | 0 | 2.2 |
+| 165 | `test.test_iter` | FAILED | 57 | 4 | 0 | 0 | 2.2 |
 | 166 | `test.test_iterlen` | OK | 22 | 0 | 0 | 0 | 1.5 |
 | 167 | `test.test_itertools` | FAILED | 136 | 11 | 0 | 4 | 6.7 |
 | 168 | `test.test_json` | OK | 225 | 0 | 0 | 5 | 99.3 |

@@ -8644,3 +8644,22 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `test_pickle` 顺带 29 → 28 块，`test_pickletools` 保持 OK。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 77（迭代器的 pickle 协议与 sink state，2026-12-06）：
+  - `seqiter` 与 `callable_iterator` 各自有一个独立类型（打印名分别为 `iterator`、
+    `callable_iterator`），`collections.abc.Iterator` 的 `_check_methods` 因此在类型字典里
+    能读到 `__iter__`／`__next__`；此前把成员表挂在共享的 `PyType.ITERATOR` 上，令
+    `PyIterator$ListIterator` 等默认迭代器解析到 `__length_hint__` 并抛
+    `ClassCastException`（本片一并修掉 `test_types` 的该崩溃）。
+  - 按 CPython 3.14 实现：`__reduce__` 未耗尽给 `(iter, (source,), index)`、耗尽给
+    `(iter, ((),))`（空元组参数而非空参数）；`__setstate__` 先按 Py_ssize_t 读、再在未耗尽时
+    把负数夹到 0；`iternext` 在 `index == PY_SSIZE_T_MAX` 报
+    `OverflowError("iter index too large")`；耗尽后 `source` 置 null 成为 sink state。
+  - `callable_iterator` 在 StopIteration／命中 sentinel／内层已清空时把 callable 与 sentinel
+    置 null；可重入耗尽时内层先清空，外层据 sentinel 已空返回 NULL（gh-101892）。
+    `PyGenericAlias.Cursor.reduction()` 的耗尽分支同步改为 `(iter, ((),))`。
+  - 度量：`test_iter` 15 → **4 块**（F 8→4、E 7→0）。余下是 `test_exception_locations` 的
+    traceback 末行归因 2 块与 `test_free_after_iterating`／`test_ref_counting_behavior` 的
+    GC/引用计数硬墙 2 块。pickle 簇 94 → **83 块**，总失败块 2009 → **1998**
+    （F 1176→1172 / E 832→825）；非 OK 仍 149 套。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。
