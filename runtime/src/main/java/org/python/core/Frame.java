@@ -246,7 +246,11 @@ public final class Frame {
             return PyDict.empty();
         }
         if (locals != null) {
-            return locals;
+            // A class body's `locals()` is the object `__prepare__` returned, not the dictionary behind
+            // it: CPython hands `_EnumDict` itself to the body, and a program may call the mapping's own
+            // `update` (enum's collects members that way) or ask its type. The dictionary is the same
+            // storage either way.
+            return namespace != null ? namespace : locals;
         }
         PyDict names = PyDict.empty();
         PyTuple localsPlus = code.localNames();

@@ -576,9 +576,15 @@ public class PyStr extends PyObject {
                                     "__format__() argument must be str, not %s",
                                     Slots.argumentName(args[0]));
                         }
-                        return spec.value.isEmpty()
+                        if (!spec.value.isEmpty()) {
+                            return PyStr.of(Formats.apply(self, spec.value));
+                        }
+                        // An empty spec is `str(obj)`, not the text: `formatter_unicode.c` only writes an
+                        // exact string through, and sends a subclass to `format_obj`, which calls
+                        // `__str__`. A `StrEnum` subclass that overrides `__str__` is the case.
+                        return self.getType() == PyType.STR
                                 ? self
-                                : PyStr.of(Formats.apply(self, spec.value));
+                                : PyStr.of(SubclassValue.str(self, () -> text(self)));
                     })
             .add(
                     "__sizeof__",

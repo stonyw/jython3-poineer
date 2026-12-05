@@ -1915,6 +1915,9 @@ public class PyType extends PyObject {
 
     private String name;
 
+    /** {@link #name} as the one {@code __name__} string this type hands out. */
+    private PyStr nameObject;
+
     /**
      * {@code typing.Generic}: the base every generic class in the standard library is written on.
      *
@@ -2439,6 +2442,21 @@ public class PyType extends PyObject {
     }
 
     /**
+     * {@code __name__} as the object CPython's heap type stores in {@code ht_name}.
+     *
+     * <p>{@code type_name} hands the same string back on every read, so {@code C.__name__ is
+     * C.__name__} holds and code that matches a name by identity — {@code inspect.classify_class_attrs}
+     * does — finds {@code __name__} in the class it belongs to.
+     */
+    PyStr nameObject() {
+        PyStr held = nameObject;
+        if (held == null) {
+            held = nameObject = PyStr.of(name);
+        }
+        return held;
+    }
+
+    /**
      * The name a message about this type quotes: {@code sys.version_info}, {@code tuple}, {@code int},
      * {@code java.util.ArrayList}.
      *
@@ -2464,6 +2482,7 @@ public class PyType extends PyObject {
      */
     void setName(String name) {
         this.name = name;
+        this.nameObject = null;
         // CPython writes the new name into `tp_name` itself, so a renamed class is named by the new
         // string in every message as well as in `__name__`. Only a named sequence keeps the two apart,
         // and no sequence is a class Python wrote.
@@ -2630,7 +2649,8 @@ public class PyType extends PyObject {
             return PyMappingProxy.of(PyFormat.members());
         }
         return switch (attribute) {
-            case "__name__", "__qualname__" -> PyStr.of(name);
+            case "__name__" -> nameObject();
+            case "__qualname__" -> PyStr.of(name);
             case "__module__" -> PyStr.of(moduleName());
             case "__doc__" -> TypeDict.docOf(this);
             case "__base__" -> parent == null ? PyNone.INSTANCE : parent;

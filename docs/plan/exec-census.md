@@ -30,13 +30,15 @@
 > `test_binascii` 再次复跑，切片 84 后 `test_apple` 再次复跑，切片 85 后 `test_doctest`
 > 转 OK 并复跑 `test_compile`／`test_bdb`／`test_code`／`test_trace`／
 > `test_frame`／`test_sys_settrace`／`test_traceback`／`test_exceptions`／`test_dis`，
-> 表内为复跑值。
+> 切片 86 后 `test_enum` 转 OK 并复跑 `test_str`／`test_inspect`／`test_frame`／
+> `test_class`／`test_descr`／`test_types`／`test_annotationlib`／`test_dataclasses`／
+> `test_int`／`test_bool`／`test_format`，表内为复跑值。
 > 其余仍是本次普查基线。
 >
-> **370 套：OK 223 / FAILED 143 / timeout 1 / crash 3 / no-summary 0。**
+> **370 套：OK 224 / FAILED 142 / timeout 1 / crash 3 / no-summary 0。**
 > 导入级：ok 370 / err 63（err 为缺 C 模块、平台专属或模块自身 skip 条件，见
 > [regrtest-ledger.md](regrtest-ledger.md)，不构成执行级结论）。
-> 非 OK 的 147 套逐套归簇见 [failure-clusters.md](failure-clusters.md)，两份文件的合计一致。
+> 非 OK 的 146 套逐套归簇见 [failure-clusters.md](failure-clusters.md)，两份文件的合计一致。
 > 原始数据（构建产物，不入库）：`build/scratch/census/import.jsonl`、`exec_final.jsonl`（由 `exec.jsonl` + 复跑合并）、`logs/`。
 
 ## 1. 全量执行结果
@@ -143,7 +145,7 @@
 | 98 | `test.test_email` | FAILED | 1809 | 2 | 0 | 1 | 14.5 |
 | 99 | `test.test_embed` | OK | 84 | 0 | 0 | 84 | 1.7 |
 | 100 | `test.test_ensurepip` | OK | 32 | 0 | 0 | 0 | 2.3 |
-| 101 | `test.test_enum` | FAILED | 1081 | 5 | 4 | 4 | 7.9 |
+| 101 | `test.test_enum` | OK | 1083 | 0 | 0 | 4 | 7.9 |
 | 102 | `test.test_enumerate` | FAILED | 105 | 7 | 1 | 0 | 2.3 |
 | 103 | `test.test_eof` | OK | 6 | 0 | 0 | 0 | 13.4 |
 | 104 | `test.test_errno` | OK | 3 | 0 | 0 | 0 | 1.6 |
@@ -318,7 +320,7 @@
 | 273 | `test.test_ssl` | FAILED | 203 | 29 | 12 | 30 | 41.0 |
 | 274 | `test.test_stat` | OK | 22 | 0 | 0 | 2 | 2.2 |
 | 275 | `test.test_statistics` | OK | 400 | 0 | 0 | 0 | 234.9 |
-| 276 | `test.test_str` | FAILED | 139 | 7 | 2 | 7 | 20.6 |
+| 276 | `test.test_str` | FAILED | 139 | 7 | 1 | 7 | 20.6 |
 | 277 | `test.test_strftime` | OK | 4 | 0 | 0 | 0 | 2.9 |
 | 278 | `test.test_string` | FAILED | 55 | 0 | 2 | 0 | 3.7 |
 | 279 | `test.test_string_literals` | OK | 20 | 0 | 0 | 0 | 2.2 |

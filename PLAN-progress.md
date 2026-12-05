@@ -8804,3 +8804,26 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `test_exceptions` 16 块、`test_dis` 83F 均与台账一致，无回归。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 86（`IntFlag` 的容器协议、类体 `locals()` 与 `str.__format__` 子类，2026-12-06）：
+  - `PyIntSubclass` 补 `contains`／`iterator`：枚举的 `Flag.__contains__`／`__iter__` 是
+    写在 Python 类里的，之前 `x in flag` 与 `list(flag)` 落到 `int` 的槽上，报
+    “not a container or iterable”。现在先问类、再退回数值，与 `PyStrSubclass` 同一写法。
+  - `Frame.localValues()` 在类体帧里返回 `__prepare__` 交回的映射本身（`_EnumDict`），
+    而不是它背后的存储字典。参考把 `_EnumDict` 直接交给类体，`vars().update(...)`
+    因此走 `_EnumDict.update` 并登记成员；`type(vars())` 也随之为该映射类型。
+    `test_enum` 的 `test_dynamic_members_with_static_methods`、`test_ignore` 因此转 ok。
+  - `str.__format__` 的空 spec 按 `formatter_unicode.c` 的 `format_obj` 走：只有精确
+    `str` 直接交出文本，子类调用 `__str__`；`StrEnum` 子类改写的 `__str__` 因此对
+    `format()` 生效（`test_overridden_str`）。
+  - 堆类型的 `__name__` 现在像 `ht_name` 一样每次交出同一个 `str` 对象，
+    `inspect.classify_class_attrs` 才能按身份把 `__name__` 归到类自己
+    （`test_inspect_classify_class_attrs`）。
+  - 度量：`test_enum` 9 → **0 块**并转 **OK**（ran 1081→1083）；`test_str` 9 → **8 块**
+    （E 2→1）。非 OK 147 → **146 套**（OK 223→224、FAILED 143→142）；总失败块
+    1895 → **1885**（F 1113→1108 / E 781→776）；单套件残余簇 **139 块 / 23 套**，
+    `sys`/`platform` 簇 58 块。
+  - 顺带核对：`test_inspect` 32 块、`test_frame` 4 块、`test_class` 1 块、
+    `test_descr` 6 块、`test_types`／`test_annotationlib`／`test_int`／`test_bool`／
+    `test_format` 均 OK、`test_dataclasses` 9 块（既有硬墙），无回归。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

@@ -6429,7 +6429,7 @@ final class TypeDict {
 
     /** {@code type.__name__} and {@code type.__qualname__}, which this runtime keeps as one name. */
     private static PyObject nameOf(PyObject target) {
-        return PyStr.of(((PyType) target).name());
+        return ((PyType) target).nameObject();
     }
 
     /** {@code type.__bases__}: the tuple of the bases the type was declared over. */

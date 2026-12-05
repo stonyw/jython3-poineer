@@ -69,6 +69,20 @@ final class PyIntSubclass extends PyInt {
         return SubclassValue.isCallable(this);
     }
 
+    // --- container protocol --------------------------------------------------------------
+
+    @Override
+    public PyObject contains(PyObject item) {
+        PyObject answer = Specials.invoke(this, "__contains__", item);
+        return Slots.declined(answer) ? super.contains(item) : answer;
+    }
+
+    @Override
+    public PyObject iterator() {
+        PyObject answer = Specials.invoke(this, "__iter__");
+        return Slots.declined(answer) ? super.iterator() : answer;
+    }
+
     // --- display -------------------------------------------------------------------------
 
     @Override

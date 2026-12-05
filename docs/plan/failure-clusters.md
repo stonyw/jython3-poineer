@@ -2,8 +2,8 @@
 
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
-> 执行级 370 套：OK 223 / FAILED 143 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 147 套 = 下面 27 个簇之和；失败块合计 1895（timeout/crash 无块，计 0）。**
+> 执行级 370 套：OK 224 / FAILED 142 / timeout 1 / crash 3 / no-summary 0。
+> **非 OK 146 套 = 下面 27 个簇之和；失败块合计 1885（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
@@ -11,13 +11,13 @@
 | 排名 | 簇 | 套件数 | 失败块 | F | E | 主要状态 |
 |---|---|---|---|---|---|---|
 | 1 | CPython 私有/内部 API 与字节码内省 | 14 | 731 | 324 | 407 | FAILED×14 |
-| 2 | 单套件残余（彼此无共同机制） | 24 | 148 | 96 | 52 | FAILED×24 |
+| 2 | 单套件残余（彼此无共同机制） | 23 | 139 | 91 | 48 | FAILED×23 |
 | 3 | 引用计数/弱引用/确定性终结 | 10 | 167 | 104 | 63 | FAILED×10 |
 | 4 | async/await 语义 | 4 | 133 | 81 | 52 | FAILED×4 |
 | 5 | pickle 协议与宿主对象序列化 | 6 | 83 | 65 | 18 | FAILED×6 |
 | 6 | I/O 与 buffer 协议 | 5 | 59 | 45 | 14 | FAILED×5 |
 | 7 | socket/TLS/网络 | 4 | 63 | 36 | 27 | FAILED×4 |
-| 8 | `sys`/`platform` 与构建元数据 | 7 | 59 | 48 | 11 | FAILED×7 |
+| 8 | `sys`/`platform` 与构建元数据 | 7 | 58 | 48 | 10 | FAILED×7 |
 | 9 | 子进程与解释器 flag | 5 | 27 | 22 | 5 | FAILED×5 |
 | 10 | 行号/trace 事件/位置元数据 | 6 | 33 | 30 | 3 | FAILED×6 |
 | 11 | codec 注册表与编码表 | 3 | 46 | 32 | 14 | FAILED×3 |
@@ -37,7 +37,7 @@
 | 25 | XML 解析（pyexpat/minidom） | 2 | 16 | 13 | 3 | FAILED×2 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 3 | 3 | 0 | FAILED×1 |
-| | **合计** | **147** | **1895** | **1113** | **781** | |
+| | **合计** | **146** | **1885** | **1108** | **776** | |
 
 ## 2. 体量与选取
 
@@ -280,7 +280,7 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
 - `test.test_positional_only_arg` — FAILED，ran=28，F/E/S=1/0/0，块=1；主签名：`AssertionError: ('IS_OP', 1) not found in [('RESUME', 0), ('LOAD_FAST', 'format'), ('LOAD_SMALL_INT', 2), (...`
 - `test.test_traceback` — FAILED，ran=377，F/E/S=7/88/134，块=95；主签名：`ModuleNotFoundError: No module named '_testcapi'`（复测时 92→88 个 error 转 ok；余下主体是 `_testcapi` 缺失与 traceback 位置硬墙）
 
-### 单套件残余（彼此无共同机制）（24 套 / 148 块）
+### 单套件残余（彼此无共同机制）（23 套 / 139 块）
 
 每套一件的小故障，彼此没有共同机制；逐套原因见下面的签名。
 
@@ -289,7 +289,6 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
 - `test.test_call` — FAILED，ran=189，F/E/S=2/1/131，块=3；主签名：`TypeError: print() got an unexpected keyword argument 'foo'`（切片 83 前为 18 块：unexpected keyword 的近似名建议、`deque.index()` 的限定名、`product`/`min` 的 keyword 计数、模块不可调用的建议均已转 ok；余 2 块是 `str` 子类作关键字名时 `__eq__` 与内容匹配的分歧，属第 3.27 节具名偏差；1 error 是 `_testinternalcapi.get_stack_pointer` 的 JVM 栈硬墙）
 - `test.test_dataclasses` — FAILED，ran=280，F/E/S=9/0/1，块=9；主签名：`AssertionError: 0 != 1`（切片 83 前为 13 块：`TestDescriptors` 的 3 块与 `test_is_dataclass_genericalias` 的 1 块已转 ok —— 描述符检测改为按类型 MRO 中名字是否存在而非必须是 Python 函数，`Mock` 一类的可调用对象也能当 `__get__`/`__set__`；`GenericAlias` 子类实例补上 `__dict__`，dataclass 写字段不再失败。余下 9 块是 `TestSlots` 的弱引用/GC 面，属第 2 节硬墙）
 - `test.test_email` — FAILED，ran=1809，F/E/S=2/0/1，块=2；主签名：`UndecodableBytesDefect(...) is not an instance of email.errors.CharsetError`（切片 79 前为 28 块；`BaseThing(str)` 与 `Thing(BaseThing)` 这类二级不可变内建子类现在按 MRO 而非直接父类选择布局，24 个 `TestContentManager.set_content` error 转 ok。余下 2 块是 `test_invalid_character_in_charset` 与 `test_variable_tzname`，与本簇的序列化/布局面无共同机制）
-- `test.test_enum` — FAILED，ran=1081，F/E/S=5/4/4，块=9；主签名：`AssertionError: <NewStrEnum.first: 'first'> != 'FIRST'`
 - `test.test_exceptions` — FAILED，ran=113，F/E/S=15/1/13，块=16；主签名：`-  'AssertionError']`（切片 82 前为 29 块；`assert` 失败指令的位置改用测试表达式而非整条语句，traceback 因此能画出 `^^^^` 下划线，`AssertionErrorTests` 的 13 个 subtest 转 ok。余下是 SyntaxError 的 offset/file/encoding 面与 `test_unraisable`/`testExceptionCleanupState` 的 GC/清理面）
 - `test.test_funcattrs` — FAILED，ran=38，F/E/S=1/2/0，块=3；主签名：`TypeError: '<' not supported between instances of 'cell' and 'cell'`（切片 80 前为 16 块；函数的 `__name__`／`__qualname__`／`__type_params__`／`__code__`／`__dict__` 的校验、`__doc__` 删除、`__globals__`／`__closure__` 只读与 `__kwdefaults__` 消息均已按参考落地。余 3 块：`CellTest.test_comparison` 的 cell 比较、`test___builtins__` 的函数 builtins 映射、`test_invalid___code___assignment` 的 DeprecationWarning）
 - `test.test_functools` — FAILED，ran=325，F/E/S=10/2/5，块=12；主签名：`AssertionError: ... is an instance of <class 'collections.abc.Hashable'>`（切片 81 前为 19 块；`_functools.cmp_to_key` 已按参考加速器暴露为非描述符的内建函数，`mycmp=` 与 `key(obj=)` 两种拼写都接受，`K` 暴露 `.obj`，`TestCmpToKeyC` 的 7 个 error 转 ok。余下 12 块：`reduce(initial=)`、`cmp_to_key` 的 `__text_signature__` 与 `K` 的 `__hash__=None`、lru 的 weakref/驱动计数、singledispatch 的包装与引用环、`total_ordering` 作用于元类、`functools.__spec__` 懒导入）
@@ -363,7 +362,7 @@ TLS 的警告/异常类型、socket 的 pid/fd 行为、`os.geteuid` 等平台�
 - `test.test_socketserver` — FAILED，ran=27，F/E/S=0/2/7，块=2；主签名：`OSError: [Errno 47] Protocol family not supported`
 - `test.test_ssl` — FAILED，ran=203，F/E/S=29/12/30，块=41；主签名：`AssertionError: <Options.OP_NO_SSLv2: 0> != <Options.OP_LEGACY_SERVER_CONNECT: 4>`（切片 72 前为 58 块；余项是会话恢复、SNI 回调、逐消息 hook、证书库/AIA、版本与 options 常量）
 
-### `sys`/`platform` 与构建元数据（7 套 / 59 块）
+### `sys`/`platform` 与构建元数据（7 套 / 58 块）
 
 `sys`/`platform`/`sysconfig`/`site` 的构建元数据与 CPython 安装布局不同；`array`、`descr`、`str` 的 sizeof/描述符断言也随之偏移。
 
@@ -371,7 +370,7 @@ TLS 的警告/异常类型、socket 的 pid/fd 行为、`os.geteuid` 等平台�
 - `test.test_descr` — FAILED，ran=163，F/E/S=4/2/10，块=6；主签名：`TypeError: __dict__ must be set to a dictionary, not a 'X'`
 - `test.test_platform` — FAILED，ran=39，F/E/S=0/1/3，块=1；主签名：`AttributeError: module 'os' has no attribute 'fork'`
 - `test.test_site` — FAILED，ran=43，F/E/S=6/0/4，块=6；主签名：`AssertionError: 1 != 0 : User site still added to path with PYTHONNOUSERSITE`
-- `test.test_str` — FAILED，ran=139，F/E/S=7/2/7，块=9；主签名：`OverflowError: cannot fit 'int' into an index-sized integer`
+- `test.test_str` — FAILED，ran=139，F/E/S=7/1/7，块=8；主签名：`OverflowError: cannot fit 'int' into an index-sized integer`（切片 86 后 E 2→1）
 - `test.test_sys` — FAILED，ran=103，F/E/S=12/5/35，块=17；主签名：`---`（切片 78 前为 19 块；`PYTHONIOENCODING` 的空 `errors` 段不再把 locale 的 `surrogateescape` 改成 `strict`，`test_c_locale_surrogateescape`／`test_posix_locale_surrogateescape` 转 ok。余下 17 块均为已具名硬墙：`SizeofTest`×3 的 C 布局、`test_original_unraisablehook_err`×2／`test_is_finalizing` 的 GC/终结、`test_jit_is_active`／`test_debugmallocstats` 的 `_testcapi`、`test_current_frames`／`test_current_exceptions`／`test_setrecursionlimit_to_depth` 的 JVM 栈与递归计数、`test_stdlib_dir` 的安装布局，以及 `test_ioencoding` 的 cp424 codec 缺口）
 - `test.test_sysconfig` — FAILED，ran=39，F/E/S=5/1/6，块=6；主签名：`FileNotFoundError: [Errno 2] No such file or directory: '/Users/stony/qoder/jython3-poineer/embedding/build...`
 
