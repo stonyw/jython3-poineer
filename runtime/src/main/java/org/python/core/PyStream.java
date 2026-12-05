@@ -2220,6 +2220,14 @@ public final class PyStream extends PyIterator {
 
     @Override
     public String repr() {
+        // `_apple_support` writes `class SystemLog(TextIOWrapper)` with an `__repr__` of its own, and the
+        // reference's `slot_tp_repr` reaches it because the heap type's `tp_repr` looks the name up in the
+        // class before the value's own `textio_repr` runs. The value here is one Java object whatever the
+        // class, so the class has to be asked first.
+        return SubclassValue.repr(this, this::baseRepr);
+    }
+
+    private String baseRepr() {
         // `textio.c` opens its repr with `CHECK_INITIALIZED`, so a stream an `__init__` left half-built
         // refuses before it reads a name or an encoding.
         checkInitialized();

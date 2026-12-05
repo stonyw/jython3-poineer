@@ -740,3 +740,17 @@ M6-j 把 M2 的三条残差按「先补能直接观察到的面」收口，每�
 - **影响哪些用例**：`test_call.CFunctionCallsErrorMessages.test_varargs18_kw` 与
   `test_varargs19_kw`（2 块）。
 
+### 3.28 M6-r 切片 84：`str` 里相邻代理项与辅助平面字符同形（2026-12-06）
+
+- **参考怎么做**：CPython 的 `str` 以 UCS-2/UCS-4 保存码点，`"\ud800\udc00"` 是两个
+  独立的高/低代理项，彼此不合并；UTF-8 编码器逐个码点处理，`errors="replace"` 因此把
+  两个代理项各换成一个 `?`，得到 `b"??\n"`。`"\U00010000"` 则是一个码点，编码为
+  `b"\xf0\x90\x80\x80\n"`。
+- **我方为什么做不到**：Java `String` 是 UTF-16，`"\ud800\udc00"` 与 `"\U00010000"`
+  落到同一个 `char` 序列 `0xD800 0xDC00`，运行期没有“这是两个代理项”的标记；编码器
+  按合法代理对把它读成一个码点，于是 `test_non_ascii` 的最后一段写出
+  `\xf0\x90\x80\x80` 而不是 `??`。要区分二者需给每个 `str` 携带来源标记，牵动整个
+  文本表示，收益仅一条断言，暂不做。
+- **影响哪些用例**：`test_apple.TestAppleSystemLogOutput.test_non_ascii` 的最后一段
+  （1 块）。
+

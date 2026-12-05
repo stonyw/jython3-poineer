@@ -27,7 +27,7 @@
 > 静态类型协议、切片 73 后按 `unicodedata` 全属性面、切片 74 后按 `_collections._tuplegetter`、
 > 切片 75 后按 `FrameLocalsProxy` 映射面、切片 76 后按 PEP 688 `__buffer__` 与 BytesIO
 > 活导出再复跑，表内为复跑值；切片 83 后 `test_call`／`test_dataclasses`／
-> `test_binascii` 再次复跑，表内为复跑值。
+> `test_binascii` 再次复跑，切片 84 后 `test_apple` 再次复跑，表内为复跑值。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 222 / FAILED 144 / timeout 1 / crash 3 / no-summary 0。**
@@ -48,7 +48,7 @@
 | 6 | `test.test_abc` | OK | 76 | 0 | 0 | 0 | 2.6 |
 | 7 | `test.test_abstract_numbers` | OK | 7 | 0 | 0 | 0 | 2.3 |
 | 8 | `test.test_annotationlib` | OK | 118 | 0 | 0 | 0 | 4.6 |
-| 9 | `test.test_apple` | FAILED | 12 | 2 | 0 | 0 | 2.8 |
+| 9 | `test.test_apple` | FAILED | 12 | 1 | 0 | 0 | 2.8 |
 | 10 | `test.test_argparse` | FAILED | 1654 | 7 | 0 | 1 | 33.0 |
 | 11 | `test.test_array` | FAILED | 893 | 14 | 0 | 14 | 7.8 |
 | 12 | `test.test_ast` | FAILED | 217 | 1 | 0 | 4 | 73.5 |

@@ -8766,3 +8766,19 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     全是 `TestSlots` 的弱引用/GC 面（既有硬墙），本套件已无其他可修面。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 84（`TextIOWrapper` 子类的 `__repr__`，2026-12-06）：
+  - `PyStream.repr()` 原先直接跑 `textio_repr` 的 Java 体，堆类写在
+    `__repr__` 上的 Python 方法因此被忽略：`_apple_support.SystemLog(TextIOWrapper)`
+    的 `__repr__` 打印成 `<SystemLog encoding='UTF-8'>` 而不是
+    `<SystemLog (level 42)>`。参考里堆类型的 `tp_repr` 是 `slot_tp_repr`，先在 MRO
+    里找 `__repr__`，找不到才落到值的槽；本把 repr 体抽成 `baseRepr()`，入口改用
+    `SubclassValue.repr(this, this::baseRepr)`，与不可变内建子类同一套显示规则。
+  - 度量：`test_apple` 2 → **1 块**（F 2→1；`test_repr` 转 ok），单套件残余簇
+    152 → **151 块 / 25 套**，总失败块 1904 → **1903**（F 1120→1119）；非 OK 仍
+    148 套。
+  - 顺带核对：`test_io` 复跑 39F/14E 与台账一致（余量是析构/GC/`sys.getsizeof`
+    面），本改动未影响其他 `_io` 套件。
+  - 余下 1 块是 `"\ud800\udc00"` 与 `"\U00010000"` 在 UTF-16 中同形，已在
+    hard-walls §3.28 具名；本套件已无其他可修面。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。
