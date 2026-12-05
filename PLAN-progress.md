@@ -8693,3 +8693,19 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     OK，`test_functools`／`test_collections`／`test_dataclasses` 与台账一致。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 80（函数对象的属性协议，2026-12-06）：
+  - 按 `funcobject.c` 补齐 `PyFunction` 的 set/del 面：`__name__`／`__qualname__` 只接受
+    str（`__X__ must be set to a string object`）；`__type_params__` 只接受 tuple；
+    `__code__` 换入前比较自由变量数与闭包长度（`%s() requires a code object with %d free
+    vars, not %d`）；`__dict__` 可整体替换且只接受 dict，删除报 TypeError；
+    `__globals__`／`__closure__` 是只读成员；`__doc__` 可删除并在读回时得 None；
+    `__kwdefaults__` 用 `__kwdefaults__ must be set to a dict object`。
+  - 度量：`test_funcattrs` 16 → **3 块**（F 9→1、E 7→2；余下是 cell 比较、函数
+    `__builtins__` 映射、`__code__` 的 DeprecationWarning）。同批复测：`test_inspect`
+    38 → **32 块**、`test_traceback` 99 → **95 块**。单套件残余簇 208 → **195 块**，
+    私有/内部 API 簇 736 → **732 块**，inspect 簇 38 → **32 块**，总失败块 1970 → **1947**
+    （F 1169→1155 / E 800→791）；非 OK 仍 149 套。
+  - 顺带核对：`test_pickle` 28、`test_functools` 19、`test_exceptions` 29、`test_descr` 6
+    与台账一致，`test_copy`／`test_types` OK。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

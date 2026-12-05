@@ -254,6 +254,14 @@ public final class PyFunction extends PyObject implements Descriptors.Protocol {
         if (!(value instanceof PyCode replacement)) {
             throw Slots.typeError("__code__ must be set to a code object");
         }
+        // `func_set_code` binds the replacement's free variables to the closure the function
+        // already keeps, so the two counts have to agree before the swap.
+        int free = replacement.freeVars().size();
+        if (closure.length != free) {
+            throw Slots.valueError(
+                    "%s() requires a code object with %d free vars, not %d",
+                    name.str(), closure.length, free);
+        }
         code = replacement;
     }
 
@@ -663,11 +671,40 @@ public final class PyFunction extends PyObject implements Descriptors.Protocol {
     @Override
     public PyObject setAttr(String attribute, PyObject value) {
         switch (attribute) {
-            case "__name__" -> name = value;
-            case "__qualname__" -> qualName = value;
+            case "__name__" -> {
+                if (!(value instanceof PyStr)) {
+                    throw Slots.typeError("__name__ must be set to a string object");
+                }
+                name = value;
+            }
+            case "__qualname__" -> {
+                if (!(value instanceof PyStr)) {
+                    throw Slots.typeError("__qualname__ must be set to a string object");
+                }
+                qualName = value;
+            }
             case "__doc__" -> doc = value;
             case "__module__" -> module = value;
-            case "__type_params__" -> typeParams = value;
+            case "__type_params__" -> {
+                if (!(value instanceof PyTuple)) {
+                    throw Slots.typeError("__type_params__ must be set to a tuple");
+                }
+                typeParams = value;
+            }
+            // `__dict__` is the one member a function lets a program replace: the new dictionary
+            // becomes the store `f.x = 1` writes, so it has to be a real dict.
+            case "__dict__" -> {
+                if (!(value instanceof PyDict dict)) {
+                    throw Slots.typeError(
+                            "__dict__ must be set to a dictionary, not a '%s'",
+                            value.getType().filedName());
+                }
+                attributes = dict;
+            }
+            // CPython files these two as read-only members: a member descriptor with `Py_READONLY`
+            // refuses both a write and a delete in the same sentence.
+            case "__globals__", "__closure__" ->
+                    throw Slots.attributeError("readonly attribute");
             // PEP 649's annotate function is a slot, not a dictionary entry: `functools.wraps`
             // copies it by name and has to reach the field the read answers from. A new callable
             // invalidates the cached dictionary; clearing the name to None leaves the cache alone.
@@ -708,10 +745,14 @@ public final class PyFunction extends PyObject implements Descriptors.Protocol {
                 InternalCapiModule.rareFuncModification();
             }
             case "__kwdefaults__" -> {
+                // `func_set_kwdefaults` names the member in its refusal rather than the value's
+                // kind, which is why the message here differs from the DEFAULT_ARGS one above.
                 if (value == PyNone.INSTANCE) {
                     kwDefaults = null;
+                } else if (value instanceof PyDict dict) {
+                    kwDefaults = dict;
                 } else {
-                    kwDefaults = mapping(value, "kwdefaults");
+                    throw Slots.typeError("__kwdefaults__ must be set to a dict object");
                 }
                 InternalCapiModule.rareFuncModification();
             }
@@ -738,6 +779,24 @@ public final class PyFunction extends PyObject implements Descriptors.Protocol {
                 kwDefaults = null;
                 return PyNone.INSTANCE;
             }
+            // Deleting `__doc__` clears the slot and the read answers None afterwards; `__code__`,
+            // `__name__`, `__qualname__`, `__type_params__` and `__dict__` refuse the delete in the
+            // same words their setters use for the null.
+            case "__doc__" -> {
+                doc = PyNone.INSTANCE;
+                return PyNone.INSTANCE;
+            }
+            case "__name__" -> throw Slots.typeError("__name__ must be set to a string object");
+            case "__qualname__" ->
+                    throw Slots.typeError("__qualname__ must be set to a string object");
+            case "__code__" -> throw Slots.typeError("__code__ must be set to a code object");
+            case "__type_params__" ->
+                    throw Slots.typeError("__type_params__ must be set to a tuple");
+            case "__dict__" ->
+                    throw Slots.typeError(
+                            "__dict__ must be set to a dictionary, not a 'NoneType'");
+            case "__globals__", "__closure__" ->
+                    throw Slots.attributeError("readonly attribute");
             default -> {
                 return super.delAttr(attribute);
             }

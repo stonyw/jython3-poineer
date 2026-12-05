@@ -3,15 +3,15 @@
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
 > 执行级 370 套：OK 219 / FAILED 147 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 149 套 = 下面 27 个簇之和；失败块合计 1970（timeout/crash 无块，计 0）。**
+> **非 OK 149 套 = 下面 27 个簇之和；失败块合计 1947（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
 
 | 排名 | 簇 | 套件数 | 失败块 | F | E | 主要状态 |
 |---|---|---|---|---|---|---|
-| 1 | CPython 私有/内部 API 与字节码内省 | 14 | 736 | 325 | 411 | FAILED×14 |
-| 2 | 单套件残余（彼此无共同机制） | 26 | 208 | 143 | 65 | FAILED×26 |
+| 1 | CPython 私有/内部 API 与字节码内省 | 14 | 732 | 325 | 407 | FAILED×14 |
+| 2 | 单套件残余（彼此无共同机制） | 26 | 195 | 135 | 60 | FAILED×26 |
 | 3 | 引用计数/弱引用/确定性终结 | 10 | 168 | 105 | 63 | FAILED×10 |
 | 4 | async/await 语义 | 4 | 133 | 81 | 52 | FAILED×4 |
 | 5 | pickle 协议与宿主对象序列化 | 6 | 83 | 65 | 18 | FAILED×6 |
@@ -23,7 +23,7 @@
 | 11 | codec 注册表与编码表 | 3 | 46 | 32 | 14 | FAILED×3 |
 | 12 | 导入与字节码缓存 | 5 | 18 | 5 | 13 | FAILED×4, crash×1 |
 | 13 | POSIX/os 运行时 API 缺口 | 4 | 42 | 22 | 20 | FAILED×4 |
-| 14 | `inspect` 签名面 | 1 | 38 | 33 | 5 | FAILED×1 |
+| 14 | `inspect` 签名面 | 1 | 32 | 27 | 5 | FAILED×1 |
 | 15 | 编译期诊断、警告与语法面 | 3 | 36 | 34 | 2 | FAILED×3 |
 | 16 | 压缩/归档 | 5 | 34 | 17 | 17 | FAILED×5 |
 | 17 | `unicodedata` API 缺口 | 1 | 4 | 4 | 0 | FAILED×1 |
@@ -37,13 +37,13 @@
 | 25 | XML 解析（pyexpat/minidom） | 2 | 16 | 13 | 3 | FAILED×2 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 3 | 3 | 0 | FAILED×1 |
-| | **合计** | **149** | **1970** | **1169** | **800** | |
+| | **合计** | **149** | **1947** | **1155** | **791** | |
 
 ## 2. 体量与选取
 
 按当前表（已含切片 45–52 的复测），最大的簇仍是 **CPython 私有/内部 API 与字节码内省（736 块 / 14 套）**，但它几乎全部是
 `_testinternalcapi`/`_testcapi` 的 C 层结构探针，属于 [hard-walls-and-deviations.md](hard-walls-and-deviations.md)
-已声明的硬墙，不能在应用层“修好”。除无共同机制的 `单套件残余（彼此无共同机制）`（208 块）外，最大的机制簇是
+已声明的硬墙，不能在应用层“修好”。除无共同机制的 `单套件残余（彼此无共同机制）`（195 块）外，最大的机制簇是
 `引用计数/弱引用/确定性终结`（168 块 / 10 套），仍是引用计数时序的硬墙。
 
 本次普查时最大的非硬墙可修簇是 `信号自投递与中断`（243 块 / 3 套），切片 45 已落地：
@@ -240,13 +240,19 @@ socket/TLS 簇 80 → **63 块 / 4 套**；同片顺带挡掉了一处 JSSE 在�
 `str.encode` 一类的描述符可以正常绑定。`test_email` 的 24 个 `TestContentManager.set_content`
 error 转 ok，`test_email` 28 → **2 块**（单套件残余 234 → **208 块**）。
 
+切片 80 补齐函数的属性协议：`__name__`／`__qualname__` 只接受 str，`__type_params__` 只接受
+tuple，`__code__` 换入时校验自由变量数，`__dict__` 可整体替换且只接受 dict，`__globals__`／
+`__closure__` 为只读，`__doc__` 可删除，`__kwdefaults__` 用参考的消息。`test_funcattrs`
+16 → **3 块**；同一复测里 `test_inspect` 38 → **32 块**、`test_traceback` 99 → **95 块**，
+单套件残余 208 → **195 块**。
+
 按块数，下一个非硬墙候选是 `sys`/`platform` 与构建元数据（59 块 / 7 套，余下多为 C 布局/GC/JVM 栈硬墙），其次是
 `pickle 协议与宿主对象序列化`（83 块 / 6 套，其中 OrderedDict 的 C 链表/GC 面是硬墙）与
 `I/O 与 buffer 协议`（59 块 / 5 套）。
 
 ## 3. 逐簇清单
 
-### CPython 私有/内部 API 与字节码内省（14 套 / 736 块）
+### CPython 私有/内部 API 与字节码内省（14 套 / 732 块）
 
 `_testinternalcapi` 的代码对象/字节码探针缺席或被有意留空：`new_instruction_sequence`、`verify_stateless_code`、`get_code_var_counts`、`get_co_localskinds`、`SPECIALIZATION_COOLDOWN`，以及 `_testcapi`、`dis`、`opcache`、`monitoring` 依赖的 CPython C 层布局。Jython 没有对应的 C 结构，这是已声明的硬墙，本切片不动。
 
@@ -263,9 +269,9 @@ error 转 ok，`test_email` 28 → **2 块**（单套件残余 234 → **208 块
 - `test.test_opcache` — FAILED，ran=73，F/E/S=40/11/0，块=51；主签名：`AttributeError: module '_testinternalcapi' has no attribute 'SPECIALIZATION_COOLDOWN'. Did you mean: 'SPECI...`
 - `test.test_peepholer` — FAILED，ran=142，F/E/S=95/123/0，块=218；主签名：`AttributeError: module '_testinternalcapi' has no attribute 'new_instruction_sequence'`
 - `test.test_positional_only_arg` — FAILED，ran=28，F/E/S=1/0/0，块=1；主签名：`AssertionError: ('IS_OP', 1) not found in [('RESUME', 0), ('LOAD_FAST', 'format'), ('LOAD_SMALL_INT', 2), (...`
-- `test.test_traceback` — FAILED，ran=377，F/E/S=7/92/134，块=99；主签名：`ModuleNotFoundError: No module named '_testcapi'`
+- `test.test_traceback` — FAILED，ran=377，F/E/S=7/88/134，块=95；主签名：`ModuleNotFoundError: No module named '_testcapi'`（复测时 92→88 个 error 转 ok；余下主体是 `_testcapi` 缺失与 traceback 位置硬墙）
 
-### 单套件残余（彼此无共同机制）（26 套 / 208 块）
+### 单套件残余（彼此无共同机制）（26 套 / 195 块）
 
 每套一件的小故障，彼此没有共同机制；逐套原因见下面的签名。
 
@@ -278,7 +284,7 @@ error 转 ok，`test_email` 28 → **2 块**（单套件残余 234 → **208 块
 - `test.test_email` — FAILED，ran=1809，F/E/S=2/0/1，块=2；主签名：`UndecodableBytesDefect(...) is not an instance of email.errors.CharsetError`（切片 79 前为 28 块；`BaseThing(str)` 与 `Thing(BaseThing)` 这类二级不可变内建子类现在按 MRO 而非直接父类选择布局，24 个 `TestContentManager.set_content` error 转 ok。余下 2 块是 `test_invalid_character_in_charset` 与 `test_variable_tzname`，与本簇的序列化/布局面无共同机制）
 - `test.test_enum` — FAILED，ran=1081，F/E/S=5/4/4，块=9；主签名：`AssertionError: <NewStrEnum.first: 'first'> != 'FIRST'`
 - `test.test_exceptions` — FAILED，ran=113，F/E/S=28/1/13，块=29；主签名：`-  'AssertionError']`
-- `test.test_funcattrs` — FAILED，ran=38，F/E/S=9/7/0，块=16；主签名：`AttributeError: 'function' object has no attribute '__doc__'`
+- `test.test_funcattrs` — FAILED，ran=38，F/E/S=1/2/0，块=3；主签名：`TypeError: '<' not supported between instances of 'cell' and 'cell'`（切片 80 前为 16 块；函数的 `__name__`／`__qualname__`／`__type_params__`／`__code__`／`__dict__` 的校验、`__doc__` 删除、`__globals__`／`__closure__` 只读与 `__kwdefaults__` 消息均已按参考落地。余 3 块：`CellTest.test_comparison` 的 cell 比较、`test___builtins__` 的函数 builtins 映射、`test_invalid___code___assignment` 的 DeprecationWarning）
 - `test.test_functools` — FAILED，ran=325，F/E/S=10/9/5，块=19；主签名：`TypeError: cmp_to_key() takes 1 positional argument but 2 were given`
 - `test.test_generators` — FAILED，ran=59，F/E/S=4/2/1，块=6；主签名：`UnboundLocalError: cannot access local variable 'frame' where it is not associated with a value`
 - `test.test_genexps` — FAILED，ran=1，F/E/S=1/0/0，块=1；主签名：`Doctest: test.test_genexps.__test__.doctests`
@@ -410,11 +416,11 @@ frame locals 代理与行号/列号元数据仍有差异。切片 47 让 `pass` 
 - `test.test_posix` — FAILED，ran=180，F/E/S=19/0/130，块=19；主签名：`AssertionError: OSError not raised by open`
 - `test.test_select` — FAILED，ran=6，F/E/S=1/1/1，块=2；主签名：`AttributeError: module 'select' has no attribute 'poll'`
 
-### `inspect` 签名面（1 套 / 38 块）
+### `inspect` 签名面（1 套 / 32 块）
 
 `inspect.signature` 对非法签名的校验、闭包/builtins 展示差异。
 
-- `test.test_inspect` — FAILED，ran=363，F/E/S=33/5/8，块=38；主签名：`AssertionError: ValueError not raised by signature`
+- `test.test_inspect` — FAILED，ran=363，F/E/S=27/5/8，块=32；主签名：`AssertionError: ValueError not raised by signature`（复测时 33→27 个 failure 转 ok，余下是 signature 校验与位置参数面）
 
 ### 编译期诊断、警告与语法面（3 套 / 36 块）
 

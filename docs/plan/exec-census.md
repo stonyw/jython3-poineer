@@ -165,7 +165,7 @@
 | 124 | `test.test_frozen` | FAILED | 3 | 2 | 0 | 0 | 1.8 |
 | 125 | `test.test_fstring` | OK | 95 | 0 | 0 | 0 | 10.5 |
 | 126 | `test.test_ftplib` | OK | 96 | 0 | 0 | 1 | 5.6 |
-| 127 | `test.test_funcattrs` | FAILED | 38 | 9 | 7 | 0 | 1.9 |
+| 127 | `test.test_funcattrs` | FAILED | 38 | 1 | 2 | 0 | 1.9 |
 | 128 | `test.test_functools` | FAILED | 325 | 10 | 9 | 5 | 5.0 |
 | 129 | `test.test_future_stmt` | OK | 31 | 0 | 0 | 0 | 3.5 |
 | 130 | `test.test_gc` | FAILED | 59 | 33 | 7 | 7 | 14.8 |
@@ -196,7 +196,7 @@
 | 155 | `test.test_imaplib` | OK | 234 | 0 | 0 | 0 | 15.5 |
 | 156 | `test.test_importlib` | OK | 335 | 0 | 0 | 38 | 6.6 |
 | 157 | `test.test_index` | OK | 55 | 0 | 0 | 0 | 1.7 |
-| 158 | `test.test_inspect` | FAILED | 363 | 33 | 5 | 8 | 15.2 |
+| 158 | `test.test_inspect` | FAILED | 363 | 27 | 5 | 8 | 15.2 |
 | 159 | `test.test_int` | OK | 52 | 0 | 0 | 5 | 13.2 |
 | 160 | `test.test_int_literal` | OK | 6 | 0 | 0 | 0 | 1.5 |
 | 161 | `test.test_interpreters` | OK | 5 | 0 | 0 | 5 | 1.9 |
@@ -351,7 +351,7 @@
 | 310 | `test.test_tomllib` | OK | 18 | 0 | 0 | 0 | 2.1 |
 | 311 | `test.test_tools` | OK | 8 | 0 | 0 | 8 | 2.0 |
 | 312 | `test.test_trace` | FAILED | 27 | 4 | 6 | 0 | 33.1 |
-| 313 | `test.test_traceback` | FAILED | 377 | 7 | 92 | 134 | 95.6 |
+| 313 | `test.test_traceback` | FAILED | 377 | 7 | 88 | 134 | 95.6 |
 | 314 | `test.test_tstring` | OK | 17 | 0 | 0 | 0 | 5.2 |
 | 315 | `test.test_tty` | OK | 4 | 0 | 0 | 4 | 2.1 |
 | 316 | `test.test_tuple` | FAILED | 39 | 1 | 0 | 1 | 4.3 |
