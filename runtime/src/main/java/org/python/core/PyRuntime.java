@@ -126,13 +126,16 @@ public final class PyRuntime {
             boolean ignoreEnvironment,
             boolean utf8Mode,
             boolean warnDefaultEncoding,
+            int verbose,
+            int bytesWarning,
+            boolean safePath,
             List<String> origArgv) {
 
         /** What a launcher given no switches at all reports. */
         public static final CommandLine NONE =
                 new CommandLine(
                         List.of(), List.of(), false, false, false, false, false, 0, false, false,
-                        true, false, List.of("jy3"));
+                        true, false, 0, 0, false, List.of("jy3"));
     }
 
     private static CommandLine commandLine = CommandLine.NONE;
@@ -2296,15 +2299,15 @@ public final class PyRuntime {
             PyInt.of(commandLine.noUserSite() ? 1 : 0),
             PyInt.of(commandLine.noSite() ? 1 : 0),
             PyInt.of(commandLine.ignoreEnvironment() ? 1 : 0),
-            PyInt.of(0), // verbose
-            PyInt.of(0), // bytes_warning
+            PyInt.of(commandLine.verbose()),
+            PyInt.of(commandLine.bytesWarning()),
             PyInt.of(commandLine.quiet() ? 1 : 0),
             PyInt.of(PyHash.randomized() ? 1 : 0),
             PyInt.of(commandLine.isolated() ? 1 : 0),
             PyBool.of(commandLine.devMode()),
             PyInt.of(commandLine.utf8Mode() ? 1 : 0),
             PyInt.of(commandLine.warnDefaultEncoding() ? 1 : 0),
-            PyBool.of(commandLine.isolated()),
+            PyBool.of(commandLine.safePath()),
             PyInt.of(Numbers.maxStrDigits())
         };
         PyStructSeq value = PyStructSeq.of(PyType.SYS_FLAGS, names, items);
@@ -2609,9 +2612,6 @@ public final class PyRuntime {
         // `PLAN.md`. A program that guards a cache write with this flag therefore sees the branch the
         // reference sees, even though the write that branch authorises is not one this runtime makes.
         sys.set("dont_write_bytecode", PyBool.of(commandLine.dontWriteBytecode()));
-        // `importlib._bootstrap_external.cache_from_source` branches on this; with `None` there is no
-        // `-X pycache_prefix` redirect, so the cache sits in `__pycache__` beside its source.
-        sys.set("pycache_prefix", PyNone.INSTANCE);
         PyList warningOptions = PyList.empty();
         for (String option : commandLine.warnOptions()) {
             warningOptions.add(PyStr.of(option));
@@ -2620,10 +2620,25 @@ public final class PyRuntime {
         // Only the `-X` keys the launcher accepted appear here, with the value the reference gives a
         // key that stands alone. A refused key never reaches this far.
         PyDict xOptions = PyDict.empty();
+        String pycachePrefix = null;
         for (String option : commandLine.xOptions()) {
-            xOptions.put(PyStr.interned(option), PyBool.TRUE);
+            int equals = option.indexOf('=');
+            String key = equals < 0 ? option : option.substring(0, equals);
+            PyObject value =
+                    equals < 0
+                            ? PyBool.TRUE
+                            : PyStr.of(option.substring(equals + 1));
+            xOptions.put(PyStr.interned(key), value);
+            if (key.equals("pycache_prefix") && equals >= 0) {
+                pycachePrefix = option.substring(equals + 1);
+            }
         }
         sys.set("_xoptions", xOptions);
+        // `importlib._bootstrap_external.cache_from_source` reads this: `-X pycache_prefix` redirects
+        // the cache directory, and `None` leaves it in the `__pycache__` beside its source.
+        sys.set(
+                "pycache_prefix",
+                pycachePrefix == null ? PyNone.INSTANCE : PyStr.of(pycachePrefix));
         // `test_platform` reads this in `setUp` and restores it after every test; the reference's own
         // build reports its git identity here, and this runtime has no such build. The three items are
         // the names `platform` reads, and the empty branch and revision say the same thing an official

@@ -8249,3 +8249,21 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     exec-census 217 OK/149 FAILED/1 timeout/3 crash，failure-clusters 153 套恰好归 27 簇。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿（8m02s）。
+- M6-r 切片 49（launcher flag 面：重复计数、`-P` 与 `-X` 键值，2026-12-05）：
+  - `-v`/`-b`/`-O` 按重复次数累计并写入 `sys.flags.verbose`/`bytes_warning`/`optimize`；
+    `-b`/`-bb` 同时按参考把 `default::BytesWarning`/`error::BytesWarning` 放进
+    `sys.warnoptions`，`subprocess._args_from_interpreter_flags` 据此还原。
+  - `-P` 置 `sys.flags.safe_path`，并与 `-I` 一样不再把脚本目录/工作目录插入 `sys.path[0]`。
+  - `-X` 的已知键（`faulthandler`/`dev`/`warn_default_encoding`/`tracemalloc`/`importtime`/
+    `int_max_str_digits`/`cpu_count`/`lazy_imports`/`disable-remote-debug`/`no_debug_ranges`/
+    `showrefcount`/`pycache_prefix`）改为接受；`key=value` 的值写入 `sys._xoptions`，
+    `pycache_prefix` 同步写 `sys.pycache_prefix`。未知键仍按名拒绝。
+  - 度量：`test_support` 22 块 → **4 块**（`test_args_from_interpreter_flags` 的 17 个子测与
+    `test_optim_args_from_interpreter_flags` 全部通过）；`test_cmd_line` 48 → **41 块**
+    （`test_verbose`/`test_showrefcount`/`test_cpu_count_default`/`test_xdev`/
+    `test_warnings_filter_precedence` 通过）；`test_cmd_line_script` 19、`test_venv` 1、
+    `test_cprofile` 2、`test_sys` 19 不变。subprocess 簇 114 → **89 块 / 6 套**。
+  - 台账：非 OK 仍 153 套，总失败块 2303 → **2278**；exec-census 217 OK/149 FAILED/
+    1 timeout/3 crash，failure-clusters 153 套恰好归 27 簇。
+  - 门禁：`Jy3LauncherTest` 通过；`:runtime:test`、`:front-native314:test` 全绿；
+    `:embedding:test` 在 `HOME=/tmp/jy3-home` 下全绿（8m09s）。

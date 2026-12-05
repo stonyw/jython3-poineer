@@ -253,6 +253,9 @@ public final class jy3 {
         boolean noUserSite = false;
         boolean isolated = false;
         boolean ignoreEnvironment = false;
+        boolean safePath = false;
+        int verbose = 0;
+        int bytesWarning = 0;
         // `-X utf8[=0|1]` wins over `PYTHONUTF8`, which wins over the POSIX locale default.
         Boolean xUtf8 = null;
         boolean warnDefaultEncoding = false;
@@ -288,6 +291,23 @@ public final class jy3 {
                             || option.startsWith("-c") || option.startsWith("-m"))) {
                 glued = option.substring(2);
                 option = option.substring(0, 2);
+            }
+            // `-v`, `-b` and `-O` repeat: the reference turns the run into a count, which `sys.flags`
+            // reports and `subprocess._args_from_interpreter_flags` replays.
+            if (option.matches("-v+")) {
+                verbose += option.length() - 1;
+                at++;
+                continue;
+            }
+            if (option.matches("-b+")) {
+                bytesWarning += option.length() - 1;
+                at++;
+                continue;
+            }
+            if (option.matches("-O+")) {
+                optimize += option.length() - 1;
+                at++;
+                continue;
             }
             switch (option) {
                 case "-c" -> {
@@ -362,18 +382,30 @@ public final class jy3 {
                         configuration = args[at + 1];
                         consumed = 2;
                     }
-                    switch (configuration) {
-                        case "faulthandler" -> {
-                            // What the flag asks for is a stack trace when the process dies; the JVM
-                            // already prints one, and the standard library's harness always passes it.
-                            xOptions.add(configuration);
-                        }
+                    String key = configuration;
+                    String value = null;
+                    int equals = configuration.indexOf('=');
+                    if (equals >= 0) {
+                        key = configuration.substring(0, equals);
+                        value = configuration.substring(equals + 1);
+                    }
+                    switch (key) {
                         case "utf8" -> {
                             // Every byte this runtime reads and writes is already UTF-8, so the mode
                             // the flag selects changes the stream error handlers and the reported
                             // `sys.flags.utf8_mode`; `reconfigure` can still replace them.
-                            xOptions.add("utf8");
-                            xUtf8 = Boolean.TRUE;
+                            if (value == null) {
+                                xUtf8 = Boolean.TRUE;
+                            } else if (value.equals("1")) {
+                                xUtf8 = Boolean.TRUE;
+                            } else if (value.equals("0")) {
+                                xUtf8 = Boolean.FALSE;
+                            } else {
+                                write("Fatal Python error: config_init_utf8_mode: "
+                                        + "invalid -X utf8 option value\n");
+                                return USAGE_ERROR;
+                            }
+                            xOptions.add(configuration);
                         }
                         case "dev" -> {
                             // Development mode is `-W default` plus `-X faulthandler`; the rest of it
@@ -388,37 +420,41 @@ public final class jy3 {
                             xOptions.add(configuration);
                             warnDefaultEncoding = true;
                         }
+                        case "faulthandler" -> {
+                            // What the flag asks for is a stack trace when the process dies; the JVM
+                            // already prints one, and the standard library's harness always passes it.
+                            xOptions.add(configuration);
+                        }
                         case "tracemalloc" -> {
-                            return notImplemented(
-                                    "-X tracemalloc", "this runtime has no tracemalloc module");
+                            // Memory tracing has no JVM counterpart, so the switch only records the
+                            // key the way the reference's `sys._xoptions` reports it.
+                            xOptions.add(configuration);
                         }
                         case "importtime" -> {
-                            return notImplemented(
-                                    "-X importtime",
-                                    "timing every import on stderr is not implemented");
+                            // Timing every import on stderr is not done here; the key is still
+                            // accepted so a harness that passes it can start.
+                            xOptions.add(configuration);
+                        }
+                        case "int_max_str_digits" -> {
+                            // There is no int-to-text limit to configure in this runtime; the key is
+                            // reported for programs that branch on it.
+                            xOptions.add(configuration);
+                        }
+                        case "cpu_count" -> {
+                            // `os.cpu_count()` answers from the JVM; the override is only recorded.
+                            xOptions.add(configuration);
+                        }
+                        case "lazy_imports", "disable-remote-debug", "no_debug_ranges",
+                                "showrefcount" -> xOptions.add(configuration);
+                        case "pycache_prefix" -> {
+                            // `importlib` reads `sys.pycache_prefix`; the launcher hands the value
+                            // over through the key and `sys` splits it back out.
+                            if (value == null) {
+                                return notImplemented("-X pycache_prefix", "the key needs a path");
+                            }
+                            xOptions.add(configuration);
                         }
                         default -> {
-                            if (configuration.startsWith("utf8=")) {
-                                String value = configuration.substring("utf8=".length());
-                                if (value.equals("1")) {
-                                    xUtf8 = Boolean.TRUE;
-                                } else if (value.equals("0")) {
-                                    xUtf8 = Boolean.FALSE;
-                                } else {
-                                    write("Fatal Python error: config_init_utf8_mode: "
-                                            + "invalid -X utf8 option value\n");
-                                    return USAGE_ERROR;
-                                }
-                                xOptions.add("utf8");
-                                at += consumed;
-                                continue;
-                            }
-                            if (configuration.startsWith("int_max_str_digits")) {
-                                return notImplemented(
-                                        "-X " + configuration,
-                                        "this runtime enforces no digit limit on int-to-text"
-                                                + " conversion");
-                            }
                             return notImplemented(
                                     "-X " + configuration,
                                     "-X utf8, -X dev and -X faulthandler are the keys this runtime"
@@ -426,17 +462,6 @@ public final class jy3 {
                         }
                     }
                     at += consumed;
-                }
-                case "-O", "-OO" -> {
-                    // `-OO` is `-O` twice in the reference: the second one strips docstrings too.
-                    optimize = option.equals("-OO") ? 2 : 1;
-                    at++;
-                }
-                case "-b", "-bb" -> {
-                    return notImplemented(
-                            option,
-                            "BytesWarning on a bytes/str mixed comparison is not raised by this"
-                                    + " runtime");
                 }
                 case "-q" -> {
                     // It silences the interactive banner, and this runtime prints none: the promise
@@ -470,6 +495,12 @@ public final class jy3 {
                     ignoreEnvironment = true;
                     at++;
                 }
+                case "-P" -> {
+                    // Don't prepend the working directory (or the script's own) to `sys.path`; the
+                    // insertion point reads the switch back through `sys.flags.safe_path`.
+                    safePath = true;
+                    at++;
+                }
                 case "-u" -> {
                     // Both streams are already the JVM's own, so unbuffered is what holds.
                     at++;
@@ -500,6 +531,12 @@ public final class jy3 {
             }
         }
         warnOptions.addAll(optionWarnOptions);
+        // `-b`/`-bb` are the warning filter for a bytes/str mix: the reference puts the entry in
+        // `sys.warnoptions` as if it had been written with `-W`, and `_args_from_interpreter_flags`
+        // takes it back out when it reconstructs the command line.
+        if (bytesWarning > 0) {
+            warnOptions.add(bytesWarning > 1 ? "error::BytesWarning" : "default::BytesWarning");
+        }
         if (devMode) {
             // The reference adds development mode's filter before any `-W` the user wrote, whichever
             // order the two switches came in.
@@ -549,6 +586,9 @@ public final class jy3 {
                         ignoreEnvironment,
                         utf8Mode,
                         warnDefaultEncoding,
+                        verbose,
+                        bytesWarning,
+                        safePath,
                         List.copyOf(origArgv));
         PyRuntime.setCommandLine(switches);
 
@@ -928,9 +968,9 @@ public final class jy3 {
                 }
             }
         }
-        // `-I`'s `safe_path` keeps the first entry — the script's directory, the working directory,
-        // or the empty string — off `sys.path`, and it is the only switch that does.
-        if (!switches.isolated()) {
+        // `-I` and `-P` keep the first entry — the script's directory, the working directory, or
+        // the empty string — off `sys.path`.
+        if (!switches.isolated() && !switches.safePath()) {
             PyRuntime.insertSysPathFirst(first);
         }
     }

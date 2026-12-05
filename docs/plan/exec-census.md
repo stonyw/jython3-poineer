@@ -12,8 +12,9 @@
 > 切片 45 后，`test_unittest`/`test_threadsignals`/`test_signal` 用安装后的运行时
 > 复跑，表内为复跑值；切片 46 后 `test_c_locale_coercion` 同样复跑（52 块→OK）。
 > 切片 47 后 `test_sys_settrace`/`test_compile`/`test_dis`/`test_exceptions`，切片 48 后
-> `test_asyncgen`/`test_asyncio`/`test_coroutines`/`test_contextlib_async`/`test_builtin`
-> 再次复跑，表内为复跑值。其余仍是本次普查基线。
+> `test_asyncgen`/`test_asyncio`/`test_coroutines`/`test_contextlib_async`/`test_builtin`，
+> 切片 49 后 `test_support`/`test_cmd_line`/`test_cmd_line_script`/`test_venv`/
+> `test_cprofile`/`test_sys` 再次复跑，表内为复跑值。其余仍是本次普查基线。
 >
 > **370 套：OK 217 / FAILED 149 / timeout 1 / crash 3 / no-summary 0。**
 > 导入级：ok 370 / err 63（err 为缺 C 模块、平台专属或模块自身 skip 条件，见
@@ -65,8 +66,8 @@
 | 38 | `test.test_class` | FAILED | 42 | 1 | 0 | 3 | 2.1 |
 | 39 | `test.test_cmath` | OK | 33 | 0 | 0 | 1 | 2.5 |
 | 40 | `test.test_cmd` | OK | 5 | 0 | 0 | 1 | 4.4 |
-| 41 | `test.test_cmd_line` | FAILED | 79 | 43 | 5 | 11 | 104.9 |
-| 42 | `test.test_cmd_line_script` | FAILED | 49 | 19 | 0 | 0 | 74.1 |
+| 41 | `test.test_cmd_line` | FAILED | 79 | 36 | 5 | 12 | 78.1 |
+| 42 | `test.test_cmd_line_script` | FAILED | 49 | 19 | 0 | 0 | 52.9 |
 | 43 | `test.test_code` | FAILED | 37 | 9 | 142 | 5 | 6.3 |
 | 44 | `test.test_code_module` | OK | 18 | 0 | 0 | 0 | 2.8 |
 | 45 | `test.test_codeccallbacks` | FAILED | 44 | 5 | 6 | 0 | 2.2 |
@@ -99,7 +100,7 @@
 | 72 | `test.test_copy` | OK | 81 | 0 | 0 | 5 | 4.3 |
 | 73 | `test.test_copyreg` | OK | 6 | 0 | 0 | 0 | 4.0 |
 | 74 | `test.test_coroutines` | FAILED | 100 | 8 | 10 | 3 | 5.6 |
-| 75 | `test.test_cprofile` | FAILED | 27 | 2 | 0 | 0 | 21.7 |
+| 75 | `test.test_cprofile` | FAILED | 27 | 2 | 0 | 0 | 15.6 |
 | 76 | `test.test_csv` | OK | 134 | 0 | 0 | 4 | 6.2 |
 | 77 | `test.test_dataclasses` | FAILED | 280 | 12 | 1 | 1 | 4.1 |
 | 78 | `test.test_datetime` | FAILED | 3614 | 17 | 0 | 54 | 783.1 |
@@ -312,10 +313,10 @@
 | 285 | `test.test_subclassinit` | OK | 17 | 0 | 0 | 0 | 1.7 |
 | 286 | `test.test_sundry` | OK | 1 | 0 | 0 | 0 | 2.2 |
 | 287 | `test.test_super` | FAILED | 40 | 1 | 2 | 0 | 2.7 |
-| 288 | `test.test_support` | FAILED | 72 | 22 | 0 | 4 | 89.3 |
+| 288 | `test.test_support` | FAILED | 72 | 4 | 0 | 4 | 79.6 |
 | 289 | `test.test_symtable` | OK | 36 | 0 | 0 | 0 | 2.6 |
 | 290 | `test.test_syntax` | FAILED | 48 | 1 | 0 | 0 | 4.7 |
-| 291 | `test.test_sys` | FAILED | 103 | 14 | 5 | 35 | 37.0 |
+| 291 | `test.test_sys` | FAILED | 103 | 14 | 5 | 35 | 30.7 |
 | 292 | `test.test_sys_setprofile` | FAILED | 29 | 2 | 0 | 0 | 2.2 |
 | 293 | `test.test_sys_settrace` | FAILED | 448 | 6 | 0 | 10 | 5.1 |
 | 294 | `test.test_sysconfig` | FAILED | 39 | 5 | 1 | 6 | 12.2 |
@@ -372,7 +373,7 @@
 | 345 | `test.test_utf8_mode` | OK | 12 | 0 | 0 | 1 | 31.5 |
 | 346 | `test.test_utf8source` | OK | 3 | 0 | 0 | 0 | 1.6 |
 | 347 | `test.test_uuid` | OK | 120 | 0 | 0 | 18 | 5.3 |
-| 348 | `test.test_venv` | FAILED | 42 | 0 | 1 | 10 | 38.3 |
+| 348 | `test.test_venv` | FAILED | 42 | 0 | 1 | 10 | 29.7 |
 | 349 | `test.test_warnings` | FAILED | 201 | 3 | 0 | 8 | 27.7 |
 | 350 | `test.test_wave` | OK | 113 | 0 | 0 | 0 | 2.2 |
 | 351 | `test.test_weakref` | FAILED | 139 | 24 | 13 | 2 | 36.7 |
@@ -409,12 +410,12 @@
 | `test.test_tarfile` | FAILED | 191.2 |
 | `test.test_ntpath` | FAILED | 165.5 |
 | `test.test_pdb` | crash | 117.4 |
-| `test.test_cmd_line` | FAILED | 104.9 |
 | `test.test_json` | OK | 99.3 |
 | `test.test_traceback` | FAILED | 95.6 |
 | `test.test_tokenize` | OK | 91.1 |
 | `test.test_posixpath` | OK | 90.9 |
-| `test.test_support` | FAILED | 89.3 |
+| `test.test_pickle` | FAILED | 85.7 |
+| `test.test_support` | FAILED | 79.6 |
 
 ## 3. 非 OK 归因
 

@@ -1556,19 +1556,36 @@ class Jy3LauncherTest {
      */
     @Test
     void switchesAreEitherHonouredOrRefusedByName() throws Exception {
-        for (String refused : List.of("-b", "-bb")) {
-            Result result = jy3(List.of(refused, "-c", "print('ran')"));
+        for (String option : List.of("-b", "-bb")) {
+            Result result =
+                    jy3(List.of(
+                            option, "-c",
+                            "import sys; print(sys.flags.bytes_warning, sys.warnoptions)"));
 
-            assertThat(result.exit()).as(refused).isEqualTo(3);
-            assertThat(result.out()).as(refused).isEmpty();
-            assertThat(result.err()).as(refused).contains(refused + " is not implemented yet");
+            assertThat(result.exit()).as(option).isZero();
+            assertThat(result.out())
+                    .as(option)
+                    .isEqualTo(option.equals("-bb")
+                            ? "2 ['error::BytesWarning']\n"
+                            : "1 ['default::BytesWarning']\n");
         }
-        for (String key : List.of("tracemalloc", "importtime", "int_max_str_digits=100", "bogus")) {
-            Result result = jy3(List.of("-X", key, "-c", "print('ran')"));
+        for (String key : List.of("tracemalloc", "importtime")) {
+            Result result = jy3(List.of("-X", key, "-c", "import sys; print(sys._xoptions)"));
 
-            assertThat(result.exit()).as(key).isEqualTo(3);
-            assertThat(result.err()).as(key).contains("-X " + key + " is not implemented yet");
+            assertThat(result.exit()).as(key).isZero();
+            assertThat(result.out()).as(key).isEqualTo("{'" + key + "': True}\n");
         }
+
+        Result digits =
+                jy3(List.of(
+                        "-X", "int_max_str_digits=100",
+                        "-c", "import sys; print(sys._xoptions)"));
+        assertThat(digits.exit()).isZero();
+        assertThat(digits.out()).isEqualTo("{'int_max_str_digits': '100'}\n");
+
+        Result refused = jy3(List.of("-X", "bogus", "-c", "print('ran')"));
+        assertThat(refused.exit()).isEqualTo(3);
+        assertThat(refused.err()).contains("-X bogus is not implemented yet");
 
         Result accepted =
                 jy3(
@@ -1582,6 +1599,16 @@ class Jy3LauncherTest {
         // `-E` really is applied now that the standard library travels with the distribution:
         // `ignore_environment` reports it, while `isolated` stays off until `-I` asks for it.
         assertThat(accepted.out()).isEqualTo("1 1 1 1 1 0\n");
+
+        Result repeated =
+                jy3(
+                        List.of(
+                                "-vvv", "-b", "-P", "-OOOO", "-c",
+                                "import sys; f = sys.flags;"
+                                        + " print(f.verbose, f.bytes_warning, f.safe_path,"
+                                        + " f.optimize)"));
+        assertThat(repeated.exit()).isZero();
+        assertThat(repeated.out()).isEqualTo("3 1 True 4\n");
 
         for (String option : List.of("-O", "-OO")) {
             Result result =
