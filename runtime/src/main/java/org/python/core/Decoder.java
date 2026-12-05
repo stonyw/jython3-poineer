@@ -120,7 +120,7 @@ final class Decoder {
      * which is how {@code idna} and the other pure-Python codecs reach {@code bytes.decode}. The decoder
      * answers a string or {@code (str, length)}, and both are accepted as the reference accepts them.
      */
-    private static String registered(
+    static String registered(
             PyObject info, byte[] data, String encoding, String errors) {
         PyObject answer;
         try {

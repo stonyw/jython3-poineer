@@ -8485,3 +8485,18 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     I/O 与 buffer 协议簇 82 → **80 块 / 5 套**。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 67（`TextIOWrapper` 的注册 codec，2026-12-05）：
+  - 构造时按参考的 `_PyCodec_LookupTextEncoding` 接受注册表里 `_is_text_encoding` 为真的
+    名字，并把查到的 `CodecInfo` 留在流上；读写循环调用该值的 `encode`/`decode`，不再
+    每次重新检查标志，因此“构造后把标志改回 False”不会让流失效。`tell` 的逐字宽度也走
+    同一编码器。
+  - 度量：`test_io` 58 → **53 块**（ran=671，F/E/S=39/14/20）；转 ok 的是
+    `test_illegal_encoder`、`test_illegal_decoder`、`test_multibyte_seek_and_tell`
+    （euc_jp）、`test_seek_with_encoder_state`（euc_jis_2004）与
+    `test_reentrant_seek_during_tell`。
+  - 残余 `test_seek_and_tell` 需要参考的增量解码器与快照回放，已具名到
+    `hard-walls-and-deviations.md` §3.22；同处修正 `-X utf8` 已实现的过期说法。
+  - 台账：非 OK 仍 152 套（OK 218 / FAILED 148），总失败块 2130 → **2125**；
+    I/O 与 buffer 协议簇 80 → **75 块 / 5 套**。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

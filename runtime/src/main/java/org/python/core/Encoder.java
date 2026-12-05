@@ -1073,7 +1073,7 @@ final class Encoder {
      * which is how {@code idna} and the other pure-Python codecs reach {@code str.encode}. The encoder
      * answers bytes or {@code (bytes, length)}, and both are accepted as the reference accepts them.
      */
-    private static PyBytes registered(
+    static PyBytes registered(
             PyObject info, String text, String encoding, String errors) {
         PyObject answer;
         try {

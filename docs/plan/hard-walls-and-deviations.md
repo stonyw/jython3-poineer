@@ -448,7 +448,8 @@ JDK 21 首次加载的原生访问提示，以及与 CPython `sqlite3` 的差异
 - **审计事件源**：`PyRuntime.raiseAuditEvent` 从 `builtins.open`（`rawmode` 按 `_io.open` 归一，
   `'rb'`→`'r'`）、`_io.FileIO`（调用方原文）、`os.open`（`(path, None, flags)`）与 `importModule`
   （`(name, None, sys.path, sys.meta_path, sys.path_hooks)`）抛出；钩子抛异常即拒绝操作。
-  仍有两条具名：`test_audit` 的子进程一律带 `-X utf8`（本运行时未实现该开关），以及
+  仍有两条具名：`test_audit` 的子进程一律带 `-X utf8`（该开关已实现并由启动配置接受，
+  余项是各事件源自身的缺口），以及
   `SSLContext.load_dh_params` 由 `SslModule` 直接读文件、不经 Python 文件层，因此不抛 `open`——
   两者分别是 `-X` 与既有 `_ssl` 的缺口，不是事件机制本身。`chmod` 的 `follow_symlinks=False` 仍按
   `NotImplementedError` 明确拒绝（`Files.setPosixFilePermissions` 只能跟随链接）。
@@ -638,3 +639,20 @@ M6-j 把 M2 的三条残差按「先补能直接观察到的面」收口，每�
 
 
 
+### 3.22 M6-r 切片 67：`TextIOWrapper` 的注册 codec 只走一次性 `encode`/`decode`（2026-12-05）
+
+`test_io` 中 `TextIOWrapper` 的注册 codec 用例，除 `test_seek_and_tell` 外已全部转 ok：
+构造时按 `_is_text_encoding` 接受注册名并留住 `CodecInfo`，读写循环调用该值的
+`encode`/`decode`，`tell` 的宽度也由同一编码器逐字作答。
+
+- **参考怎么做**：`_io` 在构造时用 `incrementalencoder`/`incrementaldecoder` 建出增量编解码器，
+  逐块喂给它们；`tell` 保存解码器快照（`getstate()`）与本次输入字节，回放快照来定位字符边界，
+  因此只提供 `incrementaldecoder`（`decode=None`）的有状态 codec 也能工作。
+- **我方为什么做不到**：本运行时的文本层按块调用 `CodecInfo.decode`/`encode`，没有增量对象，
+  也不保存解码器状态；`tell` 以逐字符重新编码量宽度，无法表达有状态解码器“一个输出字符消耗
+  零个或多个输入字节”的映射。
+- **影响哪些用例**：`test_io.CTextIOWrapperTest.test_seek_and_tell`（`test_decoder` 的
+  `CodecInfo.decode` 为 `None`，只有 `StatefulIncrementalDecoder`）。纯 Python 的
+  `PyTextIOWrapperTest` 走 `_pyio`，不受此限。其余注册 codec 用例（`test_illegal_encoder`/
+  `test_illegal_decoder`、`test_multibyte_seek_and_tell`、`test_seek_with_encoder_state`、
+  `test_reentrant_seek_during_tell`）已按一次性路径通过。

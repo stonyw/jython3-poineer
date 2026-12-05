@@ -175,6 +175,15 @@ public final class PyStream extends PyIterator {
     private String codec = "utf_8";
 
     /**
+     * The registry's {@code CodecInfo} when {@link #codec} is a name outside the seventeen built in.
+     *
+     * <p>{@code _io} keeps the codec info from the constructor and uses the incremental codec objects
+     * built from it, so a later change to the codec's {@code _is_text_encoding} flag cannot make the
+     * stream stop encoding. The read and write loops ask this value's own {@code decode}/{@code encode}.
+     */
+    private PyObject codecInfo;
+
+    /**
      * Whether the decoder has yet to see its first octet, which is when the BOM of {@code utf-8-sig} and of
      * {@code utf-16} is looked for — once, not on every chunk.
      */
@@ -475,8 +484,9 @@ public final class PyStream extends PyIterator {
      * {@code _PyCodec_LookupTextEncoding}: a name this runtime writes itself, or a registry name that is
      * explicitly not a text codec — which is refused in the registry's own sentence about arbitrary codecs.
      */
-    private static String codecOrRefuse(String encoding) {
+    private String codecOrRefuse(String encoding) {
         try {
+            codecInfo = null;
             return Encoder.codec(encoding);
         } catch (PyRaise unknown) {
             PyObject info;
@@ -497,8 +507,26 @@ public final class PyStream extends PyIterator {
                                         + "use codecs.encode() to handle arbitrary codecs")
                                 .formatted(encoding));
             }
-            throw unknown;
+            // A registry name marked as a text encoding is accepted under its own spelling, exactly as
+            // `_PyCodec_LookupTextEncoding` returns the codec info; the read and write loops hand this
+            // value back to the registry's own `decode`/`encode`.
+            codecInfo = info;
+            return encoding;
         }
+    }
+
+    /** The octets this stream's codec writes for a run of text: the built-in table or the registry. */
+    private PyBytes encodeText(String text) {
+        return codecInfo != null
+                ? Encoder.registered(codecInfo, text, encoding, errors)
+                : Encoder.encode(text, encoderName(), errors);
+    }
+
+    /** The text this stream's decoder answers for a chunk: the built-in table or the registry. */
+    private String decodeBytes(byte[] input, String name) {
+        return codecInfo != null
+                ? Decoder.registered(codecInfo, input, encoding, errors)
+                : Decoder.decode(input, name, errors);
     }
 
     /** The writing stream's opening path: the encoder's octets straight into the descriptor. */
@@ -510,7 +538,7 @@ public final class PyStream extends PyIterator {
             // them off the start exactly as a non-empty one does.
             return;
         }
-        byte[] octets = Encoder.encode(text, encoderName(), errors).getValue();
+        byte[] octets = encodeText(text).getValue();
         try {
             out.write(octets, 0, octets.length);
         } catch (IOException refusal) {
@@ -549,7 +577,7 @@ public final class PyStream extends PyIterator {
         if (text.isEmpty() && !encoderWritesMark()) {
             return;
         }
-        byte[] octets = Encoder.encode(text, encoderName(), errors).getValue();
+        byte[] octets = encodeText(text).getValue();
         // A chunk as large as the internal buffer is written out first, so the text layer never holds
         // more than one chunk; a buffer `write` may itself call back into this stream (issue 119506),
         // and that callback's bytes must not be reordered behind the chunk being written.
@@ -1532,10 +1560,10 @@ public final class PyStream extends PyIterator {
             }
         }
         if (held == 0) {
-            return Decoder.decode(input, name, errors);
+            return decodeBytes(input, name);
         }
         carried = Arrays.copyOfRange(input, input.length - held, input.length);
-        return Decoder.decode(Arrays.copyOfRange(input, 0, input.length - held), name, errors);
+        return decodeBytes(Arrays.copyOfRange(input, 0, input.length - held), name);
     }
 
     /**
@@ -1782,7 +1810,12 @@ public final class PyStream extends PyIterator {
                     : codePoint < 0x800 ? 2 : codePoint < 0x10000 ? 3 : 4;
             case "utf_16", "utf_16_le", "utf_16_be" -> codePoint < 0x10000 ? 2 : 4;
             case "utf_32", "utf_32_le", "utf_32_be" -> 4;
-            default -> Encoder.width(decoderEncoder(), codePoint, errors);
+            default -> codecInfo != null
+                    ? Encoder.registered(
+                                    codecInfo, new String(Character.toChars(codePoint)), encoding, errors)
+                            .getValue()
+                            .length
+                    : Encoder.width(decoderEncoder(), codePoint, errors);
         };
     }
 
