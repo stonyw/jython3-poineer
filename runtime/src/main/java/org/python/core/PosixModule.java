@@ -547,25 +547,17 @@ final class PosixModule {
                     Arguments.exactly("readinto", args, kwNames, 2);
                     int fd = Numbers.asIndex(args[0]).intValue();
                     PyObject target = args[1];
-                    int length;
-                    if (target instanceof PyByteArray run) {
-                        length = run.size();
-                    } else if (target instanceof PyMemoryView view && !view.readonly()) {
-                        length = view.byteLength();
-                    } else {
+                    WritableBuffer into = WritableBuffer.of(target);
+                    if (into == null) {
                         throw Slots.typeError(
                                 "readinto() argument 2 must be read-write bytes-like object, not %s",
                                 Slots.argumentName(target));
                     }
-                    byte[] bytes = Fds.read(fd, length);
+                    byte[] bytes = Fds.read(fd, into.length());
                     if (bytes == null) {
                         throw wouldBlock();
                     }
-                    if (target instanceof PyByteArray run) {
-                        System.arraycopy(bytes, 0, run.raw(), 0, bytes.length);
-                    } else {
-                        ((PyMemoryView) target).writeWindow(0, bytes, 0, bytes.length);
-                    }
+                    into.write(0, bytes, bytes.length);
                     return PyInt.of(bytes.length);
                 }));
         module.set("ftruncate", function(

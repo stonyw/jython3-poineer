@@ -557,6 +557,20 @@ final class IoBases {
 
         @Override
         public PyObject nextOrNull() {
+            // CPython reads a class's own `__next__` through `tp_iternext` before the base's row: an
+            // override that answers None is a value the caller has to reject, not the end of the
+            // iteration, and `readlines(1)` is what tells the two apart.
+            try {
+                PyObject next = Specials.invoke(this, "__next__");
+                if (next != Slots.DECLINED) {
+                    return next;
+                }
+            } catch (PyRaise raised) {
+                if (!raised.value().exceptionType().matches(ExceptionTypes.STOP_ITERATION)) {
+                    throw raised;
+                }
+                return null;
+            }
             PyObject line = Slots.call(Slots.getAttr(this, "readline"), NO_ARGUMENTS, null);
             return Numbers.size(Slots.length(line)) > 0 ? line : null;
         }

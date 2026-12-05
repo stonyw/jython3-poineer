@@ -8473,3 +8473,15 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     I/O 与 buffer 协议簇 87 → **82 块 / 5 套**。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 66（`_IOBase` 迭代与 `os.readinto` 的可写缓冲，2026-12-05）：
+  - `_IOBase` 子类自己声明的 `__next__` 先于基类的 readline 行生效：`readlines(hint>0)`
+    因此拿到 `None` 时按参考的 `PyObject_Size` 报 `TypeError`，而不是去找不存在的
+    `readline`/`read`。基类行的空行即结束语义保持不变。
+  - `os.readinto(fd, buffer)` 改走已有的 `WritableBuffer`，于是 `array.array` 与其他
+    导出自可写缓冲的对象都能被填充；只读视图仍按原句拒绝。
+  - 度量：`test_io` 60 → **58 块**（ran=671，F/E/S=39/19/20）；
+    `test_next_nonsizeable` 与 `test_raw_file_io` 转 ok。
+  - 台账：非 OK 仍 152 套（OK 218 / FAILED 148），总失败块 2132 → **2130**；
+    I/O 与 buffer 协议簇 82 → **80 块 / 5 套**。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。
