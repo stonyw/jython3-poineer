@@ -8293,3 +8293,22 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 台账：非 OK 仍 153 套，总失败块 2269 → **2220**；failure-clusters 153 套恰好归 27 簇。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿（8m10s）。
+- M6-r 切片 52（binascii 转换面与严格/宽松解码，2026-12-05）：
+  - `a2b_base64` 的宽松/严格解码按参考 `binascii_a2b_base64_impl` 重写为同一条逐字符循环：
+    padding 先计数再判断，`quad_pos>=2 && quad_pos+pads<=4` 之外的 `=` 在宽松模式忽略、
+    严格模式分 `Leading padding`/`Excess padding`；数据字符遇到未清空的 pad 计数在严格模式
+    分 `Excess data after padding`/`Discontinuous padding not allowed`。`a=b=` 因此报
+    `Incorrect padding`，`ab=c=` 报 `Discontinuous padding`。
+  - 新增 `ascii_buffer` 转换（`asciiOctets`）：四个 `a2b_*` 接受仅含 ASCII 的 `str`，非 ASCII
+    报 `ValueError: string argument should contain only ASCII characters`；`b2a_*`/`crc_*`
+    仍只接受 buffer（`str` 报 TypeError）。
+  - `a2b_qp` 接受 `data`/`header` 关键字；`b2a_uu` 接受 `backtick=` 并把零组写成 `` ` ``，
+    45 字节上限改报 `binascii.Error`；`a2b_uu` 校验非法字符（`Illegal char`）与数据后的
+    非空白（`Trailing garbage`）。
+  - `b2a_qp` 按参考补齐：CRLF 检测后所有换行统一写 `\r\n`，行尾空格/制表符转义，
+    header 模式的 `_`/空格互换，行首 `.` 与 76 列软换行。
+  - 度量：`test_binascii` 24 块 → **4 块**（余下 4 块是 `test_c_contiguity` 的非连续可写
+    buffer 应报 `BufferError`，需要 buffer flags，未做）。残余簇 254 → **234 块 / 26 套**。
+  - 台账：非 OK 仍 153 套，总失败块 2220 → **2200**；failure-clusters 153 套恰好归 27 簇。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

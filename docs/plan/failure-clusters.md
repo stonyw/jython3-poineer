@@ -3,7 +3,7 @@
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
 > 执行级 370 套：OK 217 / FAILED 149 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 153 套 = 下面 27 个簇之和；失败块合计 2220（timeout/crash 无块，计 0）。**
+> **非 OK 153 套 = 下面 27 个簇之和；失败块合计 2200（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
@@ -11,7 +11,7 @@
 | 排名 | 簇 | 套件数 | 失败块 | F | E | 主要状态 |
 |---|---|---|---|---|---|---|
 | 1 | CPython 私有/内部 API 与字节码内省 | 14 | 736 | 325 | 411 | FAILED×14 |
-| 2 | 单套件残余（彼此无共同机制） | 26 | 254 | 156 | 98 | FAILED×26 |
+| 2 | 单套件残余（彼此无共同机制） | 26 | 234 | 144 | 90 | FAILED×26 |
 | 3 | 引用计数/弱引用/确定性终结 | 10 | 168 | 105 | 63 | FAILED×10 |
 | 4 | async/await 语义 | 4 | 133 | 81 | 52 | FAILED×4 |
 | 5 | pickle 协议与宿主对象序列化 | 6 | 101 | 70 | 31 | FAILED×6 |
@@ -37,13 +37,13 @@
 | 25 | XML 解析（pyexpat/minidom） | 2 | 16 | 13 | 3 | FAILED×2 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 3 | 3 | 0 | FAILED×1 |
-| | **合计** | **153** | **2220** | **1282** | **937** | |
+| | **合计** | **153** | **2200** | **1270** | **929** | |
 
 ## 2. 体量与选取
 
-按当前表（已含切片 45–48 的复测），最大的簇仍是 **CPython 私有/内部 API 与字节码内省（736 块 / 14 套）**，但它几乎全部是
+按当前表（已含切片 45–52 的复测），最大的簇仍是 **CPython 私有/内部 API 与字节码内省（736 块 / 14 套）**，但它几乎全部是
 `_testinternalcapi`/`_testcapi` 的 C 层结构探针，属于 [hard-walls-and-deviations.md](hard-walls-and-deviations.md)
-已声明的硬墙，不能在应用层“修好”。除无共同机制的 `单套件残余（彼此无共同机制）`（254 块）外，最大的机制簇是
+已声明的硬墙，不能在应用层“修好”。除无共同机制的 `单套件残余（彼此无共同机制）`（234 块）外，最大的机制簇是
 `引用计数/弱引用/确定性终结`（168 块 / 10 套），仍是引用计数时序的硬墙。
 
 本次普查时最大的非硬墙可修簇是 `信号自投递与中断`（243 块 / 3 套），切片 45 已落地：
@@ -93,6 +93,13 @@ io 簇从 107 块降到 **98 块 / 5 套**。余下是析构/GC（引用计数�
 以 `TypeError` 中断，`test_tempfile` 从 59 块降到 **10 块**，fs 簇从 69 块降到
 **20 块 / 4 套**；`test_shutil`（8 块）与 `test_os`（3 块）复跑不变。
 
+切片 52 补齐 `binascii` 的转换面：`a2b_base64` 的宽松/严格解码按参考逐字符
+处理 padding（`a=b=` 报 `Incorrect padding`，严格模式区分 `Discontinuous`/
+`Excess`），四个 `a2b_*` 接受 ASCII `str`，`a2b_qp` 接受 `data`/`header` 关键字，
+`b2a_uu` 接受 `backtick=`，`a2b_uu` 校验非法字符与尾随垃圾，`b2a_qp` 按参考处理
+CRLF 归一与行尾空白；`test_binascii` 从 24 块降到 **4 块**（余下 4 块都是非连续
+可写 buffer 的 `BufferError`），残余簇从 254 块降到 **234 块 / 26 套**。
+
 按块数，下一个非硬墙候选是 `pickle 协议与宿主对象序列化`（101 块 / 6 套），其次是 `I/O 与 buffer 协议`（98 块 / 5 套）与
 `子进程与解释器 flag`（89 块 / 6 套）。
 
@@ -117,13 +124,13 @@ io 簇从 107 块降到 **98 块 / 5 套**。余下是析构/GC（引用计数�
 - `test.test_positional_only_arg` — FAILED，ran=28，F/E/S=1/0/0，块=1；主签名：`AssertionError: ('IS_OP', 1) not found in [('RESUME', 0), ('LOAD_FAST', 'format'), ('LOAD_SMALL_INT', 2), (...`
 - `test.test_traceback` — FAILED，ran=377，F/E/S=7/92/134，块=99；主签名：`ModuleNotFoundError: No module named '_testcapi'`
 
-### 单套件残余（彼此无共同机制）（26 套 / 254 块）
+### 单套件残余（彼此无共同机制）（26 套 / 234 块）
 
 每套一件的小故障，彼此没有共同机制；逐套原因见下面的签名。
 
 - `test.test_apple` — FAILED，ran=12，F/E/S=2/0/0，块=2；主签名：`AssertionError: [call(42, b'\xf0\x90\x80\x80\n')] != [call(42, b'??\n')]`
 - `test.test_argparse` — FAILED，ran=1654，F/E/S=7/0/1，块=7；主签名：`---`
-- `test.test_binascii` — FAILED，ran=93，F/E/S=16/8/17，块=24；主签名：`TypeError: a2b_qp() missing required argument 'data' (pos 1)`
+- `test.test_binascii` — FAILED，ran=93，F/E/S=4/0/17，块=4；主签名：`AssertionError: BufferError not raised`
 - `test.test_call` — FAILED，ran=189，F/E/S=17/1/131，块=18；主签名：`AssertionError: "Did you mean 'bluchin'?" not found in "TestErrorMessagesSuggestions.test_unexpected_keywor...`
 - `test.test_dataclasses` — FAILED，ran=280，F/E/S=12/1/1，块=13；主签名：`AssertionError: 0 != 1`
 - `test.test_doctest` — FAILED，ran=73，F/E/S=3/0/0，块=3；主签名：`Doctest: test.test_doctest.test_doctest.test_debug`

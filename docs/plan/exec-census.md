@@ -15,7 +15,8 @@
 > `test_asyncgen`/`test_asyncio`/`test_coroutines`/`test_contextlib_async`/`test_builtin`，
 > 切片 49 后 `test_support`/`test_cmd_line`/`test_cmd_line_script`/`test_venv`/
 > `test_cprofile`/`test_sys`，切片 50 后 `test_fileio`，切片 51 后 `test_tempfile`/
-> `test_shutil`/`test_os` 再次复跑，表内为复跑值。其余仍是本次普查基线。
+> `test_shutil`/`test_os` 再次复跑，切片 52 后 `test_binascii`，表内为复跑值。
+> 其余仍是本次普查基线。
 >
 > **370 套：OK 217 / FAILED 149 / timeout 1 / crash 3 / no-summary 0。**
 > 导入级：ok 370 / err 63（err 为缺 C 模块、平台专属或模块自身 skip 条件，见
@@ -49,7 +50,7 @@
 | 20 | `test.test_bdb` | FAILED | 37 | 17 | 3 | 0 | 2.5 |
 | 21 | `test.test_bigaddrspace` | OK | 6 | 0 | 0 | 6 | 2.0 |
 | 22 | `test.test_bigmem` | OK | 166 | 0 | 0 | 1 | 2.2 |
-| 23 | `test.test_binascii` | FAILED | 93 | 16 | 8 | 17 | 2.3 |
+| 23 | `test.test_binascii` | FAILED | 93 | 4 | 0 | 17 | 2.0 |
 | 24 | `test.test_binop` | OK | 12 | 0 | 0 | 0 | 1.9 |
 | 25 | `test.test_bisect` | OK | 46 | 0 | 0 | 0 | 2.5 |
 | 26 | `test.test_bool` | OK | 31 | 0 | 0 | 0 | 2.3 |

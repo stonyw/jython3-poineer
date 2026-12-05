@@ -73,6 +73,9 @@ final class BinasciiModule {
     /** Quoted-printable spells its escapes in upper case, unlike hexlify. */
     private static final char[] UPPER_HEX = "0123456789ABCDEF".toCharArray();
 
+    /** {@code MAXLINESIZE}: the length a quoted-printable line may reach before a soft break. */
+    private static final int MAX_LINE = 76;
+
     private static final int[] CRC32_TABLE = new int[256];
 
     private static final int[] CRC_HQX_TABLE = new int[256];
@@ -135,6 +138,25 @@ final class BinasciiModule {
 
     /** A copy of the octets a buffer argument exports, in CPython's own refusal's words. */
     private static byte[] octets(PyObject value) {
+        return PyMemoryView.bufferOctets(value);
+    }
+
+    /**
+     * The {@code ascii_buffer} converter the four {@code a2b_*} functions are declared with: a buffer, or
+     * a {@code str} whose characters are all below 128, which is why {@code a2b_base64("YQ==")} decodes
+     * while {@code b2a_base64("YQ==")} still refuses the same value as not being bytes-like.
+     */
+    private static byte[] asciiOctets(PyObject value) {
+        if (value instanceof PyStr text) {
+            String literal = text.getValue();
+            for (int i = 0; i < literal.length(); i++) {
+                if (literal.charAt(i) > 0x7f) {
+                    throw Slots.valueError(
+                            "string argument should contain only ASCII characters");
+                }
+            }
+            return literal.getBytes(StandardCharsets.US_ASCII);
+        }
         return PyMemoryView.bufferOctets(value);
     }
 
@@ -212,91 +234,87 @@ final class BinasciiModule {
                     "a2b_base64() takes exactly 1 positional argument (%d given)", positional);
         }
         boolean strict = keyword("a2b_base64", "strict_mode", args, kwNames);
-        byte[] data = octets(args[0]);
-        return PyBytes.wrap(strict ? decodeStrict(data) : decodeLoose(data));
+        byte[] data = asciiOctets(args[0]);
+        return PyBytes.wrap(decode(data, strict));
     }
 
-    /** The lenient decoder: it drops everything that is neither a digit nor padding. */
-    private static byte[] decodeLoose(byte[] data) {
-        int[] values = new int[data.length];
-        int count = 0;
-        int pads = 0;
-        for (byte raw : data) {
-            int c = raw & 0xff;
-            int value = base64Value(c);
-            if (value >= 0) {
-                values[count++] = value;
-            } else if (c == '=') {
-                pads++;
-            }
-        }
-        int remainder = count % 4;
-        if (remainder == 1) {
-            throw invalidCount(count);
-        }
-        int required = (4 - remainder) % 4;
-        if (pads < required) {
-            throw error("Incorrect padding");
-        }
-        return assemble(values, count);
-    }
-
-    /** The strict decoder: every character must be a digit or padding, in its one position. */
-    private static byte[] decodeStrict(byte[] data) {
-        int[] values = new int[data.length];
-        int count = 0;
+    /**
+     * {@code binascii_a2b_base64_impl}: one loop serving both modes, with the reference's own split.
+     *
+     * <p>Padding is counted before anything else is asked about it: a {@code =} only stays meaningful in
+     * the last two positions of a quad, and every other one that is not a discontinuous-padding error is
+     * dropped in the lenient mode and refused in the strict one. A data character resets the pad count,
+     * because the run of padding has ended — and in strict mode a pad count that survives into a data
+     * character is either excess data after a complete quad or a pad run that stopped short.
+     */
+    private static byte[] decode(byte[] data, boolean strict) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(data.length / 4 * 3 + 3);
         int quadPosition = 0;
-        boolean done = false;
-        for (byte raw : data) {
-            int c = raw & 0xff;
-            int value = base64Value(c);
-            if (value >= 0) {
-                if (done) {
-                    throw error("Excess data after padding");
+        int pads = 0;
+        int dataChars = 0;
+        int leftChar = 0;
+        for (int i = 0; i < data.length; i++) {
+            int c = data[i] & 0xff;
+            if (c == '=') {
+                pads++;
+                if (quadPosition >= 2 && quadPosition + pads <= 4) {
+                    continue;
                 }
-                values[count++] = value;
-                if (++quadPosition == 4) {
-                    quadPosition = 0;
-                }
-            } else if (c == '=') {
-                if (done) {
-                    throw error("Excess padding not allowed");
-                }
-                if (quadPosition == 0) {
-                    throw error("Leading padding not allowed");
+                // RFC 4648 section 3.3 lets a decoder ignore padding that arrives too early or too
+                // often, which is the lenient mode's whole difference from the strict one.
+                if (!strict) {
+                    continue;
                 }
                 if (quadPosition == 1) {
-                    throw error("Incorrect padding");
+                    // One extra data character is the invalid-length case reported after the loop.
+                    break;
                 }
-                if (++quadPosition == 4) {
-                    done = true;
+                throw error(quadPosition == 0 && i == 0
+                        ? "Leading padding not allowed"
+                        : "Excess padding not allowed");
+            }
+            int value = base64Value(c);
+            if (value < 0) {
+                if (strict) {
+                    throw error("Only base64 data is allowed");
+                }
+                continue;
+            }
+            if (pads > 0 && strict) {
+                throw error(quadPosition + pads == 4
+                        ? "Excess data after padding"
+                        : "Discontinuous padding not allowed");
+            }
+            pads = 0;
+            dataChars++;
+            switch (quadPosition) {
+                case 0 -> {
+                    quadPosition = 1;
+                    leftChar = value;
+                }
+                case 1 -> {
+                    quadPosition = 2;
+                    out.write((leftChar << 2) | (value >> 4));
+                    leftChar = value & 0x0f;
+                }
+                case 2 -> {
+                    quadPosition = 3;
+                    out.write((leftChar << 4) | (value >> 2));
+                    leftChar = value & 0x03;
+                }
+                default -> {
                     quadPosition = 0;
+                    out.write((leftChar << 6) | value);
+                    leftChar = 0;
                 }
-            } else {
-                throw error("Only base64 data is allowed");
             }
         }
-        if (!done && quadPosition != 0) {
-            if (quadPosition == 1) {
-                throw invalidCount(count);
-            }
+        if (quadPosition == 1) {
+            // No encoded input can leave one character over: 4n+1 data characters is never produced.
+            throw invalidCount(dataChars);
+        }
+        if (quadPosition != 0 && quadPosition + pads < 4) {
             throw error("Incorrect padding");
-        }
-        return assemble(values, count);
-    }
-
-    /** Decode {@code count} six-bit values, keeping only the whole octets they spell. */
-    private static byte[] assemble(int[] values, int count) {
-        ByteArrayOutputStream out = new ByteArrayOutputStream(count * 3 / 4 + 3);
-        int bits = 0;
-        int have = 0;
-        for (int i = 0; i < count; i++) {
-            bits = (bits << 6) | values[i];
-            have += 6;
-            if (have >= 8) {
-                have -= 8;
-                out.write((bits >> have) & 0xff);
-            }
         }
         return out.toByteArray();
     }
@@ -352,20 +370,7 @@ final class BinasciiModule {
     // --- hexadecimal -------------------------------------------------------------------
 
     private static PyObject a2bHex(PyObject[] args, String[] kwNames) {
-        PyObject value = onePositional("unhexlify", args, kwNames);
-        byte[] text;
-        if (value instanceof PyStr str) {
-            String literal = str.getValue();
-            for (int i = 0; i < literal.length(); i++) {
-                if (literal.charAt(i) > 0x7f) {
-                    throw Slots.valueError(
-                            "string argument should contain only ASCII characters");
-                }
-            }
-            text = literal.getBytes(StandardCharsets.US_ASCII);
-        } else {
-            text = octets(value);
-        }
+        byte[] text = asciiOctets(onePositional("unhexlify", args, kwNames));
         if (text.length % 2 != 0) {
             throw error("Odd-length string");
         }
@@ -490,62 +495,102 @@ final class BinasciiModule {
     // --- uuencode ----------------------------------------------------------------------
 
     private static PyObject a2bUu(PyObject[] args, String[] kwNames) {
-        byte[] line = octets(onePositional("a2b_uu", args, kwNames));
+        byte[] line = asciiOctets(onePositional("a2b_uu", args, kwNames));
         if (line.length == 0) {
             throw error("Missing length byte");
         }
-        int length = (line[0] - 32) & 0x3f;
-        byte[] out = new byte[length];
+        int binLen = (line[0] - ' ') & 077;
+        byte[] out = new byte[binLen];
         int at = 0;
-        int bits = 0;
-        int have = 0;
-        for (int i = 1; i < line.length && at < length; i++) {
-            int c = line[i] & 0xff;
-            if (c == '\n' || c == '\r') {
-                break;
+        int leftBits = 0;
+        int leftChar = 0;
+        int asciiLen = line.length - 1;
+        int in = 1;
+        for (; binLen > 0; asciiLen--, in++) {
+            // Missing data is treated as the zero character a swallowed trailing space would have been.
+            int c = asciiLen > 0 ? line[in] & 0xff : 0;
+            if (c == '\n' || c == '\r' || asciiLen <= 0) {
+                c = 0;
+            } else {
+                // 64 rather than 63 because some encoders spell zero as '`' instead of ' '.
+                if (c < ' ' || c > ' ' + 64) {
+                    throw error("Illegal char");
+                }
+                c = (c - ' ') & 077;
             }
-            bits = (bits << 6) | ((c - 32) & 0x3f);
-            have += 6;
-            if (have >= 8) {
-                have -= 8;
-                out[at++] = (byte) ((bits >> have) & 0xff);
+            leftChar = (leftChar << 6) | c;
+            leftBits += 6;
+            if (leftBits >= 8) {
+                leftBits -= 8;
+                out[at++] = (byte) ((leftChar >> leftBits) & 0xff);
+                leftChar &= (1 << leftBits) - 1;
+                binLen--;
+            }
+        }
+        // Whatever is left on the line has to be whitespace, or the encoder padded the data wrong.
+        while (asciiLen-- > 0) {
+            int c = line[in++] & 0xff;
+            if (c != ' ' && c != ' ' + 64 && c != '\n' && c != '\r') {
+                throw error("Trailing garbage");
             }
         }
         return PyBytes.wrap(out);
     }
 
     private static PyObject b2aUu(PyObject[] args, String[] kwNames) {
-        byte[] data = octets(onePositional("b2a_uu", args, kwNames));
+        int positional = Arguments.positional(args, kwNames);
+        if (positional == 0) {
+            throw Slots.typeError("b2a_uu() missing required argument 'data' (pos 1)");
+        }
+        if (positional > 1) {
+            throw Slots.typeError(
+                    "b2a_uu() takes exactly 1 positional argument (%d given)", positional);
+        }
+        boolean backtick = keyword("b2a_uu", "backtick", args, kwNames);
+        byte[] data = octets(args[0]);
         if (data.length > 45) {
-            throw Slots.valueError("At most 45 bytes at once");
+            throw error("At most 45 bytes at once");
         }
         int groups = (data.length + 2) / 3;
         byte[] out = new byte[1 + groups * 4 + 1];
         int at = 0;
-        out[at++] = (byte) ((data.length & 0x3f) + 32);
+        // A zero length byte is spelled '`' under the older convention, and so is every zero group.
+        out[at++] = (byte) (backtick && data.length == 0 ? '`' : (data.length & 0x3f) + 32);
         for (int i = 0; i < data.length; i += 3) {
             int b0 = data[i] & 0xff;
             int b1 = i + 1 < data.length ? data[i + 1] & 0xff : 0;
             int b2 = i + 2 < data.length ? data[i + 2] & 0xff : 0;
             int triple = (b0 << 16) | (b1 << 8) | b2;
-            out[at++] = (byte) (((triple >> 18) & 0x3f) + 32);
-            out[at++] = (byte) (((triple >> 12) & 0x3f) + 32);
-            out[at++] = (byte) (((triple >> 6) & 0x3f) + 32);
-            out[at++] = (byte) ((triple & 0x3f) + 32);
+            out[at++] = uuDigit((triple >> 18) & 0x3f, backtick);
+            out[at++] = uuDigit((triple >> 12) & 0x3f, backtick);
+            out[at++] = uuDigit((triple >> 6) & 0x3f, backtick);
+            out[at++] = uuDigit(triple & 0x3f, backtick);
         }
         out[at] = '\n';
         return PyBytes.wrap(out);
     }
 
+    private static byte uuDigit(int value, boolean backtick) {
+        return (byte) (backtick && value == 0 ? '`' : value + 32);
+    }
+
     // --- quoted-printable --------------------------------------------------------------
 
     private static PyObject a2bQp(PyObject[] args, String[] kwNames) {
-        int positional = Arguments.positional(args, kwNames);
-        if (positional == 0) {
+        if (args.length > 2) {
+            throw Slots.typeError("a2b_qp() takes at most 2 arguments (%d given)", args.length);
+        }
+        PyObject[] values = Arguments.fill(
+                "a2b_qp",
+                args,
+                kwNames,
+                new String[] {"data", "header"},
+                new PyObject[] {PyBool.FALSE});
+        if (values[0] == null) {
             throw Slots.typeError("a2b_qp() missing required argument 'data' (pos 1)");
         }
-        boolean header = keyword("a2b_qp", "header", args, kwNames);
-        byte[] data = octets(args[0]);
+        boolean header = Slots.truth(values[1]);
+        byte[] data = asciiOctets(values[0]);
         ByteArrayOutputStream out = new ByteArrayOutputStream(data.length);
         for (int i = 0; i < data.length; ) {
             int c = data[i] & 0xff;
@@ -611,59 +656,80 @@ final class BinasciiModule {
         boolean isText = Slots.truth(values[2]);
         boolean header = Slots.truth(values[3]);
         byte[] data = octets(values[0]);
-        ByteArrayOutputStream out = new ByteArrayOutputStream(data.length + 8);
-        int col = 0;
-        for (int i = 0; i < data.length; i++) {
-            int c = data[i] & 0xff;
-            boolean atEnd = i + 1 == data.length || data[i + 1] == '\n';
-            if (isText && c == '\r') {
-                out.write('\r');
-                col = 0;
-                continue;
-            }
-            if (c == '\n') {
-                out.write('\n');
-                col = 0;
-                continue;
-            }
-            if (c == ' ' && header) {
-                if (isText && !atEnd && col + 1 >= 76) {
-                    softBreak(out);
-                    col = 0;
-                }
-                out.write('_');
-                col++;
-                continue;
-            }
-            // In header mode `_` stands for a space, so a real underscore has to be spelled out.
-            boolean literal = c >= 33 && c <= 126 && c != '=' && !(header && c == '_');
-            if ((c == ' ' || c == '\t') && !quoteTabs && !atEnd) {
-                literal = true;
-            }
-            if (literal) {
-                if (isText && !atEnd && col + 1 >= 76) {
-                    softBreak(out);
-                    col = 0;
-                }
-                out.write(c);
-                col++;
-            } else {
-                if (isText && !atEnd && col + 3 >= 76) {
-                    softBreak(out);
-                    col = 0;
-                }
-                out.write('=');
-                out.write(UPPER_HEX[(c >> 4) & 0xf]);
-                out.write(UPPER_HEX[c & 0xf]);
-                col += 3;
+        // One CRLF anywhere tells the reference the whole input uses that ending, and every newline it
+        // writes is spelled the same way from then on.
+        boolean crlf = false;
+        for (int i = 1; i < data.length; i++) {
+            if (data[i] == '\n' && data[i - 1] == '\r') {
+                crlf = true;
+                break;
             }
         }
-        return PyBytes.wrap(out.toByteArray());
-    }
-
-    private static void softBreak(ByteArrayOutputStream out) {
-        out.write('=');
-        out.write('\n');
+        byte[] out = new byte[data.length * 4 + 64];
+        int at = 0;
+        int lineLen = 0;
+        int i = 0;
+        while (i < data.length) {
+            int c = data[i] & 0xff;
+            boolean encode = c > 126
+                    || c == '='
+                    || (header && c == '_')
+                    || (c == '.' && lineLen == 0
+                            && (i + 1 == data.length || data[i + 1] == '\n'
+                                    || data[i + 1] == '\r' || data[i + 1] == 0))
+                    || (!isText && (c == '\r' || c == '\n'))
+                    || ((c == '\t' || c == ' ') && i + 1 == data.length)
+                    || (c < 33 && c != '\r' && c != '\n'
+                            && (quoteTabs || (c != '\t' && c != ' ')));
+            if (encode) {
+                if (lineLen + 3 >= MAX_LINE) {
+                    out[at++] = '=';
+                    if (crlf) {
+                        out[at++] = '\r';
+                    }
+                    out[at++] = '\n';
+                    lineLen = 0;
+                }
+                out[at++] = '=';
+                out[at++] = (byte) UPPER_HEX[(c >> 4) & 0xf];
+                out[at++] = (byte) UPPER_HEX[c & 0xf];
+                i++;
+                lineLen += 3;
+            } else if (isText && (c == '\n'
+                    || (i + 1 < data.length && c == '\r' && data[i + 1] == '\n'))) {
+                lineLen = 0;
+                // Trailing whitespace would be eaten in transit, so it is spelled as an escape.
+                if (at > 0 && (out[at - 1] == ' ' || out[at - 1] == '\t')) {
+                    int eaten = out[at - 1] & 0xff;
+                    out[at - 1] = '=';
+                    out[at++] = (byte) UPPER_HEX[(eaten >> 4) & 0xf];
+                    out[at++] = (byte) UPPER_HEX[eaten & 0xf];
+                }
+                if (crlf) {
+                    out[at++] = '\r';
+                }
+                out[at++] = '\n';
+                i += c == '\r' ? 2 : 1;
+            } else {
+                if (i + 1 != data.length && data[i + 1] != '\n' && lineLen + 1 >= MAX_LINE) {
+                    out[at++] = '=';
+                    if (crlf) {
+                        out[at++] = '\r';
+                    }
+                    out[at++] = '\n';
+                    lineLen = 0;
+                }
+                lineLen++;
+                if (header && c == ' ') {
+                    out[at++] = '_';
+                    i++;
+                } else {
+                    out[at++] = (byte) c;
+                    i++;
+                }
+            }
+        }
+        return PyBytes.wrap(java.util.Arrays.copyOf(out, at));
     }
 
     // --- checksums ---------------------------------------------------------------------
