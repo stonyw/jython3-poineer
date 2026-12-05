@@ -3,7 +3,7 @@
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
 > 执行级 370 套：OK 219 / FAILED 147 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 149 套 = 下面 27 个簇之和；失败块合计 2039（timeout/crash 无块，计 0）。**
+> **非 OK 149 套 = 下面 27 个簇之和；失败块合计 2025（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
@@ -19,7 +19,7 @@
 | 7 | socket/TLS/网络 | 4 | 63 | 36 | 27 | FAILED×4 |
 | 8 | `sys`/`platform` 与构建元数据 | 7 | 61 | 50 | 11 | FAILED×7 |
 | 9 | 子进程与解释器 flag | 5 | 27 | 22 | 5 | FAILED×5 |
-| 10 | 行号/trace 事件/位置元数据 | 6 | 49 | 35 | 14 | FAILED×6 |
+| 10 | 行号/trace 事件/位置元数据 | 6 | 35 | 30 | 5 | FAILED×6 |
 | 11 | codec 注册表与编码表 | 3 | 46 | 32 | 14 | FAILED×3 |
 | 12 | 导入与字节码缓存 | 5 | 18 | 5 | 13 | FAILED×4, crash×1 |
 | 13 | POSIX/os 运行时 API 缺口 | 4 | 42 | 22 | 20 | FAILED×4 |
@@ -37,7 +37,7 @@
 | 25 | XML 解析（pyexpat/minidom） | 2 | 16 | 13 | 3 | FAILED×2 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 3 | 3 | 0 | FAILED×1 |
-| | **合计** | **149** | **2039** | **1185** | **853** | |
+| | **合计** | **149** | **2025** | **1180** | **844** | |
 
 ## 2. 体量与选取
 
@@ -211,6 +211,12 @@ socket/TLS 簇 80 → **63 块 / 4 套**；同片顺带挡掉了一处 JSSE 在�
 `test_collections` 9 → **2 块**，pickle 簇 101 → **94 块 / 6 套**；余下两块是
 `function.__builtins__` 与 ABCMeta 的 `__abc_tpflags__` 校验，不属本簇。
 
+切片 75 把 `FrameLocalsProxy` 的映射面补齐：`__getitem__`/`__setitem__`/`__delitem__`/
+`__contains__`/`__len__`/`__iter__`/`__reversed__`、`update`/`setdefault`/`pop`、
+`__or__`/`__ror__`/`__ior__`/`__sizeof__` 与 list 形式的 `keys()`，构造器接受一个 frame，
+键匹配按参考的“哈希 + 相等”（非 str 的同名对象写局部槽），`repr` 带自引用保护。
+`test_frame` 18 → **4 块**，trace 簇 49 → **35 块 / 6 套**。
+
 按块数，下一个非硬墙候选是 `pickle 协议与宿主对象序列化`（94 块 / 6 套），其次是
 `I/O 与 buffer 协议`（75 块 / 5 套）与 `sys`/`platform` 与构建元数据（61 块 / 7 套）。
 
@@ -347,7 +353,7 @@ TLS 的警告/异常类型、socket 的 pid/fd 行为、`os.geteuid` 等平台�
 frame locals 代理与行号/列号元数据仍有差异。切片 47 让 `pass` 像参考实现一样产生`NOP`（尾语句由隐式 `return` 承接其行号），`test_sys_settrace` 从 78 块降到 6 块：余下 5 块是生成器表达式被 `any()` 提前丢弃时的 close/finally 事件，1 块是 `__del__` 里改 trace 的确定性终结，二者都属于引用计数硬墙。
 
 - `test.test_bdb` — FAILED，ran=37，F/E/S=17/3/0，块=20；主签名：`TypeError: %d format: a real number is required, not NoneType`
-- `test.test_frame` — FAILED，ran=61，F/E/S=7/11/10，块=18；主签名：`AssertionError: dict_keys(['obj', 'x', 'proxy']) != ['obj', 'x', 'proxy']`
+- `test.test_frame` — FAILED，ran=61，F/E/S=2/2/10，块=4；主签名：`AttributeError: 'FrameLocalsProxy' object has no attribute '__getitem__'`（切片 75 前为 18 块；余下是类体命名空间 1 块与 GC/终结 3 块）
 - `test.test_setcomps` — FAILED，ran=2，F/E/S=2/0/0，块=2；主签名：`AssertionError: None != 167`
 - `test.test_sys_setprofile` — FAILED，ran=29，F/E/S=2/0/0，块=2；主签名：`[(1, 'call', (267, 'g'), None),`
 - `test.test_sys_settrace` — FAILED，ran=448，F/E/S=6/0/10，块=6；主签名：`- (-1, 'return')`

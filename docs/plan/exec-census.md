@@ -24,8 +24,8 @@
 > `warnings.warn` 的 `stacklevel=0`、切片 65 后按可重入 `detach`、切片 66 后按 IOBase
 > 迭代与 `os.readinto`、切片 67 后按注册文本 codec、切片 68 后按审计 hook 管理、切片 69
 > 后按模块审计事件、切片 71 后按导入缓存失效、pyc 头检查与 UTF-7 源码、切片 72 后按 `_ssl`
-> 静态类型协议、切片 73 后按 `unicodedata` 全属性面、切片 74 后按 `_collections._tuplegetter`
-> 再复跑，表内为复跑值。
+> 静态类型协议、切片 73 后按 `unicodedata` 全属性面、切片 74 后按 `_collections._tuplegetter`、
+> 切片 75 后按 `FrameLocalsProxy` 映射面再复跑，表内为复跑值。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 221 / FAILED 145 / timeout 1 / crash 3 / no-summary 0。**
@@ -160,7 +160,7 @@
 | 120 | `test.test_fnmatch` | OK | 24 | 0 | 0 | 0 | 1.9 |
 | 121 | `test.test_format` | OK | 19 | 0 | 0 | 2 | 2.1 |
 | 122 | `test.test_fractions` | OK | 50 | 0 | 0 | 0 | 2.5 |
-| 123 | `test.test_frame` | FAILED | 61 | 7 | 11 | 10 | 4.1 |
+| 123 | `test.test_frame` | FAILED | 61 | 2 | 2 | 10 | 1.5 |
 | 124 | `test.test_frozen` | FAILED | 3 | 2 | 0 | 0 | 1.8 |
 | 125 | `test.test_fstring` | OK | 95 | 0 | 0 | 0 | 10.5 |
 | 126 | `test.test_ftplib` | OK | 96 | 0 | 0 | 1 | 5.6 |

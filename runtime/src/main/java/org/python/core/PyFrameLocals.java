@@ -103,10 +103,21 @@ final class PyFrameLocals extends PyObject {
         return names().iterator();
     }
 
+    /** Guards a proxy that reaches itself through one of its values, which repr shows as `{...}`. */
+    private boolean representing;
+
     /** {@code repr(proxy)} is a dict's, as {@code FrameLocalsProxy_repr} delegates to it. */
     @Override
     public String repr() {
-        return snapshot().repr();
+        if (representing) {
+            return "{...}";
+        }
+        representing = true;
+        try {
+            return snapshot().repr();
+        } finally {
+            representing = false;
+        }
     }
 
     // --- members ------------------------------------------------------------------------
@@ -117,6 +128,39 @@ final class PyFrameLocals extends PyObject {
     }
 
     private static final Members METHODS = Members.of(PyType.FRAME_LOCALS)
+            .add("__getitem__", (self, args, kwNames) -> {
+                noKeywords("__getitem__", kwNames);
+                Arguments.exactly("__getitem__", args, kwNames, 1);
+                return ((PyFrameLocals) self).getItem(args[0]);
+            })
+            .add("__setitem__", (self, args, kwNames) -> {
+                noKeywords("__setitem__", kwNames);
+                Arguments.exactly("__setitem__", args, kwNames, 2);
+                return ((PyFrameLocals) self).setItem(args[0], args[1]);
+            })
+            .add("__delitem__", (self, args, kwNames) -> {
+                noKeywords("__delitem__", kwNames);
+                Arguments.exactly("__delitem__", args, kwNames, 1);
+                return ((PyFrameLocals) self).delItem(args[0]);
+            })
+            .add("__contains__", (self, args, kwNames) -> {
+                noKeywords("__contains__", kwNames);
+                Arguments.exactly("__contains__", args, kwNames, 1);
+                return ((PyFrameLocals) self).contains(args[0]);
+            })
+            .add("__len__", (self, args, kwNames) -> {
+                noKeywords("__len__", kwNames);
+                return ((PyFrameLocals) self).length();
+            })
+            .add("__iter__", (self, args, kwNames) -> {
+                noKeywords("__iter__", kwNames);
+                return ((PyFrameLocals) self).iterator();
+            })
+            .add("__reversed__", (self, args, kwNames) -> {
+                noKeywords("__reversed__", kwNames);
+                return ((PyFrameLocals) self).reversed();
+            })
+            .add("__sizeof__", (self, args, kwNames) -> PyInt.of(24))
             .add(
                     "get",
                     (self, args, kwNames) -> {
@@ -132,17 +176,192 @@ final class PyFrameLocals extends PyObject {
                                 ? found
                                 : args.length > 1 ? args[1] : PyNone.INSTANCE;
                     })
-            .addNoArgument("keys", self -> DictViews.keys(((PyFrameLocals) self).snapshot()))
+            .add(
+                    "update",
+                    (self, args, kwNames) -> {
+                        PyFrameLocals proxy = (PyFrameLocals) self;
+                        PyDict merged = PyDict.empty();
+                        merged.mergeFrom(args, kwNames, "update");
+                        PyIterator entries = (PyIterator) merged.iterator();
+                        for (PyObject key = entries.nextOrNull();
+                                key != null;
+                                key = entries.nextOrNull()) {
+                            proxy.setItem(key, merged.getItem(key));
+                        }
+                        return PyNone.INSTANCE;
+                    })
+            .add(
+                    "setdefault",
+                    (self, args, kwNames) -> {
+                        noKeywords("setdefault", kwNames);
+                        Arguments.between("setdefault", args, kwNames, 1, 2);
+                        PyFrameLocals proxy = (PyFrameLocals) self;
+                        if (proxy.contains(args[0]) == PyBool.TRUE) {
+                            return proxy.getItem(args[0]);
+                        }
+                        PyObject value = args.length > 1 ? args[1] : PyNone.INSTANCE;
+                        proxy.setItem(args[0], value);
+                        return value;
+                    })
+            .add(
+                    "pop",
+                    (self, args, kwNames) -> {
+                        noKeywords("pop", kwNames);
+                        Arguments.between("pop", args, kwNames, 1, 2);
+                        PyFrameLocals proxy = (PyFrameLocals) self;
+                        int slot = proxy.slotOf(args[0]);
+                        if (slot >= 0 && proxy.frame.localSlotValue(slot) != null) {
+                            throw Slots.valueError(
+                                    "cannot remove local variables from FrameLocalsProxy");
+                        }
+                        PyObject removed = proxy.extra.remove(args[0]);
+                        if (removed != null) {
+                            return removed;
+                        }
+                        if (args.length > 1) {
+                            return args[1];
+                        }
+                        throw Slots.keyError(args[0]);
+                    })
+            .add(
+                    "__or__",
+                    (self, args, kwNames) -> {
+                        PyDict right = PyDict.bodyOf(args[0]);
+                        if (right == null) {
+                            return PyNotImplemented.INSTANCE;
+                        }
+                        PyDict made = ((PyFrameLocals) self).snapshot();
+                        made.putAll(right);
+                        return made;
+                    })
+            .add(
+                    "__ror__",
+                    (self, args, kwNames) -> {
+                        PyDict left = PyDict.bodyOf(args[0]);
+                        if (left == null) {
+                            return PyNotImplemented.INSTANCE;
+                        }
+                        PyDict made = PyDict.empty();
+                        made.putAll(left);
+                        made.putAll(((PyFrameLocals) self).snapshot());
+                        return made;
+                    })
+            .add(
+                    "__ior__",
+                    (self, args, kwNames) -> {
+                        PyDict right = PyDict.bodyOf(args[0]);
+                        if (right == null) {
+                            return PyNotImplemented.INSTANCE;
+                        }
+                        PyFrameLocals proxy = (PyFrameLocals) self;
+                        PyIterator entries = (PyIterator) right.iterator();
+                        for (PyObject key = entries.nextOrNull();
+                                key != null;
+                                key = entries.nextOrNull()) {
+                            proxy.setItem(key, right.getItem(key));
+                        }
+                        return proxy;
+                    })
+            .addNoArgument("keys", self -> ((PyFrameLocals) self).names())
             .addNoArgument("values", self -> DictViews.values(((PyFrameLocals) self).snapshot()))
             .addNoArgument("items", self -> DictViews.items(((PyFrameLocals) self).snapshot()))
             .addNoArgument("copy", self -> ((PyFrameLocals) self).snapshot());
+
+    /** {@code FrameLocalsProxy(frame)}: the one constructor the reference exposes. */
+    static PyObject construct(PyObject[] args, String[] kwNames) {
+        if (kwNames != null && kwNames.length > 0) {
+            throw Slots.typeError("FrameLocalsProxy() takes no keyword arguments");
+        }
+        if (args.length != 1) {
+            throw Slots.typeError(
+                    "FrameLocalsProxy() takes exactly one argument (%d given)", args.length);
+        }
+        if (!(args[0] instanceof PyFrame frame)) {
+            throw Slots.typeError(
+                    "FrameLocalsProxy() argument must be a frame, not %s",
+                    Slots.argumentName(args[0]));
+        }
+        return new PyFrameLocals(frame.frame());
+    }
+
+    @Override
+    public boolean eq(PyObject other) {
+        return snapshot().eq(other);
+    }
+
+    @Override
+    public PyObject binaryOp(BinaryOp op, PyObject other) {
+        if (op != BinaryOp.OR) {
+            return PyNotImplemented.INSTANCE;
+        }
+        PyDict right = PyDict.bodyOf(other);
+        if (right == null) {
+            return PyNotImplemented.INSTANCE;
+        }
+        PyDict made = snapshot();
+        made.putAll(right);
+        return made;
+    }
+
+    @Override
+    public PyObject reflectedOp(BinaryOp op, PyObject other) {
+        if (op != BinaryOp.OR) {
+            return PyNotImplemented.INSTANCE;
+        }
+        PyDict left = PyDict.bodyOf(other);
+        if (left == null) {
+            return PyNotImplemented.INSTANCE;
+        }
+        PyDict made = PyDict.empty();
+        made.putAll(left);
+        made.putAll(snapshot());
+        return made;
+    }
+
+    @Override
+    public PyObject inplaceOp(BinaryOp op, PyObject other) {
+        if (op != BinaryOp.OR) {
+            return PyNotImplemented.INSTANCE;
+        }
+        PyDict right = PyDict.bodyOf(other);
+        if (right == null) {
+            return PyNotImplemented.INSTANCE;
+        }
+        PyIterator entries = (PyIterator) right.iterator();
+        for (PyObject key = entries.nextOrNull(); key != null; key = entries.nextOrNull()) {
+            setItem(key, right.getItem(key));
+        }
+        return this;
+    }
+
+    private PyObject reversed() {
+        java.util.List<PyObject> keys = snapshotKeys();
+        PyList listing = PyList.empty();
+        for (int i = keys.size() - 1; i >= 0; i--) {
+            listing.add(keys.get(i));
+        }
+        return listing;
+    }
 
     // --- the frame's names ----------------------------------------------------------------
 
     /** The slot {@code key} names, or -1 when it is not a local of this code object. */
     private int slotOf(PyObject key) {
+        // The reference matches any key by hash and equality, not only an exact str: an object that
+        // hashes and compares equal to a local's name writes that local's slot.
         if (key instanceof PyStr name) {
-            return frame.localSlotIndex(name.getValue());
+            int slot = frame.localSlotIndex(name.getValue());
+            if (slot >= 0) {
+                return slot;
+            }
+        }
+        int hash = key.hashCode();
+        for (int i = 0; i < frame.localSlotCount(); i++) {
+            PyStr name = frame.localSlotName(i);
+            if (name != null && name.hashCode() == hash
+                    && Slots.compareTrue(CompareOp.EQ, name, key)) {
+                return i;
+            }
         }
         return -1;
     }

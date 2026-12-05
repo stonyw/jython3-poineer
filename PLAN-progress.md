@@ -8614,3 +8614,16 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     pickle 簇 101 → **94 块**，总失败块 2046 → **2039**；非 OK 仍 149 套。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 75（`FrameLocalsProxy` 映射面，2026-12-05）：
+  - 代理类型补上映射协议：`__getitem__`/`__setitem__`/`__delitem__`/`__contains__`/
+    `__len__`/`__iter__`/`__reversed__`（返回 list）、`update`/`setdefault`/`pop`/
+    `__or__`/`__ror__`/`__ior__`/`__sizeof__`，`keys()` 按参考返回 list；
+    `FrameLocalsProxy(frame)` 可由 `sys._getframe()` 构造。
+  - 键匹配按参考的“哈希 + 相等”走：一个与局部名同哈希且比较相等的非 `str` 对象
+    （测试里的 ImpostorX）写的是该局部的槽位，而不是落到额外字典。
+  - `repr` 加自引用保护，值里含代理自身时打印 `{...}`，与 dict 的 repr 一致。
+  - 度量：`test_frame` 18 → **4 块**（12 个助记测试转 ok）。余下是类体命名空间
+    1 块与 GC/终结 3 块；trace 簇 49 → **35 块**，总失败块 2039 → **2025**；
+    非 OK 仍 149 套。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

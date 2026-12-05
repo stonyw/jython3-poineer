@@ -485,7 +485,7 @@ public class PyType extends PyObject {
      * reason {@link #FRAME} is — {@code dict(proxy)} reads {@code keys()} and then the items.
      */
     public static final PyType FRAME_LOCALS =
-            builtin("FrameLocalsProxy").flagged(MAPPING).withoutNew();
+            builtin("FrameLocalsProxy").flagged(MAPPING);
     public static final PyType FUNCTION = builtin("function");
     public static final PyType BUILTIN_FUNCTION =
             builtin("builtin_function_or_method").withoutNew();
