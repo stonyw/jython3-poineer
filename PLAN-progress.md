@@ -8192,3 +8192,26 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     16F 仍是 RuntimeWarning 面。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿（8m17s）。
+- M6-r 切片 46（启动 locale：标准流 encoding/errors 与 PEP 538 coercion，2026-12-05）：
+  - `LocaleModule.startupLocale` 按 libc 的口径解析有效 `LC_CTYPE`：空变量视为未设置，
+    `LC_ALL` > `LC_CTYPE` > `LANG`，未安装的 locale 名回退到 `C`；C/POSIX 在 `LC_ALL`
+    未钉住且 `PYTHONCOERCECLOCALE` 不是 `0` 时改名为 `C.UTF-8`（PEP 538），
+    `=warn` 时在 stderr 打一行 CLI coercion 提示；`LC_ALL=C` 或禁用 coercion 时按
+    `=warn` 打 legacy locale 提示。
+  - `PyRuntime.startup` 用该结果建三个流：C locale 只剩 coercion 够不到时才报 `ascii`，
+    其它 locale 报 `utf-8`；stdin/stdout 的 errors 在 C、coercion 目标与 UTF-8 模式下为
+    `surrogateescape`，否则 `strict`；stderr 仍为 `backslashreplace`。`PYTHONIOENCODING`
+    照旧覆盖 encoding/errors。coercion 发生时 `PosixModule.startupEnvironment` 把
+    `LC_CTYPE=C.UTF-8` 同时写进 `os.environ` 与子进程继承的环境。
+  - 度量：`test_c_locale_coercion` 8 例 52 块 → **OK**（8/8，40.8s）；subprocess 簇
+    166 块 / 7 套 → **114 块 / 6 套**；总非 OK 155 → **154** 套、失败块 2455 → **2403**。
+    其余成员复跑不变：`test_cmd_line` 48、`test_cmd_line_script` 19、`test_audit` 22、
+    `test_support` 22、`test_site` 6、`test_cprofile` 2、`test_venv` 1；`test_locale` OK、
+    `test__locale` 3 块不变（`nl_langinfo` 的 fr_FR 小数点是另一机制）。
+  - 余项具名：subprocess 剩下的主体是 `test_cmd_line` 的 flag/env 组合、`test_cmd_line_script`
+    的脚本路径与退出行为、`test_audit` 的未实现 hook 消息，以及 `preexec_fn`/fork 一类
+    JVM 无法提供的语义。
+  - 台账：`exec_final.jsonl` 只并入本套复跑值，三份文档重新生成后仍同源
+    （exec-census 216 OK/150 FAILED/1 timeout/3 crash；failure-clusters 154 套恰好归 27 簇、2403 块）。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿（8m16s）。

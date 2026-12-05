@@ -390,6 +390,104 @@ final class LocaleModule {
         return name.equals("C") || name.equals("POSIX");
     }
 
+    /** The three names PEP 538 coerces a C {@code LC_CTYPE} to, in the order it tries them. */
+    private static boolean isCoercionTarget(String name) {
+        return name.equals("C.UTF-8") || name.equals("C.utf8") || name.equals("UTF-8");
+    }
+
+    /** The line the reference prints when {@code PYTHONCOERCECLOCALE=warn} and coercion ran. */
+    private static final String CLI_COERCION_WARNING =
+            "Python detected LC_CTYPE=C: LC_CTYPE coerced to C.UTF-8 (set another locale or "
+                    + "PYTHONCOERCECLOCALE=0 to disable this locale coercion behavior).\n";
+
+    /**
+     * The line the reference prints when {@code PYTHONCOERCECLOCALE=warn} but the locale stayed C,
+     * because {@code LC_ALL} pinned it or coercion was disabled.
+     */
+    private static final String LEGACY_LOCALE_WARNING =
+            "Python runtime initialized with LC_CTYPE=C (a locale with default ASCII encoding), "
+                    + "which may cause Unicode compatibility problems. Using C.UTF-8, C.utf8, or "
+                    + "UTF-8 (if available) as alternative Unicode-compatible locales is "
+                    + "recommended.\n";
+
+    /**
+     * What start-up resolved {@code LC_CTYPE} to, and the facts the three streams read off it.
+     *
+     * @param ctype the locale name after PEP 538's coercion, which is what {@code locale} sees too
+     * @param coerced whether the process environment's {@code LC_CTYPE} is rewritten to {@code ctype}
+     * @param ascii whether the locale encodes as ASCII, so the streams report {@code 'ascii'}
+     * @param surrogateEscape whether stdin and stdout default to {@code surrogateescape}
+     * @param warning the line stderr gets at start-up, or {@code null}
+     */
+    record Startup(String ctype, boolean coerced, boolean ascii, boolean surrogateEscape,
+            String warning) {
+    }
+
+    /**
+     * PEP 538's start-up locale query: {@code setlocale(LC_CTYPE, "")} as the reference performs it
+     * once the launcher has rewritten the environment.
+     *
+     * <p>An empty variable counts as unset, {@code LC_ALL} wins over {@code LC_CTYPE} and
+     * {@code LC_CTYPE} over {@code LANG}, and a name libc does not know falls back to {@code C}.
+     * A C locale is coerced to {@code C.UTF-8} when {@code LC_ALL} is not pinning it and
+     * {@code PYTHONCOERCECLOCALE} is not {@code 0}; the environment is rewritten so that
+     * {@code os.environ} and child processes see the target, and {@code PYTHONCOERCECLOCALE=warn}
+     * asks for the warning line. {@code -E} keeps the setting out of reach but leaves coercion on,
+     * as in the reference.
+     */
+    static Startup startupLocale(boolean ignoreEnvironment) {
+        String all = environmentText("LC_ALL");
+        String ctype = environmentText("LC_CTYPE");
+        String lang = environmentText("LANG");
+        String setting = ignoreEnvironment ? null : environmentText("PYTHONCOERCECLOCALE");
+
+        String effective;
+        if (all != null) {
+            effective = acceptedLocale(all) ? all : "C";
+        } else {
+            String candidate = ctype != null ? ctype : lang != null ? lang : "C";
+            effective = acceptedLocale(candidate) ? candidate : "C";
+        }
+
+        boolean ascii = isC(effective);
+        boolean coerced = false;
+        String warning = null;
+        if (all == null && ascii && !"0".equals(setting) && available().contains("C.UTF-8")) {
+            effective = "C.UTF-8";
+            coerced = true;
+            ascii = false;
+            if ("warn".equals(setting)) {
+                warning = CLI_COERCION_WARNING;
+            }
+        } else if (ascii && "warn".equals(setting)) {
+            warning = LEGACY_LOCALE_WARNING;
+        }
+        return new Startup(effective, coerced, ascii, ascii || isCoercionTarget(effective), warning);
+    }
+
+    /** One variable as text, or {@code null} when it is unset or empty. */
+    private static String environmentText(String name) {
+        String value = System.getenv(name);
+        return value == null || value.isEmpty() ? null : value;
+    }
+
+    /**
+     * Whether libc would land on this name instead of falling back to {@code C}.
+     *
+     * <p>The C names and the UTF-8 spellings need no table lookup — every C library has them — and
+     * the remaining names are checked against {@code locale -a} exactly as {@code setlocale} does.
+     */
+    private static boolean acceptedLocale(String name) {
+        if (isC(name) || isCoercionTarget(name)) {
+            return true;
+        }
+        String lower = name.toLowerCase(Locale.ROOT);
+        if (lower.contains("utf-8") || lower.contains("utf8")) {
+            return true;
+        }
+        return supported(name, LC_CTYPE);
+    }
+
     /**
      * Whether libc would accept {@code name} for {@code category} on this platform.
      *

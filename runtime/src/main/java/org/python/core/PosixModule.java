@@ -230,7 +230,26 @@ final class PosixModule {
     private static final Map<String, String> PROCESS_ENVIRONMENT =
             new LinkedHashMap<>(System.getenv());
 
+    /**
+     * Changes start-up makes before user code runs, such as PEP 538's coerced {@code LC_CTYPE}.
+     *
+     * <p>The JVM's own environment has already been read by the time this runtime starts, so these
+     * values are overlaid on it both in {@code os.environ} and in what a child process inherits.
+     */
+    private static final Map<String, String> STARTUP_ENVIRONMENT = new LinkedHashMap<>();
+
     private PosixModule() {
+    }
+
+    /** Record one start-up assignment, before {@code os.environ} exists or after it does. */
+    static void startupEnvironment(String name, String value) {
+        STARTUP_ENVIRONMENT.put(name, value);
+        PROCESS_ENVIRONMENT.put(name, value);
+        if (environ != null) {
+            environ.put(
+                    PyBytes.of(name.getBytes(StandardCharsets.UTF_8)),
+                    PyBytes.of(value.getBytes(StandardCharsets.UTF_8)));
+        }
     }
 
     static PyModule newModule() {
@@ -1954,8 +1973,10 @@ final class PosixModule {
 
     private static PyDict environ() {
         if (environ == null) {
+            Map<String, String> seen = new LinkedHashMap<>(System.getenv());
+            seen.putAll(STARTUP_ENVIRONMENT);
             PyDict data = PyDict.empty();
-            for (Map.Entry<String, String> entry : System.getenv().entrySet()) {
+            for (Map.Entry<String, String> entry : seen.entrySet()) {
                 data.put(
                         PyBytes.of(entry.getKey().getBytes(StandardCharsets.UTF_8)),
                         PyBytes.of(entry.getValue().getBytes(StandardCharsets.UTF_8)));

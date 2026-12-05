@@ -2,8 +2,8 @@
 
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
-> 执行级 370 套：OK 215 / FAILED 151 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 155 套 = 下面 27 个簇之和；失败块合计 2455（timeout/crash 无块，计 0）。**
+> 执行级 370 套：OK 216 / FAILED 150 / timeout 1 / crash 3 / no-summary 0。
+> **非 OK 154 套 = 下面 27 个簇之和；失败块合计 2403（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
@@ -13,9 +13,9 @@
 | 1 | CPython 私有/内部 API 与字节码内省 | 14 | 737 | 326 | 411 | FAILED×14 |
 | 2 | 单套件残余（彼此无共同机制） | 26 | 255 | 157 | 98 | FAILED×26 |
 | 3 | 引用计数/弱引用/确定性终结 | 10 | 168 | 105 | 63 | FAILED×10 |
-| 4 | 子进程与解释器 flag | 7 | 166 | 160 | 6 | FAILED×7 |
-| 5 | async/await 语义 | 5 | 156 | 89 | 67 | FAILED×5 |
-| 6 | 行号/trace 事件/位置元数据 | 6 | 121 | 107 | 14 | FAILED×6 |
+| 4 | async/await 语义 | 5 | 156 | 89 | 67 | FAILED×5 |
+| 5 | 行号/trace 事件/位置元数据 | 6 | 121 | 107 | 14 | FAILED×6 |
+| 6 | 子进程与解释器 flag | 6 | 114 | 108 | 6 | FAILED×6 |
 | 7 | I/O 与 buffer 协议 | 5 | 107 | 66 | 41 | FAILED×5 |
 | 8 | pickle 协议与宿主对象序列化 | 6 | 101 | 70 | 31 | FAILED×6 |
 | 9 | socket/TLS/网络 | 4 | 80 | 51 | 29 | FAILED×4 |
@@ -37,18 +37,28 @@
 | 25 | XML 解析（pyexpat/minidom） | 2 | 16 | 13 | 3 | FAILED×2 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 3 | 3 | 0 | FAILED×1 |
-| | **合计** | **155** | **2455** | **1452** | **1002** | |
+| | **合计** | **154** | **2403** | **1400** | **1002** | |
 
 ## 2. 体量与选取
 
-按当前表（已含切片 45 的复测），最大的簇仍是 **CPython 私有/内部 API 与字节码内省（737 块 / 14 套）**，但它几乎全部是
+按当前表（已含切片 45、46 的复测），最大的簇仍是 **CPython 私有/内部 API 与字节码内省（737 块 / 14 套）**，但它几乎全部是
 `_testinternalcapi`/`_testcapi` 的 C 层结构探针，属于 [hard-walls-and-deviations.md](hard-walls-and-deviations.md)
 已声明的硬墙，不能在应用层“修好”。除无共同机制的 `单套件残余（彼此无共同机制）`（255 块）外，最大的机制簇是
-`引用计数/弱引用/确定性终结`（168 块 / 10 套）仍主要是硬墙；`子进程与解释器 flag`（166 块 / 7 套）是非硬墙的下一个候选；
+`引用计数/弱引用/确定性终结`（168 块 / 10 套），仍是引用计数时序的硬墙。
+
 本次普查时最大的非硬墙可修簇是 `信号自投递与中断`（243 块 / 3 套），切片 45 已落地：
 `test_unittest` 的 218 个 TestBreak 错误清零（223E→5E），`test_threadsignals` 从
 600s 无汇总变为 5s 完成；signal 簇降到 **25 块 / 3 套**。残余 1F 需要跨线程
 eval-breaker 投递，已在该簇说明里具名。
+
+切片 46 随后接上了启动时的 locale 语义（有效 `LC_CTYPE` 决定标准流的 encoding/errors，
+PEP 538 的 C→C.UTF-8 coercion 改写环境并按 `PYTHONCOERCECLOCALE=warn` 告警），
+`test_c_locale_coercion` 的 52 块清零；subprocess 簇从 166 块降到 **114 块 / 6 套**，
+主体剩下 `test_cmd_line`/`test_cmd_line_script` 的 flag 与子进程行为，以及
+`preexec_fn` 一类 JVM 做不到的 fork 语义。
+
+按块数，下一个非硬墙候选是 `async/await 语义`（156 块 / 5 套），其次是 `行号/trace 事件/位置元数据`（121 块 / 6 套）与
+`I/O 与 buffer 协议`（107 块 / 5 套）。
 
 ## 3. 逐簇清单
 
@@ -117,18 +127,6 @@ eval-breaker 投递，已在该簇说明里具名。
 - `test.test_weakref` — FAILED，ran=139，F/E/S=24/13/2，块=37；主签名：`TypeError: weak object has gone away`
 - `test.test_weakset` — FAILED，ran=46，F/E/S=9/1/0，块=10；主签名：`AssertionError: False != True`
 
-### 子进程与解释器 flag（7 套 / 166 块）
-
-`preexec_fn`/`fork`/`posix_spawn` 等把 Python 跑进 fork 子进程的行为不可用；解释器 flag、`PYTHON*` 环境变量、locale coercion 与 CPython 启动器有差异。
-
-- `test.test_audit` — FAILED，ran=30，F/E/S=22/0/8，块=22；主签名：`See PLAN.md for the milestone that owns it.`
-- `test.test_c_locale_coercion` — FAILED，ran=8，F/E/S=52/0/0，块=52；主签名：`?                         ++++++ ^^^ ^^^`
-- `test.test_cmd_line` — FAILED，ran=79，F/E/S=43/5/11，块=48；主签名：`---`
-- `test.test_cmd_line_script` — FAILED，ran=49，F/E/S=19/0/0，块=19；主签名：`---`
-- `test.test_cprofile` — FAILED，ran=27，F/E/S=2/0/0，块=2；主签名：`---`
-- `test.test_support` — FAILED，ran=72，F/E/S=22/0/4，块=22；主签名：`AssertionError: 'tearDownClass' not found in 'test_dies (test._isolated_sample.ClassExitSample.test_dies)'`
-- `test.test_venv` — FAILED，ran=42，F/E/S=0/1/10，块=1；主签名：`Test that when create venv from non-installed python, the zip path`
-
 ### async/await 语义（5 套 / 156 块）
 
 事件循环/`Future` 的宿主实现细节、`getrefcount`、以及 `RuntimeError`/mock 调用次数等断言的语义差异。
@@ -149,6 +147,17 @@ frame locals 代理、行号/列号元数据与 `settrace` 事件序列和 CPyth
 - `test.test_sys_setprofile` — FAILED，ran=29，F/E/S=2/0/0，块=2；主签名：`[(1, 'call', (267, 'g'), None),`
 - `test.test_sys_settrace` — FAILED，ran=448，F/E/S=78/0/10，块=78；主签名：`?  ^`
 - `test.test_with` — FAILED，ran=54，F/E/S=1/0/0，块=1；主签名：`AssertionError: 834 != 833`
+
+### 子进程与解释器 flag（6 套 / 114 块）
+
+`preexec_fn`/`fork`/`posix_spawn` 等把 Python 跑进 fork 子进程的行为不可用；解释器 flag 与 `PYTHON*` 环境变量面仍有差异。切片 46 已把启动时的 locale 语义接上：有效 `LC_CTYPE` 决定三个标准流的 encoding/errors，PEP 538 的 C→C.UTF-8 coercion 会改写环境并在 `PYTHONCOERCECLOCALE=warn` 时告警，`test_c_locale_coercion` 52 块清零。
+
+- `test.test_audit` — FAILED，ran=30，F/E/S=22/0/8，块=22；主签名：`See PLAN.md for the milestone that owns it.`
+- `test.test_cmd_line` — FAILED，ran=79，F/E/S=43/5/11，块=48；主签名：`---`
+- `test.test_cmd_line_script` — FAILED，ran=49，F/E/S=19/0/0，块=19；主签名：`---`
+- `test.test_cprofile` — FAILED，ran=27，F/E/S=2/0/0，块=2；主签名：`---`
+- `test.test_support` — FAILED，ran=72，F/E/S=22/0/4，块=22；主签名：`AssertionError: 'tearDownClass' not found in 'test_dies (test._isolated_sample.ClassExitSample.test_dies)'`
+- `test.test_venv` — FAILED，ran=42，F/E/S=0/1/10，块=1；主签名：`Test that when create venv from non-installed python, the zip path`
 
 ### I/O 与 buffer 协议（5 套 / 107 块）
 

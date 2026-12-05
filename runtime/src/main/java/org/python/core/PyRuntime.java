@@ -287,16 +287,30 @@ public final class PyRuntime {
         if (builtins != null) {
             return;
         }
-        // The streams exist before sys, because sys's dictionary holds them. Reading and writing
-        // start `strict` when UTF-8 mode is off — measured, `sys.stdin.errors` — and switch to
-        // `surrogateescape` in UTF-8 mode, where every octet has to survive the round trip. The
-        // report on stderr keeps `backslashreplace` either way, so writing the exception text cannot
-        // itself fail. `reconfigure` writes this same pair into the two writable streams when it is
-        // asked without an `errors`. PYTHONIOENCODING replaces both facts: its encoding names all
-        // three streams, and an explicit `:errors` part is what reading and writing use instead of
-        // the UTF-8-mode default.
-        String ioEncoding = null;
-        String ioErrors = commandLine.utf8Mode() ? "surrogateescape" : "strict";
+        // The streams exist before sys, because sys's dictionary holds them. `LC_CTYPE` decides what
+        // they report, exactly as it does in the reference: PEP 538's coercion runs first (a C
+        // locale becomes C.UTF-8 unless `LC_ALL` pins it or `PYTHONCOERCECLOCALE=0`, rewriting the
+        // environment and, on request, printing a warning), then the C locale — the one coercion
+        // could not reach — leaves reading and writing on `ascii`, while every other locale keeps
+        // the `utf-8` this runtime reads and writes throughout. Reading and writing default to
+        // `surrogateescape` in the C and
+        // coercion-target locales and in UTF-8 mode, and to `strict` elsewhere — measured,
+        // `sys.stdin.errors`. The report on stderr keeps `backslashreplace` either way, so writing
+        // the exception text cannot itself fail. `reconfigure` writes this same pair into the two
+        // writable streams when it is asked without an `errors`. PYTHONIOENCODING replaces both
+        // facts: its encoding names all three streams, and an explicit `:errors` part is what
+        // reading and writing use instead of the locale default.
+        LocaleModule.Startup locale = LocaleModule.startupLocale(commandLine.ignoreEnvironment());
+        if (locale.coerced()) {
+            PosixModule.startupEnvironment("LC_CTYPE", locale.ctype());
+        }
+        if (locale.warning() != null) {
+            System.err.print(locale.warning());
+            System.err.flush();
+        }
+        String ioEncoding = locale.ascii() ? "ascii" : null;
+        String ioErrors =
+                commandLine.utf8Mode() || locale.surrogateEscape() ? "surrogateescape" : "strict";
         if (!commandLine.ignoreEnvironment()) {
             String spelled = System.getenv("PYTHONIOENCODING");
             if (spelled != null && !spelled.isEmpty()) {

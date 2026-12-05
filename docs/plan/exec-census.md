@@ -10,12 +10,13 @@
 > 计数取每份输出的最后一条 `Ran ... / OK|FAILED`（父进程汇总），避免被子进程捕获的
 > “Ran 1 test”覆盖。timeout/crash 另以 1200/600/300s 串行复跑，结果并入本表。
 > 切片 45 后，`test_unittest`/`test_threadsignals`/`test_signal` 用安装后的运行时
-> 复跑，表内为复跑值；其余仍是本次普查基线。
+> 复跑，表内为复跑值；切片 46 后 `test_c_locale_coercion` 同样复跑（52 块→OK）。
+> 其余仍是本次普查基线。
 >
-> **370 套：OK 215 / FAILED 151 / timeout 1 / crash 3 / no-summary 0。**
+> **370 套：OK 216 / FAILED 150 / timeout 1 / crash 3 / no-summary 0。**
 > 导入级：ok 370 / err 63（err 为缺 C 模块、平台专属或模块自身 skip 条件，见
 > [regrtest-ledger.md](regrtest-ledger.md)，不构成执行级结论）。
-> 非 OK 的 155 套逐套归簇见 [failure-clusters.md](failure-clusters.md)，两份文件的合计一致。
+> 非 OK 的 154 套逐套归簇见 [failure-clusters.md](failure-clusters.md)，两份文件的合计一致。
 > 原始数据（构建产物，不入库）：`build/scratch/census/import.jsonl`、`exec_final.jsonl`（由 `exec.jsonl` + 复跑合并）、`logs/`。
 
 ## 1. 全量执行结果
@@ -53,7 +54,7 @@
 | 29 | `test.test_build_details` | OK | 17 | 0 | 0 | 10 | 2.1 |
 | 30 | `test.test_builtin` | FAILED | 147 | 4 | 0 | 8 | 6.0 |
 | 31 | `test.test_bz2` | OK | 102 | 0 | 0 | 1 | 4.9 |
-| 32 | `test.test_c_locale_coercion` | FAILED | 8 | 52 | 0 | 0 | 60.4 |
+| 32 | `test.test_c_locale_coercion` | OK | 8 | 0 | 0 | 0 | 42.3 |
 | 33 | `test.test_calendar` | OK | 79 | 0 | 0 | 0 | 75.7 |
 | 34 | `test.test_call` | FAILED | 189 | 17 | 1 | 131 | 2.6 |
 | 35 | `test.test_capi` | FAILED | 134 | 0 | 1 | 133 | 2.8 |
@@ -415,4 +416,4 @@
 
 ## 3. 非 OK 归因
 
-非 OK 的 155 套不在这里重复展开：逐套归簇、主签名与簇合计见 [failure-clusters.md](failure-clusters.md)。
+非 OK 的 154 套不在这里重复展开：逐套归簇、主签名与簇合计见 [failure-clusters.md](failure-clusters.md)。
