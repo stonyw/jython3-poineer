@@ -3590,9 +3590,12 @@ public final class Compiler {
         }
         expression(test);
         CodeBuilder.Label end = builder.newLabel();
-        builder.at(node);
+        // The failure belongs to the tested expression, not to the whole `assert` line: this is
+        // what lets a traceback underline `1 > 2` (and stay quiet when the test spans two lines)
+        // instead of pointing at the `assert` keyword.
+        builder.at(test);
         builder.emitJump(Opcodes.POP_JUMP_IF_TRUE, end);
-        builder.at(node);
+        builder.at(test);
         builder.emit(Opcodes.LOAD_COMMON_CONSTANT, 0);
         Ast message = ast(node.field("msg"));
         if (message == null) {
@@ -3601,7 +3604,7 @@ public final class Compiler {
             exprDepth = 1;
             expression(message);
             exprDepth = 0;
-            builder.at(node);
+            builder.at(test);
             builder.emit(Opcodes.CALL, 0);
             builder.emit(Opcodes.RAISE_VARARGS, 1);
         }

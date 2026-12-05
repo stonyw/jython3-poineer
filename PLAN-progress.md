@@ -8721,3 +8721,17 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     与台账一致。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 82（`assert` 失败的源码区间，2026-12-06）：
+  - `Compiler.assertStatement` 在 `POP_JUMP_IF_TRUE`／`LOAD_COMMON_CONSTANT`／`CALL`／
+    `RAISE_VARARGS` 前改用 `builder.at(test)`（被判表达式）而不是 `builder.at(node)`
+    （整条 assert 语句）。参考编译器同样把失败归到测试表达式，`traceback.py` 才按该指令
+    的 `co_positions` 画 `^^^^`。
+  - 单行表达式因此得到正确的下划线（`assert 1 > 2` 下划 `1 > 2`，消息里非 ASCII 也按
+    源文件编码还原）；表达式跨行时起止行不同，traceback 不画下划线，符合
+    `test_multiline_not_highlighted`。
+  - 度量：`test_exceptions` 29 → **16 块**（F 28→15、E 1），`AssertionErrorTests` 的 13 个
+    subtest 全绿。单套件残余簇 188 → **175 块**，总失败块 1940 → **1927**
+    （F 1155→1142 / E 784）；非 OK 仍 149 套。
+  - 顺带核对：`test_traceback` 95、`test_unittest` 21、`test_syntax` 1 与台账一致。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

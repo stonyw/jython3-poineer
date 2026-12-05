@@ -147,7 +147,7 @@
 | 106 | `test.test_exception_group` | OK | 53 | 0 | 0 | 2 | 1.9 |
 | 107 | `test.test_exception_hierarchy` | OK | 16 | 0 | 0 | 1 | 1.7 |
 | 108 | `test.test_exception_variations` | OK | 30 | 0 | 0 | 0 | 1.8 |
-| 109 | `test.test_exceptions` | FAILED | 113 | 28 | 1 | 13 | 20.8 |
+| 109 | `test.test_exceptions` | FAILED | 113 | 15 | 1 | 13 | 20.8 |
 | 110 | `test.test_extcall` | OK | 1 | 0 | 0 | 0 | 2.3 |
 | 111 | `test.test_file` | FAILED | 36 | 0 | 1 | 2 | 2.4 |
 | 112 | `test.test_file_eintr` | FAILED | 18 | 0 | 18 | 0 | 19.7 |
