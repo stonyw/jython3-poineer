@@ -8427,3 +8427,12 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 台账：非 OK 仍 153 套，总失败块 2160 → **2147**；failure-clusters 153 套归 27 簇。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 62（交互式语句的源码登记，2026-12-05）：
+  - 交互循环按参考 `run_mod` 给每条语句编译唯一文件名 `<stdin-N>`，并把这行源码登记进
+    `TracebackReport`（键与 `linecache._register_code` 相同）；traceback 打印时再把
+    `<stdin-N>` 还原为 `<stdin>`，与 `traceback._format_frame` 一致。此前 REPL 的
+    traceback 没有出错源码行与 `~^~` 光标行。
+  - 度量：`test_cmd_line_script` 8 → **6 块**（两个 `test_repl_stderr_flush` 转 ok）。
+  - 台账：非 OK 仍 153 套，总失败块 2147 → **2145**；subprocess 簇 50 → **48 块 / 6 套**。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

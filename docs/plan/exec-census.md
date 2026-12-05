@@ -19,8 +19,8 @@
 > `test_struct`，切片 54 后 `test_audit`/`test_cmd_line`/`test_cmd_line_script`，
 > 切片 55 后 `test_cmd_line` 再次复跑，切片 56 后同一套件按帮助面、切片 57 后按
 > `os._exit`、切片 58 后按 `-c` 去缩进与 `-i -m`、切片 59 后按 `-X cpu_count`、
-> 切片 60 后按标准流 encoding/codec 与 displayhook 回退、切片 61 后按目录/ZIP 与缓存入口
-> 再复跑，表内为复跑值。
+> 切片 60 后按标准流 encoding/codec 与 displayhook 回退、切片 61 后按目录/ZIP 与缓存入口、
+> 切片 62 后按交互式源码登记再复跑，表内为复跑值。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 217 / FAILED 149 / timeout 1 / crash 3 / no-summary 0。**
@@ -74,7 +74,7 @@
 | 39 | `test.test_cmath` | OK | 33 | 0 | 0 | 1 | 2.5 |
 | 40 | `test.test_cmd` | OK | 5 | 0 | 0 | 1 | 4.4 |
 | 41 | `test.test_cmd_line` | FAILED | 79 | 13 | 4 | 12 | 102.5 |
-| 42 | `test.test_cmd_line_script` | FAILED | 49 | 8 | 0 | 0 | 56.7 |
+| 42 | `test.test_cmd_line_script` | FAILED | 49 | 6 | 0 | 0 | 56.7 |
 | 43 | `test.test_code` | FAILED | 37 | 9 | 142 | 5 | 6.3 |
 | 44 | `test.test_code_module` | OK | 18 | 0 | 0 | 0 | 2.8 |
 | 45 | `test.test_codeccallbacks` | FAILED | 44 | 5 | 6 | 0 | 2.2 |

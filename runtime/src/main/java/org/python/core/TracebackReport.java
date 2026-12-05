@@ -509,10 +509,19 @@ public final class TracebackReport {
                 + (hidden > 1 ? "times" : "time") + "]\n";
     }
 
+    /**
+     * The name a frame's file is printed under. {@code traceback._format_frame} strips the per-entry
+     * counter from {@code <stdin-N>}, so a prompt entry reads {@code <stdin>} while its source stays
+     * registered under the unique name that keeps two statements apart.
+     */
+    private static String displayName(String fileName) {
+        return fileName.startsWith("<stdin-") && fileName.endsWith(">") ? "<stdin>" : fileName;
+    }
+
     private String entry(Entry entry) {
         StringBuilder line =
                 new StringBuilder("  File \"")
-                        .append(entry.fileName())
+                        .append(displayName(entry.fileName()))
                         .append("\", line ")
                         // -1 is the line no range covers, which the exception itself reports as None.
                         .append(entry.line() < 0 ? "None" : Integer.toString(entry.line()))

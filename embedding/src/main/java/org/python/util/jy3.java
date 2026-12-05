@@ -947,6 +947,7 @@ public final class jy3 {
                 new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
         StringBuilder pending = new StringBuilder();
         int futureFlags = 0;
+        int interactiveEntry = 0;
         while (true) {
             // The reference writes its prompts to stderr, not stdout, and only in this loop: a
             // caller that gives `-i` a pipe reads `>>> ` before each statement and `... ` on a
@@ -963,7 +964,7 @@ public final class jy3 {
                 // End of input: whatever is pending is the last statement, flushed the way a blank
                 // line would have ended it.
                 if (pending.length() > 0) {
-                    runPrompt(pending + "\n", optimize, futureFlags);
+                    runPrompt(pending + "\n", optimize, futureFlags, interactiveEntry);
                 }
                 return status;
             }
@@ -976,9 +977,12 @@ public final class jy3 {
                 pending.append('\n').append(line);
             }
             String source = pending.toString();
+            // `run_mod` compiles each prompt entry under `<stdin-N>` and registers its text, so a
+            // traceback can quote the line that failed; `traceback` prints the name as `<stdin>`.
+            String interactive = "<stdin-" + interactiveEntry + ">";
             try {
                 PyCode code = PyRuntime.compileLauncherUnit(
-                        source, "<stdin>", "single", futureFlags, optimize);
+                        source, interactive, "single", futureFlags, optimize);
                 if (waitsForBlankLine(source) && !line.isBlank()) {
                     continue;
                 }
@@ -986,7 +990,9 @@ public final class jy3 {
                 // import typed at the prompt governs the lines after it.
                 futureFlags |= code.flags() & FUTURE_FLAGS_MASK;
                 futureFlags |= futureFlagsOf(source);
-                PyRuntime.execMain(code, "<stdin>");
+                interactiveEntry++;
+                TracebackReport.registerSource(code, source);
+                PyRuntime.execMain(code, interactive);
                 pending.setLength(0);
                 // The reference flushes both files after each prompt statement, which is what lets a
                 // program reading a piped session see one answer per line instead of at exit.
@@ -1023,11 +1029,13 @@ public final class jy3 {
     }
 
     /** Compile and run one completed unit, reporting an error the way the prompt does. */
-    private static void runPrompt(String source, int optimize, int futureFlags) {
+    private static void runPrompt(String source, int optimize, int futureFlags, int entry) {
         try {
+            String interactive = "<stdin-" + entry + ">";
             PyCode code = PyRuntime.compileLauncherUnit(
-                    source, "<stdin>", "single", futureFlags, optimize);
-            PyRuntime.execMain(code, "<stdin>");
+                    source, interactive, "single", futureFlags, optimize);
+            TracebackReport.registerSource(code, source);
+            PyRuntime.execMain(code, interactive);
         } catch (PyRaise raised) {
             reportPromptError(raised);
         }
