@@ -183,6 +183,10 @@ final class Open {
                 PyRuntime.warn("bool is used as a file descriptor", "RuntimeWarning");
             }
             int fd = Numbers.asIndex(file).intValue();
+            if (fd < 0) {
+                // `fileio_init` refuses a negative number before it ever reaches `dup`/`fstat`.
+                throw Slots.valueError("negative file descriptor");
+            }
             if (!Fds.known(fd)) {
                 throw PyRaise.of(PyOSError.create(
                         ExceptionTypes.OS_ERROR,
@@ -235,6 +239,10 @@ final class Open {
             PyRuntime.warn("bool is used as a file descriptor", "RuntimeWarning");
         }
         int fd = Numbers.asIndex(file).intValue();
+        if (fd < 0) {
+            // `fileio_init` refuses a negative number before it ever reaches `dup`/`fstat`.
+            throw Slots.valueError("negative file descriptor");
+        }
         if (!Fds.known(fd)) {
             throw PyRaise.of(PyOSError.create(
                     ExceptionTypes.OS_ERROR,

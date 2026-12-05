@@ -8267,3 +8267,16 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     1 timeout/3 crash，failure-clusters 153 套恰好归 27 簇。
   - 门禁：`Jy3LauncherTest` 通过；`:runtime:test`、`:front-native314:test` 全绿；
     `:embedding:test` 在 `HOME=/tmp/jy3-home` 下全绿（8m09s）。
+- M6-r 切片 50（FileIO 外部关闭后的 errno 语义，2026-12-05）：
+  - `Fds.isOpen` 成为“描述符表仍命名该数字”的查询；`PyFileIO` 的 `read`/`write`/`seek`/`tell`/
+    `truncate` 在 Java 抛 `IOException` 时，若 fd 已不在表中则报 `EBADF`，否则保留原来的无
+    errno `OSError`。
+  - `FileIO.close()` 发现 fd 已被外部 `close(2)` 时，按参考 `internal_close` 的顺序先标记流
+    已关闭（`closed` 与 `__IOBase_closed`）再抛 `EBADF`，因此第二次 close 是 no-op；负 fd 在
+    `open`/`FileIO` 构造时报 `ValueError`。
+  - 度量：`test_fileio` 15 块 → **6 块**（8 个 `ErrnoOnClosed*` 与 `testInvalidFd` 通过）；
+    余下是 `_blksize`、`_finalizing` 属性类型、惰性 fd 的 repr、析构异常和 `array.array`
+    的 `readinto`。io 簇 107 → **98 块 / 5 套**。
+  - 台账：非 OK 仍 153 套，总失败块 2278 → **2269**；failure-clusters 153 套恰好归 27 簇。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿（7m56s）。

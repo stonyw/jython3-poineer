@@ -3,7 +3,7 @@
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
 > 执行级 370 套：OK 217 / FAILED 149 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 153 套 = 下面 27 个簇之和；失败块合计 2278（timeout/crash 无块，计 0）。**
+> **非 OK 153 套 = 下面 27 个簇之和；失败块合计 2269（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
@@ -14,8 +14,8 @@
 | 2 | 单套件残余（彼此无共同机制） | 26 | 254 | 156 | 98 | FAILED×26 |
 | 3 | 引用计数/弱引用/确定性终结 | 10 | 168 | 105 | 63 | FAILED×10 |
 | 4 | async/await 语义 | 4 | 133 | 81 | 52 | FAILED×4 |
-| 5 | I/O 与 buffer 协议 | 5 | 107 | 66 | 41 | FAILED×5 |
-| 6 | pickle 协议与宿主对象序列化 | 6 | 101 | 70 | 31 | FAILED×6 |
+| 5 | pickle 协议与宿主对象序列化 | 6 | 101 | 70 | 31 | FAILED×6 |
+| 6 | I/O 与 buffer 协议 | 5 | 98 | 58 | 40 | FAILED×5 |
 | 7 | 子进程与解释器 flag | 6 | 89 | 83 | 6 | FAILED×6 |
 | 8 | socket/TLS/网络 | 4 | 80 | 51 | 29 | FAILED×4 |
 | 9 | 文件系统语义 | 4 | 69 | 4 | 65 | FAILED×4 |
@@ -37,7 +37,7 @@
 | 25 | XML 解析（pyexpat/minidom） | 2 | 16 | 13 | 3 | FAILED×2 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 3 | 3 | 0 | FAILED×1 |
-| | **合计** | **153** | **2278** | **1290** | **987** | |
+| | **合计** | **153** | **2269** | **1282** | **986** | |
 
 ## 2. 体量与选取
 
@@ -80,7 +80,14 @@ INIT/ITER 状态机多步驱动 `finally` 里的 await，`await` 只接受 `type
 `test_optim_args_from_interpreter_flags` 全部通过），`test_cmd_line` 从 48 块
 降到 **41 块**，subprocess 簇从 114 块降到 **89 块 / 6 套**。
 
-按块数，下一个非硬墙候选是 `I/O 与 buffer 协议`（107 块 / 5 套），其次是 `pickle 协议与宿主对象序列化`（101 块 / 6 套）与
+切片 50 补齐 `FileIO` 的 errno 面：描述符被外部 `close(2)` 之后，
+`read`/`write`/`seek`/`tell`/`truncate` 都报 `EBADF` 而不是无 errno 的
+`OSError`，失败的 `close()` 仍把流标记为已关闭（第二次 close 是 no-op），
+负 fd 在构造时报 `ValueError`；`test_fileio` 从 15 块降到 **6 块**，
+io 簇从 107 块降到 **98 块 / 5 套**。余下是析构/GC（引用计数硬墙）与
+`TextIOWrapper` 的自定义/多字节 codec、可重入调用面。
+
+按块数，下一个非硬墙候选是 `pickle 协议与宿主对象序列化`（101 块 / 6 套），其次是 `I/O 与 buffer 协议`（98 块 / 5 套）与
 `socket/TLS/网络`（80 块 / 4 套）。
 
 ## 3. 逐簇清单
@@ -159,16 +166,6 @@ INIT/ITER 状态机多步驱动 `finally` 里的 await，`await` 只接受 `type
 - `test.test_builtin` — FAILED，ran=147，F/E/S=4/0/8，块=4；主签名：`?  ^^^^`
 - `test.test_coroutines` — FAILED，ran=100，F/E/S=8/10/3，块=18；主签名：`NotImplementedError: sys.getrefcount of a mortal object (the JVM keeps no reference counts) is not implemented`
 
-### I/O 与 buffer 协议（5 套 / 107 块）
-
-buffer 协议写穿语义、`sys.exc_info()` 返回 None、ResourceWarning 触发时机等差异。
-
-- `test.test_buffer` — FAILED，ran=95，F/E/S=3/6/80，块=9；主签名：`TypeError: memoryview: a bytes-like object is required, not 'WhatToRelease'`
-- `test.test_fileio` — FAILED，ran=100，F/E/S=12/3/3，块=15；主签名：`AssertionError: None != 9`
-- `test.test_io` — FAILED，ran=675，F/E/S=41/24/20，块=65；主签名：`+ [1, 2, 3]`
-- `test.test_mmap` — FAILED，ran=53，F/E/S=0/2/11，块=2；主签名：`OverflowError: mmap length is too large`
-- `test.test_struct` — FAILED，ran=44，F/E/S=10/6/2，块=16；主签名：`TypeError: argument must be read-write bytes-like object, not array.array`
-
 ### pickle 协议与宿主对象序列化（6 套 / 101 块）
 
 property/iterator/weakref 等不可 pickle 对象、reducer 引用环、宿主导出对象的序列化差异。
@@ -179,6 +176,16 @@ property/iterator/weakref 等不可 pickle 对象、reducer 引用环、宿主�
 - `test.test_ordered_dict` — FAILED，ran=299，F/E/S=25/0/0，块=25；主签名：`AssertionError: KeyError not raised`
 - `test.test_pickle` — FAILED，ran=1014，F/E/S=29/0/51，块=29；主签名：`AssertionError: <function AbstractHookTests.test_reducer_override_no_reference_cycle.<locals>.f> is not None`
 - `test.test_picklebuffer` — FAILED，ran=9，F/E/S=0/1/3，块=1；主签名：`TypeError: cannot create weak reference to 'PickleBuffer' object`
+
+### I/O 与 buffer 协议（5 套 / 98 块）
+
+buffer 协议写穿语义（`array.array` 仍是只读目标）、`sys.exc_info()` 返回 None、ResourceWarning/析构时机等差异。切片 50 让 `FileIO` 在描述符被外部 `close(2)` 后按 errno 报 `EBADF`：`read`/`write`/`seek`/`tell`/`truncate` 统一映射，失败的 close 仍把流标记为已关闭，负 fd 在构造时报 `ValueError`；`test_fileio` 15 块降到 6 块。余下多为析构/GC（引用计数硬墙），以及 `TextIOWrapper` 不认自定义/多字节 codec、可重入 `detach`/`seek` 的调用面。
+
+- `test.test_buffer` — FAILED，ran=95，F/E/S=3/6/80，块=9；主签名：`TypeError: memoryview: a bytes-like object is required, not 'WhatToRelease'`
+- `test.test_fileio` — FAILED，ran=100，F/E/S=4/2/3，块=6；主签名：`AttributeError: '_io.FileIO' object has no attribute '_blksize'`
+- `test.test_io` — FAILED，ran=675，F/E/S=41/24/20，块=65；主签名：`+ [1, 2, 3]`
+- `test.test_mmap` — FAILED，ran=53，F/E/S=0/2/11，块=2；主签名：`OverflowError: mmap length is too large`
+- `test.test_struct` — FAILED，ran=44，F/E/S=10/6/2，块=16；主签名：`TypeError: argument must be read-write bytes-like object, not array.array`
 
 ### 子进程与解释器 flag（6 套 / 89 块）
 

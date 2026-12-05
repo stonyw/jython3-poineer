@@ -327,7 +327,13 @@ final class Fds {
         return slot != null && (slot.file != null || slot.directory);
     }
 
-    /** Whether {@code fd} is one of this table's numbers that has not been closed. */
+    /**
+     * Whether {@code fd} is one of this table's numbers that has not been closed.
+     *
+     * <p>A number {@code close(2)} dropped is no longer open, which is how a stream learns that someone
+     * else closed the descriptor underneath it: the operation fails with {@code EBADF}, not a bare
+     * {@code OSError} with no errno.
+     */
     static synchronized boolean isOpen(int fd) {
         return peek(fd) != null;
     }
@@ -1129,7 +1135,7 @@ final class Fds {
         return fd >= FIRST && fd < SLOTS.size() ? SLOTS.get(fd) : null;
     }
 
-    private static PyRaise badFd(int fd) {
+    static PyRaise badFd(int fd) {
         return PyRaise.of(PyOSError.create(
                 ExceptionTypes.OS_ERROR,
                 new PyObject[] {PyInt.of(9), PyStr.of("Bad file descriptor")}));

@@ -14,7 +14,8 @@
 > 切片 47 后 `test_sys_settrace`/`test_compile`/`test_dis`/`test_exceptions`，切片 48 后
 > `test_asyncgen`/`test_asyncio`/`test_coroutines`/`test_contextlib_async`/`test_builtin`，
 > 切片 49 后 `test_support`/`test_cmd_line`/`test_cmd_line_script`/`test_venv`/
-> `test_cprofile`/`test_sys` 再次复跑，表内为复跑值。其余仍是本次普查基线。
+> `test_cprofile`/`test_sys`，切片 50 后 `test_fileio` 再次复跑，表内为复跑值。
+> 其余仍是本次普查基线。
 >
 > **370 套：OK 217 / FAILED 149 / timeout 1 / crash 3 / no-summary 0。**
 > 导入级：ok 370 / err 63（err 为缺 C 模块、平台专属或模块自身 skip 条件，见
@@ -140,7 +141,7 @@
 | 112 | `test.test_file_eintr` | FAILED | 18 | 0 | 18 | 0 | 19.7 |
 | 113 | `test.test_filecmp` | OK | 16 | 0 | 0 | 0 | 2.1 |
 | 114 | `test.test_fileinput` | OK | 57 | 0 | 0 | 0 | 2.2 |
-| 115 | `test.test_fileio` | FAILED | 100 | 12 | 3 | 3 | 2.5 |
+| 115 | `test.test_fileio` | FAILED | 100 | 4 | 2 | 3 | 2.0 |
 | 116 | `test.test_fileutils` | OK | 1 | 0 | 0 | 0 | 2.2 |
 | 117 | `test.test_finalization` | FAILED | 18 | 13 | 0 | 5 | 2.9 |
 | 118 | `test.test_float` | OK | 54 | 0 | 0 | 2 | 2.6 |

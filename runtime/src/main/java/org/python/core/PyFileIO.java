@@ -344,7 +344,7 @@ public final class PyFileIO extends PyIOStream {
         } catch (Fds.WouldBlock wouldBlock) {
             return null;
         } catch (IOException refusal) {
-            throw Slots.osError("reading error");
+            throw failure(refusal, "reading error");
         }
     }
 
@@ -512,7 +512,7 @@ public final class PyFileIO extends PyIOStream {
             });
             return octets.length;
         } catch (IOException refusal) {
-            throw Slots.osError("writing error");
+            throw failure(refusal, "writing error");
         }
     }
 
@@ -546,6 +546,17 @@ public final class PyFileIO extends PyIOStream {
      */
     @Override
     public PyObject close() {
+        if (!closed && closefd && fd >= 0 && !Fds.isOpen(fd)) {
+            // The number was closed underneath this object. `internal_close` marks the descriptor gone
+            // before it calls close(2), so the failure reports EBADF yet the stream is over: a second
+            // close, and every later operation, sees a closed file.
+            closed = true;
+            // File the flag the base class's close reads, so the next close is the no-op the reference
+            // promises even though this one failed.
+            fileClosedFlag();
+            cancelFinalizer();
+            throw Fds.badFd(fd);
+        }
         // Cancelling first means a concurrent collection cannot also close what this call is about
         // to close; the guard and close() claim the same descriptor.
         cancelFinalizer();
@@ -609,7 +620,7 @@ public final class PyFileIO extends PyIOStream {
             file.seek(target);
             return PyInt.of(target);
         } catch (IOException refusal) {
-            throw Slots.osError("seek");
+            throw failure(refusal, "seek");
         }
     }
 
@@ -621,13 +632,26 @@ public final class PyFileIO extends PyIOStream {
         try {
             return PyInt.of(file.getFilePointer());
         } catch (IOException refusal) {
-            throw Slots.osError("telling position");
+            throw failure(refusal, "telling position");
         }
     }
 
+    /**
+     * What an operation on the descriptor reports when the JVM refuses it.
+     *
+     * <p>When the number was dropped from the descriptor table behind this object's back — the shape of
+     * {@code os.close(f.fileno())} — the reference reports {@code EBADF}. Any other refusal keeps the
+     * bare {@code OSError} Java's message cannot turn into an errno.
+     */
+    private PyRaise failure(IOException refusal, String what) {
+        if (fd >= 0 && !Fds.isOpen(fd)) {
+            return Fds.badFd(fd);
+        }
+        return Slots.osError(what);
+    }
+
     /** {@code ESPIPE} in the words the reference uses, since Java reports no errno of its own. */
-    private static PyRaise illegalSeek() {
-        return PyRaise.of(
+    private static PyRaise illegalSeek() {        return PyRaise.of(
                 PyOSError.create(
                         ExceptionTypes.OS_ERROR,
                         new PyObject[] {PyInt.of(ESPIPE), PyStr.of("Illegal seek")}));
@@ -676,7 +700,7 @@ public final class PyFileIO extends PyIOStream {
             file.seek(position);
             return PyInt.of(size);
         } catch (IOException refusal) {
-            throw Slots.osError("truncate");
+            throw failure(refusal, "truncate");
         }
     }
 

@@ -204,11 +204,22 @@ abstract class PyIOStream extends PyIterator {
         } catch (PyRaise flushFailure) {
             refused = flushFailure;
         }
-        dictionary.put(PyStr.interned("__IOBase_closed"), PyBool.TRUE);
+        fileClosedFlag();
         if (refused != null) {
             throw refused;
         }
         return PyNone.INSTANCE;
+    }
+
+    /**
+     * File the flag {@link #internalClose()} reads without flushing.
+     *
+     * <p>A descriptor that vanished under a stream — someone else ran {@code close(2)} — has nothing to
+     * flush, yet its {@code close()} still has to leave the stream closed so a second call is the no-op
+     * the reference promises.
+     */
+    final void fileClosedFlag() {
+        dictionary.put(PyStr.interned("__IOBase_closed"), PyBool.TRUE);
     }
 
     /** {@code s.close()}, which every layer ends up asking the descriptor to do. */
