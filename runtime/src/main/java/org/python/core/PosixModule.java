@@ -361,6 +361,22 @@ final class PosixModule {
                     Fds.close(fd);
                     return PyNone.INSTANCE;
                 }));
+        module.set("_exit", function(
+                "_exit",
+                "_exit($module, status=0, /)\n--\n\nExit the process immediately.\n\n"
+                        + "No Python cleanup, `atexit` callback or stream flush runs.",
+                (args, kwNames) -> {
+                    PyObject[] values = Arguments.parameters(
+                            "_exit", args, kwNames, new String[] {"status"},
+                            new PyObject[] {PyInt.of(0)}, 1);
+                    int status = Numbers.asIndex(values[0]).intValue();
+                    // The reference calls C `exit(3)` directly: no `atexit` callback runs and the
+                    // streams are not flushed, so `-u` is what lets an earlier write reach the
+                    // descriptor. `halt` is the closest JVM equivalent — unlike `System.exit` it
+                    // does not run shutdown hooks.
+                    Runtime.getRuntime().halt(status);
+                    return PyNone.INSTANCE;
+                }));
         module.set("read", function(
                 "read",
                 "read($module, fd, length, /)\n--\n\nRead from a file descriptor.",

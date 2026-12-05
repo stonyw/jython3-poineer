@@ -17,7 +17,8 @@
 > `test_cprofile`/`test_sys`，切片 50 后 `test_fileio`，切片 51 后 `test_tempfile`/
 > `test_shutil`/`test_os` 再次复跑，切片 52 后 `test_binascii`，切片 53 后
 > `test_struct`，切片 54 后 `test_audit`/`test_cmd_line`/`test_cmd_line_script`，
-> 切片 55 后 `test_cmd_line` 再次复跑，切片 56 后同一套件按帮助面再复跑，表内为复跑值。
+> 切片 55 后 `test_cmd_line` 再次复跑，切片 56 后同一套件按帮助面、切片 57 后按
+> `os._exit` 再复跑，表内为复跑值。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 217 / FAILED 149 / timeout 1 / crash 3 / no-summary 0。**
@@ -70,7 +71,7 @@
 | 38 | `test.test_class` | FAILED | 42 | 1 | 0 | 3 | 2.1 |
 | 39 | `test.test_cmath` | OK | 33 | 0 | 0 | 1 | 2.5 |
 | 40 | `test.test_cmd` | OK | 5 | 0 | 0 | 1 | 4.4 |
-| 41 | `test.test_cmd_line` | FAILED | 79 | 18 | 4 | 12 | 101.3 |
+| 41 | `test.test_cmd_line` | FAILED | 79 | 17 | 4 | 12 | 103.3 |
 | 42 | `test.test_cmd_line_script` | FAILED | 49 | 18 | 0 | 0 | 56.3 |
 | 43 | `test.test_code` | FAILED | 37 | 9 | 142 | 5 | 6.3 |
 | 44 | `test.test_code_module` | OK | 18 | 0 | 0 | 0 | 2.8 |
@@ -414,7 +415,7 @@
 | `test.test_tarfile` | FAILED | 191.2 |
 | `test.test_ntpath` | FAILED | 165.5 |
 | `test.test_pdb` | crash | 117.4 |
-| `test.test_cmd_line` | FAILED | 101.3 |
+| `test.test_cmd_line` | FAILED | 103.3 |
 | `test.test_json` | OK | 99.3 |
 | `test.test_traceback` | FAILED | 95.6 |
 | `test.test_tokenize` | OK | 91.1 |

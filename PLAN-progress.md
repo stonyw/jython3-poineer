@@ -8369,3 +8369,11 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 台账：非 OK 仍 153 套，总失败块 2169 → **2165**；failure-clusters 153 套归 27 簇。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 57（`os._exit` 的立即退出语义，2026-12-05）：
+  - `os._exit(status=0)` 直接 `Runtime.halt`，不跑 `atexit`、不冲刷流，与参考调用 C
+    `exit(3)` 等价；退出码原样交给宿主。
+  - `-u` 下 `sys.stdout`/`sys.stderr` 的文本与 `buffer` 两种写法都只留下写入的那一字节。
+  - 度量：`test_cmd_line` 22 → **21 块**。
+  - 台账：非 OK 仍 153 套，总失败块 2165 → **2164**；failure-clusters 153 套归 27 簇。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

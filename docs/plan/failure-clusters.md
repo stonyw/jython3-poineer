@@ -3,7 +3,7 @@
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
 > 执行级 370 套：OK 217 / FAILED 149 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 153 套 = 下面 27 个簇之和；失败块合计 2165（timeout/crash 无块，计 0）。**
+> **非 OK 153 套 = 下面 27 个簇之和；失败块合计 2164（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
@@ -17,7 +17,7 @@
 | 5 | pickle 协议与宿主对象序列化 | 6 | 101 | 70 | 31 | FAILED×6 |
 | 6 | I/O 与 buffer 协议 | 5 | 87 | 51 | 36 | FAILED×5 |
 | 7 | socket/TLS/网络 | 4 | 80 | 51 | 29 | FAILED×4 |
-| 8 | 子进程与解释器 flag | 6 | 65 | 59 | 6 | FAILED×6 |
+| 8 | 子进程与解释器 flag | 6 | 64 | 58 | 6 | FAILED×6 |
 | 9 | `sys`/`platform` 与构建元数据 | 7 | 61 | 50 | 11 | FAILED×7 |
 | 10 | 行号/trace 事件/位置元数据 | 6 | 49 | 35 | 14 | FAILED×6 |
 | 11 | codec 注册表与编码表 | 3 | 46 | 32 | 14 | FAILED×3 |
@@ -37,7 +37,7 @@
 | 25 | XML 解析（pyexpat/minidom） | 2 | 16 | 13 | 3 | FAILED×2 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 3 | 3 | 0 | FAILED×1 |
-| | **合计** | **153** | **2165** | **1239** | **925** | |
+| | **合计** | **153** | **2164** | **1238** | **925** | |
 
 ## 2. 体量与选取
 
@@ -128,7 +128,7 @@ CRLF 归一与行尾空白；`test_binascii` 从 24 块降到 **4 块**（余下
 校验（0 为无上限，其余须 ≥640）并真正落到 `sys.flags`/`sys.get_int_max_str_digits`，
 裸键与越界值在配置阶段报 `config_init_int_max_str_digits` 并退出，`-X` 与环境的
 值都校验、合法时 `-X` 优先；`-V`/`--version` 改写到标准输出，首行以 `Python 3.14`
-开头。`test_cmd_line` 从 31 块降到 **22 块**（余下是帮助文本、frozen importer、
+开头。`test_cmd_line` 从 31 块降到 **21 块**（余下是帮助文本、frozen importer、
 关闭标准 fd、`-m`/目录/zip 入口、audit 事件覆盖与缓冲语义）。
 
 切片 56 补齐启动器的帮助面：`-?` 与 `-h`/`--help` 同义，帮助正文改写到标准输出，
@@ -138,8 +138,12 @@ CRLF 归一与行尾空白；`test_binascii` 从 24 块降到 **4 块**（余下
 `PYTHONHOME` 与 `-X dev`。`test_cmd_line` 从 26 块降到 **22 块**（余下是 frozen
 importer、关闭标准 fd、`-m`/目录/zip 入口、audit 事件覆盖与缓冲语义）。
 
+切片 57 补上 `os._exit(status=0)`：直接 `halt`，不跑 `atexit`、不冲刷流，与参考调用
+C `exit(3)` 等价；`-u` 下四种写法（stdout/stderr × 文本/二进制）都只留下那一字节，
+退出码原样传给宿主。`test_cmd_line` 从 22 块降到 **21 块**。
+
 按块数，下一个非硬墙候选是 `pickle 协议与宿主对象序列化`（101 块 / 6 套），其次是 `I/O 与 buffer 协议`（87 块 / 5 套）与
-`子进程与解释器 flag`（65 块 / 6 套）。
+`子进程与解释器 flag`（64 块 / 6 套）。
 
 ## 3. 逐簇清单
 
@@ -247,12 +251,12 @@ TLS 的警告/异常类型、socket 的 pid/fd 行为、`os.geteuid` 等平台�
 - `test.test_socketserver` — FAILED，ran=27，F/E/S=0/2/7，块=2；主签名：`OSError: [Errno 47] Protocol family not supported`
 - `test.test_ssl` — FAILED，ran=207，F/E/S=44/14/32，块=58；主签名：`AssertionError: TypeError not raised`
 
-### 子进程与解释器 flag（6 套 / 65 块）
+### 子进程与解释器 flag（6 套 / 64 块）
 
 `preexec_fn`/`fork`/`posix_spawn` 等把 Python 跑进 fork 子进程的行为不可用；解释器 flag 与 `PYTHON*` 环境变量面仍有差异。切片 46 已把启动时的 locale 语义接上：有效 `LC_CTYPE` 决定三个标准流的 encoding/errors，PEP 538 的 C→C.UTF-8 coercion 会改写环境并在 `PYTHONCOERCECLOCALE=warn` 时告警，`test_c_locale_coercion` 52 块清零。切片 49 补齐 launcher 的 flag 面：`-v`/`-b`/`-O` 按重复次数写回 `sys.flags`，`-P` 关掉 `sys.path[0]`，`-X` 的已知键（含 `key=value`）记入带值的 `sys._xoptions`，`pycache_prefix` 同时写 `sys.pycache_prefix`；`test_support` 22 块降到 4 块，`test_cmd_line` 48 块降到 41 块。
 
 - `test.test_audit` — FAILED，ran=30，F/E/S=17/1/8，块=18；主签名：`IndexError: list index out of range`
-- `test.test_cmd_line` — FAILED，ran=79，F/E/S=18/4/12，块=22；主签名：`---`
+- `test.test_cmd_line` — FAILED，ran=79，F/E/S=17/4/12，块=21；主签名：`NotImplementedError: preexec_fn is not supported: the JVM cannot run Python in a forked child`
 - `test.test_cmd_line_script` — FAILED，ran=49，F/E/S=18/0/0，块=18；主签名：`---`
 - `test.test_cprofile` — FAILED，ran=27，F/E/S=2/0/0，块=2；主签名：`---`
 - `test.test_support` — FAILED，ran=72，F/E/S=4/0/4，块=4；主签名：`AssertionError: 'tearDownClass' not found in 'test_dies (test._isolated_sample.ClassExitSample.test_dies)'`
