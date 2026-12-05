@@ -8911,3 +8911,12 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     少 2，属弱引用/GC 面，无新增块）。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 92（`java.util.regex` 的栈深度硬墙登记，2026-12-06）：
+  - `html.parser.locatetagend` 与 `http.cookies._CookiePattern` 在超长输入上的
+    `RecursionError` 来自 JDK `Pattern`/`Matcher` 对嵌套重复组的逐次递归：Java 栈
+    需求与输入长度成正比（默认 `-Xss` 约 1000 次重复溢出，`-Xss256m` 约 12 万次），
+    而参考的 `_sre` 用显式栈只占常量空间。放大 `-Xss` 只是把阈值后移，不能改变线性
+    关系，已按 §3.30 具名登记，不在应用层绕过。
+  - 度量不变：`test_htmlparser` 1 块、`test_http_cookies` 2 块；非 OK 仍 141 套，
+    总失败块仍 1852。
+  - 本切片只更新计划文件，无代码改动；门禁沿用切片 91 的绿值。

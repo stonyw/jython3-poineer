@@ -293,8 +293,8 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
 - `test.test_functools` — FAILED，ran=325，F/E/S=10/2/5，块=12；主签名：`AssertionError: ... is an instance of <class 'collections.abc.Hashable'>`（切片 81 前为 19 块；`_functools.cmp_to_key` 已按参考加速器暴露为非描述符的内建函数，`mycmp=` 与 `key(obj=)` 两种拼写都接受，`K` 暴露 `.obj`，`TestCmpToKeyC` 的 7 个 error 转 ok。余下 12 块：`reduce(initial=)`、`cmp_to_key` 的 `__text_signature__` 与 `K` 的 `__hash__=None`、lru 的 weakref/驱动计数、singledispatch 的包装与引用环、`total_ordering` 作用于元类、`functools.__spec__` 懒导入）
 - `test.test_generators` — FAILED，ran=59，F/E/S=4/2/1，块=6；主签名：`UnboundLocalError: cannot access local variable 'frame' where it is not associated with a value`
 - `test.test_genexps` — FAILED，ran=1，F/E/S=1/0/0，块=1；主签名：`Doctest: test.test_genexps.__test__.doctests`
-- `test.test_htmlparser` — FAILED，ran=68，F/E/S=0/1/0，块=1；主签名：`RecursionError: maximum recursion depth exceeded`
-- `test.test_http_cookies` — FAILED，ran=33，F/E/S=0/2/0，块=2；主签名：`RecursionError: maximum recursion depth exceeded`
+- `test.test_htmlparser` — FAILED，ran=68，F/E/S=0/1/0，块=1；主签名：`RecursionError: maximum recursion depth exceeded`（`java.util.regex` 的栈随重复组次数线性增长，见 hard-walls §3.30）
+- `test.test_http_cookies` — FAILED，ran=33，F/E/S=0/2/0，块=2；主签名：`RecursionError: maximum recursion depth exceeded`（同上，见 hard-walls §3.30）
 - `test.test_logging` — FAILED，ran=279，F/E/S=2/2/10，块=4；主签名：`ModuleNotFoundError: No module named '_multiprocessing'`
 - `test.test_mailbox` — FAILED，ran=378，F/E/S=4/0/5，块=4；主签名：`AssertionError: KeyError not raised by <lambda>`
 - `test.test_pep646_syntax` — FAILED，ran=1，F/E/S=1/0/0，块=1；主签名：`Doctest: test.test_pep646_syntax.__test__.doctests`

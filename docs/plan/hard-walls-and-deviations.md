@@ -768,3 +768,20 @@ M6-j 把 M2 的三条残差按「先补能直接观察到的面」收口，每�
 - **影响哪些用例**：`test_email.test_utils.LocaltimeTests.test_variable_tzname`
   的 1984 段（1 块）。
 
+### 3.30 M6-r 切片 92：`java.util.regex` 的栈深度随输入线性增长（2026-12-06）
+
+- **参考怎么做**：CPython 3.14 的 `_sre` 对重复组（`(?:...)*`）用显式栈（堆）回溯，
+  匹配 1M 量级的输入也只占常量级的栈；`html.parser` 的 `locatetagend`、
+  `http.cookies._CookiePattern` 因此对超长输入也不会递归。`test_htmlparser` 的
+  `test_eof_no_quadratic_complexity`（`"<a " * 120000`）与 `test_http_cookies` 的
+  `test_unquote_large`（`encoded * 10**6`）正是量这个。
+- **我方为什么做不到**：本运行时的 `_sre` 把模式翻译成 `java.util.regex`。JDK 的
+  `Pattern`/`Matcher` 在带嵌套组的 `*` 上对每次重复递归一层，所需 Java 栈与输入长度
+  成正比：默认 `-Xss` 下约 1000 次重复就溢出，`-Xss256m` 也只到约 12 万次，而这两条
+  用例的输入分别是 24 万/200 万字符。`StackOverflowError` 被
+  `Interpreter.interpret` 统一翻成 `RecursionError`。要真正复现参考的常量栈行为需要
+  一个显式栈的正则引擎（或换用非递归引擎），不是一条翻译规则能修的面。放大
+  `-Xss` 只能把阈值往后推，且与输入长度仍成线性，不是修复。
+- **影响哪些用例**：`test_htmlparser.HTMLParserTestCase.test_eof_no_quadratic_complexity`
+  （1 块）与 `test_http_cookies.CookieTests.test_unquote_large` 的两个 subtest（2 块）。
+
