@@ -3,7 +3,7 @@
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
 > 执行级 370 套：OK 219 / FAILED 147 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 149 套 = 下面 27 个簇之和；失败块合计 2046（timeout/crash 无块，计 0）。**
+> **非 OK 149 套 = 下面 27 个簇之和；失败块合计 2039（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
@@ -14,7 +14,7 @@
 | 2 | 单套件残余（彼此无共同机制） | 26 | 234 | 144 | 90 | FAILED×26 |
 | 3 | 引用计数/弱引用/确定性终结 | 10 | 168 | 105 | 63 | FAILED×10 |
 | 4 | async/await 语义 | 4 | 133 | 81 | 52 | FAILED×4 |
-| 5 | pickle 协议与宿主对象序列化 | 6 | 101 | 70 | 31 | FAILED×6 |
+| 5 | pickle 协议与宿主对象序列化 | 6 | 94 | 69 | 25 | FAILED×6 |
 | 6 | I/O 与 buffer 协议 | 5 | 75 | 49 | 26 | FAILED×5 |
 | 7 | socket/TLS/网络 | 4 | 63 | 36 | 27 | FAILED×4 |
 | 8 | `sys`/`platform` 与构建元数据 | 7 | 61 | 50 | 11 | FAILED×7 |
@@ -37,7 +37,7 @@
 | 25 | XML 解析（pyexpat/minidom） | 2 | 16 | 13 | 3 | FAILED×2 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 3 | 3 | 0 | FAILED×1 |
-| | **合计** | **149** | **2046** | **1186** | **859** | |
+| | **合计** | **149** | **2039** | **1185** | **853** | |
 
 ## 2. 体量与选取
 
@@ -206,7 +206,12 @@ socket/TLS 簇 80 → **63 块 / 4 套**；同片顺带挡掉了一处 JSSE 在�
 主名。`test_ucn` 与 `test_urlparse` 整套转 OK，`test_unicodedata` 22 → **4 块**；
 簇从 3 套 32 块降到 **1 套 4 块**，非 OK 151 → **149 套**。
 
-按块数，下一个非硬墙候选是 `pickle 协议与宿主对象序列化`（101 块 / 6 套），其次是
+切片 74 补上 `_collections._tuplegetter`：`collections.namedtuple` 不再回落到 `property`，
+字段描述符可 pickle、`__doc__` 可读写且按 `_sys.intern` 共享，repr 与参考一致。
+`test_collections` 9 → **2 块**，pickle 簇 101 → **94 块 / 6 套**；余下两块是
+`function.__builtins__` 与 ABCMeta 的 `__abc_tpflags__` 校验，不属本簇。
+
+按块数，下一个非硬墙候选是 `pickle 协议与宿主对象序列化`（94 块 / 6 套），其次是
 `I/O 与 buffer 协议`（75 块 / 5 套）与 `sys`/`platform` 与构建元数据（61 块 / 7 套）。
 
 ## 3. 逐簇清单
@@ -289,7 +294,7 @@ socket/TLS 簇 80 → **63 块 / 4 套**；同片顺带挡掉了一处 JSSE 在�
 
 property/iterator/weakref 等不可 pickle 对象、reducer 引用环、宿主导出对象的序列化差异。
 
-- `test.test_collections` — FAILED，ran=116，F/E/S=2/7/0，块=9；主签名：`TypeError: cannot pickle 'property' object`
+- `test.test_collections` — FAILED，ran=116，F/E/S=1/1/0，块=2；主签名：`AttributeError: 'function' object has no attribute '__builtins__'`（切片 74 前为 9 块，余下两块是 `function.__builtins__` 与 ABCMeta `__abc_tpflags__`，与本簇的序列化面无关）
 - `test.test_iter` — FAILED，ran=57，F/E/S=8/7/0，块=15；主签名：`TypeError: cannot pickle 'iterator' object`
 - `test.test_memoryio` — FAILED，ran=188，F/E/S=6/16/2，块=22；主签名：`TypeError: a bytes-like object is required, not 'B'`
 - `test.test_ordered_dict` — FAILED，ran=299，F/E/S=25/0/0，块=25；主签名：`AssertionError: KeyError not raised`

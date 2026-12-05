@@ -45,6 +45,9 @@ final class CollectionsModule {
         module.set("_deque_reverse_iterator", PyType.DEQUE_REVERSE_ITERATOR);
         module.set("defaultdict", defaultDictType());
         module.set("OrderedDict", orderedDictType());
+        // `collections.namedtuple` imports this inside a try and falls back to `property` when it is
+        // missing, which is exactly what makes the field descriptors unpicklable and their repr wrong.
+        module.set("_tuplegetter", PyTupleGetter.TYPE);
         return module;
     }
 

@@ -407,6 +407,9 @@ final class Constructors {
         if (type == PyType.CODEC_INFO) {
             return PyCodecInfo.called(args, kwNames);
         }
+        if (type == PyTupleGetter.TYPE) {
+            return PyTupleGetter.construct(type, args, keywordNames);
+        }
         if (type == PyStream.TYPE) {
             // `_io.TextIOWrapper(buffer, ...)`: the reference's `tp_new` allocates and `__init__` fills,
             // which is the same `reinitialize` the text layer of `_io.open` is built by.

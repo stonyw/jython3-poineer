@@ -24,7 +24,8 @@
 > `warnings.warn` 的 `stacklevel=0`、切片 65 后按可重入 `detach`、切片 66 后按 IOBase
 > 迭代与 `os.readinto`、切片 67 后按注册文本 codec、切片 68 后按审计 hook 管理、切片 69
 > 后按模块审计事件、切片 71 后按导入缓存失效、pyc 头检查与 UTF-7 源码、切片 72 后按 `_ssl`
-> 静态类型协议、切片 73 后按 `unicodedata` 全属性面再复跑，表内为复跑值。
+> 静态类型协议、切片 73 后按 `unicodedata` 全属性面、切片 74 后按 `_collections._tuplegetter`
+> 再复跑，表内为复跑值。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 221 / FAILED 145 / timeout 1 / crash 3 / no-summary 0。**
@@ -95,7 +96,7 @@
 | 56 | `test.test_codecmaps_tw` | OK | 6 | 0 | 0 | 0 | 3.7 |
 | 57 | `test.test_codecs` | FAILED | 288 | 24 | 8 | 14 | 7.7 |
 | 58 | `test.test_codeop` | OK | 13 | 0 | 0 | 0 | 2.4 |
-| 59 | `test.test_collections` | FAILED | 116 | 2 | 7 | 0 | 36.8 |
+| 59 | `test.test_collections` | FAILED | 116 | 1 | 1 | 0 | 20.1 |
 | 60 | `test.test_colorsys` | OK | 8 | 0 | 0 | 0 | 1.9 |
 | 61 | `test.test_compare` | OK | 16 | 0 | 0 | 0 | 2.4 |
 | 62 | `test.test_compile` | FAILED | 185 | 30 | 2 | 34 | 7.6 |

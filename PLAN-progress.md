@@ -8600,3 +8600,17 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     （1 块）。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 74（`_collections._tuplegetter`，2026-12-05）：
+  - 新增 `PyTupleGetter`（`_collections._tuplegetter`）：持有字段下标与别名字符串，
+    实现 `Descriptors.Protocol`（读走 `__getitem__`，写/删报 `AttributeError`）、
+    显式 `__get__`/`__set__`/`__delete__`/`__reduce__`，`__doc__` 可读写，
+    repr 为 `_tuplegetter(0, 'Alias for field number 0')`；`__doc__` 保留传入的
+    同一个 `PyStr` 对象，`namedtuple` 的 `_sys.intern` 别名因此跨类按 `is` 相等。
+  - `Constructors` 把该类型接到构造分派；`_collections` 模块发布 `_tuplegetter`，
+    `collections/__init__.py` 不再回落到 `property`。
+  - 度量：`test_collections` 9 → **2 块**（`test_field_descriptor`×6 与
+    `test_field_repr`、`test_field_doc_reuse` 转 ok）。余下 2 块是
+    `function.__builtins__` 与 ABCMeta `__abc_tpflags__`，与本簇无关。
+    pickle 簇 101 → **94 块**，总失败块 2046 → **2039**；非 OK 仍 149 套。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。
