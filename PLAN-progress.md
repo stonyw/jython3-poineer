@@ -8163,3 +8163,18 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 仅 `StdlibDistributionTest`
     因家目录 user-site 失败，`HOME=/tmp/jy3-home --no-daemon` 下通过（与切片 40/41 同一基线问题）。
 
+- M6-r 切片 44（执行级普查重建与失败簇对账，2026-12-05）：
+  - 对参考 CPython 3.14.10 `test` 包的 433 个模块先做导入普查（370 ok / 63 err），再对
+    导入 ok 的 370 套逐个跑 `jy3 -m unittest test.<name>`：独立临时 cwd、`PYTHONPATH`
+    指向参考 stdlib、`JY3_OPTS=-Xmx1g`、4 并发、单套 600s，逐套记录状态、ran、F/E/S 与墙钟。
+  - 状态：**OK 215 / FAILED 150 / timeout 2 / crash 3**。timeout/crash 以 1200/600/300s
+    串行复跑：`test_asyncio`（241s）与 `test_datetime`（783s）拿到汇总转 FAILED；`test_math`
+    仍卡在 ABC/weakref 路径 600s 无汇总；`test_pdb`/`test_pydoc`/`test_zipimport` 维持 crash。
+  - 旧表逐行叠加作废：`exec-census.md` 改为本次全量单表，`failure-clusters.md` 改为 155 套
+    恰好归入 27 簇、合计 2673 块；`regrtest-ledger.md` 的导入级表同步重建为 433 套
+    370 ok/63 err。三份文件同源，非 OK 套数在两边一致。
+  - 体量：最大簇 `internals`（737 块 / 14 套）几乎全是 `_testinternalcapi`/`_testcapi` 的
+    C 层结构探针，属已声明硬墙；最大非硬墙可修簇是 `signal`（243 块 / 3 套），其中
+    `test_unittest` 的 218 个错误同源于 `os.kill` 自投递，下一片从这里开工。
+  - 计数口径修正：取每份输出的最后一条 `Ran ... / OK|FAILED`，避免子进程捕获的
+    “Ran 1 test”覆盖父进程汇总（`test_signal` 由此从误记的 1 ran/1E 校正为 57 ran/3F/38S）。

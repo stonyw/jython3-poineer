@@ -1,28 +1,15 @@
 # regrtest 全量台账（导入级）
 
-> 2026-11-26 实测。口径：Homebrew CPython 3.14.10 的 `lib/python3.14/test/test_*.py`（含包），
-> 逐个在 `jy3` 里 `import test.<name>`。`ok` = 模块能导入（用例可被发现），`err` = 导入失败
-> 及异常首行。**这不是用例执行结果**；执行级数字见各专题章节（`test_ensurepip` 32/32、
-> `test_venv` 42 ran/12 ok/4F/16E/10S、`test_bz2` 101 ok/1S 等）。
+> 2026-12-05 实测。口径：参考 CPython 3.14.10 的 `lib/python3.14/test/` 下
+> `test_*.py` 与 `test_*/` 包，逐个在 `jy3` 里 `import test.<name>`（独立进程，
+> 8 并发，单模块超时 120s）。`ok` = 模块能导入，`err` = 导入失败或导入期
+> `SkipTest`，附异常首行。**这不是用例执行结果**；执行级数字与失败簇见
+> [exec-census.md](exec-census.md) 与 [failure-clusters.md](failure-clusters.md)。
 >
-> 全部 **433 个模块：ok 363／err 70**（P1 第 5 项转 ok：`test_enumerate`／`test_functools`；
-> P1 第 6 项转 ok：`test_annotationlib`／`test_genericalias`／`test_type_params`／`test_typing`）。`err`
-> 里绝大多数是缺 C 模块（`_ctypes`、
-> `_tkinter`、`curses`、`_sqlite3`、`_zstd`…）、平台专属（`msvcrt`、`winreg`、`epoll`、
-> `kqueue`、`devpoll`、`osx`…）或模块自己的 skip 条件，不构成执行级结论。
+> **全部 433 个模块：ok 370 / err 63。** err 绝大多数是缺 C 模块、平台专属或
+> 模块自身的 skip 条件，不构成执行级结论。
 >
-> 全量导入顺带挖出并修掉 9 处真缺陷（编译器 2、解析器 3、运行时 4），逐条见
-> [hard-walls-and-deviations.md](hard-walls-and-deviations.md) §3.16 与 `PLAN-progress.md`
-> 「P1 第 4 项」。P1 第 6 项随后做实 PEP 646 星号下标，`test_annotationlib`／`test_typing`／
-> `test_type_params`／`test_genericalias` 四个模块转为可导入（执行级数字见「P1 第 6 项」）。
-> 执行级补充（2026-11-29，M6-n 收口）：`test_email` 1809 例 684F/153E/1S、`test_xpickle`
-> 928 例 176E/58S，两套均已不再挂起（此前在 [exec-census.md](exec-census.md) 记 timeout）；
-> 其剩余失败单独立批 **M6-o**，本轮不做。
-> 仍红的导入缺口按同节具名，其中结构性的是：嵌套格式说明里的二级嵌套字段（`test_fstring`）、
-> CPython 格式的 `co_linetable` 替换（`test_dis`）、`sys.getsizeof`（硬墙第 3 条，
-> `test_marshal`）、其余内建类型拒作基类（`list`／`str` 等，`test_enumerate`／
-> `test_functools` 已由 P1 第 5 项解锁）、`sys.int_info`（`test_embed`／`test_long`）与
-> `sys.thread_info`（`test_threadsignals`）。
+> err 首行大类：`unittest.case.SkipTest`×57、`ModuleNotFoundError`×4、`ImportError`×1、`PermissionError`×1。
 
 | # | 模块 | 状态 | 异常（首行） |
 |---|---|---|---|
@@ -130,7 +117,7 @@
 | 102 | `test.test_dictcomps` | ok |  |
 | 103 | `test.test_dictviews` | ok |  |
 | 104 | `test.test_difflib` | ok |  |
-| 105 | `test.test_dis` | crash | crash: jy3: internal error: java.lang.IllegalArgumentException: native code: co_linetable is 1 bytes for 4 units, not the native 16 bytes per unit |
+| 105 | `test.test_dis` | ok |  |
 | 106 | `test.test_doctest` | ok |  |
 | 107 | `test.test_docxmlrpc` | ok |  |
 | 108 | `test.test_dtrace` | ok |  |
@@ -138,7 +125,7 @@
 | 110 | `test.test_dynamicclassattribute` | ok |  |
 | 111 | `test.test_eintr` | ok |  |
 | 112 | `test.test_email` | ok |  |
-| 113 | `test.test_embed` | err | AttributeError: module 'sys' has no attribute 'int_info'. Did you mean: 'exc_info'? |
+| 113 | `test.test_embed` | ok |  |
 | 114 | `test.test_ensurepip` | ok |  |
 | 115 | `test.test_enum` | ok |  |
 | 116 | `test.test_enumerate` | ok |  |
@@ -170,7 +157,7 @@
 | 142 | `test.test_frame` | ok |  |
 | 143 | `test.test_free_threading` | err | unittest.case.SkipTest: GIL enabled |
 | 144 | `test.test_frozen` | ok |  |
-| 145 | `test.test_fstring` | err | SyntaxError: invalid syntax |
+| 145 | `test.test_fstring` | ok |  |
 | 146 | `test.test_ftplib` | ok |  |
 | 147 | `test.test_funcattrs` | ok |  |
 | 148 | `test.test_functools` | ok |  |
@@ -232,11 +219,11 @@
 | 204 | `test.test_lltrace` | ok |  |
 | 205 | `test.test_locale` | ok |  |
 | 206 | `test.test_logging` | ok |  |
-| 207 | `test.test_long` | err | AttributeError: module 'sys' has no attribute 'int_info'. Did you mean: 'exc_info'? |
+| 207 | `test.test_long` | ok |  |
 | 208 | `test.test_longexp` | ok |  |
 | 209 | `test.test_lzma` | ok |  |
 | 210 | `test.test_mailbox` | ok |  |
-| 211 | `test.test_marshal` | err | AttributeError: module 'sys' has no attribute 'getsizeof' |
+| 211 | `test.test_marshal` | ok |  |
 | 212 | `test.test_math` | ok |  |
 | 213 | `test.test_math_property` | ok |  |
 | 214 | `test.test_memoryio` | ok |  |
@@ -343,7 +330,7 @@
 | 315 | `test.test_sqlite3` | err | unittest.case.SkipTest: No module named '_sqlite3' |
 | 316 | `test.test_ssl` | ok |  |
 | 317 | `test.test_stable_abi_ctypes` | err | unittest.case.SkipTest: requires _testcapi |
-| 318 | `test.test_startfile` | err | unittest.case.SkipTest: object <module 'os' from '/opt/homebrew/Cellar/python@3.14/3.14.10/Frameworks/Python.framework/Versions/3.14/lib/python3.14/os.py'> has no attribute 'startfile' |
+| 318 | `test.test_startfile` | err | unittest.case.SkipTest: object <module 'os' from '/opt/homebrew/Cellar/python@3.14/3.14.10/Frameworks/Python.framework/Versions/3.14/lib/python3.14/os.py'> has  |
 | 319 | `test.test_stat` | ok |  |
 | 320 | `test.test_statistics` | ok |  |
 | 321 | `test.test_str` | ok |  |
@@ -378,7 +365,7 @@
 | 350 | `test.test_threadedtempfile` | ok |  |
 | 351 | `test.test_threading` | ok |  |
 | 352 | `test.test_threading_local` | ok |  |
-| 353 | `test.test_threadsignals` | err | AttributeError: module 'sys' has no attribute 'thread_info' |
+| 353 | `test.test_threadsignals` | ok |  |
 | 354 | `test.test_time` | ok |  |
 | 355 | `test.test_timeit` | ok |  |
 | 356 | `test.test_timeout` | ok |  |
@@ -458,4 +445,4 @@
 | 430 | `test.test_zipimport_support` | ok |  |
 | 431 | `test.test_zlib` | ok |  |
 | 432 | `test.test_zoneinfo` | ok |  |
-| 433 | `test.test_zstd` | err | unittest.case.SkipTest: No module named '_zstd' |
+| 433 | `test.test_zstd` | ok |  |
