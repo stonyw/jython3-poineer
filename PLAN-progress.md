@@ -8537,3 +8537,21 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `PYTHONPATH=refs/cpython/Lib` 与安装目录 stdlib 两份，`shutil.copytree` 第二次创建
     `encodings/` 时撞 `FileExistsError`；属环境重复 stdlib 的产物，不是运行时缺口。
   - 本片只登记，不改代码；计数不变（152 套非 OK，总失败块 2112）。
+- M6-r 切片 71（导入缓存与 pyc 头，2026-12-05）：
+  - `PathFinder.invalidate_caches()`：按参考逐项看 `sys.path_importer_cache`，丢掉相对路径与
+    失败条目，其余 finder 有 `invalidate_caches` 就调用，最后交给
+    `importlib.metadata.MetadataPathFinder`。
+  - `SourceFileLoader.is_package` 补上参考的第二半条件「模块尾名不是 `__init__`」；否则
+    `modulefinder` 询问 `__init__` 时把包当成目录，无限递归。
+  - `_frozen_importlib_external._classify_pyc`：校验参考 magic、16 字节长度与 0b11 之外的
+    flags，返回 flags；`py_compile` 的 timestamp/hash 两种缓存头即可读回。
+  - 相对路径：`get_data`、`path_stats`、`_write_atomic` 改走 `PosixModule.resolve`，与
+    `os.chdir` 的运行时工作目录一致（此前落在 JVM 启动目录）。
+  - 源码 cookie：`U7`/`utf-7` 别名按参考的纯 Python codec 解码（Java charset 无 UTF-7）。
+  - 度量：`test_modulefinder` 17 → **4 块**（ran=17，F/E/S=3/1/0）；`test_py_compile`
+    8 → **0 块**，34 例全部通过、整套餐件 OK。
+  - 台账：非 OK 152 → **151 套**（OK 219 / FAILED 147），总失败块 2112 → **2091**；
+    导入与字节码缓存簇 39 → **18 块 / 5 套**。残余 4 块具名到
+    `hard-walls-and-deviations.md` §3.24（无内联缓存的 `dis` 宽度、CPython marshal 载荷）。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

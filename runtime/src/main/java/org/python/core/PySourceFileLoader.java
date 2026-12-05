@@ -142,7 +142,13 @@ public final class PySourceFileLoader extends PyObject {
         String path = loader.path();
         int slash = path.lastIndexOf('/');
         String base = path.substring(slash + 1);
-        return PyBool.of(base.startsWith("__init__."));
+        // The reference also requires that the module's own tail is not `__init__`: asking whether
+        // `package.__init__` is a package must answer False, or a loader that is asked for the
+        // package's `__init__` looks like the directory it came from and its caller recurses forever.
+        String fullname = Slots.str(args[0]);
+        int dot = fullname.lastIndexOf('.');
+        String tail = dot < 0 ? fullname : fullname.substring(dot + 1);
+        return PyBool.of(base.startsWith("__init__.") && !tail.equals("__init__"));
     }
 
     private static PyObject getSource(PyObject self, PyObject[] args, String[] kwNames) {
@@ -171,7 +177,9 @@ public final class PySourceFileLoader extends PyObject {
                 "SourceFileLoader.get_data", args, kwNames, new String[] {"path"}, 1);
         String path = ImportlibExternal.pathString(args[0]);
         try {
-            return PyBytes.of(Files.readAllBytes(Path.of(path)));
+            // A relative name is relative to the runtime's working directory, which `os.chdir` moves;
+            // the JVM's own directory never moves, so `Path.of` alone would look in the wrong place.
+            return PyBytes.of(Files.readAllBytes(PosixModule.resolve(path)));
         } catch (NoSuchFileException missing) {
             // `_io.open_code` reports a missing file as ENOENT, which is what `py_compile` turns into
             // its "can't open file" report.
@@ -218,11 +226,12 @@ public final class PySourceFileLoader extends PyObject {
                 "SourceFileLoader.path_stats", args, kwNames, new String[] {"path"}, 1);
         String path = ImportlibExternal.pathString(args[0]);
         try {
-            Instant modified = Files.getLastModifiedTime(Path.of(path)).toInstant();
+            Path statPath = PosixModule.resolve(path);
+            Instant modified = Files.getLastModifiedTime(statPath).toInstant();
             PyDict stats = PyDict.empty();
             stats.put(PyStr.interned("mtime"),
                     PyFloat.of(modified.getEpochSecond() + modified.getNano() / 1_000_000_000.0));
-            stats.put(PyStr.interned("size"), PyInt.of(Files.size(Path.of(path))));
+            stats.put(PyStr.interned("size"), PyInt.of(Files.size(statPath)));
             return stats;
         } catch (IOException unreadable) {
             throw Slots.osError(

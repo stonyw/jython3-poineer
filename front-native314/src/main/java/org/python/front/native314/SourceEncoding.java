@@ -89,6 +89,9 @@ public final class SourceEncoding {
     public static String decode(Detection detection) {
         byte[] data = detection.data();
         String encoding = detection.encoding();
+        if (isUtf7(encoding)) {
+            return decodeUtf7(data);
+        }
         Charset charset = charsetFor(encoding);
         if (charset == null) {
             // detect() has already validated the name, so this is unreachable for detected encodings.
@@ -352,7 +355,7 @@ public final class SourceEncoding {
             return null;
         }
         String encoding = normalize(m.group(1));
-        if (charsetFor(encoding) == null) {
+        if (charsetFor(encoding) == null && !isUtf7(encoding)) {
             throw encodingError("unknown encoding: " + encoding);
         }
         if (bomFound) {
@@ -403,7 +406,7 @@ public final class SourceEncoding {
         if (encoding.toLowerCase(java.util.Locale.ROOT).endsWith("_codec")) {
             throw notTextEncoding(encoding);
         }
-        if (charsetFor(encoding) == null) {
+        if (charsetFor(encoding) == null && !isUtf7(encoding)) {
             throw unknownEncoding(encoding);
         }
         return encoding;
@@ -486,6 +489,76 @@ public final class SourceEncoding {
 
     private static String latin1(byte[] bytes) {
         return new String(bytes, StandardCharsets.ISO_8859_1);
+    }
+
+    /** Whether a cookie names the UTF-7 family, which Java's charsets do not carry. */
+    private static boolean isUtf7(String encoding) {
+        String n = encoding.toLowerCase(java.util.Locale.ROOT).replace('_', '-');
+        return n.equals("u7") || n.equals("utf-7") || n.equals("utf7");
+    }
+
+    /**
+     * A UTF-7 source buffer, decoded the way the reference's pure-Python codec does it.
+     *
+     * <p>Direct characters stand for themselves; a {@code +} begins a run of base64 digits whose
+     * bytes are UTF-16 code units, and a {@code -} closes the run (and is consumed). The run also
+     * ends at any character outside the base64 alphabet. Only the shape a source file can contain
+     * is handled: the decoder is stricter about stuttered shifts than the reference is.
+     */
+    private static String decodeUtf7(byte[] data) {
+        StringBuilder out = new StringBuilder(data.length);
+        int i = 0;
+        while (i < data.length) {
+            int b = data[i] & 0xFF;
+            if (b == '+') {
+                int j = i + 1;
+                int bits = 0;
+                int count = 0;
+                java.io.ByteArrayOutputStream units = new java.io.ByteArrayOutputStream();
+                while (j < data.length) {
+                    int digit = base64Digit(data[j] & 0xFF);
+                    if (digit < 0) {
+                        break;
+                    }
+                    bits = (bits << 6) | digit;
+                    count += 6;
+                    if (count >= 8) {
+                        count -= 8;
+                        units.write((bits >> count) & 0xFF);
+                    }
+                    j++;
+                }
+                out.append(new String(
+                        units.toByteArray(), java.nio.charset.StandardCharsets.UTF_16BE));
+                if (j < data.length && data[j] == '-') {
+                    j++;
+                }
+                i = j;
+            } else {
+                out.append((char) b);
+                i++;
+            }
+        }
+        return out.toString();
+    }
+
+    private static int base64Digit(int c) {
+        if (c >= 'A' && c <= 'Z') {
+            return c - 'A';
+        }
+        if (c >= 'a' && c <= 'z') {
+            return c - 'a' + 26;
+        }
+        if (c >= '0' && c <= '9') {
+            return c - '0' + 52;
+        }
+        if (c == '+') {
+            return 62;
+        }
+        if (c == '/') {
+            return 63;
+        }
+        return -1;
     }
 
     /**

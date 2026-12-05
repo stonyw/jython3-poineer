@@ -23,10 +23,10 @@
 > 切片 62 后按交互式源码登记、切片 63 后按顶层诊断源码与 NUL/转义位置、切片 64 后按
 > `warnings.warn` 的 `stacklevel=0`、切片 65 后按可重入 `detach`、切片 66 后按 IOBase
 > 迭代与 `os.readinto`、切片 67 后按注册文本 codec、切片 68 后按审计 hook 管理、切片 69
-> 后按模块审计事件再复跑，表内为复跑值。
+> 后按模块审计事件、切片 71 后按导入缓存失效、pyc 头检查与 UTF-7 源码再复跑，表内为复跑值。
 > 其余仍是本次普查基线。
 >
-> **370 套：OK 218 / FAILED 148 / timeout 1 / crash 3 / no-summary 0。**
+> **370 套：OK 219 / FAILED 147 / timeout 1 / crash 3 / no-summary 0。**
 > 导入级：ok 370 / err 63（err 为缺 C 模块、平台专属或模块自身 skip 条件，见
 > [regrtest-ledger.md](regrtest-ledger.md)，不构成执行级结论）。
 > 非 OK 的 152 套逐套归簇见 [failure-clusters.md](failure-clusters.md)，两份文件的合计一致。
@@ -227,7 +227,7 @@
 | 189 | `test.test_minidom` | OK | 133 | 0 | 0 | 0 | 2.6 |
 | 190 | `test.test_mmap` | FAILED | 53 | 0 | 2 | 11 | 2.6 |
 | 191 | `test.test_module` | FAILED | 39 | 3 | 2 | 0 | 5.2 |
-| 192 | `test.test_modulefinder` | FAILED | 17 | 0 | 17 | 0 | 2.6 |
+| 192 | `test.test_modulefinder` | FAILED | 17 | 3 | 1 | 0 | 1.6 |
 | 193 | `test.test_monitoring` | FAILED | 89 | 79 | 0 | 0 | 3.5 |
 | 194 | `test.test_multibytecodec` | OK | 39 | 0 | 0 | 1 | 4.6 |
 | 195 | `test.test_multiprocessing_forkserver` | OK | 4 | 0 | 0 | 4 | 2.1 |
@@ -270,7 +270,7 @@
 | 232 | `test.test_pstats` | OK | 13 | 0 | 0 | 0 | 4.1 |
 | 233 | `test.test_pty` | FAILED | 6 | 0 | 4 | 1 | 1.8 |
 | 234 | `test.test_pulldom` | OK | 11 | 3 | 0 | 0 | 2.1 |
-| 235 | `test.test_py_compile` | FAILED | 34 | 0 | 8 | 0 | 11.2 |
+| 235 | `test.test_py_compile` | OK | 34 | 0 | 0 | 0 | 8.0 |
 | 236 | `test.test_pydoc` | crash | 0 | 0 | 0 | 0 | 5.3 |
 | 237 | `test.test_pyexpat` | FAILED | 86 | 13 | 2 | 18 | 2.5 |
 | 238 | `test.test_pyrepl` | FAILED | 62 | 0 | 6 | 15 | 2.5 |

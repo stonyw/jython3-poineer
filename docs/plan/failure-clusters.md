@@ -2,8 +2,8 @@
 
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
-> 执行级 370 套：OK 218 / FAILED 148 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 152 套 = 下面 27 个簇之和；失败块合计 2112（timeout/crash 无块，计 0）。**
+> 执行级 370 套：OK 219 / FAILED 147 / timeout 1 / crash 3 / no-summary 0。
+> **非 OK 151 套 = 下面 27 个簇之和；失败块合计 2091（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
@@ -21,7 +21,7 @@
 | 9 | 子进程与解释器 flag | 5 | 27 | 22 | 5 | FAILED×5 |
 | 10 | 行号/trace 事件/位置元数据 | 6 | 49 | 35 | 14 | FAILED×6 |
 | 11 | codec 注册表与编码表 | 3 | 46 | 32 | 14 | FAILED×3 |
-| 12 | 导入与字节码缓存 | 6 | 39 | 2 | 37 | FAILED×5, crash×1 |
+| 12 | 导入与字节码缓存 | 5 | 18 | 5 | 13 | FAILED×4, crash×1 |
 | 13 | POSIX/os 运行时 API 缺口 | 4 | 42 | 22 | 20 | FAILED×4 |
 | 14 | `inspect` 签名面 | 1 | 38 | 33 | 5 | FAILED×1 |
 | 15 | 编译期诊断、警告与语法面 | 3 | 36 | 34 | 2 | FAILED×3 |
@@ -37,7 +37,7 @@
 | 25 | XML 解析（pyexpat/minidom） | 2 | 16 | 13 | 3 | FAILED×2 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 3 | 3 | 0 | FAILED×1 |
-| | **合计** | **152** | **2112** | **1198** | **913** | |
+| | **合计** | **151** | **2091** | **1201** | **889** | |
 
 ## 2. 体量与选取
 
@@ -339,13 +339,12 @@ frame locals 代理与行号/列号元数据仍有差异。切片 47 让 `pass` 
 - `test.test_codecs` — FAILED，ran=288，F/E/S=24/8/14，块=32；主签名：`+ a�b`
 - `test.test_sax` — FAILED，ran=191，F/E/S=3/0/1，块=3；主签名：`+ [('GIF', '-//CompuServe//NOTATION Graphics Interchange Format 89a//EN', None)]`
 
-### 导入与字节码缓存（6 套 / 39 块）
+### 导入与字节码缓存（5 套 / 18 块）
 
-`PathFinder.invalidate_caches`、frozen importer 身份、pyc 分类/元数据，以及 `zipimport` 的 JVM 崩溃。切片 61 让目录/ZIP 入口经 `runpy` 找到 `__main__`，并让 `zipimport` 读取本运行时自己的缓存条目（`test_runpy.test_zipfile_compiled` 转 ok）。
+`PathFinder.invalidate_caches`、frozen importer 身份、pyc 分类/元数据，以及 `zipimport` 的 JVM 崩溃。切片 61 让目录/ZIP 入口经 `runpy` 找到 `__main__`，并让 `zipimport` 读取本运行时自己的缓存条目（`test_runpy.test_zipfile_compiled` 转 ok）。切片 71 补上 `PathFinder.invalidate_caches`（按参考清理相对/失败条目并交给 `importlib.metadata`）、`SourceFileLoader.is_package` 的“模块尾名不是 `__init__`”这一半、`_classify_pyc`（magic/长度/flags 检查）、相对路径的 `get_data`/`path_stats`/`_write_atomic`，以及源码 cookie 的 UTF-7 解码；`test_modulefinder` 17 块降到 **4 块**，`test_py_compile` 8 块清零、整套餐件转 OK。
 
 - `test.test_frozen` — FAILED，ran=3，F/E/S=2/0/0，块=2；主签名：`AssertionError: <_frozen_importlib_external.SourceFileLoader object at 0x3c54fab> is not <class '_frozen_im...`
-- `test.test_modulefinder` — FAILED，ran=17，F/E/S=0/17/0，块=17；主签名：`AttributeError: type object '_frozen_importlib_external.PathFinder' has no attribute 'invalidate_caches'`
-- `test.test_py_compile` — FAILED，ran=34，F/E/S=0/8/0，块=8；主签名：`AttributeError: module 'importlib._bootstrap_external' has no attribute '_classify_pyc'`
+- `test.test_modulefinder` — FAILED，ran=17，F/E/S=3/1/0，块=4；3 个编码用例是 `dis._find_imports` 按 CPython 的内联缓存宽度跳过字节，而本运行时的字节码没有缓存位（D2），语句在 `CALL` 之后时 `IMPORT_NAME` 被跳过；1 个 `test_bytecode` 是 CPython marshal 载荷（硬墙），二者均见 `hard-walls-and-deviations.md` §3.24
 - `test.test_runpy` — FAILED，ran=40，F/E/S=0/11/0，块=11；主签名：`FileNotFoundError: [Errno 2] No such file or directory: '/private/var/folders/ky/t_n222js0j30wpjbgkq6j0t000...`
 - `test.test_zipimport` — crash（Java 层终止），26.2s；主签名：`	at org.python.core.Interpreter.run(Interpreter.java:136)`
 - `test.test_zipimport_support` — FAILED，ran=4，F/E/S=0/1/0，块=1；主签名：`test.support.TestFailed: 1 of 5 doctests failed`

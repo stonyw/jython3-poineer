@@ -60,6 +60,14 @@ final class ImportlibExternal {
         module.set("__loader__", PyType.FROZEN_IMPORTER);
         module.set("__spec__", PyModuleSpec.frozen("_frozen_importlib_external"));
         module.set("MAGIC_NUMBER", PyBytes.of(MAGIC_NUMBER));
+        module.set("_classify_pyc",
+                new PyNativeFunction("_classify_pyc", ImportlibExternal::classifyPyc)
+                        .documented(
+                                "_classify_pyc(data, name, exc_details)\n"
+                                        + "--\n"
+                                        + "\n"
+                                        + "Perform basic validity checking of a pyc header and return"
+                                        + " the flags field."));
         module.set("path_sep", PyStr.of(PATH_SEP));
         module.set("path_separators", PyStr.of(PATH_SEP));
 
@@ -594,6 +602,42 @@ final class ImportlibExternal {
         return payload;
     }
 
+    /**
+     * {@code _classify_pyc(data, name, exc_details)}: the reference's header check, returning the
+     * flags word.
+     *
+     * <p>The magic is the reference's own four bytes, which every cache this runtime writes carries,
+     * so a file written by {@code py_compile} and one read back here agree. Only the first sixteen
+     * bytes are read; a shorter buffer is an {@code EOFError}, and flags outside the two defined
+     * bits are an {@code ImportError}. {@code exc_details} only enriches the reference's exception
+     * and is not carried here.
+     */
+    private static PyObject classifyPyc(PyObject[] args, String[] kwNames) {
+        PyObject[] values = Arguments.unpackKeywords(
+                "_classify_pyc", args, kwNames,
+                new String[] {"data", "name", "exc_details"}, 3, 3);
+        byte[] data = octets("_classify_pyc", values[0]);
+        String name = Slots.repr(values[1]);
+        byte[] magic = java.util.Arrays.copyOf(data, Math.min(4, data.length));
+        if (!java.util.Arrays.equals(magic, MAGIC_NUMBER)) {
+            throw Slots.importError(
+                    "bad magic number in %s: %s", name, PyBytes.of(magic).repr());
+        }
+        if (data.length < 16) {
+            throw PyRaise.raise(
+                    ExceptionTypes.EOF_ERROR,
+                    "reached EOF while reading pyc header of " + name);
+        }
+        long flags = (data[4] & 0xFFL)
+                | ((data[5] & 0xFFL) << 8)
+                | ((data[6] & 0xFFL) << 16)
+                | ((data[7] & 0xFFL) << 24);
+        if ((flags & ~0b11L) != 0) {
+            throw Slots.importError("invalid flags %s in %s", flags, name);
+        }
+        return PyInt.of(flags);
+    }
+
     private static byte[] packUint32(long value) {
         byte[] packed = new byte[4];
         for (int i = 0; i < 4; i++) {
@@ -727,17 +771,20 @@ final class ImportlibExternal {
         // `mode` would go to `os.open`; the JVM has no fchmod, so the file keeps what the umask
         // gives it. Named in the class comment.
         String temporary = target + "." + Integer.toHexString(System.identityHashCode(values[0]));
-        Path temporaryPath = Path.of(temporary);
+        // A relative target follows the runtime's working directory, which `os.chdir` moves; the
+        // JVM's own directory never moves, so `Path.of` alone would write beside the launcher.
+        Path temporaryPath = PosixModule.resolve(temporary);
+        Path targetPath = PosixModule.resolve(target);
         try {
             try (OutputStream out = Files.newOutputStream(
                     temporaryPath, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
                 out.write(content);
             }
             try {
-                Files.move(temporaryPath, Path.of(target),
+                Files.move(temporaryPath, targetPath,
                         StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
             } catch (AtomicMoveNotSupportedException e) {
-                Files.move(temporaryPath, Path.of(target), StandardCopyOption.REPLACE_EXISTING);
+                Files.move(temporaryPath, targetPath, StandardCopyOption.REPLACE_EXISTING);
             }
         } catch (IOException e) {
             try {

@@ -50,6 +50,14 @@ final class PathFinder {
         namespace.put(
                 PyStr.interned("find_spec"),
                 new PyClassMethod(new PyNativeFunction("find_spec", PathFinder::findSpec)));
+        namespace.put(
+                PyStr.interned("invalidate_caches"),
+                new PyStaticMethod(
+                        new PyNativeFunction(
+                                "invalidate_caches", PathFinder::invalidateCaches)
+                                .documented(
+                                        "Call the invalidate_caches() method on all path entry finders\n"
+                                                + "stored in sys.path_importer_cache (where implemented).")));
         // The reference declares this as a staticmethod that imports `importlib.metadata` and hands
         // the call to `MetadataPathFinder.find_distributions`. `importlib.metadata` reaches its
         // distributions through a walk over `sys.meta_path`, so without this attribute every search
@@ -72,6 +80,53 @@ final class PathFinder {
                                 },
                                 null);
         return made.filedUnder("_frozen_importlib_external.PathFinder");
+    }
+
+    /**
+     * {@code invalidate_caches()}: drop relative and failed entries from {@code
+     * sys.path_importer_cache}, ask every remaining finder to clear its caches, and let {@code
+     * importlib.metadata} clear its distribution cache.
+     *
+     * <p>The entry snapshot matters: the reference walks a copy for the same reason, since a finder
+     * may write to the cache while it is being invalidated.
+     */
+    private static PyObject invalidateCaches(PyObject[] args, String[] kwNames) {
+        BuiltinImporter.bind(
+                "PathFinder.invalidate_caches", args, kwNames, new String[0], 0);
+        PyObject cacheValue = PyRuntime.sysAttribute("path_importer_cache");
+        if (cacheValue instanceof PyDict cache) {
+            java.util.List<java.util.Map.Entry<PyObject, PyObject>> entries =
+                    new java.util.ArrayList<>(cache.getItems().entrySet());
+            for (java.util.Map.Entry<PyObject, PyObject> entry : entries) {
+                PyObject name = entry.getKey();
+                PyObject finder = entry.getValue();
+                if (finder instanceof PyNone || !isAbsolute(name)) {
+                    cache.remove(name);
+                } else {
+                    PyObject method = Slots.findAttr(finder, "invalidate_caches");
+                    if (method != null) {
+                        Slots.call(method, new PyObject[0], null);
+                    }
+                }
+            }
+        }
+        PyObject metadata = PyRuntime.importModule("importlib.metadata");
+        PyObject finder = Slots.getAttr(metadata, "MetadataPathFinder");
+        Slots.call(Slots.getAttr(finder, "invalidate_caches"), new PyObject[0], null);
+        return PyNone.INSTANCE;
+    }
+
+    /** {@code os.path.isabs(name)} for the entries a cache key can be: text or bytes. */
+    private static boolean isAbsolute(PyObject name) {
+        String text;
+        if (name instanceof PyStr string) {
+            text = string.getValue();
+        } else if (name instanceof PyBytes bytes) {
+            text = new String(bytes.getValue(), java.nio.charset.StandardCharsets.UTF_8);
+        } else {
+            return true;
+        }
+        return java.nio.file.Paths.get(text).isAbsolute();
     }
 
     /**

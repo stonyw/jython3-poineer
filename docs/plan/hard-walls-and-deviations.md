@@ -671,3 +671,18 @@ M6-j 把 M2 的三条残差按「先补能直接观察到的面」收口，每�
 - **`test_cantrace`**——参考在调用审计 hook 时按 `hook.__cantrace__` 临时进入/离开 tracing；
   本运行时的审计循环尚未做这层抑制，因此 `sys.settrace` 仍能看到 hook 帧的 `call` 事件。
   参考语义见 `Python/sysmodule.c` 的 `sys_audit_tstate`（`PyThreadState_EnterTracing`）。
+### 3.24 M6-r 切片 71：`dis` 的内联缓存宽度与本运行时字节码（2026-12-05）
+
+- **参考怎么做**：CPython 的每条指令按 `_opcode_metadata._cache_format` 预留 0–4 个内联缓存字，
+  `dis._unpack_opargs` 依同一张表跳过这些字，再读下一条指令；`CALL`、`LOAD_ATTR` 等都有缓存。
+- **我方为什么做不到**：`front-native314` 的字节码按设计（D2）是严格的“每条指令一对
+  opcode/oparg”，没有内联缓存位。运行时执行无碍，但用参考 `dis` 去读同一个 `co_code` 时，
+  `_unpack_opargs` 仍会按参考宽度跳过字节；一条带缓存的指令之后紧跟的两条短指令（例如
+  `LOAD_SMALL_INT 0; LOAD_CONST None`）会被当作缓存吞掉。
+- **影响哪些用例**：`test_modulefinder` 的 3 个 `coding_*` 用例——`modulefinder._find_module`
+  用 `dis._find_imports` 扫导入，`a_utf8.py` 的 `import b_utf8` 紧跟在 `print(...)` 的 `CALL`
+  之后，于是被跳过；纯 Python 的 `modulefinder` 本身工作正常。`test_dis` 的偏移类断言也属于
+  同一偏差。修复需要让 `co_code` 视图带缓存位并同步行表/异常表/跳转目标，属于字节码表示层的
+  整体工程，不在应用层可修。
+- **另一处**：`test_modulefinder.test_bytecode` 的 `marshal.loads(data[16:])` 读的是 CPython
+  code object；本运行时的缓存载荷是前端自己的形式（§12 的 CPython `.pyc` 硬墙），故仍失败。
