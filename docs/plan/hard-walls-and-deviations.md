@@ -708,3 +708,21 @@ M6-j 把 M2 的三条残差按「先补能直接观察到的面」收口，每�
 - 其余（证书库/AIA、默认 options、`PROTOCOL_TLSv1*` 常量、`OPENSSL_VERSION_NUMBER`）
   是独立的 X.509/常量面，未在本片处理，按块留在 [failure-clusters.md](failure-clusters.md)
   的 socket/TLS 簇里。
+### 3.26 M6-r 切片 73：`unicodedata` 16.0.0 收口后的余项（2026-12-05）
+
+切片 73 把 16.0.0 的 `name`/`lookup`/`decimal`/`digit`/`numeric`/`combining`/
+`bidirectional`/`mirrored`/`decomposition` 接上并补了命名序列后，`test_unicodedata`
+剩 4 块，按机制具名：
+
+- **3.2.0 的规范化变更表**（2 块，`test_normalization`、`test_normalization_3_2_0`）——
+  参考的 `ucd_3_2_0.normalize` 并不是“用 3.2.0 的分解表”，而是在当前（16.0.0）规范化
+  之外套一张 `normalization_3_2_0` 变更表，只把 3.2.0 之后改过分解的码点映射回旧值。
+  本运行时的 `Database320.normalize` 仍按 3.2.0 的分解/组合表算，`2F868` 一类
+  “4.0.0 改过映射”的码点因此与参考不同；要做对需要从 `ucd_3_2_0.normalize` 与当前
+  `normalize` 的差异生成那张变更表。
+- **`str` 方法校验和**（1 块，`test_method_checksum`）——校验和覆盖
+  `str.lower`/`upper`/`casefold`/`title`/`is*` 等全部谓词；本运行时这几张表来自平台
+  大小写折叠，与 CPython 16.0.0 的逐码点答案不完全相同。
+- **编译期子进程导入**（1 块，`test_failed_import_during_compiling`）——测试让子进程在
+  编译源码时导入一个会失败的模块并检查返回码；这依赖子进程导入失败如何传播到编译
+  阶段，与文档本身的 Unicode 数据无关。

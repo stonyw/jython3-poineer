@@ -3,7 +3,7 @@
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
 > 执行级 370 套：OK 219 / FAILED 147 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 151 套 = 下面 27 个簇之和；失败块合计 2074（timeout/crash 无块，计 0）。**
+> **非 OK 149 套 = 下面 27 个簇之和；失败块合计 2046（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
@@ -26,7 +26,7 @@
 | 14 | `inspect` 签名面 | 1 | 38 | 33 | 5 | FAILED×1 |
 | 15 | 编译期诊断、警告与语法面 | 3 | 36 | 34 | 2 | FAILED×3 |
 | 16 | 压缩/归档 | 5 | 34 | 17 | 17 | FAILED×5 |
-| 17 | `unicodedata` API 缺口 | 3 | 32 | 4 | 28 | FAILED×3 |
+| 17 | `unicodedata` API 缺口 | 1 | 4 | 4 | 0 | FAILED×1 |
 | 18 | 时间/locale/时区 | 4 | 28 | 28 | 0 | FAILED×4 |
 | 19 | 容器/迭代/序列协议 | 8 | 27 | 27 | 0 | FAILED×8 |
 | 20 | 信号自投递与中断 | 3 | 25 | 19 | 5 | FAILED×3 |
@@ -37,7 +37,7 @@
 | 25 | XML 解析（pyexpat/minidom） | 2 | 16 | 13 | 3 | FAILED×2 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 3 | 3 | 0 | FAILED×1 |
-| | **合计** | **151** | **2074** | **1186** | **887** | |
+| | **合计** | **149** | **2046** | **1186** | **859** | |
 
 ## 2. 体量与选取
 
@@ -199,6 +199,12 @@ C `exit(3)` 等价；`-u` 下四种写法（stdout/stderr × 文本/二进制）
 socket/TLS 簇 80 → **63 块 / 4 套**；同片顺带挡掉了一处 JSSE 在非阻塞通道上隐式握手
 触发的进程级崩溃。余下的会话恢复/SNI 回调/逐消息 hook/tls-unique 具名到
 [hard-walls-and-deviations.md](hard-walls-and-deviations.md) §3.25。
+
+切片 73 把 `unicodedata` 的 16.0.0 全属性面接上：主表导出 `combining`/`bidirectional`/
+`mirrored`/`numeric`/`decimal`/`digit` 与 17,085 条分解映射，模块面新增同名函数，
+`name` 读 16.0.0 主名表，`lookup` 再认 461 条命名序列，`ucd_3_2_0.lookup` 只认 3.2.0
+主名。`test_ucn` 与 `test_urlparse` 整套转 OK，`test_unicodedata` 22 → **4 块**；
+簇从 3 套 32 块降到 **1 套 4 块**，非 OK 151 → **149 套**。
 
 按块数，下一个非硬墙候选是 `pickle 协议与宿主对象序列化`（101 块 / 6 套），其次是
 `I/O 与 buffer 协议`（75 块 / 5 套）与 `sys`/`platform` 与构建元数据（61 块 / 7 套）。
@@ -393,13 +399,16 @@ zstd/lzma/zlib 的错误类型与边界、tarfile 的关闭文件和成员处理
 - `test.test_zlib` — FAILED，ran=79，F/E/S=2/3/2，块=5；主签名：`zlib.error: Error -3 while decompressing data: invalid distance too far back`
 - `test.test_zstd` — FAILED，ran=121，F/E/S=12/3/3，块=15；主签名：`AssertionError: ZstdError not raised`
 
-### `unicodedata` API 缺口（3 套 / 32 块）
+### `unicodedata` API 缺口（1 套 / 4 块）
 
-`unicodedata` 缺 `name`/`lookup`/`digit`/`bidirectional`/`decomposition`/`combining`。
+切片 73 把 16.0.0 的 `name`/`lookup`/`digit`/`decimal`/`numeric`/`bidirectional`/
+`decomposition`/`combining`/`mirrored` 全部接上，`test_ucn`（18 例）与 `test_urlparse`
+因此整套转 OK；余下 4 块是各自独立的面：
 
-- `test.test_ucn` — FAILED，ran=18，F/E/S=0/9/1，块=9；主签名：`AttributeError: module 'unicodedata' has no attribute 'name'`
-- `test.test_unicodedata` — FAILED，ran=61，F/E/S=4/18/0，块=22；主签名：`AttributeError: module 'unicodedata' has no attribute 'name'`
-- `test.test_urlparse` — FAILED，ran=77，F/E/S=0/1/5，块=1；主签名：`AttributeError: module 'unicodedata' has no attribute 'decomposition'`
+- `test.test_unicodedata` — FAILED，ran=61，F/E/S=4/0/0，块=4；主签名：
+  `AssertionError: False is not true : 2F868;2136A;2136A;2136A;2136A;`（3.2.0 的规范化
+  变更表 2 块、`str` 方法校验和 1 块、编译期子进程导入 1 块，见
+  [hard-walls-and-deviations.md](hard-walls-and-deviations.md) §3.26）
 
 ### 时间/locale/时区（4 套 / 28 块）
 

@@ -8579,3 +8579,24 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `hard-walls-and-deviations.md` §3.25（会话恢复、SNI 回调、逐消息 hook、tls-unique）。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 73（`unicodedata` 16.0.0 全属性面，2026-12-05）：
+  - `runtime/tools/gen_unicode_main.py` 改为导出 16.0.0 的全属性：`range` 行带
+    `CAT;COMB;BIDI;MIRROR;EAW;NUM;DEC;DIG`，另导出 17,085 条 `decomp` 映射（原始串，
+    保留 `<fraction>` 一类标签）；数据取自 `python3.14` 的 `unicodedata`（16.0.0），
+    生成物 `unicode-main.txt.gz` 123 KB。
+  - `MainDatabase` 补 `combining`/`bidirectional`/`mirrored`/`numeric`/`decimal`/
+    `digit`/`decomposition` 的存储与二分读取；模块面新增同名函数，`name` 直接读
+    `UnicodeNames`（16.0.0 主名，未命名/代理/PUA 仍无名字），`lookup` 找不到单字符时
+    再查命名序列。
+  - `gen_unicode_names.py` 增加 `seq` 行（`NamedSequences-16.0.0.txt` 的 461 条），
+    `UnicodeNames.sequenceOf` 只服务 `lookup`；`\N{...}` 与 `name` 仍拒绝命名序列。
+  - `ucd_3_2_0.lookup` 改为只认 3.2.0 的主名：先用当前表定位候选，再核对候选的主名
+    （别名与命名序列因此报 `KeyError`），`test_aliases` 的 11 个别名用例转 ok。
+  - 度量：`test_ucn` 18 例 **转 OK**；`test_urlparse` **转 OK**（`bidirectional` 到位）；
+    `test_unicodedata` 22 → **4 块**。簇从 3 套 32 块降到 **1 套 4 块**；非 OK
+    151 → **149 套**（OK 221 / FAILED 145），总失败块 2074 → **2046**。
+  - 余项具名到 `hard-walls-and-deviations.md` §3.26：3.2.0 的“规范化变更表”
+    （2 块）、`str` 方法校验和（平台 casefold/title 表，1 块）、编译期子进程导入
+    （1 块）。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

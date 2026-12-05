@@ -24,13 +24,13 @@
 > `warnings.warn` 的 `stacklevel=0`、切片 65 后按可重入 `detach`、切片 66 后按 IOBase
 > 迭代与 `os.readinto`、切片 67 后按注册文本 codec、切片 68 后按审计 hook 管理、切片 69
 > 后按模块审计事件、切片 71 后按导入缓存失效、pyc 头检查与 UTF-7 源码、切片 72 后按 `_ssl`
-> 静态类型协议再复跑，表内为复跑值。
+> 静态类型协议、切片 73 后按 `unicodedata` 全属性面再复跑，表内为复跑值。
 > 其余仍是本次普查基线。
 >
-> **370 套：OK 219 / FAILED 147 / timeout 1 / crash 3 / no-summary 0。**
+> **370 套：OK 221 / FAILED 145 / timeout 1 / crash 3 / no-summary 0。**
 > 导入级：ok 370 / err 63（err 为缺 C 模块、平台专属或模块自身 skip 条件，见
 > [regrtest-ledger.md](regrtest-ledger.md)，不构成执行级结论）。
-> 非 OK 的 151 套逐套归簇见 [failure-clusters.md](failure-clusters.md)，两份文件的合计一致。
+> 非 OK 的 149 套逐套归簇见 [failure-clusters.md](failure-clusters.md)，两份文件的合计一致。
 > 原始数据（构建产物，不入库）：`build/scratch/census/import.jsonl`、`exec_final.jsonl`（由 `exec.jsonl` + 复跑合并）、`logs/`。
 
 ## 1. 全量执行结果
@@ -360,12 +360,12 @@
 | 321 | `test.test_typechecks` | OK | 6 | 0 | 0 | 0 | 1.6 |
 | 322 | `test.test_types` | OK | 128 | 0 | 0 | 2 | 4.9 |
 | 323 | `test.test_typing` | FAILED | 715 | 3 | 0 | 1 | 8.1 |
-| 324 | `test.test_ucn` | FAILED | 18 | 0 | 9 | 1 | 3.0 |
+| 324 | `test.test_ucn` | OK | 18 | 0 | 0 | 1 | 1.0 |
 | 325 | `test.test_unary` | OK | 6 | 0 | 0 | 0 | 2.0 |
 | 326 | `test.test_unicode_file` | OK | 2 | 0 | 0 | 0 | 2.2 |
 | 327 | `test.test_unicode_file_functions` | OK | 30 | 0 | 0 | 10 | 2.7 |
 | 328 | `test.test_unicode_identifiers` | OK | 3 | 0 | 0 | 0 | 2.2 |
-| 329 | `test.test_unicodedata` | FAILED | 61 | 4 | 18 | 0 | 60.8 |
+| 329 | `test.test_unicodedata` | FAILED | 61 | 4 | 0 | 0 | 57.1 |
 | 330 | `test.test_unittest` | FAILED | 952 | 16 | 5 | 4 | 22.3 |
 | 331 | `test.test_univnewlines` | OK | 34 | 0 | 0 | 0 | 2.1 |
 | 332 | `test.test_unpack` | OK | 2 | 0 | 0 | 0 | 2.3 |
@@ -377,7 +377,7 @@
 | 338 | `test.test_urllib2net` | OK | 16 | 0 | 0 | 1 | 39.8 |
 | 339 | `test.test_urllib_response` | OK | 4 | 0 | 0 | 0 | 1.6 |
 | 340 | `test.test_urllibnet` | OK | 12 | 0 | 0 | 1 | 8.7 |
-| 341 | `test.test_urlparse` | FAILED | 77 | 0 | 1 | 5 | 2.0 |
+| 341 | `test.test_urlparse` | OK | 77 | 0 | 0 | 5 | 2.8 |
 | 342 | `test.test_userdict` | OK | 28 | 0 | 0 | 1 | 1.9 |
 | 343 | `test.test_userlist` | FAILED | 54 | 1 | 0 | 1 | 1.7 |
 | 344 | `test.test_userstring` | OK | 71 | 0 | 0 | 2 | 11.3 |

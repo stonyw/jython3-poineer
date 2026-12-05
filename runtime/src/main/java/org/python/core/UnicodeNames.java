@@ -73,8 +73,13 @@ public final class UnicodeNames {
         return -1;
     }
 
+    /** The character sequence a name stands for, or {@code null} where the reference knows none. */
+    static String sequenceOf(String name) {
+        return Table.SEQUENCES.get(fold(name));
+    }
+
     /** Uppercases one character at a time, the way the reference folds a name before matching it. */
-    private static String fold(String name) {
+    static String fold(String name) {
         char[] folded = name.toCharArray();
         for (int at = 0; at < folded.length; at++) {
             folded[at] = Character.toUpperCase(folded[at]);
@@ -107,6 +112,7 @@ public final class UnicodeNames {
     private static final class Table {
         private static final Map<Integer, String> NAMES = new HashMap<>(1 << 16);
         private static final Map<String, Integer> CODES = new HashMap<>(1 << 16);
+        private static final Map<String, String> SEQUENCES = new HashMap<>();
         private static final List<Range> RANGES = new ArrayList<>();
 
         static {
@@ -142,6 +148,13 @@ public final class UnicodeNames {
                     CODES.put(right, codePoint);
                 }
                 case "alias" -> CODES.putIfAbsent(right, Integer.parseInt(left, 16));
+                case "seq" -> {
+                    StringBuilder value = new StringBuilder();
+                    for (String hex : left.split(" ")) {
+                        value.appendCodePoint(Integer.parseInt(hex, 16));
+                    }
+                    SEQUENCES.put(right, value.toString());
+                }
                 case "range" -> RANGES.add(range(left, right, true));
                 case "decode" -> RANGES.add(range(left, right, false));
                 default -> throw new AssertionError(line);

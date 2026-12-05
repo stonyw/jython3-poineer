@@ -87,6 +87,60 @@ final class UnicodeDataModule {
                     + "\n"
                     + "Returns the east asian width assigned to the character chr as string.";
 
+    private static final String COMBINING_DOC =
+            "combining($self, chr, /)\n"
+                    + "--\n"
+                    + "\n"
+                    + "Returns the canonical combining class assigned to the character chr as integer.";
+
+    private static final String BIDIRECTIONAL_DOC =
+            "bidirectional($self, chr, /)\n"
+                    + "--\n"
+                    + "\n"
+                    + "Returns the bidirectional class assigned to the character chr as string.";
+
+    private static final String DECOMPOSITION_DOC =
+            "decomposition($self, chr, /)\n"
+                    + "--\n"
+                    + "\n"
+                    + "Returns the character decomposition mapping assigned to the character chr as string.";
+
+    private static final String MIRRORED_DOC =
+            "mirrored($self, chr, /)\n"
+                    + "--\n"
+                    + "\n"
+                    + "Returns the mirrored property assigned to the character chr as integer.";
+
+    private static final String DECIMAL_DOC =
+            "decimal($self, chr, default=<unrepresentable>, /)\n"
+                    + "--\n"
+                    + "\n"
+                    + "Converts a Unicode character into its equivalent decimal value.";
+
+    private static final String DIGIT_DOC =
+            "digit($self, chr, default=<unrepresentable>, /)\n"
+                    + "--\n"
+                    + "\n"
+                    + "Converts a Unicode character into its equivalent digit value.";
+
+    private static final String NUMERIC_DOC =
+            "numeric($self, chr, default=<unrepresentable>, /)\n"
+                    + "--\n"
+                    + "\n"
+                    + "Converts a Unicode character into its equivalent numeric value.";
+
+    private static final String NAME_DOC =
+            "name($self, chr, default=<unrepresentable>, /)\n"
+                    + "--\n"
+                    + "\n"
+                    + "Returns the name assigned to the character chr as a string.";
+
+    private static final String LOOKUP_DOC =
+            "lookup($self, name, /)\n"
+                    + "--\n"
+                    + "\n"
+                    + "Look up character by name.";
+
     static {
         Members legacy = Members.of(PyType.UCD);
         legacy.addOne(
@@ -193,7 +247,7 @@ final class UnicodeDataModule {
                         + "corresponding character.  If not found, KeyError is raised.",
                 (self, name) -> {
                     String text = lookupText(name);
-                    int codePoint = UnicodeNames.codePointOf(text);
+                    int codePoint = Database320.lookup(text);
                     if (codePoint < 0) {
                         throw Slots.keyError(
                                 PyStr.of("undefined character name '%s'".formatted(text)));
@@ -268,7 +322,136 @@ final class UnicodeDataModule {
                 "east_asian_width",
                 characterReader(
                         "east_asian_width", EAST_ASIAN_WIDTH_DOC, MainDatabase::eastAsianWidth));
+        module.set(
+                "combining",
+                integerReader("combining", COMBINING_DOC, MainDatabase::combining));
+        module.set(
+                "bidirectional",
+                characterReader(
+                        "bidirectional", BIDIRECTIONAL_DOC, MainDatabase::bidirectional));
+        module.set("mirrored", integerReader("mirrored", MIRRORED_DOC, MainDatabase::mirrored));
+        module.set(
+                "decomposition",
+                characterReader(
+                        "decomposition", DECOMPOSITION_DOC, MainDatabase::decomposition));
+        module.set(
+                "decimal",
+                decimalReader("decimal", DECIMAL_DOC, MainDatabase::decimal, "not a decimal digit"));
+        module.set("digit", decimalReader("digit", DIGIT_DOC, MainDatabase::digit, "not a digit"));
+        module.set(
+                "numeric",
+                new PyNativeFunction(
+                                "numeric",
+                                (args, kwNames) -> {
+                                    PyObject[] pair = optionalModule("numeric", args, kwNames);
+                                    double value = MainDatabase.numeric(character("numeric", pair[0]));
+                                    if (!Double.isNaN(value)) {
+                                        return PyFloat.of(value);
+                                    }
+                                    if (pair[1] != null) {
+                                        return pair[1];
+                                    }
+                                    throw Slots.valueError("not a numeric character");
+                                })
+                        .documented(NUMERIC_DOC));
+        module.set(
+                "name",
+                new PyNativeFunction(
+                                "name",
+                                (args, kwNames) -> {
+                                    PyObject[] pair = optionalModule("name", args, kwNames);
+                                    String value = UnicodeNames.nameOf(character("name", pair[0]));
+                                    if (value != null) {
+                                        return PyStr.of(value);
+                                    }
+                                    if (pair[1] != null) {
+                                        return pair[1];
+                                    }
+                                    throw Slots.valueError("no such name");
+                                })
+                        .documented(NAME_DOC));
+        module.set(
+                "lookup",
+                PyNativeFunction.positional(
+                                "lookup",
+                                args -> {
+                                    if (args.length != 1) {
+                                        throw Slots.typeError(
+                                                "unicodedata.lookup() takes exactly one argument (%d"
+                                                        + " given)",
+                                                args.length);
+                                    }
+                                    String text = lookupText(args[0]);
+                                    int codePoint = UnicodeNames.codePointOf(text);
+                                    if (codePoint >= 0) {
+                                        return PyStr.of(new String(Character.toChars(codePoint)));
+                                    }
+                                    String sequence = UnicodeNames.sequenceOf(text);
+                                    if (sequence != null) {
+                                        return PyStr.of(sequence);
+                                    }
+                                    throw Slots.keyError(
+                                            PyStr.of(
+                                                    "undefined character name '%s'"
+                                                            .formatted(text)));
+                                })
+                        .documented(LOOKUP_DOC));
         return module;
+    }
+
+    /** A one-character reader returning an integer, such as {@code combining} and {@code mirrored}. */
+    private static PyNativeFunction integerReader(
+            String name, String doc, IntFunction<Integer> body) {
+        return new PyNativeFunction(
+                        name,
+                        (args, kwNames) -> {
+                            if (kwNames != null) {
+                                throw Slots.typeError(
+                                        "unicodedata.%s() takes no keyword arguments", name);
+                            }
+                            if (args.length != 1) {
+                                throw Slots.typeError(
+                                        "unicodedata.%s() takes exactly one argument (%d given)",
+                                        name, args.length);
+                            }
+                            return PyInt.of(body.apply(character(name, args[0])));
+                        })
+                .documented(doc);
+    }
+
+    /** A one-character reader with an optional default, for {@code decimal} and {@code digit}. */
+    private static PyNativeFunction decimalReader(
+            String name, String doc, IntFunction<Integer> body, String missing) {
+        return new PyNativeFunction(
+                        name,
+                        (args, kwNames) -> {
+                            PyObject[] pair = optionalModule(name, args, kwNames);
+                            int value = body.apply(character(name, pair[0]));
+                            if (value >= 0) {
+                                return PyInt.of(value);
+                            }
+                            if (pair[1] != null) {
+                                return pair[1];
+                            }
+                            throw Slots.valueError(missing);
+                        })
+                .documented(doc);
+    }
+
+    /** The one or two arguments of a module-level {@code decimal}/{@code digit}/{@code numeric}/{@code name}. */
+    private static PyObject[] optionalModule(
+            String method, PyObject[] args, String[] kwNames) {
+        if (kwNames != null) {
+            throw Slots.typeError("unicodedata.%s() takes no keyword arguments", method);
+        }
+        if (args.length < 1) {
+            throw Slots.typeError("unicodedata.%s() expected at least 1 argument, got 0", method);
+        }
+        if (args.length > 2) {
+            throw Slots.typeError(
+                    "unicodedata.%s() expected at most 2 arguments, got %d", method, args.length);
+        }
+        return new PyObject[] {args[0], args.length == 2 ? args[1] : null};
     }
 
     /** {@code unicodedata.UCD}: the reader IDNA and {@code stringprep} ask their questions of. */
@@ -453,11 +636,11 @@ final class UnicodeDataModule {
      * The 16.0.0 readers the module answers from, as exported by
      * {@code runtime/tools/gen_unicode_main.py}.
      *
-     * <p>Only the two properties the platform cannot answer are here: the general category, which
-     * Java's {@code Character} knows, and the east asian width, which it does not. A width table is
-     * not something to approximate — {@code traceback} uses it to decide whether a character takes
-     * one column or two — so both come from the reference's own 16.0.0 database. Properties are
-     * stored as maximal runs, so a code point's answer is a binary search.
+     * <p>Properties are stored as maximal runs, so a code point's answer is a binary search. The
+     * values are the ones CPython 3.14.10 ships: the JDK knows the general category, but not the
+     * east asian width, and its Unicode version may lag, so nothing is taken from the platform.
+     * Names come from {@link UnicodeNames}, which already holds the same version's names and
+     * aliases; decompositions are the raw mappings the reference prints.
      */
     private static final class MainDatabase {
 
@@ -466,12 +649,26 @@ final class UnicodeDataModule {
         private static final int[] STARTS;
         private static final int[] ENDS;
         private static final String[] CATEGORY;
+        private static final int[] COMBINING;
+        private static final String[] BIDIRECTIONAL;
+        private static final boolean[] MIRRORED;
         private static final String[] EAST_ASIAN_WIDTH;
+        private static final double[] NUMERIC;
+        private static final int[] DECIMAL;
+        private static final int[] DIGIT;
+        private static final Map<Integer, String> DECOMPOSITION;
 
         static {
             List<int[]> spans = new ArrayList<>();
             List<String> categories = new ArrayList<>();
+            List<Integer> combining = new ArrayList<>();
+            List<String> directional = new ArrayList<>();
+            List<Boolean> mirrored = new ArrayList<>();
             List<String> widths = new ArrayList<>();
+            List<Double> numeric = new ArrayList<>();
+            List<Integer> decimal = new ArrayList<>();
+            List<Integer> digit = new ArrayList<>();
+            Map<Integer, String> decomposition = new HashMap<>();
             try (BufferedReader reader = open()) {
                 String line;
                 while ((line = reader.readLine()) != null) {
@@ -480,13 +677,31 @@ final class UnicodeDataModule {
                     }
                     int space = line.indexOf(' ');
                     String kind = line.substring(0, space);
-                    if (!kind.equals("range")) {
-                        throw new IllegalStateException("unicode-main: " + kind);
+                    String body = line.substring(space + 1);
+                    switch (kind) {
+                        case "range" -> {
+                            String[] fields = body.split(";", -1);
+                            spans.add(span(fields[0]));
+                            categories.add(fields[1]);
+                            combining.add(Integer.parseInt(fields[2]));
+                            directional.add(fields[3]);
+                            mirrored.add(fields[4].equals("1"));
+                            widths.add(fields[5]);
+                            numeric.add(
+                                    fields[6].equals("-")
+                                            ? Double.NaN
+                                            : Double.parseDouble(fields[6]));
+                            decimal.add(Integer.parseInt(fields[7]));
+                            digit.add(Integer.parseInt(fields[8]));
+                        }
+                        case "decomp" -> {
+                            int semicolon = body.indexOf(';');
+                            decomposition.put(
+                                    Integer.parseInt(body.substring(0, semicolon), 16),
+                                    body.substring(semicolon + 1));
+                        }
+                        default -> throw new IllegalStateException("unicode-main: " + kind);
                     }
-                    String[] fields = line.substring(space + 1).split(";", -1);
-                    spans.add(span(fields[0]));
-                    categories.add(fields[1]);
-                    widths.add(fields[2]);
                 }
             } catch (IOException failure) {
                 throw new UncheckedIOException("unicode-main.txt.gz", failure);
@@ -494,11 +709,23 @@ final class UnicodeDataModule {
             STARTS = new int[spans.size()];
             ENDS = new int[spans.size()];
             CATEGORY = categories.toArray(new String[0]);
+            COMBINING = new int[spans.size()];
+            BIDIRECTIONAL = directional.toArray(new String[0]);
+            MIRRORED = new boolean[spans.size()];
             EAST_ASIAN_WIDTH = widths.toArray(new String[0]);
+            NUMERIC = new double[spans.size()];
+            DECIMAL = new int[spans.size()];
+            DIGIT = new int[spans.size()];
             for (int i = 0; i < spans.size(); i++) {
                 STARTS[i] = spans.get(i)[0];
                 ENDS[i] = spans.get(i)[1];
+                COMBINING[i] = combining.get(i);
+                MIRRORED[i] = mirrored.get(i);
+                NUMERIC[i] = numeric.get(i);
+                DECIMAL[i] = decimal.get(i);
+                DIGIT[i] = digit.get(i);
             }
+            DECOMPOSITION = Map.copyOf(decomposition);
         }
 
         private static BufferedReader open() throws IOException {
@@ -531,8 +758,36 @@ final class UnicodeDataModule {
             return CATEGORY[indexOf(codePoint)];
         }
 
+        static int combining(int codePoint) {
+            return COMBINING[indexOf(codePoint)];
+        }
+
+        static String bidirectional(int codePoint) {
+            return BIDIRECTIONAL[indexOf(codePoint)];
+        }
+
+        static int mirrored(int codePoint) {
+            return MIRRORED[indexOf(codePoint)] ? 1 : 0;
+        }
+
         static String eastAsianWidth(int codePoint) {
             return EAST_ASIAN_WIDTH[indexOf(codePoint)];
+        }
+
+        static double numeric(int codePoint) {
+            return NUMERIC[indexOf(codePoint)];
+        }
+
+        static int decimal(int codePoint) {
+            return DECIMAL[indexOf(codePoint)];
+        }
+
+        static int digit(int codePoint) {
+            return DIGIT[indexOf(codePoint)];
+        }
+
+        static String decomposition(int codePoint) {
+            return DECOMPOSITION.getOrDefault(codePoint, "");
         }
     }
 
@@ -760,6 +1015,26 @@ final class UnicodeDataModule {
 
         static String name(int codePoint) {
             return named(codePoint) ? UnicodeNames.nameOf(codePoint) : null;
+        }
+
+        /**
+         * The character a 3.2.0 name stands for, or {@code -1}.
+         *
+         * <p>Only a primary name this version knows counts: an alias introduced later, or a named
+         * sequence, resolves in the current table but not here, which is what the reference's 3.2.0
+         * {@code lookup} reports as {@code KeyError}.
+         */
+        static int lookup(String name) {
+            int codePoint = UnicodeNames.codePointOf(name);
+            if (codePoint < 0) {
+                return -1;
+            }
+            String primary = name(codePoint);
+            if (primary == null
+                    || !UnicodeNames.fold(primary).equals(UnicodeNames.fold(name))) {
+                return -1;
+            }
+            return codePoint;
         }
 
         /** The four normal forms, computed over this version's decomposition and composition. */
