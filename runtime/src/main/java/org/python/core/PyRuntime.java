@@ -919,6 +919,22 @@ public final class PyRuntime {
      */
     public static void issueCompileWarning(
             String filename, int lineno, String category, String message) {
+        issueCompileWarning(filename, lineno, category, message, null, 1, 1);
+    }
+
+    /**
+     * The same, with the position the reference keeps for the warning: the physical line, the 1-based
+     * column where the offending span starts, and the column just past it. A warning that the filter
+     * turns into an error is reported at that span, source line and caret included.
+     */
+    public static void issueCompileWarning(
+            String filename,
+            int lineno,
+            String category,
+            String message,
+            String text,
+            int offset,
+            int endOffset) {
         // The reference's warning path imports `warnings` on demand; a compile that raises the first
         // warning of a run therefore has to do the same, before a filter list exists to consult.
         if (!WarningsModule.installed() && !ensuringWarnings) {
@@ -941,34 +957,38 @@ public final class PyRuntime {
         try {
             WarningsModule.issueWarningExplicit(message, type, filename, lineno);
         } catch (PyRaise raised) {
-            throw compileWarningAsSyntaxError(filename, lineno, message);
+            throw compileWarningAsSyntaxError(filename, lineno, message, text, offset, endOffset);
         }
     }
 
     /**
      * The reference tokenizer turns a warning filter of {@code "error"} into a {@code SyntaxError}
      * instead of letting the warning itself escape: {@code _PyTokenizer_warn_invalid_escape_sequence}
-     * builds the error with the warning's message at the literal's line, offset 1.
+     * builds the error with the warning's message at the literal's line and span.
      */
-    private static PyRaise compileWarningAsSyntaxError(String filename, int lineno, String message) {
+    private static PyRaise compileWarningAsSyntaxError(
+            String filename, int lineno, String message, String text, int offset, int endOffset) {
         // The tokenizer's warning carries a second sentence ("Such sequences will not work in the
         // future.") that the error it raises when the filter is "error" does not.
         String shortMessage =
                 message.replace(" Such sequences will not work in the future.", "");
         PyObject where = PyStr.of(filename);
         PyObject line = PyInt.of(lineno);
-        PyObject offset = PyInt.of(1);
-        PyObject[] info = {where, line, offset, PyNone.INSTANCE, PyNone.INSTANCE, PyNone.INSTANCE};
+        PyObject start = PyInt.of(offset);
+        PyObject quoted = text == null ? PyNone.INSTANCE : PyStr.of(text);
+        PyObject endLine = text == null ? PyNone.INSTANCE : line;
+        PyObject end = text == null ? PyNone.INSTANCE : PyInt.of(endOffset);
+        PyObject[] info = {where, line, start, quoted, endLine, end};
         PyBaseException failure = new PyBaseException(
                 ExceptionTypes.SYNTAX_ERROR,
                 new PyObject[]{PyStr.of(shortMessage), PyTuple.of(info)});
         failure.writeMemberField("msg", PyStr.of(shortMessage));
         failure.writeMemberField("filename", where);
         failure.writeMemberField("lineno", line);
-        failure.writeMemberField("offset", offset);
-        failure.writeMemberField("text", PyNone.INSTANCE);
-        failure.writeMemberField("end_lineno", PyNone.INSTANCE);
-        failure.writeMemberField("end_offset", PyNone.INSTANCE);
+        failure.writeMemberField("offset", start);
+        failure.writeMemberField("text", quoted);
+        failure.writeMemberField("end_lineno", endLine);
+        failure.writeMemberField("end_offset", end);
         return PyRaise.of(failure);
     }
 

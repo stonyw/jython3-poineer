@@ -40,15 +40,10 @@ public final class SourceEncoding {
      * Mirrors {@code detect_encoding}: returns the normalized encoding name (never
      * {@code "utf-8-sig"}) and the input with a leading UTF-8 BOM removed.
      *
-     * <p>A NUL byte is refused here, before any declaration is read: the reference lexer stops on
-     * the buffer rather than on a line, and the message names no position.
+     * <p>A NUL byte is left to the tokenizer: the reference reports it at the line it is on, with
+     * the text before it, and a scan of the whole buffer here would lose both.
      */
     public static Detection detect(byte[] source) {
-        for (byte b : source) {
-            if (b == 0) {
-                throw encodingError("source code cannot contain null bytes");
-            }
-        }
         boolean bomFound = startsWithBom(source);
         byte[] data = bomFound
                 ? java.util.Arrays.copyOfRange(source, 3, source.length)
@@ -99,9 +94,20 @@ public final class SourceEncoding {
             // detect() has already validated the name, so this is unreachable for detected encodings.
             charset = StandardCharsets.UTF_8;
         }
+        // The reference reads a physical line, refuses a NUL in its raw bytes, and only then decodes
+        // the line. The buffer is decoded whole here, so the same order is rebuilt from byte offsets:
+        // a NUL on an earlier line than the bad byte wins, and one on the same line wins too.
+        int nul = indexOfNul(data);
         try {
-            return decodeStrict(data, charset);
+            String text = decodeStrict(data, charset);
+            if (nul >= 0) {
+                throw nullByteError(data, nul);
+            }
+            return text;
         } catch (DecodeFailure failure) {
+            if (nul >= 0 && lineOf(data, nul) <= lineOf(data, failure.position())) {
+                throw nullByteError(data, nul);
+            }
             // A source that is UTF-8 by declaration or default goes through the lexer's own
             // validator, so the message names the byte and its line. A cookie naming another
             // spelling (e.g. `utf8`) is a real codec lookup and reports the decoder's position.
@@ -110,6 +116,44 @@ public final class SourceEncoding {
             }
             throw codecError(encoding, data, failure.position());
         }
+    }
+
+    /** The offset of the first NUL byte, or {@code -1}. */
+    private static int indexOfNul(byte[] data) {
+        for (int i = 0; i < data.length; i++) {
+            if (data[i] == 0) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** The 1-based line a byte offset lands on. */
+    private static int lineOf(byte[] data, int position) {
+        int line = 1;
+        for (int i = 0; i < position && i < data.length; i++) {
+            if (data[i] == '\n') {
+                line++;
+            }
+        }
+        return line;
+    }
+
+    /** A NUL byte: the text before it on its line, with no column span. */
+    private static TokenizerException nullByteError(byte[] data, int position) {
+        LinePosition where = locate(data, position);
+        String message = "source code cannot contain null bytes";
+        String text = new String(
+                data, where.start(), position - where.start(), StandardCharsets.ISO_8859_1);
+        return new TokenizerException(
+                TokenizerException.Kind.TOKEN_ERROR,
+                message,
+                where.line(),
+                0,
+                null,
+                java.util.List.of(),
+                new TokenizerException.ParseShape(
+                        "SyntaxError", message, where.line(), 0, where.line(), 0, text));
     }
 
     /** A strict decode that stopped on the byte at {@code position}. */

@@ -144,14 +144,14 @@ public final class Tokenizer {
     private Tokenizer(
             String source,
             boolean execInput,
-            java.util.function.BiConsumer<String, Integer> warnings) {
+            WarningSink warnings) {
         this(source, execInput, warnings, false);
     }
 
     private Tokenizer(
             String source,
             boolean execInput,
-            java.util.function.BiConsumer<String, Integer> warnings,
+            WarningSink warnings,
             boolean lineInput) {
         this.lines = splitLines(source);
         this.execInput = execInput;
@@ -162,8 +162,17 @@ public final class Tokenizer {
         modes[0] = new Mode();
     }
 
+    /**
+     * One compile-time warning, with enough position for the error it becomes when the filter is
+     * {@code "error"}: the sentence, the 1-based line and column span, and the physical line.
+     */
+    @FunctionalInterface
+    public interface WarningSink {
+        void accept(String message, int lineno, int offset, int endOffset, String text);
+    }
+
     /** Warning sink for tokenizer-level diagnostics; {@code null} when not compiling. */
-    private final java.util.function.BiConsumer<String, Integer> warnings;
+    private final WarningSink warnings;
 
     /** {@code !tok->tok_extra_tokens}: compile mode validates non-ASCII identifiers. */
     private final boolean verifyIdentifiers;
@@ -200,7 +209,7 @@ public final class Tokenizer {
     public static List<Token> tokenize(
             String source,
             boolean execInput,
-            java.util.function.BiConsumer<String, Integer> warnings) {
+            WarningSink warnings) {
         return tokenize(source, execInput, warnings, false);
     }
 
@@ -212,7 +221,7 @@ public final class Tokenizer {
     public static List<Token> tokenize(
             String source,
             boolean execInput,
-            java.util.function.BiConsumer<String, Integer> warnings,
+            WarningSink warnings,
             boolean lineInput) {
         Tokenizer tokenizer = new Tokenizer(source, execInput, warnings, lineInput);
         tokenizer.run();
@@ -283,7 +292,7 @@ public final class Tokenizer {
             lineStart = cur;
             for (int i = lineStart; i < inp; i++) {
                 if (buf[i] == 0) {
-                    throw syntaxError("source code cannot contain null bytes");
+                    throw nullByteError(i);
                 }
             }
         }
@@ -963,7 +972,7 @@ public final class Tokenizer {
             keyword = lookahead("ot");
         }
         if (keyword != 0) {
-            warnings.accept("invalid " + kind + " literal", lineno);
+            warnings.accept("invalid " + kind + " literal", lineno, 1, 1, null);
             return;
         }
         if (c < 128 && isPotentialIdentifierChar(c)) {
@@ -1356,11 +1365,16 @@ public final class Tokenizer {
         if (warnings == null) {
             return;
         }
+        // `cur` is just past the escaped character, so the backslash that starts it is two back.
+        int from = cur - 2;
         warnings.accept(
                 "\"\\" + (char) c + "\" is an invalid escape sequence. "
                         + "Such sequences will not work in the future. "
                         + "Did you mean \"\\\\" + (char) c + "\"? A raw string is also an option.",
-                lineno);
+                lineno,
+                from - lineStart + 1,
+                cur - lineStart + 1,
+                physicalLine(lineStart));
     }
 
     /** The escapes a non-raw literal still knows; everything else warns since 3.12. */
@@ -1379,12 +1393,16 @@ public final class Tokenizer {
         if (warnings == null) {
             return;
         }
+        int from = cur - sequence.length();
         warnings.accept(
                 "\"" + sequence + "\" is an invalid octal escape sequence. "
                         + "Such sequences will not work in the future. "
                         + "Did you mean \"\\\\" + sequence.substring(1) + "\"? "
                         + "A raw string is also an option.",
-                lineno);
+                lineno,
+                from - lineStart + 1,
+                cur - lineStart + 1,
+                physicalLine(lineStart));
     }
 
     private static char stringPrefix(Mode mode) {
@@ -1509,6 +1527,19 @@ public final class Tokenizer {
         // TokenError drops the third SyntaxError argument, so no text is exposed.
         return new TokenizerException(TokenizerException.Kind.TOKEN_ERROR, transform(message),
                 lineno, offset, null, out, shape);
+    }
+
+    /**
+     * The reference's null-byte refusal: the physical line's text up to the byte and no column span,
+     * so the report quotes {@code x = '} rather than the bytes after the NUL.
+     */
+    private TokenizerException nullByteError(int at) {
+        String message = "source code cannot contain null bytes";
+        String text = slice(lineStart, at);
+        TokenizerException.ParseShape shape = new TokenizerException.ParseShape(
+                "SyntaxError", message, lineno, 0, lineno, 0, text);
+        return new TokenizerException(TokenizerException.Kind.TOKEN_ERROR, transform(message),
+                lineno, 0, null, out, shape);
     }
 
     /** {@code _PyTokenizer_syntaxerror_known_range}: explicit 1-based character columns. */

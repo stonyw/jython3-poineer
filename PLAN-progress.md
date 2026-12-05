@@ -8436,3 +8436,17 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 台账：非 OK 仍 153 套，总失败块 2147 → **2145**；subprocess 簇 50 → **48 块 / 6 套**。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 63（顶层诊断的源码与位置，2026-12-05）：
+  - `sys.exit` 的非整数单参数按参考的 `PyFile_WriteObject(code, stderr, Py_PRINT_RAW)`
+    打印 `str(value)`：异常参数显示消息（`some text`），多参数仍是元组 repr。
+  - NUL 字节不再在编码探测时整缓冲拒绝：解码边界按行恢复参考顺序——同一行先查 NUL
+    再解码，所以坏字节靠后也先报 NUL；报错文本截到 NUL 之前，行号位置齐全。
+  - `-W error` 把无效转义/无效八进制警告变成 `SyntaxError` 时，带上字面量所在的
+    1-based 列区间与物理行，traceback 因此画出 `^^`。`Tokenizer` 的警告槽位从
+    `(message, line)` 扩展为 `(message, line, offset, endOffset, text)`。
+  - 度量：`test_cmd_line_script` 6 → **2 块**（`test_issue20500_exit_with_exception_value`、
+    两个 null-bytes 用例、`test_syntaxerror_invalid_escape_sequence_multi_line` 转 ok）。
+  - 台账：非 OK 仍 153 套，总失败块 2145 → **2141**；subprocess 簇 48 → **44 块 / 6 套**。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。相关回归：`test_compile` 保持 30F/2E，`test_tokenize`、
+    `test_source_encoding` 仍 OK，`test_syntax`/`test_warnings` 块数不变。

@@ -2,13 +2,15 @@ package org.python.util;
 
 import java.io.BufferedReader;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
 import org.python.core.CodeCacheFormat;
@@ -1699,11 +1701,14 @@ public final class jy3 {
         if (Files.isDirectory(path)) {
             return true;
         }
-        try (InputStream head = Files.newInputStream(path)) {
-            byte[] magic = new byte[4];
-            int read = head.read(magic);
+        try (FileChannel channel = FileChannel.open(path, StandardOpenOption.READ)) {
+            // Positional read: `/dev/fd/N` descriptors share their offset with the parent, so an
+            // ordinary read here would eat the script's first four bytes.
+            ByteBuffer magic = ByteBuffer.allocate(4);
+            int read = channel.read(magic, 0);
             return read == 4
-                    && magic[0] == 'P' && magic[1] == 'K' && magic[2] == 3 && magic[3] == 4;
+                    && magic.get(0) == 'P' && magic.get(1) == 'K'
+                    && magic.get(2) == 3 && magic.get(3) == 4;
         } catch (IOException unreadable) {
             return false;
         }
@@ -1965,10 +1970,14 @@ public final class jy3 {
             if (argument instanceof PyNone) {
                 return PASSED;
             }
+            // `PyFile_WriteObject(code, sys.stderr, Py_PRINT_RAW)`: a single non-integer value is
+            // printed with `str`, so an exception argument shows its message rather than its repr.
+            write(Slots.str(argument));
+            write("\n");
+            return FAILED;
         }
-        // A string argument, a tuple from two arguments, anything else: CPython prints the value
-        // on stderr and reports failure.
-        write(argument instanceof PyStr text ? text.getValue() : value.args().repr());
+        // Two or more arguments become the `code` tuple, whose `str` is the tuple's repr.
+        write(value.args().repr());
         write("\n");
         return FAILED;
     }

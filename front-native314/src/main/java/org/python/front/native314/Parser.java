@@ -413,9 +413,9 @@ public final class Parser extends ParserExpr {
             boolean execInput,
             boolean fileInput) {
         source = Tokenizer.translateNewlines(source);
-        java.util.function.BiConsumer<String, Integer> warnings =
-                (message, line) -> org.python.core.PyRuntime.issueCompileWarning(
-                        filename, line, "SyntaxWarning", message);
+        Tokenizer.WarningSink warnings =
+                (message, line, offset, endOffset, text) -> org.python.core.PyRuntime.issueCompileWarning(
+                        filename, line, "SyntaxWarning", message, text, offset, endOffset);
         try {
             return new Loaded(
                     new Parser(
