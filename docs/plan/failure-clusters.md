@@ -317,8 +317,8 @@ TLS 的警告/异常类型、socket 的 pid/fd 行为、`os.geteuid` 等平台�
 - `test.test_audit` — FAILED，ran=30，F/E/S=5/0/8，块=5；余项：`test_gc`/`test_not_in_gc` 依赖 `gc.get_objects`（JVM 无对象枚举，硬墙）、`test_posixsubprocess`（硬墙第 5 条）、`test_monkeypatch`（类型变更的 `object.__setattr__` 事件）与 `test_cantrace`（`__cantrace__` 追踪抑制），后两项已具名到 `hard-walls-and-deviations.md` §3.23
 - `test.test_cmd_line` — FAILED，ran=79，F/E/S=13/4/12，块=17；主签名：`NotImplementedError: preexec_fn is not supported: the JVM cannot run Python in a forked child`
 - `test.test_cmd_line_script` — FAILED，ran=49，F/E/S=2/0/0，块=2；两处剩余：`cannot read CPython bytecode cache`（`-m` 的坏 pyc，读 CPython code object 属硬墙）与 `/dev/fd/N` 的 `pass_fds` 偏移（子进程画像）
-- `test.test_cprofile` — FAILED，ran=27，F/E/S=2/0/0，块=2；主签名：`---`
-- `test.test_venv` — FAILED，ran=42，F/E/S=0/1/10，块=1；主签名：`Test that when create venv from non-installed python, the zip path`
+- `test.test_cprofile` — FAILED，ran=27，F/E/S=2/0/0，块=2；两处都是 `multiprocessing` 的 spawn/forkserver 子进程在 `resource_tracker` 处 `ModuleNotFoundError: _multiprocessing`（该模块未实现，硬墙）
+- `test.test_venv` — FAILED，ran=42，F/E/S=0/1/10，块=1；唯一 error 是 `test_zippath_from_non_installed_posix`：测试把 `sys.path` 里每个含 `os.py` 的目录逐棵树复制进假安装目录，而本环境同时有 `PYTHONPATH=refs/cpython/Lib` 与安装目录自带的 stdlib 两份，`shutil.copytree` 第二次创建 `encodings/` 时 `FileExistsError`；属测试环境重复 stdlib 的产物（与 CPython 源码树同目录测试时的假设不同），非运行时缺口
 
 ### 行号/trace 事件/位置元数据（6 套 / 49 块）
 

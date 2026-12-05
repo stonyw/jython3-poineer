@@ -8530,3 +8530,10 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     子进程与解释器 flag 簇 36 → **27 块 / 5 套**。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 70（子进程簇余项的最终归因，2026-12-05）：
+  - `test_cprofile` 的 2 个失败都在 `multiprocessing` 的 spawn/forkserver 子进程里撞到
+    `ModuleNotFoundError: _multiprocessing`，与该簇既有的硬墙同源，不再单列新面。
+  - `test_venv` 的唯一 error（`test_zippath_from_non_installed_posix`）是测试环境同时存在
+    `PYTHONPATH=refs/cpython/Lib` 与安装目录 stdlib 两份，`shutil.copytree` 第二次创建
+    `encodings/` 时撞 `FileExistsError`；属环境重复 stdlib 的产物，不是运行时缺口。
+  - 本片只登记，不改代码；计数不变（152 套非 OK，总失败块 2112）。
