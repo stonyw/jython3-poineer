@@ -911,11 +911,11 @@ public class PyByteArray extends PyObject {
     @Override
     public PyObject binaryOp(BinaryOp op, PyObject other) {
         if (op == BinaryOp.ADD) {
-            if (!(other instanceof PyBytes || other instanceof PyByteArray)) {
+            if (!PyMemoryView.supportsBuffer(other)) {
                 throw Slots.typeError(
                         "can't concat %s to %s", other.getType().name(), getType().name());
             }
-            return PyByteArray.of(PyBytes.concat(value, PyBytes.octets(other)));
+            return PyByteArray.of(PyBytes.concat(value, PyMemoryView.bufferIfAny(other)));
         }
         if (op == BinaryOp.MUL) {
             return PyByteArray.of(repeated(other));
@@ -936,7 +936,7 @@ public class PyByteArray extends PyObject {
     @Override
     public PyObject inplaceOp(BinaryOp op, PyObject other) {
         if (op == BinaryOp.ADD) {
-            if (!(other instanceof PyBytes || other instanceof PyByteArray)) {
+            if (!PyMemoryView.supportsBuffer(other)) {
                 throw Slots.typeError(
                         "can't concat %s to %s", other.getType().name(), getType().name());
             }
@@ -945,7 +945,7 @@ public class PyByteArray extends PyObject {
             if (other == this && value.length > 0) {
                 throw Slots.bufferError("Existing exports of data: object cannot be re-sized");
             }
-            byte[] tail = PyBytes.octets(other).clone();
+            byte[] tail = PyMemoryView.bufferIfAny(other).clone();
             int size = value.length;
             resize(size + tail.length);
             System.arraycopy(tail, 0, value, size, tail.length);

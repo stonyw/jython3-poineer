@@ -25,7 +25,8 @@
 > 迭代与 `os.readinto`、切片 67 后按注册文本 codec、切片 68 后按审计 hook 管理、切片 69
 > 后按模块审计事件、切片 71 后按导入缓存失效、pyc 头检查与 UTF-7 源码、切片 72 后按 `_ssl`
 > 静态类型协议、切片 73 后按 `unicodedata` 全属性面、切片 74 后按 `_collections._tuplegetter`、
-> 切片 75 后按 `FrameLocalsProxy` 映射面再复跑，表内为复跑值。
+> 切片 75 后按 `FrameLocalsProxy` 映射面、切片 76 后按 PEP 688 `__buffer__` 与 BytesIO
+> 活导出再复跑，表内为复跑值。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 221 / FAILED 145 / timeout 1 / crash 3 / no-summary 0。**
@@ -222,7 +223,7 @@
 | 182 | `test.test_marshal` | FAILED | 79 | 10 | 23 | 14 | 11.3 |
 | 183 | `test.test_math` | timeout | 0 | 0 | 0 | 0 | 600.2 |
 | 184 | `test.test_math_property` | OK | 2 | 0 | 0 | 2 | 2.0 |
-| 185 | `test.test_memoryio` | FAILED | 188 | 6 | 16 | 2 | 2.6 |
+| 185 | `test.test_memoryio` | FAILED | 186 | 2 | 4 | 2 | 0.6 |
 | 186 | `test.test_memoryview` | FAILED | 171 | 0 | 20 | 20 | 3.8 |
 | 187 | `test.test_metaclass` | OK | 1 | 0 | 0 | 0 | 2.0 |
 | 188 | `test.test_mimetypes` | OK | 46 | 0 | 0 | 3 | 19.0 |

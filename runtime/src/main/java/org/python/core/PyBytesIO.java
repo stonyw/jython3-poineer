@@ -50,6 +50,9 @@ final class PyBytesIO extends PyIOStream {
 
     private boolean closed;
 
+    /** The buffers still exported from {@link #getbuffer}, which pin the run against resizing. */
+    private int exports;
+
     private PyBytesIO(PyType type) {
         super(type);
     }
@@ -104,6 +107,7 @@ final class PyBytesIO extends PyIOStream {
         PyObject[] given = Arguments.unpackKeywords(
                 "BytesIO", args, kwNames, new String[] {"initial_bytes"}, 0, 1);
         PyBytesIO stream = (PyBytesIO) self;
+        stream.refuseResize();
         stream.data = new byte[0];
         stream.length = 0;
         stream.position = 0;
@@ -165,17 +169,10 @@ final class PyBytesIO extends PyIOStream {
 
     /** What the writes accept, and what a wrong one refuses with the reference's sentence. */
     private static byte[] octetsOf(PyObject value) {
-        if (value instanceof PyBytes bytes) {
-            return bytes.getValue();
-        }
-        if (value instanceof PyByteArray array) {
-            return array.raw();
-        }
-        if (value instanceof PyMemoryView view) {
-            return view.toBytes("C").getValue();
-        }
-        if (value instanceof PyArray array) {
-            return array.rawBytes();
+        // `PyObject_GetBuffer(obj, &buf, PyBUF_SIMPLE)`: a native exporter is read directly, and a
+        // Python-level `__buffer__` (PEP 688) is invoked exactly once for the whole write.
+        if (PyMemoryView.supportsBuffer(value)) {
+            return PyMemoryView.bufferIfAny(value);
         }
         throw Slots.typeError(
                 "a bytes-like object is required, not '%s'", value.getType().name());
@@ -198,11 +195,46 @@ final class PyBytesIO extends PyIOStream {
 
     @Override
     public PyObject close() {
+        refuseResize();
         closed = true;
         data = new byte[0];
         length = 0;
         position = 0;
         return PyNone.INSTANCE;
+    }
+
+    /** Refuse an operation a live export pins, in the reference's own words. */
+    private void refuseResize() {
+        if (exports > 0) {
+            throw Slots.bufferError("Existing exports of data: object cannot be re-sized");
+        }
+    }
+
+    /** The octet count of the exported run, fixed while a {@code getbuffer} view is alive. */
+    int viewLength() {
+        return length;
+    }
+
+    /** One octet of the exported run; only an index below {@link #viewLength} is asked. */
+    int viewOctetAt(int index) {
+        return data[index] & 0xff;
+    }
+
+    /** Write one octet of the exported run while a live view holds it. */
+    void viewWriteOctet(int index, int value) {
+        data[index] = (byte) value;
+    }
+
+    /** Count one more export over the run. */
+    void takeExport() {
+        exports++;
+    }
+
+    /** Give one export back, whether released directly or by a dropped view. */
+    void dropExport() {
+        if (exports > 0) {
+            exports--;
+        }
     }
 
     private PyObject closeRow(PyObject[] args, String[] kwNames) {
@@ -338,6 +370,8 @@ final class PyBytesIO extends PyIOStream {
         PyBytesIO stream = (PyBytesIO) self;
         stream.checkOpen();
         byte[] written = octetsOf(args[0]);
+        // A `__buffer__` may have closed the stream while it was being read (gh-143378).
+        stream.checkOpen();
         if (written.length == 0) {
             // Writing nothing past the end must not extend the buffer with the gap a real write pads.
             return PyInt.of(0);
@@ -346,6 +380,10 @@ final class PyBytesIO extends PyIOStream {
             throw Slots.overflowError("byte string is too large");
         }
         int at = (int) stream.position;
+        if (at + written.length > stream.length) {
+            // Growing the run is refused while a getbuffer view still points into it.
+            stream.refuseResize();
+        }
         stream.ensure(at + written.length);
         if (at > stream.length) {
             Arrays.fill(stream.data, stream.length, at, (byte) 0);
@@ -420,6 +458,7 @@ final class PyBytesIO extends PyIOStream {
             throw Slots.valueError("negative size");
         }
         if (size < stream.length) {
+            stream.refuseResize();
             stream.length = (int) size;
         }
         return PyInt.of(size);
@@ -433,17 +472,19 @@ final class PyBytesIO extends PyIOStream {
     }
 
     /**
-     * {@code getbuffer()}: the octets written so far as a view over the stream.
+     * {@code getbuffer()}: a writable view over the octets the stream holds, pinned until released.
      *
-     * <p>The reference hands out a writable view that stays tied to the stream. Nothing here exports a
-     * live window into the growable array, so the view is taken over a copy: it reads and measures what
-     * the stream held at the moment of the call, which is what the pickler's framing needs.
+     * <p>The view reads and writes the stream's own run, so a write through it reaches
+     * {@code getvalue()}, and the export is counted until the view is released or dropped — the
+     * reference's rule that a live export refuses a resize, which is why {@code write} only refuses
+     * the shape-changing case. A dropped view gives its export back through the runtime's resource
+     * guard, so {@code del view; gc.collect()} unblocks the stream just as {@code release()} does.
      */
     private static PyObject getbuffer(PyObject self, PyObject[] args, String[] kwNames) {
         Arguments.none("getbuffer", args, kwNames);
         PyBytesIO stream = (PyBytesIO) self;
         stream.checkOpen();
-        return PyMemoryView.of(PyBytes.wrap(Arrays.copyOf(stream.data, stream.length)));
+        return PyMemoryView.exported(stream);
     }
 
     private static PyObject isatty(PyObject self, PyObject[] args, String[] kwNames) {

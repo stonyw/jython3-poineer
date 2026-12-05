@@ -3,7 +3,7 @@
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
 > 执行级 370 套：OK 219 / FAILED 147 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 149 套 = 下面 27 个簇之和；失败块合计 2025（timeout/crash 无块，计 0）。**
+> **非 OK 149 套 = 下面 27 个簇之和；失败块合计 2009（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
@@ -15,7 +15,7 @@
 | 3 | 引用计数/弱引用/确定性终结 | 10 | 168 | 105 | 63 | FAILED×10 |
 | 4 | async/await 语义 | 4 | 133 | 81 | 52 | FAILED×4 |
 | 5 | pickle 协议与宿主对象序列化 | 6 | 94 | 69 | 25 | FAILED×6 |
-| 6 | I/O 与 buffer 协议 | 5 | 75 | 49 | 26 | FAILED×5 |
+| 6 | I/O 与 buffer 协议 | 5 | 59 | 45 | 14 | FAILED×5 |
 | 7 | socket/TLS/网络 | 4 | 63 | 36 | 27 | FAILED×4 |
 | 8 | `sys`/`platform` 与构建元数据 | 7 | 61 | 50 | 11 | FAILED×7 |
 | 9 | 子进程与解释器 flag | 5 | 27 | 22 | 5 | FAILED×5 |
@@ -37,7 +37,7 @@
 | 25 | XML 解析（pyexpat/minidom） | 2 | 16 | 13 | 3 | FAILED×2 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 3 | 3 | 0 | FAILED×1 |
-| | **合计** | **149** | **2025** | **1180** | **844** | |
+| | **合计** | **149** | **2009** | **1176** | **832** | |
 
 ## 2. 体量与选取
 
@@ -217,8 +217,15 @@ socket/TLS 簇 80 → **63 块 / 4 套**；同片顺带挡掉了一处 JSSE 在�
 键匹配按参考的“哈希 + 相等”（非 str 的同名对象写局部槽），`repr` 带自引用保护。
 `test_frame` 18 → **4 块**，trace 簇 49 → **35 块 / 6 套**。
 
-按块数，下一个非硬墙候选是 `pickle 协议与宿主对象序列化`（94 块 / 6 套），其次是
-`I/O 与 buffer 协议`（75 块 / 5 套）与 `sys`/`platform` 与构建元数据（61 块 / 7 套）。
+切片 76 接通 PEP 688 的导出面：`memoryview(obj)` 与 `memoryview._from_flags` 在原生导出者之外询问
+`__buffer__(flags)` 并要求答案是 memoryview，`BytesIO` 的构造/写入经同一条通道只取一次 buffer，
+`bytearray` 的 `+` / `+=` 接受任何 buffer 导出者；`BytesIO.getbuffer()` 改为活的读写窗口，
+导出计数在视图 release 或经资源守卫被回收时归还，写入只在会改变长度时以 `BufferError` 拒绝。
+`test_memoryio` 22 → **6 块**，io/buffer 簇 75 → **59 块 / 5 套**。
+
+按块数，下一个非硬墙候选是 `sys`/`platform` 与构建元数据（61 块 / 7 套），其次是
+`pickle 协议与宿主对象序列化`（94 块 / 6 套，其中 OrderedDict 的 C 链表/GC 面是硬墙）与
+`I/O 与 buffer 协议`（59 块 / 5 套）。
 
 ## 3. 逐簇清单
 
@@ -302,7 +309,7 @@ property/iterator/weakref 等不可 pickle 对象、reducer 引用环、宿主�
 
 - `test.test_collections` — FAILED，ran=116，F/E/S=1/1/0，块=2；主签名：`AttributeError: 'function' object has no attribute '__builtins__'`（切片 74 前为 9 块，余下两块是 `function.__builtins__` 与 ABCMeta `__abc_tpflags__`，与本簇的序列化面无关）
 - `test.test_iter` — FAILED，ran=57，F/E/S=8/7/0，块=15；主签名：`TypeError: cannot pickle 'iterator' object`
-- `test.test_memoryio` — FAILED，ran=188，F/E/S=6/16/2，块=22；主签名：`TypeError: a bytes-like object is required, not 'B'`
+- `test.test_memoryio` — FAILED，ran=186，F/E/S=2/4/2，块=6；主签名：`NotImplementedError: sys.getrefcount of a mortal object ...`（切片 76 前为 22 块；余下是 copy-on-write 的引用计数 4 块、`object.__sizeof__` 的 C 布局 1 块与 C `StringIO` 的码点位置 1 块）
 - `test.test_ordered_dict` — FAILED，ran=299，F/E/S=25/0/0，块=25；主签名：`AssertionError: KeyError not raised`
 - `test.test_pickle` — FAILED，ran=1014，F/E/S=29/0/51，块=29；主签名：`AssertionError: <function AbstractHookTests.test_reducer_override_no_reference_cycle.<locals>.f> is not None`
 - `test.test_picklebuffer` — FAILED，ran=9，F/E/S=0/1/3，块=1；主签名：`TypeError: cannot create weak reference to 'PickleBuffer' object`

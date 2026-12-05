@@ -83,6 +83,12 @@ public final class PyMemoryView extends PyObject {
     /** Set when this view is the one holding the array's export count, so {@code release} gives it back. */
     private boolean ownsArrayExport;
 
+    /** Set when this view holds a {@code BytesIO} export, which pins the run against resizing. */
+    private boolean ownsStreamExport;
+
+    /** The guard that gives a {@code BytesIO} export back if the view is dropped, not released. */
+    private Finalization.Registration streamExportGuard;
+
     /** The lease over a bytearray every view of the same run shares, or null for bytes and arrays. */
     private PyByteArray.Lease lease;
 
@@ -123,6 +129,9 @@ public final class PyMemoryView extends PyObject {
         this.readonly = readonly;
     }
 
+    /** {@code PyBUF_FULL_RO}: what {@code memoryview(object)} asks an exporter for. */
+    private static final int FULL_RO = 0x11C;
+
     /**
      * {@code memoryview(object)}: acquire the buffer {@code value} exports.
      *
@@ -131,6 +140,8 @@ public final class PyMemoryView extends PyObject {
      * run, and what keeps {@code .obj} pointing at whatever {@code mv.obj} pointed at. A released source
      * is refused with the same sentence every released read uses. Anything else answers the TypeError
      * {@code PyObject_GetBuffer} raises, naming the value's type in the style {@code filedName()} prints.
+     * A value that files a Python-level {@code __buffer__} is asked for one first (PEP 688), with
+     * {@code PyBUF_FULL_RO} as the reference passes.
      */
     static PyMemoryView of(PyObject value) {
         if (value instanceof PyMemoryView view) {
@@ -152,9 +163,32 @@ public final class PyMemoryView extends PyObject {
         if (value instanceof PyPickleBuffer buffer) {
             return buffer.view().exportedCopy();
         }
+        PyMemoryView python = pythonExport(value, FULL_RO);
+        if (python != null) {
+            return python;
+        }
         throw Slots.typeError(
                 "memoryview: a bytes-like object is required, not '%s'",
                 value.getType().filedName());
+    }
+
+    /**
+     * Ask a value's own {@code __buffer__} for the view it exports, or answer null when it files none.
+     *
+     * <p>This is PEP 688's half of the protocol: a Python class that defines {@code __buffer__(flags)}
+     * exports a buffer exactly like a native exporter, and what it returns has to be a memoryview. The
+     * copy handed back here reports the exporter itself as {@code .obj}, which is what the reference's
+     * header does rather than the view the hook returned.
+     */
+    private static PyMemoryView pythonExport(PyObject value, int flags) {
+        if (Specials.lookUp(value.getType(), "__buffer__") == null) {
+            return null;
+        }
+        PyObject answer = Specials.invoke(value, "__buffer__", PyInt.of(flags));
+        if (!(answer instanceof PyMemoryView view)) {
+            throw Slots.typeError("__buffer__ returned non-memoryview object");
+        }
+        return view.copyOwnedBy(value);
     }
 
     /**
@@ -194,6 +228,10 @@ public final class PyMemoryView extends PyObject {
                 throw Slots.bufferError("Object is not writable.");
             }
             return held.exportedCopy();
+        }
+        PyMemoryView python = pythonExport(value, flags);
+        if (python != null) {
+            return python;
         }
         throw Slots.typeError(
                 "memoryview: a bytes-like object is required, not '%s'",
@@ -237,6 +275,56 @@ public final class PyMemoryView extends PyObject {
     }
 
     /**
+     * The writable view {@code BytesIO.getbuffer} answers: a live window over the stream's own run.
+     *
+     * <p>The export is counted until the view is released; a dropped view gives it back through the
+     * runtime's resource guard, which is how {@code del view; gc.collect()} unblocks the stream. The
+     * length is fixed for the life of the export because any resize is refused while it is alive.
+     */
+    static PyMemoryView exported(PyBytesIO stream) {
+        PyMemoryView view = new PyMemoryView(
+                stream,
+                stream,
+                0,
+                "B",
+                1,
+                new long[] {stream.viewLength()},
+                new long[] {1},
+                false);
+        view.ownStreamExport(stream);
+        return view;
+    }
+
+    /** Count one export on the stream and guard it in case the view is dropped unreleased. */
+    private void ownStreamExport(PyBytesIO stream) {
+        ownsStreamExport = true;
+        stream.takeExport();
+        // The guard must not keep the stream alive: once the view is gone and nothing else holds the
+        // stream, the export it counted no longer pins anything, so the count can simply be dropped.
+        java.lang.ref.WeakReference<PyBytesIO> watched =
+                new java.lang.ref.WeakReference<>(stream);
+        streamExportGuard = Finalization.register(this, () -> {
+            PyBytesIO pinned = watched.get();
+            if (pinned != null) {
+                pinned.dropExport();
+            }
+        });
+    }
+
+    /** Give a stream export back exactly once, whichever of release or collection happens first. */
+    private void dropStreamExport() {
+        if (!ownsStreamExport) {
+            return;
+        }
+        ownsStreamExport = false;
+        if (streamExportGuard != null) {
+            streamExportGuard.cancel();
+            streamExportGuard = null;
+        }
+        ((PyBytesIO) exporter).dropExport();
+    }
+
+    /**
      * The basic view an mmap exports: format {@code B}, one octet per element, read-only only under
      * {@code ACCESS_READ}, and {@code .obj} the map itself.
      *
@@ -275,9 +363,14 @@ public final class PyMemoryView extends PyObject {
 
     /** An independent header over the same run, with the same format and shape. */
     private PyMemoryView copied() {
+        return copyOwnedBy(obj);
+    }
+
+    /** The same window reporting {@code owner} as {@code .obj}, as a PEP 688 export does. */
+    private PyMemoryView copyOwnedBy(PyObject owner) {
         PyMemoryView copy = new PyMemoryView(
                 exporter,
-                obj,
+                owner,
                 offset,
                 format,
                 itemsize,
@@ -289,6 +382,9 @@ public final class PyMemoryView extends PyObject {
         // views share.
         if (lease != null) {
             copy.takeLease(lease);
+        }
+        if (ownsStreamExport) {
+            copy.ownStreamExport((PyBytesIO) exporter);
         }
         return copy;
     }
@@ -561,6 +657,7 @@ public final class PyMemoryView extends PyObject {
             ((PyArray) exporter).releaseBuffer();
             ownsArrayExport = false;
         }
+        dropStreamExport();
         dropLease();
         released = true;
     }
@@ -578,6 +675,7 @@ public final class PyMemoryView extends PyObject {
     /** Marks the view released from outside, which is what an exporter's row does. */
     void markReleased() {
         released = true;
+        dropStreamExport();
         dropLease();
     }
 
@@ -1314,6 +1412,9 @@ public final class PyMemoryView extends PyObject {
         if (exporter instanceof PyMmap map) {
             return map.viewOctetAt(index);
         }
+        if (exporter instanceof PyBytesIO stream) {
+            return stream.viewOctetAt(index);
+        }
         return ((PyBytes) exporter).byteAt(index) & 0xff;
     }
 
@@ -1325,6 +1426,10 @@ public final class PyMemoryView extends PyObject {
         }
         if (exporter instanceof PyMmap map) {
             map.viewWriteOctet((int) at, (byte) value);
+            return;
+        }
+        if (exporter instanceof PyBytesIO stream) {
+            stream.viewWriteOctet((int) at, value);
             return;
         }
         ((PyByteArray) exporter).raw()[(int) at] = (byte) value;

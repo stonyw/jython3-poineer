@@ -8627,3 +8627,20 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     非 OK 仍 149 套。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 76（PEP 688 buffer 导出与 BytesIO 活窗口，2026-12-06）：
+  - `memoryview(obj)` 与 `memoryview._from_flags` 在原生导出者之外询问 `__buffer__(flags)`
+    （`memoryview` 传 `PyBUF_FULL_RO`），答案必须是 memoryview，`.obj` 指向原对象；
+    `bytes(MyBuffer())` 一类仍走 `bytes()` 自己的转换面，不在本片。
+  - `BytesIO` 的构造与 `write`/`writelines` 经 `supportsBuffer`/`bufferIfAny` 只取一次
+    buffer，`__buffer__` 在读取期间关闭流时写入按参考报 `ValueError`。
+  - `bytearray` 的 `+` 与 `+=` 接受任何 buffer 导出者（`array.array` 因此可作
+    `_pyio.BytesIO` 的初值）。
+  - `BytesIO.getbuffer()` 返回覆在流自身数据上的可写 `memoryview`；导出计数由
+    `release()` 或资源守卫（弱引用，不延长流的生命）归还，`write` 只在会改变长度时、
+    `truncate`/`close`/`__init__` 在会重排/缩小时报 `BufferError`。
+  - 度量：`test_memoryio` 22 → **6 块**（余下是 copy-on-write 的 `sys.getrefcount`
+    4 块、`object.__sizeof__` 的 C 布局 1 块与 C `StringIO` 的码点位置 1 块）。
+    io/buffer 簇 75 → **59 块**，总失败块 2025 → **2009**；非 OK 仍 149 套。
+    `test_pickle` 顺带 29 → 28 块，`test_pickletools` 保持 OK。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。
