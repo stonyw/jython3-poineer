@@ -132,13 +132,14 @@ public final class PyRuntime {
             List<String> origArgv,
             boolean debug,
             String pycachePrefix,
-            int intMaxStrDigits) {
+            int intMaxStrDigits,
+            int cpuCount) {
 
         /** What a launcher given no switches at all reports. */
         public static final CommandLine NONE =
                 new CommandLine(
                         List.of(), List.of(), false, false, false, false, false, 0, false, false,
-                        true, false, 0, 0, false, List.of("jy3"), false, null, -1);
+                        true, false, 0, 0, false, List.of("jy3"), false, null, -1, -1);
     }
 
     private static CommandLine commandLine = CommandLine.NONE;
@@ -2943,6 +2944,15 @@ public final class PyRuntime {
                         + "This limit prevents infinite recursion from causing an overflow of the C\n"
                         + "stack and crashing Python.  The highest possible limit is platform-\n"
                         + "dependent."));
+        // `os.py` asks this before defining `process_cpu_count`: a value the launcher configured
+        // through `-X cpu_count` or `PYTHON_CPU_COUNT` makes that name an alias of `cpu_count`,
+        // and -1 means no override, so the affinity answer is used instead.
+        sys.set("_get_cpu_count_config", noArguments(
+                "_get_cpu_count_config", () -> PyInt.of(commandLine.cpuCount()),
+                "_get_cpu_count_config($module, /)\n"
+                        + "--\n"
+                        + "\n"
+                        + "Return the configured CPU count, or -1 if not configured."));
         // Both directions of decimal int/str conversion read this limit; `test.test_decimal` and
         // `test_json` save and restore it around their long-digit cases.
         sys.set("get_int_max_str_digits", noArguments(

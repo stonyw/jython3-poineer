@@ -1344,7 +1344,12 @@ final class PosixModule {
                 "cpu_count($module, /)\n--\n\nReturn the number of CPUs in the system; return None if indeterminable.",
                 (args, kwNames) -> {
                     Arguments.none("cpu_count", args, kwNames);
-                    return PyInt.of(Runtime.getRuntime().availableProcessors());
+                    // `-X cpu_count` / `PYTHON_CPU_COUNT` override the JVM's own answer; -1 leaves
+                    // the number of processors this JVM can see in place.
+                    int configured = PyRuntime.commandLine().cpuCount();
+                    return PyInt.of(configured > 0
+                            ? configured
+                            : Runtime.getRuntime().availableProcessors());
                 }));
         module.set("strerror", function(
                 "strerror",

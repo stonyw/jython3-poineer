@@ -8387,3 +8387,15 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 台账：非 OK 仍 153 套，总失败块 2164 → **2162**；failure-clusters 153 套归 27 簇。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 59（`-X cpu_count` / `PYTHON_CPU_COUNT` 覆盖 CPU 数，2026-12-05）：
+  - 启动器记录 `-X cpu_count=N` 与 `PYTHON_CPU_COUNT=N`，`os.cpu_count()` 读该值；
+    本运行时不提供 `sched_getaffinity`，`os.process_cpu_count()` 因此保持它的别名。
+  - `default` 与环境变量的空值恢复 JVM 自己的答案；裸键、非正数与不可解析的值在配置
+    阶段报 `config_init_cpu_count` 并以用法错误退出；`-X` 与环境都校验，合法时 `-X` 优先。
+  - 新增 `sys._get_cpu_count_config()`（覆盖值或 -1），帮助面补 `cpu_count` 键与
+    `PYTHON_CPU_COUNT` 行，两处排序不变。
+  - 度量：`test_cmd_line` 19 → **18 块**。
+  - 台账：非 OK 仍 153 套，总失败块 2162 → **2161**；subprocess 簇 62 → **61 块 / 6 套**；
+    failure-clusters 153 套归 27 簇。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

@@ -165,6 +165,7 @@ public final class jy3 {
      */
     private static final String HELP_ENV =
             "PYTHON environment variables:\n"
+                    + "PYTHON_CPU_COUNT        : -X cpu_count, override the CPU count\n"
                     + "PYTHONDEBUG             : -d, turn on parser debugging output\n"
                     + "PYTHONDEVMODE           : -X dev, enable development mode\n"
                     + "PYTHONDONTWRITEBYTECODE : -B, do not write .pyc files\n"
@@ -184,6 +185,7 @@ public final class jy3 {
      */
     private static final String HELP_XOPTIONS =
             "Implementation-specific options (-X):\n"
+                    + "-X cpu_count=n          : override the CPU count (`default` clears it)\n"
                     + "-X dev                  : enable development mode\n"
                     + "-X faulthandler         : enable the faulthandler module\n"
                     + "-X int_max_str_digits=n : set the int-to-str digit limit\n"
@@ -301,6 +303,11 @@ public final class jy3 {
         // The decimal digit limit named by `-X int_max_str_digits` or the environment, or -1 for
         // the runtime's default; the launcher validates it before any Python code runs.
         int intMaxStrDigits = -1;
+        // The CPU count named by `-X cpu_count` or `PYTHON_CPU_COUNT`, or -1 for the JVM's own
+        // answer. `cpuCountSpecified` remembers that `-X cpu_count=default` was written, so it wins
+        // over a numeric environment value.
+        int cpuCount = -1;
+        boolean cpuCountSpecified = false;
         int verbose = 0;
         int bytesWarning = 0;
         // `-X utf8[=0|1]` wins over `PYTHONUTF8`, which wins over the POSIX locale default.
@@ -520,8 +527,19 @@ public final class jy3 {
                             intMaxStrDigits = digits;
                         }
                         case "cpu_count" -> {
-                            // `os.cpu_count()` answers from the JVM; the override is only recorded.
+                            // `os.cpu_count()` and `os.process_cpu_count()` answer from this value;
+                            // `default` restores the JVM's own count, and any other value has to be
+                            // a positive integer.
+                            Integer count = cpuCountOption(value);
+                            if (count == null) {
+                                write("Fatal Python error: config_init_cpu_count: "
+                                        + "-X cpu_count=n option: n is missing or an invalid "
+                                        + "number, n must be greater than 0\n");
+                                return USAGE_ERROR;
+                            }
                             xOptions.add(configuration);
+                            cpuCount = count;
+                            cpuCountSpecified = true;
                         }
                         case "lazy_imports", "disable-remote-debug", "no_debug_ranges",
                                 "showrefcount" -> xOptions.add(configuration);
@@ -645,6 +663,23 @@ public final class jy3 {
                     intMaxStrDigits = fromEnvironmentDigits;
                 }
             }
+            // The environment's CPU count is read even when `-X cpu_count` gave one, because the
+            // reference refuses an invalid value either way; the switch still wins when both are
+            // valid. An empty value means "default", as it does for the reference.
+            String cpuCountEnv = System.getenv("PYTHON_CPU_COUNT");
+            if (cpuCountEnv != null && !cpuCountEnv.isEmpty()) {
+                Integer fromEnvironmentCount = cpuCountOption(cpuCountEnv);
+                if (fromEnvironmentCount == null) {
+                    write("Fatal Python error: config_init_cpu_count: "
+                            + "PYTHON_CPU_COUNT environment variable: "
+                            + "invalid number, must be greater than 0\n");
+                    return USAGE_ERROR;
+                }
+                if (!cpuCountSpecified) {
+                    cpuCount = fromEnvironmentCount;
+                    cpuCountSpecified = true;
+                }
+            }
         }
         if (pycacheSpecified) {
             pycachePrefix = pycacheValue;
@@ -711,7 +746,8 @@ public final class jy3 {
                         List.copyOf(origArgv),
                         debug,
                         pycachePrefix,
-                        intMaxStrDigits);
+                        intMaxStrDigits,
+                        cpuCount);
         PyRuntime.setCommandLine(switches);
 
         // `sys.prefix` is the installation the launcher belongs to, or the directory
@@ -1072,6 +1108,32 @@ public final class jy3 {
             return null;
         }
         if (value > Integer.MAX_VALUE) {
+            return null;
+        }
+        return (int) value;
+    }
+
+    /**
+     * The CPU count {@code -X cpu_count} or {@code PYTHON_CPU_COUNT} names: -1 for "default", a
+     * positive count otherwise, and null when the spelling is not one the reference accepts.
+     *
+     * <p>A bare {@code -X cpu_count} has no value at all and is refused; the environment's empty
+     * spelling is reserved for "default" and the caller handles it before asking here.
+     */
+    private static Integer cpuCountOption(String text) {
+        if (text == null) {
+            return null;
+        }
+        if (text.equals("default")) {
+            return -1;
+        }
+        long value;
+        try {
+            value = Long.parseLong(text);
+        } catch (NumberFormatException notANumber) {
+            return null;
+        }
+        if (value <= 0 || value > Integer.MAX_VALUE) {
             return null;
         }
         return (int) value;
