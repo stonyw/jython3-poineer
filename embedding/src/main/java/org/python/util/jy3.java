@@ -1915,6 +1915,20 @@ public final class jy3 {
         PyRuntime.setSysAttribute("last_traceback", traceback);
 
         PyObject hook = PyRuntime.sysAttribute("excepthook");
+        // `sys.excepthook` is announced as an audit event before it runs; a RuntimeError from a hook
+        // suppresses the report entirely, while other failures are left to the unraisable hook.
+        try {
+            PyRuntime.raiseAuditEvent(
+                    "sys.excepthook",
+                    hook == null ? PyNone.INSTANCE : hook,
+                    value.exceptionType(),
+                    value,
+                    traceback);
+        } catch (PyRaise refused) {
+            if (refused.value().exceptionType().matches(ExceptionTypes.RUNTIME_ERROR)) {
+                return interruptedExit(interrupted);
+            }
+        }
         if (hook == null) {
             write("sys.excepthook is missing\n");
             TracebackReport.print(value);

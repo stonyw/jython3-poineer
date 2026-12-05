@@ -8500,3 +8500,17 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     I/O 与 buffer 协议簇 80 → **75 块 / 5 套**。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 68（审计 hook 的管理面，2026-12-05）：
+  - `sys.audit(event, ...)` 的事件名按 clinic 的 `str` 参数校验，非字符串在 hook 运行前
+    报 `TypeError`。
+  - `sys.addaudithook(hook)` 对既有 hook 抛出的 `Exception` 子类清掉错误并放弃登记，
+    只有 `BaseException` 子类继续外抛（参考 `sys_addaudithook_impl`）。
+  - 顶层未捕获异常在调用 `sys.excepthook` 前发出 `("sys.excepthook", hook, type, value,
+    traceback)`；hook 抛 `RuntimeError` 时整段报告被抑制，其他错误保留原报告路径。
+  - `SSLContext` 读取 PEM 前发出 `open`（路径、`"rb"`、flags 0），对应参考的 `Py_fopen`。
+  - 度量：`test_audit` 18 → **14 块**（ran=30，F/E/S=13/1/8）；转 ok 的是
+    `test_assert_unicode`、`test_block_add_hook`、`test_excepthook`、`test_open`。
+  - 台账：非 OK 仍 152 套（OK 218 / FAILED 148），总失败块 2125 → **2121**；
+    子进程与解释器 flag 簇 40 → **36 块 / 5 套**。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

@@ -3646,8 +3646,17 @@ public final class PyRuntime {
             throw Slots.typeError("addaudithook() takes at most 1 argument (%d given)", args.length);
         }
         // The reference announces the addition to the hooks already filed, and only then files the
-        // new one, so the hook being added never sees its own event.
-        audit(PyStr.of("sys.addaudithook"), new PyObject[0]);
+        // new one, so the hook being added never sees its own event. An `Exception` a hook raises
+        // refuses the addition but is swallowed; only a `BaseException` escapes (sysmodule.c
+        // `sys_addaudithook_impl`).
+        try {
+            audit(PyStr.of("sys.addaudithook"), new PyObject[0]);
+        } catch (PyRaise refused) {
+            if (!Classes.subclassOf(refused.value().getType(), ExceptionTypes.EXCEPTION)) {
+                throw refused;
+            }
+            return PyNone.INSTANCE;
+        }
         auditHooks.add(args[0]);
         return PyNone.INSTANCE;
     }
@@ -3657,6 +3666,11 @@ public final class PyRuntime {
         Arguments.noKeywords("audit()", kwNames);
         if (args.length < 1) {
             throw Slots.typeError("audit expected at least 1 argument, got 0");
+        }
+        if (!(args[0] instanceof PyStr)) {
+            // The event name is a clinic `str`, so a non-string is refused before any hook runs.
+            throw Slots.typeError(
+                    "audit() argument 1 must be str, not %s", args[0].getType().name());
         }
         PyObject[] eventArgs = new PyObject[args.length - 1];
         System.arraycopy(args, 1, eventArgs, 0, eventArgs.length);
@@ -3670,7 +3684,7 @@ public final class PyRuntime {
      * <p>{@code open} and {@code import} are the two the reference raises inside the interpreter, and
      * a hook that raises refuses the operation, so callers raise this before the work begins.
      */
-    static void raiseAuditEvent(String event, PyObject... eventArgs) {
+    public static void raiseAuditEvent(String event, PyObject... eventArgs) {
         audit(PyStr.of(event), eventArgs);
     }
 

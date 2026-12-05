@@ -3,7 +3,7 @@
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
 > 执行级 370 套：OK 218 / FAILED 148 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 152 套 = 下面 27 个簇之和；失败块合计 2125（timeout/crash 无块，计 0）。**
+> **非 OK 152 套 = 下面 27 个簇之和；失败块合计 2121（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
@@ -18,7 +18,7 @@
 | 6 | I/O 与 buffer 协议 | 5 | 75 | 49 | 26 | FAILED×5 |
 | 7 | socket/TLS/网络 | 4 | 80 | 51 | 29 | FAILED×4 |
 | 8 | `sys`/`platform` 与构建元数据 | 7 | 61 | 50 | 11 | FAILED×7 |
-| 9 | 子进程与解释器 flag | 5 | 40 | 34 | 6 | FAILED×5 |
+| 9 | 子进程与解释器 flag | 5 | 36 | 30 | 6 | FAILED×5 |
 | 10 | 行号/trace 事件/位置元数据 | 6 | 49 | 35 | 14 | FAILED×6 |
 | 11 | codec 注册表与编码表 | 3 | 46 | 32 | 14 | FAILED×3 |
 | 12 | 导入与字节码缓存 | 6 | 39 | 2 | 37 | FAILED×5, crash×1 |
@@ -37,7 +37,7 @@
 | 25 | XML 解析（pyexpat/minidom） | 2 | 16 | 13 | 3 | FAILED×2 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 3 | 3 | 0 | FAILED×1 |
-| | **合计** | **152** | **2125** | **1210** | **914** | |
+| | **合计** | **152** | **2121** | **1206** | **914** | |
 
 ## 2. 体量与选取
 
@@ -310,11 +310,11 @@ TLS 的警告/异常类型、socket 的 pid/fd 行为、`os.geteuid` 等平台�
 - `test.test_sys` — FAILED，ran=103，F/E/S=14/5/35，块=19；主签名：`---`
 - `test.test_sysconfig` — FAILED，ran=39，F/E/S=5/1/6，块=6；主签名：`FileNotFoundError: [Errno 2] No such file or directory: '/Users/stony/qoder/jython3-poineer/embedding/build...`
 
-### 子进程与解释器 flag（5 套 / 40 块）
+### 子进程与解释器 flag（5 套 / 36 块）
 
-`preexec_fn`/`fork`/`posix_spawn` 等把 Python 跑进 fork 子进程的行为不可用；解释器 flag 与 `PYTHON*` 环境变量面仍有差异。切片 46 已把启动时的 locale 语义接上：有效 `LC_CTYPE` 决定三个标准流的 encoding/errors，PEP 538 的 C→C.UTF-8 coercion 会改写环境并在 `PYTHONCOERCECLOCALE=warn` 时告警，`test_c_locale_coercion` 52 块清零。切片 49 补齐 launcher 的 flag 面：`-v`/`-b`/`-O` 按重复次数写回 `sys.flags`，`-P` 关掉 `sys.path[0]`，`-X` 的已知键（含 `key=value`）记入带值的 `sys._xoptions`，`pycache_prefix` 同时写 `sys.pycache_prefix`；`test_support` 22 块降到 4 块，`test_cmd_line` 48 块降到 41 块。切片 59 让 `-X cpu_count` 与 `PYTHON_CPU_COUNT` 覆盖 `os.cpu_count()`/`os.process_cpu_count()`，`default` 与空环境值恢复 JVM 自己的答案。
+`preexec_fn`/`fork`/`posix_spawn` 等把 Python 跑进 fork 子进程的行为不可用；解释器 flag 与 `PYTHON*` 环境变量面仍有差异。切片 46 已把启动时的 locale 语义接上：有效 `LC_CTYPE` 决定三个标准流的 encoding/errors，PEP 538 的 C→C.UTF-8 coercion 会改写环境并在 `PYTHONCOERCECLOCALE=warn` 时告警，`test_c_locale_coercion` 52 块清零。切片 49 补齐 launcher 的 flag 面：`-v`/`-b`/`-O` 按重复次数写回 `sys.flags`，`-P` 关掉 `sys.path[0]`，`-X` 的已知键（含 `key=value`）记入带值的 `sys._xoptions`，`pycache_prefix` 同时写 `sys.pycache_prefix`；`test_support` 22 块降到 4 块，`test_cmd_line` 48 块降到 41 块。切片 59 让 `-X cpu_count` 与 `PYTHON_CPU_COUNT` 覆盖 `os.cpu_count()`/`os.process_cpu_count()`，`default` 与空环境值恢复 JVM 自己的答案。切片 68 让审计 hook 的管理面与参考一致：`sys.audit` 的事件名必须是 `str`，`sys.addaudithook` 吞掉既有 hook 抛出的 `Exception`（`BaseException` 仍外抛）并放弃登记，顶层未捕获异常在调用 `sys.excepthook` 前发出 `sys.excepthook` 事件，`SSLContext` 读 PEM 前发出 `open`（`rb`, flags 0）；`test_audit` 18 块降到 **14 块**。
 
-- `test.test_audit` — FAILED，ran=30，F/E/S=17/1/8，块=18；主签名：`IndexError: list index out of range`
+- `test.test_audit` — FAILED，ran=30，F/E/S=13/1/8，块=14；余项是各来源自身缺少的事件（`gc`、`marshal`、`mmap`、`socket`、`threading`、`time`、`posixsubprocess`、`object.__setattr__`），以及 `test_cantrace` 的 `__cantrace__` 追踪抑制
 - `test.test_cmd_line` — FAILED，ran=79，F/E/S=13/4/12，块=17；主签名：`NotImplementedError: preexec_fn is not supported: the JVM cannot run Python in a forked child`
 - `test.test_cmd_line_script` — FAILED，ran=49，F/E/S=2/0/0，块=2；两处剩余：`cannot read CPython bytecode cache`（`-m` 的坏 pyc，读 CPython code object 属硬墙）与 `/dev/fd/N` 的 `pass_fds` 偏移（子进程画像）
 - `test.test_cprofile` — FAILED，ran=27，F/E/S=2/0/0，块=2；主签名：`---`

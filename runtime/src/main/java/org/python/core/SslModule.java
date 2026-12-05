@@ -2362,6 +2362,9 @@ final class SslModule {
     }
 
     private static byte[] readFile(String path) {
+        // `SSLContext` reads its PEM files through `Py_fopen`, whose `open` event is raised with
+        // mode "rb" and flags 0 before the file is touched.
+        PyRuntime.raiseAuditEvent("open", PyStr.of(path), PyStr.of("rb"), PyInt.of(0));
         try {
             return Files.readAllBytes(Path.of(path));
         } catch (NoSuchFileException missing) {

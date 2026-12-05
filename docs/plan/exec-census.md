@@ -22,7 +22,8 @@
 > 切片 60 后按标准流 encoding/codec 与 displayhook 回退、切片 61 后按目录/ZIP 与缓存入口、
 > 切片 62 后按交互式源码登记、切片 63 后按顶层诊断源码与 NUL/转义位置、切片 64 后按
 > `warnings.warn` 的 `stacklevel=0`、切片 65 后按可重入 `detach`、切片 66 后按 IOBase
-> 迭代与 `os.readinto`、切片 67 后按注册文本 codec 再复跑，表内为复跑值。
+> 迭代与 `os.readinto`、切片 67 后按注册文本 codec、切片 68 后按审计 hook 管理再复跑，
+> 表内为复跑值。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 218 / FAILED 148 / timeout 1 / crash 3 / no-summary 0。**
@@ -50,7 +51,7 @@
 | 13 | `test.test_asyncgen` | FAILED | 85 | 5 | 0 | 0 | 3.1 |
 | 14 | `test.test_asyncio` | FAILED | 2587 | 64 | 42 | 94 | 236.1 |
 | 15 | `test.test_atexit` | OK | 8 | 0 | 0 | 5 | 6.4 |
-| 16 | `test.test_audit` | FAILED | 30 | 17 | 1 | 8 | 30.2 |
+| 16 | `test.test_audit` | FAILED | 30 | 13 | 1 | 8 | 29.8 |
 | 17 | `test.test_augassign` | OK | 7 | 0 | 0 | 0 | 2.0 |
 | 18 | `test.test_base64` | OK | 41 | 0 | 0 | 0 | 9.7 |
 | 19 | `test.test_baseexception` | OK | 11 | 0 | 0 | 0 | 1.8 |
