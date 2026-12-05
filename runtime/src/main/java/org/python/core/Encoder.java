@@ -1046,6 +1046,11 @@ final class Encoder {
      * name as {@code codecs.lookup} reads it, or a refusal of the name as it was written.
      */
     static String codec(String encoding) {
+        // `_PyCodec_Lookup` asks the UTF-8 encoder for the name's bytes before it normalizes them, so a
+        // name that carries a lone surrogate is refused by that encoder with `UnicodeEncodeError`
+        // instead of the surrogate becoming punctuation (`utf-8\udce2` would otherwise normalize to
+        // `utf_8`, as `email._encoded_words`'s invalid-charset case shows).
+        writing(Codec.UTF8, encoding, "strict");
         String name = normalize(encoding);
         String alias = ALIASES.get(name);
         if (alias == null) {

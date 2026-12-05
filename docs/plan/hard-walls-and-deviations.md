@@ -754,3 +754,17 @@ M6-j 把 M2 的三条残差按「先补能直接观察到的面」收口，每�
 - **影响哪些用例**：`test_apple.TestAppleSystemLogOutput.test_non_ascii` 的最后一段
   （1 块）。
 
+### 3.29 M6-r 切片 88：JVM 不提供历史时区缩写（2026-12-06）
+
+- **参考怎么做**：`time.localtime()` 的 `tm_zone` 取自 libc 在**该时间点**生效的
+  时区缩写。`Europe/Kyiv` 在 1984-01-01 是莫斯科时间，缩写 `MSK`；1994-01-01 才是
+  `EET`。
+- **我方为什么做不到**：Java 公开 API 只能给出时间点对应的**偏移**
+  （`ZoneRules.getOffset` 在 1984 给出 +03:00，正确），但缩写来自 CLDR /
+  `TimeZone.getDisplayName`，与时间点无关，任何年份都返回 `EET`。
+  `java.time.format` 的 `z`/`zzz` 同样走 CLDR，`sun.util.calendar.ZoneInfo`
+  被模块系统封住。要拿到历史缩写需自带一份 tzdata 缩写表，代价远超这条断言。
+  偏移与 `tm_isdst` 已按 `ZoneRules` 正确，只有名字不同。
+- **影响哪些用例**：`test_email.test_utils.LocaltimeTests.test_variable_tzname`
+  的 1984 段（1 块）。
+

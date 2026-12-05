@@ -8845,3 +8845,18 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     与台账一致，无回归。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 88（codec 名里的孤立代理项，2026-12-06）：
+  - `Encoder.codec` 先让 UTF-8 编码器以 strict 走一遍名字，对应
+    `_PyCodec_Lookup` 在规范化之前先取名字 UTF-8 字节的行为。名字里带孤立代理项时
+    参考抛 `UnicodeEncodeError`；此前我方把代理项当标点折叠，`utf-8\udce2\udc80\udc9d`
+    被归一成 `utf_8` 并真的去解码，`email._encoded_words` 于是记成
+    `UndecodableBytesDefect` 而不是 `CharsetError`。
+  - 度量：`test_email` 2 → **1 块**（F 2→1，`test_invalid_character_in_charset`
+    转 ok）；单套件残余簇 132 → **131 块 / 22 套**，总失败块 1877 → **1876**
+    （F 1101→1100）；非 OK 仍 144 套。
+  - 余下 1 块是 `test_variable_tzname` 的 1984 段：JVM 只给偏移不给历史缩写
+    （1984 Kyiv 偏移 +03:00 正确，但 CLDR 名字恒为 `EET`，参考为 `MSK`），已在
+    hard-walls §3.29 具名。
+  - 顺带核对：`test_codecs` 复跑 24F/8E 与台账一致，无回归。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

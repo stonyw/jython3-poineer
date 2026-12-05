@@ -34,7 +34,7 @@
 > `test_class`／`test_descr`／`test_types`／`test_annotationlib`／`test_dataclasses`／
 > `test_int`／`test_bool`／`test_format`，切片 87 后 `test_argparse`／
 > `test_zipimport_support` 转 OK 并复跑 `test_cmd_line_script`／`test_runpy`／
-> `test_cmd_line`，表内为复跑值。
+> `test_cmd_line`，切片 88 后 `test_email` 复跑并复跑 `test_codecs`，表内为复跑值。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 226 / FAILED 140 / timeout 1 / crash 3 / no-summary 0。**
@@ -144,7 +144,7 @@
 | 95 | `test.test_dynamic` | FAILED | 11 | 1 | 1 | 0 | 1.8 |
 | 96 | `test.test_dynamicclassattribute` | OK | 12 | 0 | 0 | 1 | 1.6 |
 | 97 | `test.test_eintr` | OK | 1 | 0 | 0 | 1 | 2.0 |
-| 98 | `test.test_email` | FAILED | 1809 | 2 | 0 | 1 | 14.5 |
+| 98 | `test.test_email` | FAILED | 1809 | 1 | 0 | 1 | 14.5 |
 | 99 | `test.test_embed` | OK | 84 | 0 | 0 | 84 | 1.7 |
 | 100 | `test.test_ensurepip` | OK | 32 | 0 | 0 | 0 | 2.3 |
 | 101 | `test.test_enum` | OK | 1083 | 0 | 0 | 4 | 7.9 |
