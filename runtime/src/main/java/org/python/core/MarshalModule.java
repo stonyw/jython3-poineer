@@ -87,6 +87,9 @@ final class MarshalModule {
     private static final BigInteger VERSION_FOUR = BigInteger.valueOf(4);
     private static final BigInteger VERSION_FIVE = BigInteger.valueOf(5);
 
+    /** {@code MAX_MARSHAL_STACK_DEPTH} in {@code marshal.c}. */
+    private static final int MAX_MARSHAL_STACK_DEPTH = 2000;
+
     // --- the module ---------------------------------------------------------------------------
 
     static PyModule newModule() {
@@ -207,7 +210,9 @@ final class MarshalModule {
         private final BigInteger version;
         private final boolean references;
         private final Map<PyObject, Integer> seen = new IdentityHashMap<>();
+        private final Map<PyObject, Boolean> inProgress = new IdentityHashMap<>();
         private int refs;
+        private int depth;
         private byte[] data = new byte[64];
         private int size;
 
@@ -226,6 +231,19 @@ final class MarshalModule {
         }
 
         void object(PyObject value) {
+            if (++depth > MAX_MARSHAL_STACK_DEPTH) {
+                depth--;
+                throw PyRaise.raise(
+                        ExceptionTypes.VALUE_ERROR, "cannot marshal objects nested too deeply");
+            }
+            try {
+                writeObject(value);
+            } finally {
+                depth--;
+            }
+        }
+
+        private void writeObject(PyObject value) {
             if (value == PyNone.INSTANCE) {
                 putByte(TYPE_NONE);
                 return;
@@ -261,12 +279,19 @@ final class MarshalModule {
             if (references) {
                 Integer prior = seen.get(value);
                 if (prior != null) {
+                    if (inProgress.containsKey(value)) {
+                        throw PyRaise.raise(
+                                ExceptionTypes.VALUE_ERROR, "cannot marshal recursion object");
+                    }
                     putByte(TYPE_REF);
                     putInt(prior);
                     return;
                 }
                 flag = true;
                 seen.put(value, refs++);
+                if (value instanceof PySlice || value instanceof PyCode) {
+                    inProgress.put(value, Boolean.TRUE);
+                }
             }
 
             if (value instanceof PyInt number) {
@@ -347,14 +372,18 @@ final class MarshalModule {
                 return;
             }
             if (value instanceof PySlice slice) {
-                if (version.compareTo(VERSION_FIVE) < 0) {
-                    throw PyRaise.raise(ExceptionTypes.VALUE_ERROR, "unmarshallable object");
+                try {
+                    if (version.compareTo(VERSION_FIVE) < 0) {
+                        throw PyRaise.raise(ExceptionTypes.VALUE_ERROR, "unmarshallable object");
+                    }
+                    putByte(TYPE_SLICE | (flag ? FLAG_REF : 0));
+                    object(slice.start());
+                    object(slice.stop());
+                    object(slice.step());
+                    return;
+                } finally {
+                    inProgress.remove(value);
                 }
-                putByte(TYPE_SLICE | (flag ? FLAG_REF : 0));
-                object(slice.start());
-                object(slice.stop());
-                object(slice.step());
-                return;
             }
             if (value instanceof PySet set) {
                 putByte((set instanceof PyFrozenSet ? TYPE_FROZENSET : TYPE_SET)
@@ -377,22 +406,26 @@ final class MarshalModule {
                 // native front end's are its own packing, which is why a record read back is built by
                 // the installed front end rather than by a reader here (CodeMarshalFormat).
                 putByte(TYPE_CODE | (flag ? FLAG_REF : 0));
-                putInt(code.argCount());
-                putInt(code.posOnlyArgCount());
-                putInt(code.kwOnlyArgCount());
-                putInt(code.stackSize());
-                putInt(code.flags());
-                object(value.getAttr("co_code"));
-                object(code.constants());
-                object(code.names());
-                object(code.localNames());
-                object(code.localKinds());
-                object(PyStr.of(code.fileName()));
-                object(PyStr.of(code.name()));
-                object(PyStr.of(code.qualName()));
-                putInt(code.firstLine());
-                object(value.getAttr("co_linetable"));
-                object(value.getAttr("co_exceptiontable"));
+                try {
+                    putInt(code.argCount());
+                    putInt(code.posOnlyArgCount());
+                    putInt(code.kwOnlyArgCount());
+                    putInt(code.stackSize());
+                    putInt(code.flags());
+                    object(value.getAttr("co_code"));
+                    object(code.constants());
+                    object(code.names());
+                    object(code.localNames());
+                    object(code.localKinds());
+                    object(PyStr.of(code.fileName()));
+                    object(PyStr.of(code.name()));
+                    object(PyStr.of(code.qualName()));
+                    putInt(code.firstLine());
+                    object(value.getAttr("co_linetable"));
+                    object(value.getAttr("co_exceptiontable"));
+                } finally {
+                    inProgress.remove(value);
+                }
                 return;
             }
             throw PyRaise.raise(ExceptionTypes.VALUE_ERROR, "unmarshallable object");
@@ -551,6 +584,7 @@ final class MarshalModule {
         private final Input input;
         private final boolean allowCode;
         private final List<PyObject> refs = new ArrayList<>();
+        private int depth;
 
         Reader(Input input, boolean allowCode) {
             this.input = input;
@@ -558,6 +592,18 @@ final class MarshalModule {
         }
 
         PyObject object() {
+            if (++depth > MAX_MARSHAL_STACK_DEPTH) {
+                depth--;
+                throw bad("bad marshal data (nested too deeply)");
+            }
+            try {
+                return readObject();
+            } finally {
+                depth--;
+            }
+        }
+
+        private PyObject readObject() {
             int code = input.readByte();
             int flag = code & FLAG_REF;
             int type = code & ~FLAG_REF;
@@ -573,7 +619,11 @@ final class MarshalModule {
                 if (index < 0 || index >= refs.size()) {
                     throw bad("bad marshal data (invalid reference)");
                 }
-                return refs.get(index);
+                PyObject target = refs.get(index);
+                if (target == null) {
+                    throw bad("bad marshal data (invalid reference)");
+                }
+                return target;
             }
             if (type == TYPE_NONE) {
                 return PyNone.INSTANCE;
@@ -686,7 +736,9 @@ final class MarshalModule {
             if (type == TYPE_SET || type == TYPE_FROZENSET) {
                 int length = length();
                 PySet set = PySet.empty();
-                int index = register(set, flag);
+                int index = type == TYPE_FROZENSET
+                        ? (flag != 0 ? reserved() : -1)
+                        : register(set, flag);
                 for (int i = 0; i < length; i++) {
                     PyObject item = object();
                     if (item == null) {

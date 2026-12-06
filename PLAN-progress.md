@@ -9436,3 +9436,14 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     分量读到未初始化的 `TYPE_REF` 槽时报 `ValueError`（与参考对异常引用的拒绝一致）。
   - `test.test_marshal.SliceTestCase` 由 5 个 subtest 错误转为 **ok**。该套件当前
     F/E=11/24（切片后引用环子用例按 subTest 细分可见，块数暂记 35），其余族由后续切片收口。
+
+- M6-r 切片 110 完成（2026-12-07）：marshal 的引用环与递归上限
+  - 写端加 `MAX_MARSHAL_STACK_DEPTH=2000` 深度计数；`PyCode`/`PySlice` 在写入期间标为
+    in-progress，再次遇到时报 `ValueError: cannot marshal recursion object`；列表/字典/元组
+    在 v≥3 仍可按参考回写 `TYPE_REF` 形成合法环。
+  - 读端同样限制 2000 层；`TYPE_REF` 命中尚未回填的保留槽（异常自引用）时报
+    `ValueError: bad marshal data (invalid reference)`；`frozenset` 改为先保留引用槽、
+    读完元素后再回填，避免把自己当作可变 set 加入。
+  - `test_reference_loop_{list,dict,tuple,code,slice}`、`test_loads_recursion`、
+    `test_recursion_limit`、`test_loads_abnormal_reference_loops` 全部转 ok；`test_marshal`
+    33→**21 块**（F/E=9/12），余 set 变更 12 与类型/reader/intern 单项 9。
