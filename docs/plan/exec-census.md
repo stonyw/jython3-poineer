@@ -55,7 +55,7 @@
 > `test_fstring`／`test_unparse`／`test_ast`／`test_compile`／`test_syntax`／
 > `test_grammar`，表内为复跑值；切片 100 后 `test_random` 复跑（6→1 块）并复跑
 > `test_generators`／`test_asyncgen`，表内为复跑值；切片 101 后 `test_re` 复跑
-> （33→16 块），表内为复跑值。
+> （33→16 块）；切片 102 后 `test_inspect` 复跑（32→26 块），表内为复跑值。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 234 / FAILED 132 / timeout 1 / crash 3 / no-summary 0。**
@@ -225,7 +225,7 @@
 | 155 | `test.test_imaplib` | OK | 234 | 0 | 0 | 0 | 15.5 |
 | 156 | `test.test_importlib` | OK | 335 | 0 | 0 | 38 | 6.6 |
 | 157 | `test.test_index` | OK | 55 | 0 | 0 | 0 | 1.7 |
-| 158 | `test.test_inspect` | FAILED | 363 | 27 | 5 | 8 | 15.2 |
+| 158 | `test.test_inspect` | FAILED | 363 | 21 | 5 | 8 | 10.5 |
 | 159 | `test.test_int` | OK | 52 | 0 | 0 | 5 | 13.2 |
 | 160 | `test.test_int_literal` | OK | 6 | 0 | 0 | 0 | 1.5 |
 | 161 | `test.test_interpreters` | OK | 5 | 0 | 0 | 5 | 1.9 |

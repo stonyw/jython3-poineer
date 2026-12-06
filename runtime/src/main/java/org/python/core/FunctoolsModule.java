@@ -533,7 +533,12 @@ final class FunctoolsModule {
                     return PyGenericAlias.of((PyType) type, args[0]);
                 })
                 .addNoArgument("__reduce__", Partial::reduced)
-                .addOne("__setstate__", Partial::restored);
+                .addOne("__setstate__", Partial::restored)
+                // CPython 3.14 gives `partial` a `tp_descr_get`, and `inspect` uses it twice: the
+                // signature of a partial stored under `__init__`/`__call__` binds the class first, and
+                // `ismethoddescriptor` asks only whether the type has the name.
+                .add("__get__", "Binds the partial like a function when read off a class.",
+                        Descriptors::called);
 
         private PyObject function;
 

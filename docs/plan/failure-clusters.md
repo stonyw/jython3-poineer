@@ -23,7 +23,7 @@
 | 11 | codec 注册表与编码表 | 3 | 46 | 32 | 14 | FAILED×3 |
 | 12 | 导入与字节码缓存 | 4 | 17 | 5 | 12 | FAILED×3, crash×1 |
 | 13 | POSIX/os 运行时 API 缺口 | 4 | 42 | 22 | 20 | FAILED×4 |
-| 14 | `inspect` 签名面 | 1 | 32 | 27 | 5 | FAILED×1 |
+| 14 | `inspect` 签名面 | 1 | 26 | 21 | 5 | FAILED×1 |
 | 15 | 编译期诊断、警告与语法面 | 3 | 35 | 33 | 2 | FAILED×3 |
 | 16 | 压缩/归档 | 5 | 34 | 17 | 17 | FAILED×5 |
 | 17 | `unicodedata` API 缺口 | 1 | 4 | 4 | 0 | FAILED×1 |
@@ -37,7 +37,7 @@
 | 25 | XML 解析（pyexpat/minidom） | 2 | 16 | 13 | 3 | FAILED×2 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 1 | 1 | 0 | FAILED×1 |
-| | **合计** | **136** | **1798** | **1057** | **740** | |
+| | **合计** | **136** | **1792** | **1051** | **740** | |
 
 ## 2. 体量与选取
 
@@ -434,7 +434,7 @@ frame locals 代理与行号/列号元数据仍有差异。切片 47 让 `pass` 
 
 `inspect.signature` 对非法签名的校验、闭包/builtins 展示差异。
 
-- `test.test_inspect` — FAILED，ran=363，F/E/S=27/5/8，块=32；主签名：`AssertionError: ValueError not raised by signature`（复测时 33→27 个 failure 转 ok，余下是 signature 校验与位置参数面）
+- `test.test_inspect` — FAILED，ran=363，F/E/S=21/5/8，块=26；主签名：`AssertionError: ValueError not raised by signature`（复测时 33→27 个 failure 转 ok；切片 102 给 `functools.partial` 补上 `__get__` 后 32→**26 块**：`TestSignatureObject` 的 4 个 `[partial]` 子测试、`test_isroutine`、`test_builtin_descriptors` 转 ok。余下 7 个 `TestGetClosureVars` 是 §3.24 的 `dis` 内联缓存硬墙，`faulthandler`/`_tracemalloc`/`_testinternalcapi.compiler_cleandoc` 是已登记的缺模块；`RLock`/`typing` 的 `no_signature`、`_pickle.Pickler` 文本签名、`DynamicClassAttribute` 分类、`frame.f_locals` 描述符、`__dict__` 接受 dict 子类、`getsource` 与 GC 类各留后续切片）
 
 ### 编译期诊断、警告与语法面（3 套 / 35 块）
 

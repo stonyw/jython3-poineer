@@ -683,7 +683,10 @@ M6-j 把 M2 的三条残差按「先补能直接观察到的面」收口，每�
   用 `dis._find_imports` 扫导入，`a_utf8.py` 的 `import b_utf8` 紧跟在 `print(...)` 的 `CALL`
   之后，于是被跳过；纯 Python 的 `modulefinder` 本身工作正常。`test_dis` 的偏移类断言也属于
   同一偏差。修复需要让 `co_code` 视图带缓存位并同步行表/异常表/跳转目标，属于字节码表示层的
-  整体工程，不在应用层可修。
+  整体工程，不在应用层可修。切片 102 复跑 `test_inspect` 时又具名了一处：`getclosurevars` 用
+  `dis.get_instructions` 找 `LOAD_GLOBAL`/`LOAD_ATTR`，被当成缓存吞掉的正是 `CALL`/`LOAD_GLOBAL`
+  之后的短指令，`_global_ref` 一类的名字因此读不到（`globals` 为空、名字落进 `unbound`），
+  `TestGetClosureVars` 的 7 个用例都停在这里。
 - **另一处**：`test_modulefinder.test_bytecode` 的 `marshal.loads(data[16:])` 读的是 CPython
   code object；本运行时的缓存载荷是前端自己的形式（§12 的 CPython `.pyc` 硬墙），故仍失败。
 ### 3.25 M6-r 切片 72：`_ssl` 静态类型收口后的余项（2026-12-05）

@@ -9112,3 +9112,21 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     buffer 导出与回收。见 hard-walls §3.36。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 102（`inspect` 的 partial 描述符面，2026-12-06）
+  - `functools.partial` 的 Java 类型按参考 3.14 起的 `tp_descr_get` 补上 `__get__`：
+    `partial.__get__(None, owner)` 返回自身，`__get__(instance, owner)` 返回
+    `method`；正常属性读取仍由 `Descriptors.Protocol` 处理，不会重复绑定。
+  - 连带恢复 `inspect` 的两条判定：`ismethoddescriptor(partial(...))` 与
+    `isroutine(partial(...))` 只要求类型上存在 `__get__` 且没有 `__set__`。
+  - `inspect.signature` 对 `__init__`/`__call__` 为 partial 的类按参考先绑定实例：
+    `class C: __init__ = partial(lambda x, a, b: ..., 2)` 的签名是 `(b)`。
+  - 度量：`test_inspect` 32 → **26 块**（F 27→21、E 5、S 8）；`inspect` 簇
+    32 → **26 块 / 1 套**，总失败块 1798 → **1792**（F 1057→1051 / E 740）。
+    `test_functools` 复跑仍 4 块（均为 §3.32 硬墙），无回归。
+  - 余下 26 块：7 个 `TestGetClosureVars` 是 §3.24 的 `dis` 内联缓存硬墙（已在
+    该节具名）；`faulthandler`/`_tracemalloc`/`_testinternalcapi.compiler_cleandoc`
+    是已登记的缺 C 模块；`RLock`/`typing` 的 `no_signature`、`_pickle.Pickler`
+    文本签名、`DynamicClassAttribute` 分类、`frame.f_locals` 描述符、`__dict__`
+    接受 dict 子类、`getsource` 与 GC 类留后续切片。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。
