@@ -9428,3 +9428,11 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `HOME=/tmp/jy3-home ./gradlew :runtime:test :front-native314:test :embedding:test`
     全量门禁（同一工作树，8m32s 全绿；`JavaInheritanceTest`/`JavaFromPythonTest`/
     `PythonScriptEngineTest` 无回归）。
+
+- M6-r 切片 109 完成（2026-12-07）：marshal 的 `TYPE_SLICE`
+  - 写入端按参考 `w_object` 的 `PySlice` 分支写 `':' + start + stop + step`，
+    `version < 5` 仍按参考报 `ValueError: unmarshallable object`。
+  - 读取端为带 `FLAG_REF` 的 slice 先占引用槽再读三个分量，回填 `PySlice`；
+    分量读到未初始化的 `TYPE_REF` 槽时报 `ValueError`（与参考对异常引用的拒绝一致）。
+  - `test.test_marshal.SliceTestCase` 由 5 个 subtest 错误转为 **ok**。该套件当前
+    F/E=11/24（切片后引用环子用例按 subTest 细分可见，块数暂记 35），其余族由后续切片收口。

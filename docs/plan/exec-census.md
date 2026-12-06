@@ -258,7 +258,7 @@
 | 179 | `test.test_longexp` | OK | 1 | 0 | 0 | 0 | 1.7 |
 | 180 | `test.test_lzma` | FAILED | 121 | 2 | 0 | 1 | 2.1 |
 | 181 | `test.test_mailbox` | OK | 376 | 0 | 0 | 5 | 1.5 |
-| 182 | `test.test_marshal` | FAILED | 79 | 10 | 23 | 14 | 11.3 |
+| 182 | `test.test_marshal` | FAILED | 79 | 11 | 24 | 14 | 8.7 |
 | 183 | `test.test_math` | timeout | 0 | 0 | 0 | 0 | 600.2 |
 | 184 | `test.test_math_property` | OK | 2 | 0 | 0 | 2 | 2.0 |
 | 185 | `test.test_memoryio` | FAILED | 188 | 2 | 5 | 2 | 2.5 |

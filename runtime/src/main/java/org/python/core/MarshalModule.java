@@ -65,6 +65,7 @@ final class MarshalModule {
     private static final int TYPE_UNICODE = 'u';
     private static final int TYPE_SET = '<';
     private static final int TYPE_FROZENSET = '>';
+    private static final int TYPE_SLICE = ':';
     private static final int TYPE_ASCII = 'a';
     private static final int TYPE_ASCII_INTERNED = 'A';
     private static final int TYPE_SHORT_ASCII = 'z';
@@ -84,6 +85,7 @@ final class MarshalModule {
     private static final BigInteger VERSION_TWO = BigInteger.valueOf(2);
     private static final BigInteger VERSION_THREE = BigInteger.valueOf(3);
     private static final BigInteger VERSION_FOUR = BigInteger.valueOf(4);
+    private static final BigInteger VERSION_FIVE = BigInteger.valueOf(5);
 
     // --- the module ---------------------------------------------------------------------------
 
@@ -342,6 +344,16 @@ final class MarshalModule {
                     object(dict.get(key));
                 }
                 putByte(TYPE_NULL);
+                return;
+            }
+            if (value instanceof PySlice slice) {
+                if (version.compareTo(VERSION_FIVE) < 0) {
+                    throw PyRaise.raise(ExceptionTypes.VALUE_ERROR, "unmarshallable object");
+                }
+                putByte(TYPE_SLICE | (flag ? FLAG_REF : 0));
+                object(slice.start());
+                object(slice.stop());
+                object(slice.step());
                 return;
             }
             if (value instanceof PySet set) {
@@ -656,6 +668,20 @@ final class MarshalModule {
                     }
                     dict.put(key, value);
                 }
+            }
+            if (type == TYPE_SLICE) {
+                int index = flag != 0 ? reserved() : -1;
+                PyObject start = object();
+                PyObject stop = object();
+                PyObject step = object();
+                if (start == null || stop == null || step == null) {
+                    throw bad("bad marshal data (invalid reference)");
+                }
+                PySlice slice = PySlice.of(start, stop, step);
+                if (index >= 0) {
+                    refs.set(index, slice);
+                }
+                return slice;
             }
             if (type == TYPE_SET || type == TYPE_FROZENSET) {
                 int length = length();
