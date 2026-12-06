@@ -4538,8 +4538,13 @@ public final class Compiler {
         builder.emit(Opcodes.STORE_NAME, builder.addName("__module__"));
         builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyStr.of(qualName)));
         builder.emit(Opcodes.STORE_NAME, builder.addName("__qualname__"));
-        builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyInt.of(firstLine)));
-        builder.emit(Opcodes.STORE_NAME, builder.addName("__firstlineno__"));
+        // A class body that declares `__firstlineno__` nonlocal (or otherwise makes it a free
+        // variable) keeps its own binding: the compiler's implicit line number is not written, so
+        // `vars(C)` has no `__firstlineno__` and `inspect.getsource(C)` refuses the class.
+        if (!inner.freeVars.contains("__firstlineno__")) {
+            builder.emit(Opcodes.LOAD_CONST, builder.addConst(PyInt.of(firstLine)));
+            builder.emit(Opcodes.STORE_NAME, builder.addName("__firstlineno__"));
+        }
         if (inner.freeVars.contains(".type_params")) {
             builder.emit(Opcodes.LOAD_LOCALS);
             builder.emit(Opcodes.LOAD_FROM_DICT_OR_DEREF, inner.slot(".type_params"));

@@ -9130,3 +9130,40 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     接受 dict 子类、`getsource` 与 GC 类留后续切片。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 103（`inspect` 收口：类级绑定、frame 描述符、`__dict__` 子类、源码登记与签名面，2026-12-06）
+  - 类级属性读取补上描述符失败后的回退：`PyClass.getAttr` 在 `genericGetAttr`
+    抛 `AttributeError` 时改问元类的 `__getattr__`（`slot_tp_getattr_hook` 的第二半），
+    `types.DynamicClassAttribute` 在类上的读取因此落到元类，
+    `classify_class_attrs`/`getmembers` 的两条用例通过。
+  - frame 类型字典按 `frame_getsetlist` 登记 eleven 个 getset（七个只读 +
+    `f_lineno`/`f_trace`/`f_trace_lines`/`f_trace_opcodes`），
+    `type(fr).f_locals` 现在是 getset 描述符，`dir(frame)` 也带上这些名字；
+    实例读取仍由 `PyFrame.getAttr` 负责。
+  - `PyInstance` 的 `__dict__` 接受 `dict` 子类（`PyDictInstance`），写入时存其
+    entries，`__dict__` 与子类对象共享同一张映射（`inspect.getattr_static` 的
+    `Custom` 用例通过）。
+  - 编译器在类体把 `__firstlineno__` 声明为 `nonlocal`（即成为自由变量）时不再
+    注入隐式行号，`vars(C)` 无该键，`inspect.getsource(C)` 按参考报 `OSError`。
+  - 交互式启动器把每个提示块与源码交给 `linecache._register_code`（与参考
+    `run_mod` 同法），`inspect.getsource` 可引用 REPL 里定义的函数；无标准库的
+    裸运行时导入失败即跳过。
+  - `typing.ParamSpec`/`ParamSpecArgs`/`ParamSpecKwargs`/`TypeVar`/`TypeVarTuple`/
+    `TypeAliasType` 与 `_thread.RLock` 补 `__new__` 内建函数（转发原构造器），
+    `inspect.signature` 按参考对这些无文本签名的 C 类型报 `ValueError`。
+  - `_pickle.Pickler` 的重入守卫 `__init__` 改写成 C 的四个参数
+    `(file, protocol=None, fix_imports=True, buffer_callback=None)`，签名面与参考一致。
+  - 度量：`test_inspect` 26 → **13 块**（F 21→10、E 5→3、S 8）；`inspect` 簇
+    **26 → 13 块 / 1 套**；同批复跑 `test_collections` 2 → **1 块**（ABCMeta
+    error 清零），pickle 簇 **67 → 66 块**；总失败块 1792 → **1778**
+    （F 1051→1040 / E 740→737；信号簇的 timeout 块仍按旧口径只计套件）。
+  - 余下 13 块：7 个 `TestGetClosureVars` 是 §3.24 的 `dis` 内联缓存硬墙；
+    `faulthandler`/`_tracemalloc`/`_testinternalcapi.compiler_cleandoc` 是 §3.16 已
+    登记的缺 C 模块；`test_cache_does_not_cause_classes_to_persist` 是弱引用/GC
+    硬墙；`test_details` 是 `PYTHONPATH` 下的 origin 路径差异；`test_excluding_predicates`
+    余下一条是 `_datetime` 走纯 Python `_pydatetime` 导致 `timedelta.days` 不是
+    member descriptor，见 hard-walls §3.37。
+  - 回归：`test_typing` 1F、`test_descr` 4F/2E、`test_threading` 15F/11E、
+    `test_frame` 2F/2E、`test_pickle` 28F、`test_abc`/`test_enum`/`test_types` OK
+    均与基线相同；`test_class` 1F、`test_builtin` 4F、`test_functools` 4F 不变。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

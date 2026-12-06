@@ -1,5 +1,6 @@
 package org.python.core;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -191,6 +192,10 @@ final class ThreadModule {
 
     private static final Members R_LOCK_ROWS =
             Members.of(PyType.R_LOCK)
+                    // `rlock_new` is a C function with no text signature, so `RLock.__new__` is a
+                    // builtin rather than `object.__new__` and `inspect.signature(RLock)` refuses it.
+                    .addValue("__new__", new PyNativeFunction("__new__", (args, kwNames) ->
+                            reentrant(Arrays.copyOfRange(args, 1, args.length), kwNames)))
                     .add("acquire", ACQUIRE_DOC, (self, args, kwNames) -> ((Lock) self).acquire(args, kwNames))
                     .add("release", RELEASE_DOC, (self, args, kwNames) -> ((Lock) self).release(args, kwNames))
                     .add("locked", LOCKED_DOC, (self, args, kwNames) -> ((Lock) self).locked(args, kwNames))

@@ -3,7 +3,7 @@
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
 > 执行级 370 套：OK 234 / FAILED 132 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 136 套 = 下面 27 个簇之和；失败块合计 1798（timeout/crash 无块，计 0）。**
+> **非 OK 136 套 = 下面 27 个簇之和；失败块合计 1778（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
@@ -14,7 +14,7 @@
 | 2 | 单套件残余（彼此无共同机制） | 14 | 56 | 42 | 14 | FAILED×14 |
 | 3 | 引用计数/弱引用/确定性终结 | 10 | 167 | 104 | 63 | FAILED×10 |
 | 4 | async/await 语义 | 4 | 133 | 81 | 52 | FAILED×4 |
-| 5 | pickle 协议与宿主对象序列化 | 6 | 67 | 61 | 6 | FAILED×6 |
+| 5 | pickle 协议与宿主对象序列化 | 6 | 66 | 61 | 5 | FAILED×6 |
 | 6 | I/O 与 buffer 协议 | 5 | 74 | 49 | 25 | FAILED×5 |
 | 7 | socket/TLS/网络 | 4 | 63 | 36 | 27 | FAILED×4 |
 | 8 | `sys`/`platform` 与构建元数据 | 7 | 58 | 48 | 10 | FAILED×7 |
@@ -23,7 +23,7 @@
 | 11 | codec 注册表与编码表 | 3 | 46 | 32 | 14 | FAILED×3 |
 | 12 | 导入与字节码缓存 | 4 | 17 | 5 | 12 | FAILED×3, crash×1 |
 | 13 | POSIX/os 运行时 API 缺口 | 4 | 42 | 22 | 20 | FAILED×4 |
-| 14 | `inspect` 签名面 | 1 | 26 | 21 | 5 | FAILED×1 |
+| 14 | `inspect` 签名面 | 1 | 13 | 10 | 3 | FAILED×1 |
 | 15 | 编译期诊断、警告与语法面 | 3 | 35 | 33 | 2 | FAILED×3 |
 | 16 | 压缩/归档 | 5 | 34 | 17 | 17 | FAILED×5 |
 | 17 | `unicodedata` API 缺口 | 1 | 4 | 4 | 0 | FAILED×1 |
@@ -37,7 +37,7 @@
 | 25 | XML 解析（pyexpat/minidom） | 2 | 16 | 13 | 3 | FAILED×2 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 1 | 1 | 0 | FAILED×1 |
-| | **合计** | **136** | **1792** | **1051** | **740** | |
+| | **合计** | **136** | **1778** | **1040** | **737** | |
 
 ## 2. 体量与选取
 
@@ -345,7 +345,7 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
 
 property/iterator/weakref 等不可 pickle 对象、reducer 引用环、宿主导出对象的序列化差异。
 
-- `test.test_collections` — FAILED，ran=116，F/E/S=1/1/0，块=2；主签名：`AttributeError: 'function' object has no attribute '__builtins__'`（切片 74 前为 9 块，余下两块是 `function.__builtins__` 与 ABCMeta `__abc_tpflags__`，与本簇的序列化面无关）
+- `test.test_collections` — FAILED，ran=116，F/E/S=1/0/0，块=1；主签名：`AttributeError: 'function' object has no attribute '__builtins__'`（切片 74 前为 9 块；切片 103 后 ABCMeta `__abc_tpflags__` 的 error 清零，余下 `test_illegal_patma_flags` 一块，与本簇的序列化面无关）
 - `test.test_iter` — FAILED，ran=57，F/E/S=4/0/0，块=4；主签名：`AssertionError: 1162 != 1161`（切片 77 前为 15 块；迭代器的 `__reduce__`／`__setstate__`、callable_iterator 的 sink state 与耗尽形状已按参考落地，余下是 `test_exception_locations` 的 traceback 末行归因 2 块与 `test_free_after_iterating`／`test_ref_counting_behavior` 的 GC/引用计数硬墙 2 块）
 - `test.test_memoryio` — FAILED，ran=186，F/E/S=2/4/2，块=6；主签名：`NotImplementedError: sys.getrefcount of a mortal object ...`（切片 76 前为 22 块；余下是 copy-on-write 的引用计数 4 块、`object.__sizeof__` 的 C 布局 1 块与 C `StringIO` 的码点位置 1 块）
 - `test.test_ordered_dict` — FAILED，ran=299，F/E/S=25/0/0，块=25；主签名：`AssertionError: KeyError not raised`
@@ -434,7 +434,7 @@ frame locals 代理与行号/列号元数据仍有差异。切片 47 让 `pass` 
 
 `inspect.signature` 对非法签名的校验、闭包/builtins 展示差异。
 
-- `test.test_inspect` — FAILED，ran=363，F/E/S=21/5/8，块=26；主签名：`AssertionError: ValueError not raised by signature`（复测时 33→27 个 failure 转 ok；切片 102 给 `functools.partial` 补上 `__get__` 后 32→**26 块**：`TestSignatureObject` 的 4 个 `[partial]` 子测试、`test_isroutine`、`test_builtin_descriptors` 转 ok。余下 7 个 `TestGetClosureVars` 是 §3.24 的 `dis` 内联缓存硬墙，`faulthandler`/`_tracemalloc`/`_testinternalcapi.compiler_cleandoc` 是已登记的缺模块；`RLock`/`typing` 的 `no_signature`、`_pickle.Pickler` 文本签名、`DynamicClassAttribute` 分类、`frame.f_locals` 描述符、`__dict__` 接受 dict 子类、`getsource` 与 GC 类各留后续切片）
+- `test.test_inspect` — FAILED，ran=363，F/E/S=10/3/8，块=13；主签名：`AssertionError: ValueError not raised by signature`（复测时 33→27 个 failure 转 ok；切片 102 给 `functools.partial` 补上 `__get__` 后 32→26 块；切片 103 再收口 26→**13 块**：类级描述符抛 `AttributeError` 后回退元类 `__getattr__` 修好 `DynamicClassAttribute` 两条、frame 类型字典补 `f_locals` 等十一个 getset、`__dict__` 接受 `dict` 子类、类体 `nonlocal __firstlineno__` 时不再注入行号、交互式源码登记到 `linecache._register_code`、`typing`/`RLock` 补 `__new__` 让签名报 `ValueError`、`_pickle.Pickler` 的 `__init__` 改写成 C 的四参数。余下 7 个 `TestGetClosureVars` 是 §3.24 的 `dis` 内联缓存硬墙，`faulthandler`/`_tracemalloc`/`_testinternalcapi.compiler_cleandoc` 是已登记的缺模块；GC 用例、`test_details` 的 `PYTHONPATH` origin 差异与 `timedelta.days` 的 member descriptor（§3.37）按硬墙/环境登记）
 
 ### 编译期诊断、警告与语法面（3 套 / 35 块）
 

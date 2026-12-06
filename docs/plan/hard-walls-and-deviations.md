@@ -931,3 +931,15 @@ M6-j 把 M2 的三条残差按「先补能直接观察到的面」收口，每�
   `ImplementationTest.test_dealloc`、`ImplementationTest.test_repeat_minmax_overflow_maxrepeat`、
   `ReTests.test_scanner`、`ReTests.test_keep_buffer`（合计 16 块）。
 
+### 3.37 M6-r 切片 103：`_datetime` 走纯 Python `_pydatetime` 时 `timedelta.days` 不是 member descriptor（2026-12-06）
+
+- **参考怎么做**：C 的 `_datetime` 把 `timedelta` 的 `days`／`seconds`／`microseconds`
+  定义成 `PyMemberDef`，所以 `type(datetime.timedelta.days)` 是 `member_descriptor`，
+  `inspect.ismemberdescriptor` 为真。
+- **我方为什么做不到**：`DatetimeModule` 让 `_datetime` 直接执行 `_pydatetime.py`，
+  这三个字段是 Python 的 `property`，不是 C member。要让它们成为 member descriptor，
+  得有 Java/C 层的 `_datetime` 实现，而 [§3.3](#33-m6-b-仍空的-c-模块面2026-11-25) 的
+  C-API 胶囊仍未做；属性值本身与参考相同，只是类型/分类不同，故不在纯 Python 层强改。
+- **影响哪些用例**：`test_inspect` 的 `TestPredicates.test_excluding_predicates` 1 块
+  （该用例里 `frame.f_locals` 的 getset 判定已在切片 103 修好，只剩这一条）。
+

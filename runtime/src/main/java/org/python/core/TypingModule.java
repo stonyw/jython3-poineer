@@ -42,7 +42,21 @@ final class TypingModule {
 
     // --- the tables ---------------------------------------------------------------------------
 
+    /**
+     * The {@code tp_new} of a type this module builds, filed as the builtin function {@code __new__}.
+     *
+     * <p>CPython's {@code typevarobject.c} writes a custom {@code tp_new} for every one of these types
+     * and no {@code __text_signature__}, which is what makes {@code inspect.signature} refuse the type
+     * instead of reading {@code object}'s empty signature. The first argument is the class, as every
+     * {@code __new__} receives it.
+     */
+    private static PyNativeFunction newFunction(String name, PyNativeFunction.Body body) {
+        return new PyNativeFunction(name, (args, kwNames) ->
+                body.apply(Arrays.copyOfRange(args, 1, args.length), kwNames));
+    }
+
     private static final Members TYPE_VAR_MEMBERS = Members.of(PyType.TYPE_VAR)
+            .addValue("__new__", newFunction("__new__", TypingModule::typeVar))
             .addField("__name__", null, self -> ((TypeVarValue) self).name)
             .addField("__module__", null, self -> ((TypeVarValue) self).module)
             .addField("__covariant__", null, self -> PyBool.of(((TypeVarValue) self).covariant))
@@ -73,6 +87,7 @@ final class TypingModule {
             });
 
     private static final Members PARAM_SPEC_MEMBERS = Members.of(PyType.PARAM_SPEC)
+            .addValue("__new__", newFunction("__new__", TypingModule::paramSpec))
             .addField("__name__", null, self -> ((ParamSpecValue) self).name)
             .addField("__module__", null, self -> ((ParamSpecValue) self).module)
             .addField("__covariant__", null, self -> PyBool.of(((ParamSpecValue) self).covariant))
@@ -98,6 +113,7 @@ final class TypingModule {
             });
 
     private static final Members TYPE_VAR_TUPLE_MEMBERS = Members.of(PyType.TYPE_VAR_TUPLE)
+            .addValue("__new__", newFunction("__new__", TypingModule::typeVarTuple))
             .addField("__name__", null, self -> ((TypeVarTupleValue) self).name)
             .addField("__module__", null, self -> ((TypeVarTupleValue) self).module)
             .addField("__default__", null,
@@ -118,18 +134,21 @@ final class TypingModule {
             });
 
     private static final Members PARAM_SPEC_ARGS_MEMBERS = Members.of(PyType.PARAM_SPEC_ARGS)
+            .addValue("__new__", newFunction("__new__", TypingModule::paramSpecArgs))
             .addField("__origin__", null, self -> ((ParamSpecArgsValue) self).origin)
             .add("__mro_entries__", (self, args, kwNames) -> {
                 throw Slots.typeError("Cannot subclass an instance of ParamSpecArgs");
             });
 
     private static final Members PARAM_SPEC_KWARGS_MEMBERS = Members.of(PyType.PARAM_SPEC_KWARGS)
+            .addValue("__new__", newFunction("__new__", TypingModule::paramSpecKwargs))
             .addField("__origin__", null, self -> ((ParamSpecKwargsValue) self).origin)
             .add("__mro_entries__", (self, args, kwNames) -> {
                 throw Slots.typeError("Cannot subclass an instance of ParamSpecKwargs");
             });
 
     private static final Members TYPE_ALIAS_TYPE_MEMBERS = Members.of(PyType.TYPE_ALIAS_TYPE)
+            .addValue("__new__", newFunction("__new__", TypingModule::typeAliasType))
             .addField("__name__", null, self -> ((TypeAliasTypeValue) self).name)
             .addField("__module__", null, self -> ((TypeAliasTypeValue) self).module)
             .addField("__value__", null, self -> force(((TypeAliasTypeValue) self).value))

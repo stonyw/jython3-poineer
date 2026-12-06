@@ -292,9 +292,23 @@ public class PyClass extends PyType {
                 throw raised;
             }
         }
-        PyObject answered = genericGetAttr(attribute);
         // With no hook, the metatype's `__getattr__` is still the fallback every missing name reaches,
-        // which is `slot_tp_getattr_hook`'s second half.
+        // which is `slot_tp_getattr_hook`'s second half. It is also the fallback for a descriptor the
+        // class filed under the name whose `__get__` raises `AttributeError`: that is how
+        // `types.DynamicClassAttribute` routes a class-level read to the metatype's `__getattr__`.
+        PyObject answered;
+        try {
+            answered = genericGetAttr(attribute);
+        } catch (PyRaise raised) {
+            if (!raised.value().exceptionType().matches(ExceptionTypes.ATTRIBUTE_ERROR)) {
+                throw raised;
+            }
+            PyObject fallback = Specials.invoke(this, "__getattr__", PyStr.of(attribute));
+            if (fallback != Slots.DECLINED) {
+                return fallback;
+            }
+            throw raised;
+        }
         return answered == Slots.DECLINED
                 ? Specials.invoke(this, "__getattr__", PyStr.of(attribute))
                 : answered;

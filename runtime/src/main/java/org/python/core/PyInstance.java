@@ -131,6 +131,11 @@ public class PyInstance extends PyObject {
             replacement = PyDict.empty();
         } else if (value instanceof PyDict dict) {
             replacement = dict;
+        } else if (value instanceof PyDictInstance subclass) {
+            // `PyDict_Check` accepts a subclass, and a Python class written under `dict` keeps its
+            // entries beside its instance dictionary; those entries are the mapping `__dict__` names,
+            // so a write through either spelling stays visible to the other.
+            replacement = subclass.entries();
         } else {
             throw Slots.typeError(
                     "__dict__ must be set to a dictionary, not a '%s'", value.getType().filedName());

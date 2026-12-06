@@ -994,6 +994,7 @@ public final class jy3 {
                 futureFlags |= futureFlagsOf(source);
                 interactiveEntry++;
                 TracebackReport.registerSource(code, source);
+                registerLinecache(code, source, "<stdin>");
                 PyRuntime.execMain(code, interactive);
                 pending.setLength(0);
                 // The reference flushes both files after each prompt statement, which is what lets a
@@ -1037,9 +1038,29 @@ public final class jy3 {
             PyCode code = PyRuntime.compileLauncherUnit(
                     source, interactive, "single", futureFlags, optimize);
             TracebackReport.registerSource(code, source);
+            registerLinecache(code, source, "<stdin>");
             PyRuntime.execMain(code, interactive);
         } catch (PyRaise raised) {
             reportPromptError(raised);
+        }
+    }
+
+    /**
+     * {@code linecache._register_code}: the reference's {@code run_mod} hands every interactive block
+     * and its text to the module, which is what makes {@code inspect.getsource} able to quote a
+     * function typed at the prompt. A run with no standard library has no {@code linecache}, and a
+     * prompt there has nothing to register.
+     */
+    private static void registerLinecache(PyCode code, String source, String name) {
+        PyObject linecache;
+        try {
+            linecache = PyRuntime.importModule("linecache");
+            Slots.call(
+                    linecache.getAttr("_register_code"),
+                    new PyObject[] {(PyObject) code, PyStr.of(source), PyStr.of(name)},
+                    null);
+        } catch (PyRaise absent) {
+            // A bare runtime has no linecache; the traceback report already holds the text.
         }
     }
 

@@ -813,6 +813,10 @@ final class TypeDict {
             into.put(PyStr.interned("__dir__"), PyTraceback.DIR);
             return;
         }
+        if (owner == PyType.FRAME) {
+            frameTable(into);
+            return;
+        }
         if (owner == PyType.BUILTIN_FUNCTION) {
             functionTable(into);
             return;
@@ -1091,6 +1095,43 @@ final class TypeDict {
             return;
         }
         fromTable(owner, into);
+    }
+
+    /**
+     * {@code frame_getsetlist}, filed so a class-level read finds the descriptor itself.
+     *
+     * <p>{@code frame.f_locals} answers the live locals when read off a frame, but
+     * {@code type(fr).f_locals} is a {@code getset_descriptor} in the reference — that is what
+     * {@code inspect.isgetsetdescriptor} reads, and what puts the eleven names in {@code dir(frame)}.
+     * {@link PyFrame#getAttr} still owns the instance read; these rows only fill the type dictionary.
+     */
+    private static void frameTable(PyDict into) {
+        Table table = new Table(PyType.FRAME, into);
+        // The seven getsets with no setter, in `frame_getsetlist` order.
+        for (String name : new String[] {
+            "f_back", "f_code", "f_builtins", "f_globals", "f_locals", "f_lasti", "f_generator"
+        }) {
+            table.getset(name, null, self -> self.getAttr(name), null);
+        }
+        table.getset(
+                "f_lineno", null, self -> self.getAttr("f_lineno"),
+                (self, value) -> self.setAttr("f_lineno", value));
+        table.getset(
+                "f_trace", null, self -> self.getAttr("f_trace"),
+                (self, value) -> {
+                    if (value == null) {
+                        self.delAttr("f_trace");
+                    } else {
+                        self.setAttr("f_trace", value);
+                    }
+                });
+        table.getset(
+                "f_trace_lines", null, self -> self.getAttr("f_trace_lines"),
+                (self, value) -> self.setAttr("f_trace_lines", value));
+        table.getset(
+                "f_trace_opcodes", null, self -> self.getAttr("f_trace_opcodes"),
+                (self, value) -> self.setAttr("f_trace_opcodes", value));
+        fromTable(PyType.FRAME, into);
     }
 
     /** Whether {@code owner} is one of the sixteen cursors {@code itertools} declares. */
