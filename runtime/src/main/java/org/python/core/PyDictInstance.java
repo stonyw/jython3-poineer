@@ -51,7 +51,7 @@ final class PyDictInstance extends PyInstance {
      * answered before this hook is reached, so the Python-level declaration still wins.
      */
     @Override
-    PyObject inherited(String name) {
+    protected PyObject inherited(String name) {
         PyObject method = Members.find(this, name);
         return method != Slots.DECLINED ? method : TypeDict.read(this, name);
     }

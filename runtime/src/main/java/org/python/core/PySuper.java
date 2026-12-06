@@ -262,6 +262,14 @@ public final class PySuper extends PyObject implements Descriptors.Protocol {
                 if (member != null) {
                     return Descriptors.get(member, obj == startType ? null : obj, startType);
                 }
+                if (order[next] instanceof PyForeignType foreign) {
+                    // A foreign type keeps no class dictionary, so its constructor bridge and the
+                    // members it publishes for `super` are asked directly.
+                    PyObject answered = foreign.superAttribute(attribute, obj == startType ? null : obj);
+                    if (answered != null) {
+                        return answered;
+                    }
+                }
             }
             return null;
         }

@@ -8,6 +8,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import org.python.core.ExceptionTypes;
+import org.python.core.PyClass;
+import org.python.core.PyForeignType;
 import org.python.core.PyObject;
 import org.python.core.PyStr;
 import org.python.core.PyTuple;
@@ -28,7 +30,7 @@ import org.python.core.Slots;
  * <p>One instance per {@code Class}, cached, because {@code util.ArrayList is ArrayList} has to be true
  * and because two copies of a class would mean two copies of its static state.
  */
-public final class PyJavaType extends PyType {
+public final class PyJavaType extends PyForeignType {
 
     private static final Map<Class<?>, PyJavaType> cache = new ConcurrentHashMap<>();
 
@@ -228,6 +230,9 @@ public final class PyJavaType extends PyType {
         if (value instanceof PyJavaObject java) {
             return reflected.isInstance(java.target());
         }
+        if (value instanceof PyJavaInstance instance && instance.target() != null) {
+            return reflected.isInstance(instance.target());
+        }
         if (value instanceof PyJavaType other) {
             return reflected.isAssignableFrom(other.reflected);
         }
@@ -237,5 +242,46 @@ public final class PyJavaType extends PyType {
     @Override
     public String repr() {
         return "<class '" + reflected.getName() + "'>";
+    }
+
+    // --- the seam a Python class over this Java class uses --------------------------------
+
+    /**
+     * A Java class is a base a Python class may name unless Java itself forbids subclassing it.
+     *
+     * <p>Abstract classes and interfaces are refused for now: a generated subclass of one has to fill in
+     * the methods it leaves abstract, which is the next slice. A final class can never be extended, and a
+     * primitive, an array or an enum has no constructor worth bridging.
+     */
+    @Override
+    public boolean allowsPythonSubclass() {
+        int modifiers = reflected.getModifiers();
+        return !Modifier.isFinal(modifiers)
+                && !Modifier.isAbstract(modifiers)
+                && !reflected.isPrimitive()
+                && !reflected.isArray()
+                && !reflected.isEnum();
+    }
+
+    @Override
+    public boolean concreteForSubclass() {
+        return !reflected.isInterface();
+    }
+
+    @Override
+    public PyObject allocateSubclass(PyClass kind, PyObject[] args, PyTuple kwNames) {
+        return JavaSubclass.allocate(this, kind, args, kwNames);
+    }
+
+    /**
+     * {@code super().__init__(...)}: the Java object was built when the class was called, so the
+     * initialiser has nothing left to do beyond accepting the arguments {@code super} is given.
+     */
+    @Override
+    public PyObject superAttribute(String name, PyObject value) {
+        if (name.equals("__init__")) {
+            return JavaSubclass.initializer(value);
+        }
+        return null;
     }
 }

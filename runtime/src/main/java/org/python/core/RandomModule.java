@@ -145,7 +145,7 @@ final class RandomModule {
          * class namespace cannot see. A name the class filed itself is answered before this hook.
          */
         @Override
-        PyObject inherited(String name) {
+        protected PyObject inherited(String name) {
             PyObject method = Members.find(this, name);
             return method != Slots.DECLINED ? method : TypeDict.read(this, name);
         }

@@ -38,7 +38,7 @@ final class PyListInstance extends PyInstance {
      * namespace cannot see — {@code self.append}, {@code self.sort} and the slot wrappers.
      */
     @Override
-    PyObject inherited(String name) {
+    protected PyObject inherited(String name) {
         PyObject method = Members.find(this, name);
         return method != Slots.DECLINED ? method : TypeDict.read(this, name);
     }

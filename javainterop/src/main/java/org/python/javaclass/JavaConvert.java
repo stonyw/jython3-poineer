@@ -111,6 +111,14 @@ public final class JavaConvert {
         if (value == null) {
             return PyNone.INSTANCE;
         }
+        if (value instanceof PythonProxy proxy) {
+            // The generated subclass belongs to a Python value already. Returning that value is what
+            // keeps identity: a Java method that hands the object back gives the program itself.
+            PyObject attached = proxy.jy3$python();
+            if (attached != null) {
+                return attached;
+            }
+        }
         if (value instanceof PyObject already) {
             return already;
         }
@@ -182,6 +190,9 @@ public final class JavaConvert {
         if (value instanceof PyJavaObject java) {
             return java.target().getClass();
         }
+        if (value instanceof PyJavaInstance instance && instance.target() != null) {
+            return instance.target().getClass();
+        }
         // A Java class named in Python is the Class object Java names it with, which is what lets
         // `Array.newInstance(Integer.TYPE, 3)` and `Class.forName` neighbours take a class argument.
         if (value instanceof PyJavaType kind) {
@@ -224,6 +235,15 @@ public final class JavaConvert {
             }
             // A boxed Java number can still be unboxed into a primitive parameter, which is Java's
             // loose invocation phase and no more generous than that.
+            return boxedForm(unbox(target)).isAssignableFrom(boxedForm(target0.getClass()))
+                    ? LOOSE
+                    : IMPOSSIBLE;
+        }
+        if (value instanceof PyJavaInstance instance && instance.target() != null) {
+            Object target0 = instance.target();
+            if (target.isInstance(target0)) {
+                return STRICT;
+            }
             return boxedForm(unbox(target)).isAssignableFrom(boxedForm(target0.getClass()))
                     ? LOOSE
                     : IMPOSSIBLE;
@@ -396,6 +416,9 @@ public final class JavaConvert {
         if (value instanceof PyJavaObject java) {
             return hops(java.target().getClass(), target);
         }
+        if (value instanceof PyJavaInstance instance && instance.target() != null) {
+            return hops(instance.target().getClass(), target);
+        }
         Class<?> from = canonical(value);
         if (from == target) {
             return 0;
@@ -558,6 +581,9 @@ public final class JavaConvert {
         if (value instanceof PyJavaObject java) {
             return java.target();
         }
+        if (value instanceof PyJavaInstance instance && instance.target() != null) {
+            return instance.target();
+        }
         if (target != Object.class && target.isInstance(value)) {
             return value;
         }
@@ -617,6 +643,9 @@ public final class JavaConvert {
     static Object javaOf(PyObject value) {
         if (value instanceof PyJavaObject java) {
             return java.target();
+        }
+        if (value instanceof PyJavaInstance instance && instance.target() != null) {
+            return instance.target();
         }
         if (value instanceof PyJavaType kind) {
             return kind.javaClass();

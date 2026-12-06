@@ -9272,3 +9272,18 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 门禁：`HOME=/tmp/jy3-home ./gradlew :runtime:test :front-native314:test :embedding:test`
     全绿（8m09s）。
 
+- M7 J3-1 完成（2026-12-07）
+  - 字节码生成不引入 ASM/ByteBuddy：`javainterop` 新增 `JavaSubclass`，直接写 class 文件
+    （major 49，无 StackMapTable），经 `MethodHandles.privateLookupIn(...).defineClass`
+    定义在 `org.python.javaclass` 包内；构造器逐一桥接到目标类的 public/protected 构造器。
+  - runtime 新增 `PyForeignType` 扩展点：`Classes.canDeriveFrom` 承认可派生的 foreign 类型，
+    `bestBase` 把 Java 类作为唯一 layout、接口不占 layout，`Classes.allocate` 在最后把值交给
+    `allocateSubclass`；foreign 基类的类在 Java 构造器消费参数后跳过 `object.__init__`。
+  - `PyJavaInstance extends PyInstance` 持有生成的 Java 对象：Java 字段/方法经 `inherited`
+    读取，Python 属性落实例字典；`PyJavaObject.writeMember` 让 `p.x = 3` 写 Java 字段。
+    `PythonProxy` 字段在构造完成后绑定，`JavaConvert.toPython` 见到它返回同一包装，保证身份。
+  - `PySuper` 新增 foreign 基类钩子；`super().__init__(...)` 接受参数（Java 构造器已在
+    `X(...)` 时运行）。`PyJavaType` 暂时只允许非 abstract、非 final 的普通类。
+  - 测试：`JavaInheritanceTest` 两个用例（Point 继承与字段/方法读、Python `__init__` +
+    `super()`）。
+

@@ -359,6 +359,7 @@ final class Classes {
      */
     static boolean canDeriveFrom(PyType base) {
         return base instanceof PyClass
+                || (base instanceof PyForeignType foreign && foreign.allowsPythonSubclass())
                 || base == PyType.OBJECT
                 || base == PyType.TYPE
                 || base == PyType.DICT
@@ -1255,10 +1256,38 @@ final class Classes {
                 throw Slots.typeError(
                         "type '%s' is not an acceptable base type", candidateBase.filedName());
             }
+            if (candidateBase instanceof PyForeignType foreign) {
+                if (!foreign.concreteForSubclass()) {
+                    // An interface is a base but not a layout: it can sit beside a class, and beside
+                    // another interface, without either choice changing what a value is made of.
+                    if (winner == null) {
+                        winner = candidateBase;
+                        base = candidateBase;
+                    }
+                    continue;
+                }
+                if (winner instanceof PyForeignType other && other.concreteForSubclass()) {
+                    throw Slots.typeError(
+                            "no multiple inheritance for Java classes: %s and %s",
+                            candidateBase.name(), winner.name());
+                }
+                winner = candidateBase;
+                base = candidateBase;
+                continue;
+            }
             PyType candidate = solidBase(candidateBase);
             if (winner == null) {
                 winner = candidate;
                 base = candidateBase;
+            } else if (winner instanceof PyForeignType other) {
+                // A Java class already supplies the storage, and a Python class beside it adds only a
+                // dictionary, which is the same rule a class over a built-in base follows. An interface
+                // supplies none, so an ordinary base named after it takes the storage instead.
+                if (!other.concreteForSubclass()) {
+                    winner = candidate;
+                    base = candidateBase;
+                }
+                continue;
             } else if (contains(winner.mro(), candidate)) {
                 // The winner already derives from this candidate's storage.
             } else if (contains(candidate.mro(), winner)) {
@@ -1282,6 +1311,11 @@ final class Classes {
      * {@code BaseException}'s size) while keeping {@code list} and {@code dict} apart.
      */
     private static PyType solidBase(PyType type) {
+        if (type instanceof PyForeignType) {
+            // A foreign class owns its storage in a way this runtime's size model cannot describe, so
+            // it is its own solid base rather than being folded into `object`'s 16 bytes.
+            return type;
+        }
         // Built-in types walk too: `LookupError` and `SystemError` are both the size of
         // `BaseException`, so neither introduces storage and the two may be combined, while `list`
         // and `dict` each introduce their own and may not.
@@ -1618,6 +1652,11 @@ final class Classes {
         }
         PyObject declared = Specials.member(made, "__init__");
         if (declared == null) {
+            return self;
+        }
+        if (hasForeignBase(kind) && Specials.lookUp(made, "__init__") == null) {
+            // The Java constructor has already run. The only `__init__` in the order is `object`'s,
+            // which would read the Java arguments as Python ones and refuse them.
             return self;
         }
         PyObject[] arguments = args;
@@ -1963,7 +2002,7 @@ final class Classes {
             }
             return new ThreadModule.Local(kind, args, kwNames);
         }
-        if (excess(args, kwNames) && inheritsOnlyObjectInit(kind)) {
+        if (excess(args, kwNames) && inheritsOnlyObjectInit(kind) && !hasForeignBase(kind)) {
             throw Slots.typeError("%s() takes no arguments", kind.name());
         }
         if (kind.matches(PyType.DICT)) {
@@ -1988,6 +2027,28 @@ final class Classes {
         }
         if (kind.matches(PyType.ASYNC_FUTURE)) {
             return AsyncioModule.newFutureSubclass(kind);
+        }
+        // A class over a type this runtime does not own asks that type to make the value: the Java
+        // interop module generates the subclass and hands back the Python wrapper that shares its
+        // identity. A concrete foreign class wins over an interface in the order, because only it can
+        // supply the object's storage.
+        PyForeignType foreign = null;
+        for (PyType owner : kind.mro()) {
+            if (owner instanceof PyForeignType candidate) {
+                if (candidate.concreteForSubclass()) {
+                    foreign = candidate;
+                    break;
+                }
+                if (foreign == null) {
+                    foreign = candidate;
+                }
+            }
+        }
+        if (foreign != null) {
+            PyObject made = foreign.allocateSubclass(kind, args, kwNames);
+            if (made != null) {
+                return made;
+            }
         }
         return new PyInstance(kind);
     }
@@ -2106,6 +2167,16 @@ final class Classes {
         }
         value.type = kind;
         return value;
+    }
+
+    /** Whether some class in this order is a foreign type, which owns the value's Java half. */
+    private static boolean hasForeignBase(PyClass kind) {
+        for (PyType owner : kind.mro()) {
+            if (owner instanceof PyForeignType) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

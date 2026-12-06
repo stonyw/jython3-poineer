@@ -617,12 +617,12 @@ final class ThreadModule {
         }
 
         @Override
-        void writeAttribute(String name, PyObject value) {
+        protected void writeAttribute(String name, PyObject value) {
             GenericAttributes.write(this, name, value, threadDict());
         }
 
         @Override
-        void deleteAttribute(String name) {
+        protected void deleteAttribute(String name) {
             GenericAttributes.delete(this, name, threadDict());
         }
 

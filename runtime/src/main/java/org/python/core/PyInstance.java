@@ -46,7 +46,7 @@ public class PyInstance extends PyObject {
      */
     private boolean inlineValuesValid;
 
-    PyInstance(PyType kind) {
+    protected PyInstance(PyType kind) {
         this(kind, kind.hasValueDict());
     }
 
@@ -54,7 +54,7 @@ public class PyInstance extends PyObject {
      * A value whose dictionary is kept elsewhere, as {@code _thread._local}'s is: the field stays null
      * and {@link #instanceDict} is overridden to name the storage the subclass owns.
      */
-    PyInstance(PyType kind, boolean storesDict) {
+    protected PyInstance(PyType kind, boolean storesDict) {
         super(kind);
         this.dictionary = storesDict ? PyDict.empty() : null;
         if (dictionary != null) {
@@ -363,7 +363,7 @@ public class PyInstance extends PyObject {
      *
      * @return the member, or {@link Slots#DECLINED} for a name no built-in base declares
      */
-    PyObject inherited(String name) {
+    protected PyObject inherited(String name) {
         return Slots.DECLINED;
     }
 
@@ -425,12 +425,34 @@ public class PyInstance extends PyObject {
      * The generic write, in the one place a subclass whose dictionary moves can redirect it: {@code
      * _thread._local} writes into the current thread's dictionary, which no descriptor names.
      */
-    void writeAttribute(String name, PyObject value) {
+    protected void writeAttribute(String name, PyObject value) {
         GenericAttributes.write(this, name, value);
     }
 
+    /**
+     * The member a Python class in this value's order declares under {@code name}, bound to this value.
+     *
+     * <p>Only class dictionaries are searched, which is what a foreign base's virtual dispatch needs: a
+     * Java method the Python class did not override must not be mistaken for an override. A built-in
+     * base's members live in a {@link Members} table rather than a namespace and are not reached here.
+     *
+     * @return the bound member, or null when no class Python wrote declares the name
+     */
+    public PyObject pythonMember(String name) {
+        PyObject declared = Specials.lookUp(type, name);
+        if (declared == null) {
+            return null;
+        }
+        return Descriptors.binds(declared) ? Descriptors.get(declared, this, type) : declared;
+    }
+
+    /** Whether a class Python wrote in this value's order declares {@code name}. */
+    public boolean declaresPythonMember(String name) {
+        return Specials.lookUp(type, name) != null;
+    }
+
     /** The generic delete, the other half of {@link #writeAttribute}. */
-    void deleteAttribute(String name) {
+    protected void deleteAttribute(String name) {
         GenericAttributes.delete(this, name);
     }
 

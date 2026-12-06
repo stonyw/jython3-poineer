@@ -213,6 +213,38 @@ public final class PyJavaObject extends PyObject {
         }
     }
 
+    /**
+     * Write a Java member, for a Python value that is itself the Java object.
+     *
+     * <p>{@link PyJavaInstance} reaches this before its Python dictionary, so a field the Java class
+     * declares is where {@code point.x = 3} goes. The answer is false when Java has no writable member of
+     * the name, which lets the caller fall through to Python's ordinary attribute rules.
+     */
+    static boolean writeMember(Object target, PyObject owner, String attribute, PyObject value) {
+        Class<?> reflected = target.getClass();
+        Field field = instanceField(reflected, attribute);
+        if (field != null) {
+            try {
+                field.set(target, JavaConvert.toJava(value, field.getType()));
+            } catch (IllegalAccessException | IllegalArgumentException hidden) {
+                throw Slots.attributeError(
+                        "'%s' object attribute '%s' is not writable",
+                        owner.getType().name(), attribute);
+            }
+            return true;
+        }
+        Method setter = JavaMembers.setterOf(reflected, attribute);
+        if (setter != null) {
+            invokeOn(
+                    owner,
+                    target,
+                    setter,
+                    JavaConvert.toJava(value, setter.getParameterTypes()[0]));
+            return true;
+        }
+        return false;
+    }
+
     private static PyObject readField(Object target, Field field) {
         try {
             return JavaConvert.toPython(field.get(target));

@@ -86,6 +86,41 @@ final class Overloads {
     }
 
     /**
+     * The constructor and Java arguments a call resolves to, without invoking it.
+     *
+     * <p>A Python class that extends a Java class has to build the Java object before the Python
+     * initialiser runs, so the generated subclass's constructor is chosen here and invoked by the
+     * caller. The ranking is exactly the one {@link #call} uses.
+     */
+    static Construction selectConstructor(
+            String name,
+            List<Constructor<?>> candidates,
+            PyObject[] args,
+            String[] kwNames) {
+        if (kwNames != null && kwNames.length > 0) {
+            throw Slots.typeError(
+                    "%s() takes no keyword arguments: Java parameters are matched by position", name);
+        }
+        List<Constructor<?>> ordered = new ArrayList<>(candidates);
+        ordered.sort(
+                java.util.Comparator
+                        .comparingInt((Constructor<?> candidate) -> candidate.getParameterCount())
+                        .thenComparing(candidate -> signature(name, candidate)));
+        List<Candidate> applicable = rank(ordered, args);
+        if (applicable.isEmpty()) {
+            throw Slots.typeError(
+                    "no matching overloads of %s() available, found %s; expected %s",
+                    name, describeArguments(args), describeCandidates(name, ordered));
+        }
+        Candidate chosen = pick(name, applicable);
+        Object[] arguments = convertAny(chosen, applicable, args);
+        return new Construction((Constructor<?>) chosen.executable, arguments);
+    }
+
+    /** A chosen constructor and the Java arguments to hand it. */
+    record Construction(Constructor<?> constructor, Object[] arguments) {}
+
+    /**
      * Whether these candidates take these arguments at all, without invoking anything.
      *
      * <p>A caller that has two overload sets under one name — the statics of a class and its instance

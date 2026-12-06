@@ -81,7 +81,7 @@ Java `Long→Python int→Object` 回 Java 变 `Integer`；Java `Float` 提升�
 |---|---|---|---|
 | J1 | 低 | `dict(java.util.Map)` 走映射协议；`ArrayList` 等 Java List 支持切片（对齐现有数组互操作语义）；补 `jarray` 兼容模块 | `dict(Map)` 与 Java Map 同键值；`ArrayList()[1:4]`／`[::-1]` 返回同序复制且不改原表，写切片按既有数组语义拒绝；`from jarray import array, zeros` 可按类型码或 Java 类造数组 |
 | J2 | 中 | `JavaInterop.proxy` 从"仅接受 callable"扩展到"任意 PyInstance / 类字典"，支持多方法接口实现 | Python 实例或方法字典满足多方法 Java 接口；缺方法仍在调用点报 `AbstractMethodError`；SAM lambda 不回归 |
-| J3 | 高（只立项） | Python 类继承 Java 类：运行期生成子类字节码（ASM/ByteBuddy），把 Python 方法槽接到 Java 虚分派 | 本次不实现；实现前先评估字节码生成依赖与 JPMS/模块边界 |
+| J3 | 高 | Python 类继承 Java 类：运行期生成子类字节码并接到 Java 虚分派 | 先做可行性骨架（J3-1），其他子片见 §6.3 |
 | J4 | 低中 | 基于 `PythonInterpreter` 实现 JSR-223 `ScriptEngineFactory` | `ScriptEngineManager` 可发现；`eval`／`put`／`get`／`createBindings` 与 Python 命名空间互通；工厂元数据自洽 |
 | J5 | 不做 | 泛型推断 | 运行期擦除，收益不抵成本 |
 
@@ -109,6 +109,31 @@ bindings 拷入命名空间、执行后把普通名字拷回，表达式走 `eva
 - J1 的 Map 映射协议与 List 切片都在 `PyJavaObject` 的容器协议里落地，不改变
   `PyObject` 的通用槽；`jarray` 作为 `javainterop` 提供的兼容模块注册，不放进 `Lib/`。
 - J2 只放宽转换表与代理分派，`PyJavaType` 本身仍是 Java 类的 Python 视图，不做子类生成。
-- J3 才是真正的 `PyJavaType` 派生：需要在 `Classes.canDeriveFrom()` 承认 `PyJavaType`，
-  并让 `Classes.allocate`／虚方法分派把 Python 方法接到 Java 调用点；本轮不实现。
+- J3 才是真正的 `PyJavaType` 派生：`Classes.canDeriveFrom()` 通过 runtime 侧的
+  `PyForeignType` 扩展点承认 Java 类型，`Classes.allocate` 再把值的创建交给它；
+  `javainterop` 用 `MethodHandles.Lookup#defineClass` 定义生成的子类，不引入新依赖。
+  本轮只做到 J3-1（构造器桥接与身份包装），方法覆盖等方法面由后续子片补齐。
+
+### 6.3 J3 子片
+
+| 子片 | 目标 | 状态 |
+|---|---|---|
+| J3-1 | 可行性骨架：运行期生成 Java 子类、构造器桥接、Python 侧拿到可用的 `this` 包装 | ✅ 完成（2026-12-07） |
+| J3-2 | 方法覆盖与虚分派：按 Java 方法签名生成 override，方法体回调到 Python；重载按参数匹配选签名 | ⬜ |
+| J3-3 | 抽象类与接口：未实现抽象方法在实例化时报 `AbstractMethodError`；与 `JavaInterop.proxy` 复用 | ⬜ |
+| J3-4 | 对象身份与 Object 契约：`toString`／`equals`／`hashCode` 双向映射，Java `this` 与 Python 包装同一身份 | ⬜ |
+| J3-5 | 边角：字段访问控制、异常跨界、构造期虚调用 | ⬜ |
+
+J3-1 的落地方式：`runtime` 新增 `PyForeignType`（`allowsPythonSubclass`／
+`concreteForSubclass`／`allocateSubclass`），`PyJavaType` 改为继承它；`Classes.bestBase`
+把 Java 类视为自带存储的唯一基类、接口不占 layout；`PyClass` 的 `__init__` 在 Java 构造器
+已消费参数后不再回落到 `object.__init__`。`javainterop` 新增 `JavaSubclass`，手写
+class 文件（major 49，无 StackMapTable）生成继承目标类的子类，构造器逐一桥接；子类带
+`PythonProxy` 字段，构造完成后绑定 `PyJavaInstance`（`PyInstance` 子类，Java 字段/方法经
+`inherited` 读取，Python 属性落实例字典）。`super().__init__(...)` 经 `PySuper` 的
+`PyForeignType.superAttribute` 钩子接受参数；Java 值回传 Python 时 `toPython` 通过
+`PythonProxy` 返回同一个包装，保证身份。测试：`JavaInheritanceTest`
+（`aPythonClassExtendsAJavaClassAndKeepsItsJavaIdentity`、
+`aPythonInitialiserRunsAndSuperReachesTheJavaConstructor`）。
+
 
