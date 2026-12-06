@@ -55,6 +55,10 @@ class PythonScriptEngineTest {
         assertThat(engine.eval("y = x * 2")).isNull();
         assertThat(engine.get("y")).isEqualTo(80);
         assertThat(engine.getBindings(ScriptContext.ENGINE_SCOPE)).containsEntry("y", 80);
+
+        assertThat(engine.eval("nothing = None")).isNull();
+        assertThat(engine.get("nothing")).isNull();
+        assertThat(engine.getBindings(ScriptContext.ENGINE_SCOPE)).doesNotContainKey("nothing");
     }
 
     @Test

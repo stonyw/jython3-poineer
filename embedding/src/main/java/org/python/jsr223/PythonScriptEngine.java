@@ -106,7 +106,13 @@ final class PythonScriptEngine extends AbstractScriptEngine {
             if (name == null || name.startsWith("__")) {
                 continue;
             }
-            bindings.put(name, JavaConvert.toJava(entry.getValue()));
+            Object value = JavaConvert.toJava(entry.getValue());
+            if (value == null) {
+                // Bindings reject null values, and Python's None is the absence of a Java value.
+                bindings.remove(name);
+            } else {
+                bindings.put(name, value);
+            }
         }
     }
 
