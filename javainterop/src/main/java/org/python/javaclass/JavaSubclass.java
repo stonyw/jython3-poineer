@@ -15,6 +15,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import org.python.core.PyBoundMethod;
 import org.python.core.PyClass;
 import org.python.core.PyForeignType;
@@ -51,6 +52,9 @@ final class JavaSubclass {
      * table is how {@code super()} finds them once the class is defined.
      */
     private static final Map<PyClass, Map<String, List<Method>>> SUPER = new IdentityHashMap<>();
+
+    /** The lookup a generated class would be defined with, per base, or null when its package refuses. */
+    private static final Map<Class<?>, MethodHandles.Lookup> HOME = new ConcurrentHashMap<>();
 
     private static int counter;
 
@@ -122,23 +126,32 @@ final class JavaSubclass {
     }
 
     /**
-     * The methods a subclass may override: public and protected instance methods of the class chain.
+     * The methods a subclass may override: public and protected instance methods of the class chain,
+     * plus package-private ones when the generated class shares their package.
      *
      * <p>{@link Class#getMethods()} sees only public members, but an abstract protected method still has
      * to be filled in or the generated class cannot be instantiated. Walking {@code getDeclaredMethods}
-     * covers both; the nearest declaration of a signature wins, as Java's own lookup does.
+     * covers both; the nearest declaration of a signature wins, as Java's own lookup does. Java's access
+     * rules make a package-private method inherited only inside its own package, so the test is the
+     * package of the class that declared the method against the package the class is generated into —
+     * not the package of the base as a whole, because a superclass may sit elsewhere.
      */
-    static List<Method> inheritableMethods(Class<?> type) {
+    private static List<Method> inheritableMethods(Class<?> type, String generatedPackage) {
         List<Method> out = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         for (Class<?> current = type; current != null; current = current.getSuperclass()) {
+            boolean samePackage = generatedPackage != null
+                    && generatedPackage.equals(packageOf(current.getName()));
             for (Method method : current.getDeclaredMethods()) {
                 int modifiers = method.getModifiers();
                 if (Modifier.isPrivate(modifiers)
                         || Modifier.isStatic(modifiers)
                         || method.isBridge()
-                        || method.isSynthetic()
-                        || (!Modifier.isPublic(modifiers) && !Modifier.isProtected(modifiers))) {
+                        || method.isSynthetic()) {
+                    continue;
+                }
+                boolean visible = Modifier.isPublic(modifiers) || Modifier.isProtected(modifiers);
+                if (!visible && !samePackage) {
                     continue;
                 }
                 String key = method.getName()
@@ -150,6 +163,72 @@ final class JavaSubclass {
             }
         }
         return out;
+    }
+
+    /** The package a binary name belongs to, or the empty string for the unnamed one. */
+    private static String packageOf(String binaryName) {
+        int dot = binaryName.lastIndexOf('.');
+        return dot < 0 ? "" : binaryName.substring(0, dot);
+    }
+
+    /** The package the generated class for {@code base} lives in. */
+    private static String generatedPackage(Class<?> base) {
+        return publiclyNamed(base) ? "org.python.javaclass" : packageOf(base.getName());
+    }
+
+    /**
+     * Whether an outside caller may name {@code type}, which is what reflection requires to reach it.
+     *
+     * <p>Every enclosing class counts: {@code Outer$Inner} is no more reachable than {@code Outer}.
+     */
+    private static boolean publiclyNamed(Class<?> type) {
+        for (Class<?> current = type; current != null; current = current.getEnclosingClass()) {
+            if (!Modifier.isPublic(current.getModifiers())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Whether a class is private, to its nestmates only, and so cannot be named by generated code. */
+    private static boolean privatelyNamed(Class<?> type) {
+        for (Class<?> current = type; current != null; current = current.getEnclosingClass()) {
+            if (Modifier.isPrivate(current.getModifiers())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether a Python class may extend {@code type} at all.
+     *
+     * <p>A public class is reachable from the interop package, as before. A package-private one is only
+     * reachable by a class generated into its own package, so the question is whether the module system
+     * lets this runtime define a class there. {@code java.util}'s package-private collections answer no,
+     * which keeps the refusal that always applied to them.
+     */
+    static boolean canSubclass(Class<?> type) {
+        if (privatelyNamed(type)) {
+            return false;
+        }
+        return publiclyNamed(type) || canDefineIn(type);
+    }
+
+    /** The lookup that defines a class alongside {@code base}, or null when its package refuses. */
+    private static MethodHandles.Lookup home(Class<?> base) {
+        return HOME.computeIfAbsent(base, type -> {
+            try {
+                return MethodHandles.privateLookupIn(type, MethodHandles.lookup());
+            } catch (IllegalAccessException | RuntimeException refused) {
+                return null;
+            }
+        });
+    }
+
+    /** Whether {@code base}'s package accepts a generated class, which package-private access needs. */
+    static boolean canDefineIn(Class<?> base) {
+        return home(base) != null;
     }
 
     /** The public Java interfaces in this Python class's order, in MRO order without duplicates. */
@@ -180,11 +259,12 @@ final class JavaSubclass {
             owners.add(base);
         }
         owners.addAll(faces);
+        String generatedPackage = base == null ? null : generatedPackage(base);
         Set<String> seen = new HashSet<>();
         for (Class<?> owner : owners) {
             List<Method> declared = owner.isInterface()
                     ? List.of(owner.getMethods())
-                    : inheritableMethods(owner);
+                    : inheritableMethods(owner, generatedPackage);
             for (Method method : declared) {
                 if (!Modifier.isAbstract(method.getModifiers())
                         || Modifier.isStatic(method.getModifiers())) {
@@ -242,18 +322,25 @@ final class JavaSubclass {
         if (known != null) {
             return known;
         }
-        String name = "org.python.javaclass.PySubclass$" + (counter++);
-        ClassFile generated = new ClassFile(name, base.javaClass(), kind);
-        byte[] bytes = generated.toBytes();
+        Class<?> parent = base.javaClass();
         try {
-            Class<?> made = MethodHandles.privateLookupIn(JavaSubclass.class, MethodHandles.lookup())
-                    .defineClass(bytes);
+            // A package-private base can only be named from its own package, so the generated class
+            // moves there when the module system allows it. A public base keeps the interop package,
+            // which is always open to this runtime and needs no cooperation from the base's module.
+            MethodHandles.Lookup lookup = publiclyNamed(parent)
+                    ? MethodHandles.privateLookupIn(JavaSubclass.class, MethodHandles.lookup())
+                    : home(parent);
+            String packageName = packageOf(lookup.lookupClass().getName());
+            String name = (packageName.isEmpty() ? "" : packageName + ".")
+                    + "PySubclass$" + (counter++);
+            ClassFile generated = new ClassFile(name, parent, kind);
+            Class<?> made = lookup.defineClass(generated.toBytes());
             GENERATED.put(kind, made);
             SUPER.put(kind, bridgesOf(made, generated.superBridges()));
             return made;
         } catch (IllegalAccessException | LinkageError refused) {
             throw Slots.typeError(
-                    "cannot generate a subclass of %s: %s: %s", base.javaClass().getName(),
+                    "cannot generate a subclass of %s: %s: %s", parent.getName(),
                     refused.getClass().getSimpleName(), refused.getMessage());
         }
     }
@@ -317,6 +404,7 @@ final class JavaSubclass {
         private final String thisName;
         private final Class<?> superclass;
         private final PyClass kind;
+        private final String thisPackage;
         private final ByteArrayOutputStream pool = new ByteArrayOutputStream();
         private final Map<String, Integer> constants = new HashMap<>();
         private final List<byte[]> methods = new ArrayList<>();
@@ -327,6 +415,17 @@ final class JavaSubclass {
             this.thisName = thisName;
             this.superclass = superclass;
             this.kind = kind;
+            this.thisPackage = packageOf(thisName);
+        }
+
+        /** Whether this generated class lives in {@code type}'s package, where Java inherits access. */
+        private boolean sharesPackage(Class<?> type) {
+            return thisPackage.equals(packageOf(type.getName()));
+        }
+
+        /** Whether this generated class may name {@code type} in its constant pool. */
+        private boolean mayName(Class<?> type) {
+            return publiclyNamed(type) || sharesPackage(type);
         }
 
         /** A method of the generated class that calls one base implementation non-virtually. */
@@ -424,9 +523,11 @@ final class JavaSubclass {
                 if (Modifier.isPrivate(modifiers) || constructor.isSynthetic()) {
                     continue;
                 }
-                // A package-private constructor is only callable from the same package, and the
-                // generated class lives in `org.python.javaclass`, so it cannot be bridged.
-                if (!Modifier.isPublic(modifiers) && !Modifier.isProtected(modifiers)) {
+                // A package-private constructor is callable only from the same package; the generated
+                // class lives there whenever the base itself is package-private.
+                if (!Modifier.isPublic(modifiers)
+                        && !Modifier.isProtected(modifiers)
+                        && !sharesPackage(superclass)) {
                     continue;
                 }
                 Class<?>[] parameters = constructor.getParameterTypes();
@@ -464,7 +565,7 @@ final class JavaSubclass {
             int pyField = addFieldref(
                     classConstant(internalName(thisName)),
                     addField("jy3$python", "Lorg/python/core/PyObject;"));
-            List<Method> candidates = new ArrayList<>(inheritableMethods(superclass));
+            List<Method> candidates = new ArrayList<>(inheritableMethods(superclass, thisPackage));
             for (Class<?> face : interfacesOf(kind)) {
                 for (Method method : face.getMethods()) {
                     candidates.add(method);
@@ -489,7 +590,7 @@ final class JavaSubclass {
                 }
                 boolean javaBody = !Modifier.isAbstract(modifiers)
                         && !method.getDeclaringClass().isInterface()
-                        && Modifier.isPublic(method.getDeclaringClass().getModifiers());
+                        && mayName(method.getDeclaringClass());
                 addOverride(method, pythonName, descriptor, parameters, javaBody, pyField);
                 if (javaBody) {
                     addSuperBridge(method, pythonName, descriptor, parameters);

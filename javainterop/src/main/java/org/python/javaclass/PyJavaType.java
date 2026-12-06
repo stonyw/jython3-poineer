@@ -252,7 +252,9 @@ public final class PyJavaType extends PyForeignType {
      * <p>Abstract classes and interfaces are allowed: a generated subclass fills in the abstract
      * methods Python declares, and an interface-only class is a {@link java.lang.reflect.Proxy}. A final
      * class can never be extended, and a primitive, an array or an enum has no constructor worth
-     * bridging.
+     * bridging. A package-private class is allowed only when the generated class can be defined in its
+     * package — the same package is what makes its constructors and members reachable; a private class
+     * is never nameable from generated code.
      */
     @Override
     public boolean allowsPythonSubclass() {
@@ -260,7 +262,8 @@ public final class PyJavaType extends PyForeignType {
         return !Modifier.isFinal(modifiers)
                 && !reflected.isPrimitive()
                 && !reflected.isArray()
-                && !reflected.isEnum();
+                && !reflected.isEnum()
+                && JavaSubclass.canSubclass(reflected);
     }
 
     @Override

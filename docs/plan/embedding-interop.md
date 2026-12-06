@@ -124,6 +124,7 @@ bindings 拷入命名空间、执行后把普通名字拷回，表达式走 `eva
 | J3-4 | 对象身份与 Object 契约：`toString`／`equals`／`hashCode` 双向映射，Java `this` 与 Python 包装同一身份 | ✅ 完成（2026-12-07） |
 | J3-5 | 边角：字段访问控制、异常跨界、构造期虚调用 | ✅ 完成（2026-12-07） |
 | J3-6 | 方法级 `super()`：`super().method(args)` 直达 Java 基类非虚实现，不被生成 override 绕回 | ✅ 完成（2026-12-07） |
+| J3-7 | 包级私有 Java 类与成员：同包时可继承/构造/覆盖/`super()`，越界保持原拒绝 | ✅ 完成（2026-12-07） |
 
 J3-1 的落地方式：`runtime` 新增 `PyForeignType`（`allowsPythonSubclass`／`concreteForSubclass`／`allocateSubclass`），`PyJavaType` 改为继承它；`Classes.bestBase`
 把 Java 类视为自带存储的唯一基类、接口不占 layout；`PyClass` 的 `__init__` 在 Java 构造器
@@ -182,8 +183,17 @@ Java 基类实现，而 `java.util.ArrayList.size(t)` 这类 Java 侧虚调用�
 测试：`superCallsTheJavaBodyRatherThanThePythonOverride`、
 `superMapsTheObjectContractNamesBackToJava`。
 
+J3-7 的落地方式：包级私有类只能从自己的包里被命名，所以生成类在
+`MethodHandles.privateLookupIn(base, lookup())` 成功时定义到基类所在包
+（`<basePackage>.PySubclass$N`），失败时回到 `org.python.javaclass` 并保持原有拒绝（如
+`java.util` 的包级私有实现类仍是 `NotImplementedError`）。同包时构造器桥接纳入包级私有
+构造器，可覆盖方法纳入包级私有方法，`super()` 桥与构造期回落的 `invokespecial` 也允许
+包级私有声明类；private 类因生成代码无法命名而始终拒绝。测试夹具 `Widget.Hidden` 由
+`Widget.hiddenClass()` 暴露，测试 `aPackagePrivateJavaClassIsExtendableFromItsOwnPackage`
+与 `aPackagePrivateClassElsewhereIsStillRefused`。
+
 至此 J3 达成“最小可用版”：可继承非抽象/抽象 Java 类与接口、覆盖方法并接收 Java 虚调用、
-使用方法级 `super()`、Swing 监听器可用；更远的语义边界（如多重 Java 类继承、包级私有成员、
-泛型桥接细节）不在本轮范围。
+使用方法级 `super()`、继承同包包级私有类、Swing 监听器可用；更远的语义边界（如多重 Java
+类继承、泛型桥接细节）不在本轮范围。
 
 

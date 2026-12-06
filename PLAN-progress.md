@@ -9345,3 +9345,17 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     size 无递归、Java 显式虚调用仍到 Python）、
     `superMapsTheObjectContractNamesBackToJava`（`super().__str__()` → `toString()`）。
 
+- M7 J3-7 完成（2026-12-07）
+  - 包级私有基类：`JavaSubclass.canSubclass` 对非 public（且非 private）类尝试
+    `MethodHandles.privateLookupIn(base, lookup())`；成功时生成类定义在基类所在包
+    （`<basePackage>.PySubclass$N`），失败时保持原拒绝。`PyJavaType.allowsPythonSubclass`
+    接入该判断，私有类始终拒绝。
+  - 同包可见性：生成类与声明类同包时，`addConstructors` 纳入包级私有构造器，
+    `inheritableMethods` 纳入包级私有方法，override 与 `super()` 桥的回落条件放宽为
+    “public 或同包”；`requireAbstractMethods` 用同一个生成包判断。
+  - 测试夹具 `Widget.Hidden`（包级私有嵌套类、包级私有构造器与方法）经
+    `Widget.hiddenClass()` 暴露；测试 `aPackagePrivateJavaClassIsExtendableFromItsOwnPackage`
+    （构造、包级私有方法覆盖、`super().flavor()`）；越界用例
+    `aPackagePrivateClassElsewhereIsStillRefused`（`java.util` 的包级私有实现类仍
+    `NotImplementedError`）。
+

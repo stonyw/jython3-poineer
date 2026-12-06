@@ -335,6 +335,49 @@ class JavaInheritanceTest {
                 """);
     }
 
+    @Test
+    void aPackagePrivateJavaClassIsExtendableFromItsOwnPackage() throws Exception {
+        String out = run("""
+                from org.python.interop.fixtures import Widget
+
+                class HiddenLike(Widget.hiddenClass()):
+                    def __init__(self, value):
+                        super().__init__(value)
+
+                    def flavor(self):
+                        return super().flavor() + "+py"
+
+                h = HiddenLike(5)
+                print(Widget.valueOfHidden(h))
+                print(Widget.describeHidden(h))
+                """);
+
+        assertThat(out).isEqualTo("""
+                5
+                hidden:java+py
+                """);
+    }
+
+    @Test
+    void aPackagePrivateClassElsewhereIsStillRefused() throws Exception {
+        String out = run("""
+                import java.util
+
+                try:
+                    class Blocked(
+                            java.util.Collections.unmodifiableList(
+                                    java.util.ArrayList()).getClass()):
+                        pass
+                    print("allowed")
+                except NotImplementedError:
+                    print("refused")
+                """);
+
+        assertThat(out).isEqualTo("""
+                refused
+                """);
+    }
+
     // --- running -------------------------------------------------------------------------
 
     private String run(String source) throws Exception {

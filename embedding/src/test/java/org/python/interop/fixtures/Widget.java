@@ -62,6 +62,20 @@ public class Widget {
         return names.size();
     }
 
+    /** The package-private class itself, so Python can name it as a base. */
+    public static Class<?> hiddenClass() {
+        return Hidden.class;
+    }
+
+    /** Calls the package-private surface from inside the package a subclass has to share. */
+    public static String describeHidden(Hidden hidden) {
+        return hidden.describe();
+    }
+
+    public static int valueOfHidden(Hidden hidden) {
+        return hidden.value();
+    }
+
     /** Calls both methods of a multi-method interface, so a namespace has to answer each by name. */
     public static String usePanel(Panel panel) {
         panel.onOpen("open");
@@ -143,6 +157,36 @@ public class Widget {
 
         public Widget build() {
             return new Widget(size);
+        }
+    }
+
+    /**
+     * A package-private class whose constructor and methods are package-private too.
+     *
+     * <p>A Python subclass can only extend it by having its generated class live in this package; from
+     * anywhere else neither the class nor its constructor can be named. A nested class keeps it out of
+     * {@code __all__}, which lists the names a star import may bind.
+     */
+    static class Hidden {
+
+        private final int value;
+
+        Hidden(int value) {
+            this.value = value;
+        }
+
+        /** Package-private, so only a subclass in this package can override it. */
+        String flavor() {
+            return "java";
+        }
+
+        /** Package-private, and calls {@link #flavor()} so a Python override is reached virtually. */
+        String describe() {
+            return "hidden:" + flavor();
+        }
+
+        int value() {
+            return value;
         }
     }
 }
