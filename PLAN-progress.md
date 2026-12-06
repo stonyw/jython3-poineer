@@ -9230,4 +9230,15 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `docs/plan/embedding-interop.md` §6。
   - 另在 `PLAN.md` §13 backlog 登记暂不排期的实验 D1（Jython2-style `FinalizeTrigger` 调
     `__del__`），不并入 M7。
+- M7 J1 完成（2026-12-06）
+  - `PyJavaObject`：为 `Map` 补合成 `keys()` 成员，`dict(Map)`／`{**Map}`／`.update(Map)` 走映射协议；
+    `List` 的 `getItem`/`setItem` 接受 `PySlice`，读出复制为同元素 `ArrayList`，写切片按数组语义报
+    `TypeError: slice assignment is not supported on a Java list`。
+  - 新增 `JArrayModule` 并由 `JavaInterop.install()` 注册 `jarray` finder；提供
+    `array(seq, type)`、`zeros(n, type)`、`array_class(type)`，`type` 接受
+    `z/c/b/h/i/l/f/d` 类型码或 Java 类对象。
+  - 测试：`JavaFromPythonTest` 新增 3 个脚本用例（Map 映射协议、List 切片、jarray），
+    该文件 26 个用例全绿；既有数组切片、集合互操作、SAM lambda 用例未回归。
+  - 门禁：`HOME=/tmp/jy3-home ./gradlew :runtime:test :front-native314:test :embedding:test`
+    全绿（8m07s）。
 

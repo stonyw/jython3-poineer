@@ -24,6 +24,10 @@ public final class JavaInterop {
     private static final ModuleFinder PACKAGES =
             dotted -> JavaPackage.exists(dotted) ? JavaPackage.of(dotted) : null;
 
+    /** The Jython 2.7 compatibility module for creating Java arrays. */
+    private static final ModuleFinder JARRAY =
+            dotted -> dotted.equals("jarray") ? JArrayModule.newModule() : null;
+
     private static volatile boolean installed;
 
     private JavaInterop() {
@@ -35,6 +39,7 @@ public final class JavaInterop {
             synchronized (JavaInterop.class) {
                 if (!installed) {
                     PyRuntime.addModuleFinder(PACKAGES);
+                    PyRuntime.addModuleFinder(JARRAY);
                     installed = true;
                 }
             }

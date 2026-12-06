@@ -85,6 +85,12 @@ Java `Long→Python int→Object` 回 Java 变 `Integer`；Java `Float` 提升�
 | J4 | 低中 | 基于 `PythonInterpreter` 实现 JSR-223 `ScriptEngineFactory` | `ScriptEngineManager` 可发现；`eval`／`put`／`get`／`createBindings` 与 Python 命名空间互通；工厂元数据自洽 |
 | J5 | 不做 | 泛型推断 | 运行期擦除，收益不抵成本 |
 
+**进度（2026-12-06）**：J1 已完成。`PyJavaObject` 为 `Map` 补 `keys()` 映射协议成员，
+`List` 的切片读出复制为 `ArrayList`、写切片按数组语义拒绝；`jarray` 作为
+`javainterop` 的模块 finder 注册，提供 `array`／`zeros`／`array_class`，类型参数接受
+Jython 类型码或 Java 类。对应测试在 `JavaFromPythonTest`：`aJavaMapIsReadAsAPythonMapping`、
+`aJavaListIsSlicedLikeAJavaArray`、`jarrayCreatesJavaArraysByTypeCodeOrJavaClass`。
+
 ### 6.2 与现有实现的关系
 
 - J1 的 Map 映射协议与 List 切片都在 `PyJavaObject` 的容器协议里落地，不改变

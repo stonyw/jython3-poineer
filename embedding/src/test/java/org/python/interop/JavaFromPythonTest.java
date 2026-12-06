@@ -624,6 +624,142 @@ class JavaFromPythonTest {
     }
 
     /**
+     * A Java list slices like the array above: the answer is a new list, not a view.
+     *
+     * <p>Java lists have no component type to preserve, so the copy is an {@code ArrayList} of the same
+     * elements. Making it a copy is what keeps the array rule — writing through a slice does not reach
+     * the original — while writing the slice itself is refused for the same reason: the slice is not a
+     * place in the original list.
+     */
+    @Test
+    void aJavaListIsSlicedLikeAJavaArray() throws Exception {
+        String out = run("""
+                from java.util import ArrayList, List
+
+                items = ArrayList()
+                for i in range(6):
+                    items.add(i * 10)
+                print(list(items), len(items))
+                print(list(items[1:4]), list(items[-2:]), list(items[::2]), list(items[::-1]))
+                print(list(items[3:1]), items[1:4].__class__.__name__, isinstance(items[1:4], List))
+
+                part = items[1:3]
+                part[0] = 99
+                print(list(part), list(items))
+
+                part.add(77)
+                print(list(part), list(items), len(items))
+                """);
+
+        assertThat(out).isEqualTo("""
+                [0, 10, 20, 30, 40, 50] 6
+                [10, 20, 30] [40, 50] [0, 20, 40] [50, 40, 30, 20, 10, 0]
+                [] ArrayList True
+                [99, 20] [0, 10, 20, 30, 40, 50]
+                [99, 20, 77] [0, 10, 20, 30, 40, 50] 6
+                """);
+
+        Result refused = run1("""
+                from java.util import ArrayList
+
+                items = ArrayList()
+                items.add(1)
+                items[0:1] = [5]
+                """);
+        assertThat(refused.exit()).isEqualTo(1);
+        assertThat(lastLine(refused.err()))
+                .isEqualTo("TypeError: slice assignment is not supported on a Java list");
+    }
+
+    /**
+     * A Java map is a mapping to {@code dict()}, through the same {@code keys()} protocol.
+     *
+     * <p>A Java {@code Map} answers {@code keySet()}, not Python's {@code keys()}, so the mapping
+     * protocol used to fall through to "a sequence of pairs" and reject the first key. The synthetic
+     * member keeps the conversion table unchanged and makes {@code dict(map)} and {@code {**map}} read
+     * keys and values the way they read any other mapping; the answer is an ordinary Python dictionary,
+     * not a view of the map.
+     */
+    @Test
+    void aJavaMapIsReadAsAPythonMapping() throws Exception {
+        String out = run("""
+                from java.util import LinkedHashMap
+
+                sources = LinkedHashMap()
+                sources["a"] = 1
+                sources["b"] = 2
+                print(sorted(dict(sources).items()))
+                print(len(dict(sources)), dict(sources) == {"a": 1, "b": 2})
+                print(sorted(sources.keys()))
+
+                sources["c"] = 3
+                copied = dict(sources)
+                sources["d"] = 4
+                print(sorted(copied.items()), sorted(sources))
+                print(sorted({**sources}.items()))
+
+                copied["z"] = 9
+                print("z" in sources, sorted(sources))
+                """);
+
+        assertThat(out).isEqualTo("""
+                [('a', 1), ('b', 2)]
+                2 True
+                ['a', 'b']
+                [('a', 1), ('b', 2), ('c', 3)] ['a', 'b', 'c', 'd']
+                [('a', 1), ('b', 2), ('c', 3), ('d', 4)]
+                False ['a', 'b', 'c', 'd']
+                """);
+    }
+
+    /**
+     * Jython 2.7's {@code jarray}, which is how Python code asks for a Java array by element type.
+     *
+     * <p>The type argument is either a Jython type code or a Java class, and both spellings produce the
+     * array Java itself would: {@code array([1, 2, 3], 'i')} is an {@code int[]}, {@code zeros(2,
+     * String)} is a {@code String[]} whose elements start as {@code null}. The returned object is the
+     * ordinary Java array the rest of this file already reads and writes.
+     */
+    @Test
+    void jarrayCreatesJavaArraysByTypeCodeOrJavaClass() throws Exception {
+        String out = run("""
+                from jarray import array, zeros, array_class
+                from java.lang import Integer, String
+                from java.util import Arrays
+
+                ints = array([1, 2, 3], 'i')
+                print(list(ints), ints.__class__.__name__, Arrays.toString(ints))
+
+                boxed = array([1, 2], Integer)
+                print(list(boxed), boxed.__class__.__name__)
+
+                doubles = zeros(2, 'd')
+                print(list(doubles), doubles.__class__.__name__, doubles[0])
+
+                names = zeros(2, String)
+                print(list(names), names.__class__.__name__, names[0])
+
+                print(array_class('i').__name__)
+                """);
+
+        assertThat(out).isEqualTo("""
+                [1, 2, 3] int[] [1, 2, 3]
+                [1, 2] Integer[]
+                [0.0, 0.0] double[] 0.0
+                [None, None] String[] None
+                int[]
+                """);
+
+        Result refused = run1("""
+                from jarray import array
+                array([1], 'q')
+                """);
+        assertThat(refused.exit()).isEqualTo(1);
+        assertThat(lastLine(refused.err()))
+                .isEqualTo("TypeError: bad typecode (must be one of 'zcbhilfd')");
+    }
+
+    /**
      * A class that declares its Python surface instead of exposing everything Java made public.
      *
      * <p>{@code @ExposedType} names the type and switches it to the annotation-declared path:

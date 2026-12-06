@@ -5,12 +5,14 @@ import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import org.python.core.PyBool;
+import org.python.core.PyBoundMethod;
 import org.python.core.PyInt;
 import org.python.core.PyIterator;
 import org.python.core.PyNone;
@@ -80,6 +82,17 @@ public final class PyJavaObject extends PyObject {
     static PyObject memberOf(Object target, PyObject owner, String attribute) {
         if (attribute.equals("__class__")) {
             return owner.getType();
+        }
+        if (attribute.equals("keys") && target instanceof Map<?, ?> mapping) {
+            // `dict(mapping)` and `mapping.update(...)` read a source's `keys()` first. A Java Map
+            // answers `keySet()`, not Python's `keys()`, so without this member the mapping protocol
+            // would fall through to "iterate as a sequence of pairs" and fail on the first key.
+            return new PyBoundMethod(owner, "keys", (self, args, kwNames) -> {
+                if (args.length != 0 || kwNames != null) {
+                    throw Slots.typeError("keys() takes no arguments");
+                }
+                return JavaConvert.toPython(mapping.keySet());
+            });
         }
         Class<?> reflected = target.getClass();
         if (Exposed.annotated(reflected)) {
@@ -272,6 +285,9 @@ public final class PyJavaObject extends PyObject {
             return JavaConvert.toPython(map.get(JavaConvert.javaOf(key)));
         }
         if (target instanceof List<?> list) {
+            if (key instanceof PySlice slice) {
+                return JavaConvert.toPython(slicedList(slice, list));
+            }
             int at = JavaMembers.index(key, list.size(), getType().name());
             return JavaConvert.toPython(list.get(at));
         }
@@ -303,6 +319,22 @@ public final class PyJavaObject extends PyObject {
     }
 
     /**
+     * A slice of a Java list, copied into a new {@code ArrayList}.
+     *
+     * <p>The same rule the array case follows: a slice answers a new collection rather than a view, so
+     * writing through the slice does not reach the original list. Java's lists have no component type
+     * to preserve at run time, so the copy is an {@code ArrayList} of the same elements.
+     */
+    private static Object slicedList(PySlice slice, List<?> list) {
+        int[] indices = slice.indices(list.size());
+        List<Object> out = new ArrayList<>(indices.length);
+        for (int index : indices) {
+            out.add(list.get(index));
+        }
+        return out;
+    }
+
+    /**
      * {@code items[0] = "z"} and {@code sizes["a"] = 1}.
      *
      * <p>A list's element type is erased at run time, so the value is converted to {@code Object} and
@@ -318,6 +350,10 @@ public final class PyJavaObject extends PyObject {
         }
         if (target instanceof List) {
             List<Object> list = (List<Object>) target;
+            if (key instanceof PySlice) {
+                // Like the array case: a slice reads as a copy, so there is no view to write through.
+                throw Slots.typeError("slice assignment is not supported on a Java list");
+            }
             list.set(JavaMembers.index(key, list.size(), getType().name()), JavaConvert.javaOf(value));
             return PyNone.INSTANCE;
         }
