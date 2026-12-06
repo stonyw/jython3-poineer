@@ -9404,3 +9404,27 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `test_io` 53→**39 块**、`test_buffer` 9→**8 块**（后两者的差额含此前切片未回填项）。
   - 验证：`HOME=/tmp/jy3-home ./gradlew :runtime:test :front-native314:test :embedding:test`
     全绿（8m32s；`JavaInheritanceTest`/`JavaFromPythonTest`/`PythonScriptEngineTest` 无回归）。
+
+- M6-r 切片 108 完成（2026-12-07）：POSIX 身份接口 + 编译期优化缺口 + 尾部台账复核
+  - `os.getuid`/`geteuid`/`getgid`/`getegid`/`getgroups` 经 JDK
+    `com.sun.security.auth.module.UnixSystem` 反射读取（与 `id -u`/`id -G` 一致）；
+    JDK 不带该类时明确报 `NotImplementedError`，不猜数字。`test_httpservers` 唯一一块
+    （`os.geteuid` 缺失）清零，整套 **OK**（ran=93）。
+  - `assertStatement` 在 `optimize > 0` 时只保留“括号恒真”警告并丢弃 `assert`，
+    与 `codegen_assert` 一致；`test_builtin` 的两个 `compile(..., optimize=1/2)` subtest
+    转 ok（4→**2 块**）。
+  - `not (a is b)` 按参考 flowgraph 的 `IS_OP; UNARY_NOT → IS_OP(!arg)` 折叠，`co_code`
+    已是 `LOAD_GLOBAL a; LOAD_GLOBAL b; IS_OP 1; RETURN_VALUE`；`test_positional_only_arg`
+    仍 1 块，但残项改归因：`dis` 按参考的 `LOAD_GLOBAL` 4 个内联缓存槽解析，而本前端
+    不发射缓存单元，属于字节码内省硬墙，不是缺少折叠。
+  - 顺带按当前 HEAD 复跑抽检簇并回填台账：`test_asyncio` 106→**87**（汇总完整；进程在
+    `test_subprocess` 的 SIGHUP 子进程上不退出，按 600s 口径记 timeout）、
+    `test_finalization` 13→**1**、`test_gc` 40→**37**、`test_exceptions` 4→**2**、
+    `test_pickle` 29→**28**、`test_ordered_dict` 25→**23**、`test_memoryio` 6→**7**、
+    `test_iter` 4→**3**、`test_ssl` 41→**46**、`test_traceback` 95→**98**、
+    `test_peepholer` 218→**219**。`failure-clusters.md` 新增第 5 节，按“结构不可做 /
+    已具名偏差 / 仍有可能”给出尾部清单；表头按逐行求和学生 132 套 / 1718 块。
+  - 验证：与切片 107 共用同一次
+    `HOME=/tmp/jy3-home ./gradlew :runtime:test :front-native314:test :embedding:test`
+    全量门禁（同一工作树，8m32s 全绿；`JavaInheritanceTest`/`JavaFromPythonTest`/
+    `PythonScriptEngineTest` 无回归）。

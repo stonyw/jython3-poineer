@@ -254,6 +254,23 @@ final class CodeBuilder {
         code.get(instruction).arg = arg;
     }
 
+    /**
+     * Turns the {@code IS_OP} just emitted into its negation, the rewrite the reference's flow graph
+     * makes when {@code IS_OP; UNARY_NOT} meets with no {@code TO_BOOL} between them. Answers whether
+     * the last instruction was an {@code IS_OP}; nothing is touched when it was not.
+     */
+    boolean negateLastIsOp() {
+        if (code.isEmpty()) {
+            return false;
+        }
+        Instr last = code.get(code.size() - 1);
+        if (last.opcode != Opcodes.IS_OP) {
+            return false;
+        }
+        last.arg ^= 1;
+        return true;
+    }
+
     /** Opens a handler covering the instructions emitted from now on. */
     Handler startHandler(Label target, int stackLevel, boolean pushLasti) {
         Handler handler = new Handler(code.size(), target, stackLevel, pushLasti);

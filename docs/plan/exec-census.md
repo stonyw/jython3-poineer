@@ -61,13 +61,16 @@
 > （2→1 块）；切片 105 后 `test_frame` 复跑（4→3 块）、切片 106 后 `test_exceptions`
 > 复跑（6→4 块），表内为复跑值；切片 107 后 `test_fileio` 转 OK，并复跑 `test_io`／
 > `test_buffer`／`test_struct`／`test_mmap`，表内为复跑值（`test_io` 39 块、`test_buffer`
-> 8 块）。
+> 8 块）；切片 108 后 `test_httpservers` 转 OK，并复跑 `test_builtin`／`test_posix`／
+> `test_httpservers` 与本轮抽检的 `test_asyncio`（87 块）／`test_exceptions`（2 块）／
+> `test_gc`（37 块）／`test_finalization`（1 块）／`test_ordered_dict`（23 块）／
+> `test_pickle`（28 块）／`test_memoryio`（7 块）／`test_ssl`（46 块）等，表内为复跑值。
 > 其余仍是本次普查基线。
 >
-> **370 套：OK 235 / FAILED 131 / timeout 1 / crash 3 / no-summary 0。**
+> **370 套：OK 238 / FAILED 128 / timeout 1 / crash 3 / no-summary 0。**
 > 导入级：ok 370 / err 63（err 为缺 C 模块、平台专属或模块自身 skip 条件，见
 > [regrtest-ledger.md](regrtest-ledger.md)，不构成执行级结论）。
-> 非 OK 的 135 套逐套归簇见 [failure-clusters.md](failure-clusters.md)，两份文件的合计一致。
+> 非 OK 的 132 套逐套归簇见 [failure-clusters.md](failure-clusters.md)，两份文件的合计一致。
 > 原始数据（构建产物，不入库）：`build/scratch/census/import.jsonl`、`exec_final.jsonl`（由 `exec.jsonl` + 复跑合并）、`logs/`。
 
 ## 1. 全量执行结果
@@ -87,7 +90,7 @@
 | 11 | `test.test_array` | FAILED | 893 | 14 | 0 | 14 | 7.8 |
 | 12 | `test.test_ast` | FAILED | 217 | 1 | 0 | 4 | 73.5 |
 | 13 | `test.test_asyncgen` | FAILED | 85 | 5 | 0 | 0 | 3.1 |
-| 14 | `test.test_asyncio` | FAILED | 2587 | 64 | 42 | 94 | 236.1 |
+| 14 | `test.test_asyncio` | FAILED | 2587 | 48 | 39 | 94 | 281.5 |
 | 15 | `test.test_atexit` | OK | 8 | 0 | 0 | 5 | 6.4 |
 | 16 | `test.test_audit` | FAILED | 30 | 5 | 0 | 8 | 29.9 |
 | 17 | `test.test_augassign` | OK | 7 | 0 | 0 | 0 | 2.0 |
@@ -103,7 +106,7 @@
 | 27 | `test.test_buffer` | FAILED | 95 | 5 | 3 | 80 | 3.1 |
 | 28 | `test.test_bufio` | OK | 4 | 0 | 0 | 0 | 4.1 |
 | 29 | `test.test_build_details` | OK | 17 | 0 | 0 | 10 | 2.1 |
-| 30 | `test.test_builtin` | FAILED | 147 | 4 | 0 | 8 | 5.1 |
+| 30 | `test.test_builtin` | FAILED | 147 | 2 | 0 | 8 | 5.2 |
 | 31 | `test.test_bz2` | OK | 102 | 0 | 0 | 1 | 4.9 |
 | 32 | `test.test_c_locale_coercion` | OK | 8 | 0 | 0 | 0 | 42.3 |
 | 33 | `test.test_calendar` | OK | 79 | 0 | 0 | 0 | 75.7 |
@@ -182,7 +185,7 @@
 | 106 | `test.test_exception_group` | OK | 53 | 0 | 0 | 2 | 1.9 |
 | 107 | `test.test_exception_hierarchy` | OK | 16 | 0 | 0 | 1 | 1.7 |
 | 108 | `test.test_exception_variations` | OK | 30 | 0 | 0 | 0 | 1.8 |
-| 109 | `test.test_exceptions` | FAILED | 113 | 3 | 1 | 13 | 20.0 |
+| 109 | `test.test_exceptions` | FAILED | 113 | 2 | 0 | 13 | 31.3 |
 | 110 | `test.test_extcall` | OK | 1 | 0 | 0 | 0 | 2.3 |
 | 111 | `test.test_file` | FAILED | 36 | 0 | 1 | 2 | 2.4 |
 | 112 | `test.test_file_eintr` | FAILED | 18 | 0 | 18 | 0 | 19.7 |
@@ -190,7 +193,7 @@
 | 114 | `test.test_fileinput` | OK | 57 | 0 | 0 | 0 | 2.2 |
 | 115 | `test.test_fileio` | OK | 100 | 0 | 0 | 3 | 2.7 |
 | 116 | `test.test_fileutils` | OK | 1 | 0 | 0 | 0 | 2.2 |
-| 117 | `test.test_finalization` | FAILED | 18 | 13 | 0 | 5 | 2.9 |
+| 117 | `test.test_finalization` | FAILED | 18 | 1 | 0 | 5 | 2.8 |
 | 118 | `test.test_float` | OK | 54 | 0 | 0 | 2 | 2.6 |
 | 119 | `test.test_flufl` | OK | 4 | 0 | 0 | 0 | 1.6 |
 | 120 | `test.test_fnmatch` | OK | 24 | 0 | 0 | 0 | 1.9 |
@@ -203,7 +206,7 @@
 | 127 | `test.test_funcattrs` | OK | 38 | 0 | 0 | 0 | 1.9 |
 | 128 | `test.test_functools` | FAILED | 325 | 4 | 0 | 5 | 5.0 |
 | 129 | `test.test_future_stmt` | OK | 31 | 0 | 0 | 0 | 3.5 |
-| 130 | `test.test_gc` | FAILED | 59 | 33 | 7 | 7 | 14.8 |
+| 130 | `test.test_gc` | FAILED | 59 | 30 | 7 | 7 | 16.2 |
 | 131 | `test.test_generator_stop` | OK | 2 | 0 | 0 | 0 | 1.7 |
 | 132 | `test.test_generators` | FAILED | 59 | 4 | 2 | 1 | 2.9 |
 | 133 | `test.test_genericalias` | OK | 37 | 0 | 0 | 0 | 2.5 |
@@ -227,7 +230,7 @@
 | 151 | `test.test_http_cookiejar` | OK | 81 | 0 | 0 | 0 | 2.5 |
 | 152 | `test.test_http_cookies` | FAILED | 33 | 0 | 2 | 0 | 2.4 |
 | 153 | `test.test_httplib` | OK | 148 | 0 | 0 | 1 | 8.7 |
-| 154 | `test.test_httpservers` | FAILED | 93 | 0 | 1 | 4 | 62.8 |
+| 154 | `test.test_httpservers` | OK | 93 | 0 | 0 | 4 | 56.6 |
 | 155 | `test.test_imaplib` | OK | 234 | 0 | 0 | 0 | 15.5 |
 | 156 | `test.test_importlib` | OK | 335 | 0 | 0 | 38 | 6.6 |
 | 157 | `test.test_index` | OK | 55 | 0 | 0 | 0 | 1.7 |
@@ -238,7 +241,7 @@
 | 162 | `test.test_io` | FAILED | 675 | 27 | 12 | 13 | 74.7 |
 | 163 | `test.test_ipaddress` | OK | 211 | 0 | 0 | 0 | 2.7 |
 | 164 | `test.test_isinstance` | OK | 23 | 0 | 0 | 4 | 1.8 |
-| 165 | `test.test_iter` | FAILED | 57 | 4 | 0 | 0 | 2.2 |
+| 165 | `test.test_iter` | FAILED | 57 | 3 | 0 | 0 | 2.2 |
 | 166 | `test.test_iterlen` | OK | 22 | 0 | 0 | 0 | 1.5 |
 | 167 | `test.test_itertools` | FAILED | 136 | 11 | 0 | 4 | 6.7 |
 | 168 | `test.test_json` | OK | 225 | 0 | 0 | 5 | 99.3 |
@@ -258,7 +261,7 @@
 | 182 | `test.test_marshal` | FAILED | 79 | 10 | 23 | 14 | 11.3 |
 | 183 | `test.test_math` | timeout | 0 | 0 | 0 | 0 | 600.2 |
 | 184 | `test.test_math_property` | OK | 2 | 0 | 0 | 2 | 2.0 |
-| 185 | `test.test_memoryio` | FAILED | 186 | 2 | 4 | 2 | 0.6 |
+| 185 | `test.test_memoryio` | FAILED | 188 | 2 | 5 | 2 | 2.5 |
 | 186 | `test.test_memoryview` | FAILED | 171 | 0 | 20 | 20 | 3.8 |
 | 187 | `test.test_metaclass` | OK | 1 | 0 | 0 | 0 | 2.0 |
 | 188 | `test.test_mimetypes` | OK | 46 | 0 | 0 | 3 | 19.0 |
@@ -280,16 +283,16 @@
 | 204 | `test.test_operator` | OK | 112 | 0 | 0 | 0 | 2.1 |
 | 205 | `test.test_optimizer` | OK | 6 | 0 | 0 | 1 | 1.6 |
 | 206 | `test.test_optparse` | FAILED | 154 | 0 | 1 | 1 | 4.0 |
-| 207 | `test.test_ordered_dict` | FAILED | 299 | 25 | 0 | 0 | 3.2 |
+| 207 | `test.test_ordered_dict` | FAILED | 299 | 23 | 0 | 0 | 5.5 |
 | 208 | `test.test_os` | FAILED | 385 | 2 | 1 | 176 | 16.6 |
 | 209 | `test.test_osx_env` | OK | 1 | 0 | 0 | 0 | 3.2 |
 | 210 | `test.test_pathlib` | OK | 1369 | 0 | 0 | 412 | 18.0 |
 | 211 | `test.test_patma` | OK | 328 | 0 | 0 | 0 | 2.1 |
 | 212 | `test.test_pdb` | crash | 0 | 0 | 0 | 0 | 117.4 |
-| 213 | `test.test_peepholer` | FAILED | 142 | 95 | 123 | 0 | 5.4 |
+| 213 | `test.test_peepholer` | FAILED | 142 | 96 | 123 | 0 | 5.4 |
 | 214 | `test.test_peg_generator` | OK | 4 | 0 | 0 | 4 | 2.1 |
 | 215 | `test.test_pep646_syntax` | FAILED | 1 | 1 | 0 | 0 | 2.4 |
-| 216 | `test.test_pickle` | FAILED | 1014 | 29 | 0 | 51 | 85.7 |
+| 216 | `test.test_pickle` | FAILED | 1014 | 28 | 0 | 51 | 79.1 |
 | 217 | `test.test_picklebuffer` | FAILED | 9 | 0 | 1 | 3 | 1.7 |
 | 218 | `test.test_pickletools` | OK | 190 | 0 | 0 | 13 | 15.1 |
 | 219 | `test.test_pkg` | OK | 8 | 0 | 0 | 0 | 1.8 |
@@ -346,7 +349,7 @@
 | 270 | `test.test_socketserver` | FAILED | 27 | 0 | 2 | 7 | 2.2 |
 | 271 | `test.test_sort` | FAILED | 21 | 1 | 0 | 0 | 3.1 |
 | 272 | `test.test_source_encoding` | OK | 94 | 0 | 0 | 1 | 48.5 |
-| 273 | `test.test_ssl` | FAILED | 203 | 29 | 12 | 30 | 41.0 |
+| 273 | `test.test_ssl` | FAILED | 207 | 35 | 11 | 32 | 44.1 |
 | 274 | `test.test_stat` | OK | 22 | 0 | 0 | 2 | 2.2 |
 | 275 | `test.test_statistics` | OK | 400 | 0 | 0 | 0 | 234.9 |
 | 276 | `test.test_str` | FAILED | 139 | 7 | 1 | 7 | 20.6 |
@@ -385,8 +388,8 @@
 | 309 | `test.test_tokenize` | OK | 132 | 0 | 0 | 0 | 91.1 |
 | 310 | `test.test_tomllib` | OK | 18 | 0 | 0 | 0 | 2.1 |
 | 311 | `test.test_tools` | OK | 8 | 0 | 0 | 8 | 2.0 |
-| 312 | `test.test_trace` | FAILED | 27 | 3 | 6 | 0 | 33.1 |
-| 313 | `test.test_traceback` | FAILED | 377 | 7 | 88 | 134 | 95.6 |
+| 312 | `test.test_trace` | FAILED | 27 | 3 | 6 | 0 | 109.8 |
+| 313 | `test.test_traceback` | FAILED | 377 | 7 | 91 | 134 | 95.6 |
 | 314 | `test.test_tstring` | OK | 17 | 0 | 0 | 0 | 5.2 |
 | 315 | `test.test_tty` | OK | 4 | 0 | 0 | 4 | 2.1 |
 | 316 | `test.test_tuple` | FAILED | 39 | 1 | 0 | 1 | 4.3 |
@@ -467,4 +470,4 @@
 
 ## 3. 非 OK 归因
 
-非 OK 的 152 套不在这里重复展开：逐套归簇、主签名与簇合计见 [failure-clusters.md](failure-clusters.md)。
+非 OK 的 132 套不在这里重复展开：逐套归簇、主签名与簇合计见 [failure-clusters.md](failure-clusters.md)。

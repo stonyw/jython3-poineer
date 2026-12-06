@@ -2,21 +2,21 @@
 
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
-> 执行级 370 套：OK 235 / FAILED 131 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 135 套 = 下面 27 个簇之和；失败块合计 1771（timeout/crash 无块，计 0）。**
+> 执行级 370 套：OK 238 / FAILED 128 / timeout 1 / crash 3 / no-summary 0（M6-r 尾部复核，切片 107/108 后）。
+> **非 OK 132 套 = 下面 27 个簇之和；失败块合计 1718（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
 
 | 排名 | 簇 | 套件数 | 失败块 | F | E | 主要状态 |
 |---|---|---|---|---|---|---|
-| 1 | CPython 私有/内部 API 与字节码内省 | 14 | 731 | 324 | 407 | FAILED×14 |
-| 2 | 单套件残余（彼此无共同机制） | 14 | 54 | 40 | 14 | FAILED×14 |
-| 3 | 引用计数/弱引用/确定性终结 | 10 | 167 | 104 | 63 | FAILED×10 |
-| 4 | async/await 语义 | 4 | 133 | 81 | 52 | FAILED×4 |
-| 5 | pickle 协议与宿主对象序列化 | 6 | 66 | 61 | 5 | FAILED×6 |
+| 1 | CPython 私有/内部 API 与字节码内省 | 14 | 735 | 325 | 410 | FAILED×14 |
+| 2 | 单套件残余（彼此无共同机制） | 14 | 52 | 39 | 13 | FAILED×14 |
+| 3 | 引用计数/弱引用/确定性终结 | 10 | 152 | 89 | 63 | FAILED×10 |
+| 4 | async/await 语义 | 4 | 112 | 63 | 49 | FAILED×4 |
+| 5 | pickle 协议与宿主对象序列化 | 6 | 63 | 57 | 6 | FAILED×6 |
 | 6 | I/O 与 buffer 协议 | 4 | 54 | 35 | 19 | FAILED×4 |
-| 7 | socket/TLS/网络 | 4 | 63 | 36 | 27 | FAILED×4 |
+| 7 | socket/TLS/网络 | 3 | 67 | 42 | 25 | FAILED×3 |
 | 8 | `sys`/`platform` 与构建元数据 | 7 | 58 | 48 | 10 | FAILED×7 |
 | 9 | 子进程与解释器 flag | 5 | 27 | 22 | 5 | FAILED×5 |
 | 10 | 行号/trace 事件/位置元数据 | 6 | 32 | 30 | 2 | FAILED×6 |
@@ -37,14 +37,15 @@
 | 25 | XML 解析（pyexpat/minidom） | 1 | 15 | 13 | 2 | FAILED×1 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 1 | 1 | 0 | FAILED×1 |
-| | **合计** | **135** | **1771** | **1035** | **735** | |
+| | **合计** | **132** | **1718** | **990** | **727** | |
 
 ## 2. 体量与选取
 
-按当前表（已含切片 45–52 的复测），最大的簇仍是 **CPython 私有/内部 API 与字节码内省（731 块 / 14 套）**，但它几乎全部是
+按当前表（M6-r 尾部复核后），最大的簇仍是 **CPython 私有/内部 API 与字节码内省（735 块 / 14 套）**，但其中
+`test_marshal` 的 33 块已在第 5 节降级为普通实现缺口；其余几乎全部是
 `_testinternalcapi`/`_testcapi` 的 C 层结构探针，属于 [hard-walls-and-deviations.md](hard-walls-and-deviations.md)
-已声明的硬墙，不能在应用层“修好”。除无共同机制的 `单套件残余（彼此无共同机制）`（56 块 / 14 套）外，最大的机制簇是
-`引用计数/弱引用/确定性终结`（167 块 / 10 套），仍是引用计数时序的硬墙。
+已声明的硬墙，不能在应用层“修好”。除无共同机制的 `单套件残余（彼此无共同机制）`（52 块 / 14 套）外，最大的机制簇是
+`引用计数/弱引用/确定性终结`（152 块 / 10 套），仍是引用计数时序的硬墙（D1 已把确定性 `__del__` 的多数用例转绿）。
 
 本次普查时最大的非硬墙可修簇是 `信号自投递与中断`（243 块 / 3 套），切片 45 已落地：
 `test_unittest` 的 218 个 TestBreak 错误清零（223E→5E），`test_threadsignals` 从
@@ -285,14 +286,14 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
 - `test.test_code` — FAILED，ran=37，F/E/S=8/142/5，块=150；主签名：`AttributeError: module '_testinternalcapi' has no attribute 'verify_stateless_code'`（切片 85 后 9F→8F）
 - `test.test_compiler_assemble` — FAILED，ran=3，F/E/S=0/3/0，块=3；主签名：`AttributeError: module '_testinternalcapi' has no attribute 'new_instruction_sequence'`
 - `test.test_compiler_codegen` — FAILED，ran=5，F/E/S=0/5/0，块=5；主签名：`AttributeError: module '_testinternalcapi' has no attribute 'compiler_codegen'`
-- `test.test_concurrent_futures` — FAILED，ran=9，F/E/S=0/9/0，块=9；主签名：`AttributeError: module 'concurrent.futures' has no attribute 'InterpreterPoolExecutor'`
+- `test.test_concurrent_futures` — FAILED，ran=9，F/E/S=0/9/0，块=9；主签名：`AttributeError: module 'concurrent.futures' has no attribute 'InterpreterPoolExecutor'`。**核实为结构不可做**：`test/util.py` 在类体里直接取 `futures.InterpreterPoolExecutor`，该执行器建立在 CPython sub-interpreter/`_interpreters` 上；本运行时没有子解释器，不能用一个桩类绕过（桩会让 9 个模块继续按同一执行器矩阵跑出更多虚假失败）。
 - `test.test_dis` — FAILED，ran=145，F/E/S=83/0/10，块=83；主签名：`+               RETURN_VALUE`
-- `test.test_marshal` — FAILED，ran=79，F/E/S=10/23/14，块=33；主签名：`ValueError: unmarshallable object`
+- `test.test_marshal` — FAILED，ran=79，F/E/S=10/23/14，块=33；主签名：`ValueError: unmarshallable object`。**改归因（M6-r 尾部复核）**：33 块都是普通 `marshal` 实现缺口，不是 C 结构硬墙——12 个 `test_set_changed_size`（dump 期间 set 增删时应报参考的 `ValueError`）、5 个 `test_slice`（3.14 的 `TYPE_SLICE ':'` 未实现）、6 个引用环（`dumps` 应对自引用容器报 `ValueError` 而非 `RecursionError`，`loads` 对异常 `r` 引用报 `ValueError`）、以及 `test_bad_reader`／`test_exact_type_match`／`test_invalid_longs`／`test_recursion_limit`／`test_unorderable_set_items_in_code`／`test_no_allow_code`／`test_same_filename_used`／`testBytes`／`testIntern`／`test_bytes_singleton` 各 1 块。降级为“仍有可能”，见第 5 节。
 - `test.test_monitoring` — FAILED，ran=89，F/E/S=79/0/0，块=79；主签名：`AssertionError: 16 != 0`
 - `test.test_opcache` — FAILED，ran=73，F/E/S=40/11/0，块=51；主签名：`AttributeError: module '_testinternalcapi' has no attribute 'SPECIALIZATION_COOLDOWN'. Did you mean: 'SPECI...`
-- `test.test_peepholer` — FAILED，ran=142，F/E/S=95/123/0，块=218；主签名：`AttributeError: module '_testinternalcapi' has no attribute 'new_instruction_sequence'`
-- `test.test_positional_only_arg` — FAILED，ran=28，F/E/S=1/0/0，块=1；主签名：`AssertionError: ('IS_OP', 1) not found in [('RESUME', 0), ('LOAD_FAST', 'format'), ('LOAD_SMALL_INT', 2), (...`
-- `test.test_traceback` — FAILED，ran=377，F/E/S=7/88/134，块=95；主签名：`ModuleNotFoundError: No module named '_testcapi'`（复测时 92→88 个 error 转 ok；余下主体是 `_testcapi` 缺失与 traceback 位置硬墙）
+- `test.test_peepholer` — FAILED，ran=142，F/E/S=96/123/0，块=219；主签名：`AttributeError: module '_testinternalcapi' has no attribute 'new_instruction_sequence'`（切片 107/108 之间复跑 218→219；多出 1 块仍是 `_testinternalcapi` 的指令序列面）
+- `test.test_positional_only_arg` — FAILED，ran=28，F/E/S=1/0/0，块=1；主签名仍为 `AssertionError: ('IS_OP', 1) not found in [...]`，但**改归因（M6-r 尾部复核）**：切片 108 已在 `not (a is b)` 上落地参考 flowgraph 的 `IS_OP; UNARY_NOT → IS_OP(!arg)` 折叠，`co_code` 里确实是 `LOAD_GLOBAL int; LOAD_GLOBAL int; IS_OP 1; RETURN_VALUE`；`dis` 仍吞掉第二条 `LOAD_GLOBAL` 与 `IS_OP`，因为本前端不发射 CPython 的内联缓存单元而 `dis` 按参考的 `LOAD_GLOBAL` 4 个缓存槽解析。残余是字节码内省/缓存布局硬墙，不再是缺少折叠。
+- `test.test_traceback` — FAILED，ran=377，F/E/S=7/91/134，块=98；主签名：`ModuleNotFoundError: No module named '_testcapi'`（切片 107/108 之间复跑 95→98；+3 为 `types.TracebackType(...)` 构造未实现与 C 报告路径，其余主体仍是 `_testcapi` 缺失与 traceback 位置硬墙）
 
 ### 单套件残余（彼此无共同机制）（14 套 / 54 块）
 
@@ -306,7 +307,7 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
 - `test.test_call` — FAILED，ran=189，F/E/S=2/1/131，块=3；主签名：`TypeError: print() got an unexpected keyword argument 'foo'`（切片 83 前为 18 块：unexpected keyword 的近似名建议、`deque.index()` 的限定名、`product`/`min` 的 keyword 计数、模块不可调用的建议均已转 ok；余 2 块是 `str` 子类作关键字名时 `__eq__` 与内容匹配的分歧，属第 3.27 节具名偏差；1 error 是 `_testinternalcapi.get_stack_pointer` 的 JVM 栈硬墙）
 - `test.test_dataclasses` — FAILED，ran=280，F/E/S=9/0/1，块=9；主签名：`AssertionError: 0 != 1`（切片 83 前为 13 块：`TestDescriptors` 的 3 块与 `test_is_dataclass_genericalias` 的 1 块已转 ok —— 描述符检测改为按类型 MRO 中名字是否存在而非必须是 Python 函数，`Mock` 一类的可调用对象也能当 `__get__`/`__set__`；`GenericAlias` 子类实例补上 `__dict__`，dataclass 写字段不再失败。余下 9 块是 `TestSlots` 的弱引用/GC 面，属第 2 节硬墙）
 - `test.test_email` — FAILED，ran=1809，F/E/S=1/0/1，块=1；主签名：`AssertionError: 'EET' != 'MSK'`（切片 79 前为 28 块；`BaseThing(str)` 与 `Thing(BaseThing)` 这类二级不可变内建子类现在按 MRO 而非直接父类选择布局，24 个 `TestContentManager.set_content` error 转 ok。切片 88 后 `test_invalid_character_in_charset` 转 ok；余 1 块是 `test_variable_tzname` 的历史时区缩写，见 hard-walls §3.29）
-- `test.test_exceptions` — FAILED，ran=113，F/E/S=3/1/13，块=4；主签名：`AttributeError: 'NoneType' object has no attribute 'err_msg'`（切片 82 前为 29 块；`assert` 失败指令的位置改用测试表达式而非整条语句，traceback 因此能画出 `^^^^` 下划线，`AssertionErrorTests` 的 13 个 subtest 转 ok。切片 99 把 16 块降到 6 块：`except*:` 空类型、bare `except:` 非最后、bare `*` 无命名参数、`{key=value}`、mapping pattern `**rest` 非末尾的语法错误位置；编译期 `SyntaxError` 从文件回读源码行；`Non-UTF-8 … in file`；f-string 字段跨行 comma hint 与未闭合 `{` 的选择；未闭合调用括号里的首个无括号 genexp。切片 106 收掉余下 2 块非墙：未匹配 `except` 的 `RERAISE 0` 改挂最后一个子句的行（传播帧 `f_lineno` 不再是 None），裸字符串在 `+`/`-` 左侧时未加括号 genexp 参数改按参考的 `invalid_expression` 退化路径在 `for` 上报 `invalid syntax`（cp437 caret 落点对上）。余 4 块是确定性终结/GC 硬墙——`test_unraisable`、`testExceptionCleanupState`、`test_3114`、`test_recursion_normalizing_exception`）
+- `test.test_exceptions` — FAILED，ran=113，F/E/S=2/0/13，块=2；主签名：`AttributeError: 'NoneType' object has no attribute 'err_msg'`（切片 82 前为 29 块；`assert` 失败指令的位置改用测试表达式而非整条语句，traceback 因此能画出 `^^^^` 下划线，`AssertionErrorTests` 的 13 个 subtest 转 ok。切片 99 把 16 块降到 6 块：`except*:` 空类型、bare `except:` 非最后、bare `*` 无命名参数、`{key=value}`、mapping pattern `**rest` 非末尾的语法错误位置；编译期 `SyntaxError` 从文件回读源码行；`Non-UTF-8 … in file`；f-string 字段跨行 comma hint 与未闭合 `{` 的选择；未闭合调用括号里的首个无括号 genexp。切片 106 收掉余下 2 块非墙：未匹配 `except` 的 `RERAISE 0` 改挂最后一个子句的行（传播帧 `f_lineno` 不再是 None），裸字符串在 `+`/`-` 左侧时未加括号 genexp 参数改按参考的 `invalid_expression` 退化路径在 `for` 上报 `invalid syntax`（cp437 caret 落点对上）。D1 后 `test_unraisable`／`test_3114` 转 ok，再降到 **2 块**；余下 `testExceptionCleanupState` 与 `test_recursion_normalizing_exception` 仍是确定性终结/GC 硬墙）
 - `test.test_functools` — FAILED，ran=325，F/E/S=4/0/5，块=4；主签名：`AssertionError: <weakref at ...; to 'function' at ...> is not None`（切片 97 后 12→4 块：`reduce(initial=)`、`cmp_to_key` 的 `__text_signature__`／`K.__hash__=None`、lru 的哈希次数、singledispatch 的包装命名、`total_ordering` 作用于元类均已转 ok；余 4 块为 lru weakref、`singledispatchmethod` 引用环与 `test_lazy_import`，见 hard-walls §3.32）
 - `test.test_generators` — FAILED，ran=59，F/E/S=4/2/1，块=6；主签名：`UnboundLocalError: cannot access local variable 'frame' where it is not associated with a value`（切片 100 复跑仍 6 块：`test_frame_resurrect`/`test_refcycle`/`test_generator_resurrect`/`test_close_clears_frame` 与两个 doctest 全部依赖 `__del__`/弱引用/`getrefcount` 的即时终结，见 hard-walls §3.35）
 - `test.test_genexps` — FAILED，ran=1，F/E/S=1/0/0，块=1；主签名：`Doctest: test.test_genexps.__test__.doctests`（元组身份复用与提示原文，见 hard-walls §3.31）
@@ -319,11 +320,11 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
 
 ### 引用计数/弱引用/确定性终结（10 套 / 167 块）
 
-`sys.getrefcount` 对 mortal 对象未实现，弱引用在 JVM 上不保证确定性清理，GC/终结器相关断言无法按 CPython 的引用计数时序满足。属于硬墙，不在本切片。
+`sys.getrefcount` 对 mortal 对象未实现，弱引用在 JVM 上不保证确定性清理，GC/终结器相关断言无法按 CPython 的引用计数时序满足。属于硬墙，不在本切片。D1 的 `FinalizeTrigger` 让声明 `__del__` 的 `PyInstance` 有了确定性终结，切片 107 后复跑本簇：`test_finalization` 13→**1 块**、`test_gc` 40→**37 块**（余项仍是 `gc.get_objects`/`gc.get_referrers`、`gc.collect()` 计数与 JVM 堆面）。
 
 - `test.test_enumerate` — FAILED，ran=105，F/E/S=7/1/0，块=8；主签名：`AssertionError: 3 != 1`
-- `test.test_finalization` — FAILED，ran=18，F/E/S=13/0/5，块=13；主签名：`+ [4106, 4107, 4108, 4109]`
-- `test.test_gc` — FAILED，ran=59，F/E/S=33/7/7，块=40；主签名：`AssertionError: 0 != 1`
+- `test.test_finalization` — FAILED，ran=18，F/E/S=1/0/5，块=1；主签名：`test_simple_resurrect`（D1 前为 13 块；`FinalizeTrigger` 让 `__del__` 的普通终结与多数 resurrect 用例转 OK，余下 1 块是弱引用回调与复活顺序的组合）
+- `test.test_gc` — FAILED，ran=59，F/E/S=30/7/7，块=37；主签名：`AssertionError: 0 != 1`（D1 前为 40 块；`test_resurrection_only_happens_once_per_object`／`test_resurrection_is_transitive`／`test_get_objects_during_gc` 转 ok。余项是 `gc.get_objects` 枚举、`gc.get_referrers`、`gc.collect()` 返回计数、`gc.garbage` 与 shutdown 时机）
 - `test.test_memoryview` — FAILED，ran=171，F/E/S=0/20/20，块=20；主签名：`NotImplementedError: sys.getrefcount of a mortal object (the JVM keeps no reference counts) is not implemented`
 - `test.test_optparse` — FAILED，ran=154，F/E/S=0/1/1，块=1；主签名：`NotImplementedError: sys.getrefcount of a mortal object (the JVM keeps no reference counts) is not implemented`
 - `test.test_thread` — FAILED，ran=35，F/E/S=0/3/2，块=3；主签名：`TypeError: cannot create weak reference to 'lock' object`
@@ -334,11 +335,11 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
 
 ### async/await 语义（4 套 / 133 块）
 
-事件循环/`Future` 的宿主实现细节、`getrefcount`、以及 `RuntimeError`/mock 调用次数等断言的语义差异。切片 48 接上了 async generator 的驱动状态机：`ag_running_async` 在挂起于内部 await 时保持置位，`aclose()`/`athrow()` 按 INIT/ITER 多步驱动 `finally` 里的 await，3 参数 `athrow()` 告警，`await` 只接受 `types.coroutine` 标记的生成器，`anext()` 的 awaitable 逐步校验内层对象；`test_asyncgen` 28 块降到 5 块，`test_contextlib_async` 清零。余下 5 块是 GC 终结/未 await 告警（引用计数硬墙）与 asyncio.run 关闭文案。
+事件循环/`Future` 的宿主实现细节、`getrefcount`、以及 `RuntimeError`/mock 调用次数等断言的语义差异。切片 48 接上了 async generator 的驱动状态机：`ag_running_async` 在挂起于内部 await 时保持置位，`aclose()`/`athrow()` 按 INIT/ITER 多步驱动 `finally` 里的 await，3 参数 `athrow()` 告警，`await` 只接受 `types.coroutine` 标记的生成器，`anext()` 的 awaitable 逐步校验内层对象；`test_asyncgen` 28 块降到 5 块，`test_contextlib_async` 清零。M6-r 尾部复核时复跑本簇：`test_asyncio` 从台账的 106 块降到 **87 块**，`test_builtin` 4→2（切片 108 的 `optimize` assert 折叠）。
 
 - `test.test_asyncgen` — FAILED，ran=85，F/E/S=5/0/0，块=5；主签名：`AssertionError: RuntimeWarning not triggered`（切片 100 复跑仍 5 块：`gc_aclose_09` 与三个 `TestUnawaitedWarnings` 依赖 `gc_collect()` 立即回收 async generator 并触发 finalizer/告警；`shutdown_exception_02` 的 asyncio.run 文案差异也源于该回收时机，见 hard-walls §3.35）
-- `test.test_asyncio` — FAILED，ran=2587，F/E/S=64/42/94，块=106；主签名：`AssertionError: False is not true`
-- `test.test_builtin` — FAILED，ran=147，F/E/S=4/0/8，块=4；主签名：`?  ^^^^`
+- `test.test_asyncio` — FAILED，ran=2587，F/E/S=48/39/94，块=87；主签名：`AssertionError: Expected 'mock' to have been called once. Called 0 times.`（M6-r 尾部复核复跑 106→87；汇总完整打印，但进程在汇总后未退出——`test_subprocess` 的 SIGHUP 子进程仍 sleep，按 600s 口径会记 timeout；块数取已打印的汇总。余项集中在 `test_tasks` 的 future 回调次数、subprocess 信号与协议 mock）
+- `test.test_builtin` — FAILED，ran=147，F/E/S=2/0/8，块=2；主签名：`test_exec_closure` 与 `test_cleanup`（切片 108 前为 4 块：`test_compile` 的 `optimize=1/2` 两个 subtest 期望 `assert` 在编译期被丢弃，`assertStatement` 已补上 `optimize > 0` 的提前返回，两块转 ok。余下 `exec(..., closure=...)` 的手工 cell 元组未写回外层 cell（普通实现缺口，仍有可能）与 `__del__` 里打印在关机时丢失（终结/GC 硬墙））
 - `test.test_coroutines` — FAILED，ran=100，F/E/S=8/10/3，块=18；主签名：`NotImplementedError: sys.getrefcount of a mortal object (the JVM keeps no reference counts) is not implemented`
 
 ### pickle 协议与宿主对象序列化（6 套 / 67 块）
@@ -346,10 +347,10 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
 property/iterator/weakref 等不可 pickle 对象、reducer 引用环、宿主导出对象的序列化差异。
 
 - `test.test_collections` — FAILED，ran=116，F/E/S=1/0/0，块=1；主签名：`AttributeError: 'function' object has no attribute '__builtins__'`（切片 74 前为 9 块；切片 103 后 ABCMeta `__abc_tpflags__` 的 error 清零，余下 `test_illegal_patma_flags` 一块，与本簇的序列化面无关）
-- `test.test_iter` — FAILED，ran=57，F/E/S=4/0/0，块=4；主签名：`AssertionError: 1162 != 1161`（切片 77 前为 15 块；迭代器的 `__reduce__`／`__setstate__`、callable_iterator 的 sink state 与耗尽形状已按参考落地，余下是 `test_exception_locations` 的 traceback 末行归因 2 块与 `test_free_after_iterating`／`test_ref_counting_behavior` 的 GC/引用计数硬墙 2 块）
-- `test.test_memoryio` — FAILED，ran=186，F/E/S=2/4/2，块=6；主签名：`NotImplementedError: sys.getrefcount of a mortal object ...`（切片 76 前为 22 块；余下是 copy-on-write 的引用计数 4 块、`object.__sizeof__` 的 C 布局 1 块与 C `StringIO` 的码点位置 1 块）
-- `test.test_ordered_dict` — FAILED，ran=299，F/E/S=25/0/0，块=25；主签名：`AssertionError: KeyError not raised`
-- `test.test_pickle` — FAILED，ran=1014，F/E/S=29/0/51，块=29；主签名：`AssertionError: <function AbstractHookTests.test_reducer_override_no_reference_cycle.<locals>.f> is not None`
+- `test.test_iter` — FAILED，ran=57，F/E/S=3/0/0，块=3；主签名：`AssertionError: 1162 != 1161`（切片 77 前为 15 块；M6-r 尾部复核时 4→3，余下是 `test_exception_locations` 的 traceback 末行归因与 `test_free_after_iterating`／`test_ref_counting_behavior` 的 GC/引用计数硬墙）
+- `test.test_memoryio` — FAILED，ran=188，F/E/S=2/5/2，块=7；主签名：`NotImplementedError: sys.getrefcount of a mortal object ...`（切片 76 前为 22 块；M6-r 尾部复核为 7 块：copy-on-write 的引用计数 4 块、`object.__sizeof__` 的 C 布局 1 块、C `StringIO` 的码点位置 1 块与 `readinto` 同源活导出的 `BufferError` 1 块）
+- `test.test_ordered_dict` — FAILED，ran=299，F/E/S=23/0/0，块=23；主签名：`AssertionError: KeyError not raised`（M6-r 尾部复核 25→23；余项分三类：4 个 `test_dict_*` 要求 C `OrderedDict` 的直接 dict 方法在迭代期间改字典时拒绝，5 个 free-after-iterating/弱引用，4 个 `__sizeof__`，4 个嵌套子类 GC，其余是 `issue24347` 等链表一致性；都依赖把 `OrderedDict` 做成 dict 子类的运行时实现，属结构不可做）
+- `test.test_pickle` — FAILED，ran=1014，F/E/S=28/0/51，块=28；主签名：`AssertionError: <function AbstractHookTests.test_reducer_override_no_reference_cycle.<locals>.f> is not None`（M6-r 尾部复核 29→28；余项是 reducer 引用环、weakref/iterator 不可 pickle 与宿主导出对象）
 - `test.test_picklebuffer` — FAILED，ran=9，F/E/S=0/1/3，块=1；主签名：`TypeError: cannot create weak reference to 'PickleBuffer' object`
 
 ### I/O 与 buffer 协议（5 套 / 74 块）
@@ -364,12 +365,12 @@ buffer 协议写穿语义（`array.array` 仍是只读目标）、`sys.exc_info(
 
 ### socket/TLS/网络（4 套 / 63 块）
 
-TLS 的警告/异常类型、socket 的 pid/fd 行为、`os.geteuid` 等平台接口缺失。
+TLS 的警告/异常类型、socket 的 pid/fd 行为、`os.geteuid` 等平台接口缺失。切片 108 补上 POSIX 身份五元组 `getuid`/`geteuid`/`getgid`/`getegid`/`getgroups`（经 JDK `UnixSystem` 反射读取，缺失时明确报 `NotImplementedError`），`test_httpservers` 唯一的一块转 ok。
 
-- `test.test_httpservers` — FAILED，ran=93，F/E/S=0/1/4，块=1；主签名：`AttributeError: module 'os' has no attribute 'geteuid'. Did you mean: 'getpid'?`
+- `test.test_httpservers` — **OK**，ran=93（切片 108 后）；原 1 块：`AttributeError: module 'os' has no attribute 'geteuid'`
 - `test.test_socket` — FAILED，ran=749，F/E/S=7/12/505，块=19；主签名：`ConnectionError: Unexpected peer connection`
 - `test.test_socketserver` — FAILED，ran=27，F/E/S=0/2/7，块=2；主签名：`OSError: [Errno 47] Protocol family not supported`
-- `test.test_ssl` — FAILED，ran=203，F/E/S=29/12/30，块=41；主签名：`AssertionError: <Options.OP_NO_SSLv2: 0> != <Options.OP_LEGACY_SERVER_CONNECT: 4>`（切片 72 前为 58 块；余项是会话恢复、SNI 回调、逐消息 hook、证书库/AIA、版本与 options 常量）
+- `test.test_ssl` — FAILED，ran=207，F/E/S=35/11/32，块=46；主签名：`AssertionError: <Options.OP_NO_SSLv2: 0> != <Options.OP_LEGACY_SERVER_CONNECT: 4>`（切片 72 前为 58 块；M6-r 尾部复核 41→46，多出的是会话恢复/SNI 子进程面；余项是逐消息 hook、证书库/AIA、版本与 options 常量）
 
 ### `sys`/`platform` 与构建元数据（7 套 / 58 块）
 
@@ -570,3 +571,67 @@ expat 实体与错误处理。
 | `test.test_pdb` | crash | 117.4 | 	at org.python.core.Slots.call(Slots.java:852) |
 | `test.test_pydoc` | crash | 5.3 | 	at org.python.util.jy3.main(jy3.java:164) |
 | `test.test_zipimport` | crash | 26.2 | 	at org.python.core.Interpreter.run(Interpreter.java:136) |
+
+## 5. M6-r 尾部复核（切片 107/108，2026-12-07）
+
+口径：当前 HEAD（M7 D1 之后）的安装版 `jy3`，`PYTHONPATH` 指向参考 3.14 stdlib，
+`JY3_OPTS=-Xmx1g`，4 并发；按块数从大到小抽检前 8 个簇，逐簇打开实际失败用例。
+结论按“核实（硬墙成立）/ 降级（普通实现缺口）/ 改归因”标注。旧表头 135 套 / 1771 块
+与逐行求和不一致（行外多 1 套），本次以逐行为准，重新求和为 132 套 / 1718 块。
+
+### 5.1 逐簇抽检记录
+
+| 簇 | 抽检套件（当前块数） | 结论 |
+|---|---|---|
+| 1. CPython 私有/内部 API 与字节码内省 | `test_marshal`(33)、`test_dis`(83)、`test_traceback`(98)、`test_monitoring`(79)、`test_opcache`(51)、`test_peepholer`(219)、`test_code`(150)、`test_concurrent_futures`(9)、`test_positional_only_arg`(1) | **1 处降级 + 2 处改归因**：`test_marshal` 33 块全是普通 marshal 缺口（slice/引用环/set 变更/类型严格性/reader/intern），降级；“positional_only” 的折叠已实现，残项是 `dis` 的内联缓存视图；“concurrent_futures” 9 个导入错误确认来自 sub-interpreter，核实为结构不可做。其余 `_testcapi`/`_testinternalcapi` 探针与 `TracebackType` 探针核实为硬墙。 |
+| 2. 单套件残余 | `test_exceptions`(2)、`test_dataclasses`(9)、`test_re`(16)、`test_functools`(4)、`test_generators`(6)、`test_genexps`(1)、`test_pep646_syntax`(1)、`test_email`(1)、`test_apple`(1) | 核实：`TestSlots` 弱引用、`java.util.regex` 栈、doctest 的元组身份/星号下标、历史时区缩写、UTF-16 代理对均是已具名偏差或硬墙；D1 后 `test_exceptions` 4→2。 |
+| 3. 引用计数/弱引用/确定性终结 | `test_finalization`(1)、`test_gc`(37)、`test_threading`(26)、`test_trace`(9)、`test_enumerate`(8)、`test_memoryview`(20)、`test_weakref`(37) | 核实：D1 的 `FinalizeTrigger` 把 `test_finalization` 13→1、`test_gc` 40→37；余项是 `gc.get_objects`/`gc.get_referrers`、`gc.collect()` 计数、弱引用时序与 `getrefcount`，结构不可做。 |
+| 4. async/await | `test_asyncio`(87)、`test_coroutines`(18)、`test_asyncgen`(5)、`test_builtin`(2) | **台账修正**：`test_asyncio` 复跑 106→87（汇总完整，但进程在 `test_subprocess` 的 SIGHUP 子进程上不退出）；`test_builtin` 4→2，`test_compile` 的两个 `optimize` subtest 已在切片 108 转 ok。余项是 future 回调次数、subprocess 信号与 finalizer 时序。 |
+| 5. pickle 协议 | `test_ordered_dict`(23)、`test_pickle`(28)、`test_memoryio`(7)、`test_iter`(3)、`test_collections`(1)、`test_picklebuffer`(1) | 核实为主：`ordered_dict` 的 23 块依赖把 `OrderedDict` 做成 dict 子类（结构不可做）；`pickle` 的 reducer 环/weakref 与 `memoryio` 的 copy-on-write 引用计数是硬墙；`iter` 4→3、`memoryio` 6→7 为复跑修正。 |
+| 6. I/O 与 buffer | `test_fileio`(0)、`test_io`(39)、`test_buffer`(8)、`test_struct`(5)、`test_mmap`(2) | **1 处降级并已修**：`test_fileio` 的 5 块（`_blksize`、`_finalizing` 类型、子类 repr、构造失败未放弃 fd）全是普通缺口，切片 107 清零整套转 OK；`test_io` 53→39，余项是析构/GC、`BytesIO` 活导出 resize 与增量 codec，核实为硬墙/具名偏差。 |
+| 7. socket/TLS | `test_httpservers`(0)、`test_socket`(19)、`test_ssl`(46)、`test_socketserver`(2) | **1 处降级并已修**：`test_httpservers` 唯一一块是 `os.geteuid` 缺失，切片 108 补上 POSIX 身份五元组后转 OK；`socketserver` 的 AF_UNIX 数据报与 `ssl` 的会话/SNI/逐消息 hook 核实为结构不可做/具名偏差；`test_ssl` 复跑 41→46 为台账修正。 |
+| 8. `sys`/`platform` 与构建元数据 | `test_platform`(1)、`test_site`(6)、`test_sys`(17)、`test_str`(8)、`test_array`(14)、`test_descr`(6)、`test_sysconfig`(6) | 核实：`os.fork`、C 布局 `sizeof`、JVM 栈/递归计数、安装布局是硬墙；`site` 的 6 块是 launcher 的 `._pth`/`PYTHONNOUSERSITE`/惰性内建注册，属普通缺口但未在本轮投入（见 5.3）。 |
+
+### 5.2 结构不可做（硬墙，不再投入）
+
+- `_testcapi`/`_testinternalcapi` 与字节码内省：`test_code` 150、`test_dis` 83、
+  `test_monitoring` 79、`test_opcache` 51、`test_peepholer` 219、`test_compiler_*` 8、
+  `test__opcode` 2、`test_capi` 1；`test_positional_only_arg` 的残项是 `dis` 按参考
+  内联缓存槽解析而无缓存单元的本前端字节码。
+- 引用计数/弱引用/GC 时序：`test_gc` 37、`test_weakref` 37、`test_memoryview` 20、
+  `test_threading` 26、`test_thread` 3、`test_trace` 9、`test_enumerate` 8、
+  `test_optparse` 1、`test_finalization` 1。
+- 确定性析构/关机时机：`test_io` 39、`test_buffer` 8、`test_memoryio` 7、
+  `test_picklebuffer` 1、`test_pickle` 28 中的环/weakref 项、`test_generators` 6、
+  `test_asyncgen` 5、`test_asyncio` 87 中的回调次数项。
+- fork/子进程与信号：`test_platform` 1（`os.fork`）、`test_cmd_line` 17、
+  `test_cmd_line_script` 2、`test_cprofile` 2、`test_socketserver` 2（AF_UNIX 数据报）。
+- C 布局/`sizeof` 与 dict 子类：`test_sys` 17 中的 3 块、`test_array` 14、`test_descr` 6、
+  `test_str` 8、`test_dataclasses` 9、`test_ordered_dict` 23。
+- launcher 路径/安装布局：`test_site` 6、`test_sysconfig` 6、`test_venv` 1。
+- 宿主引擎差异：`test_re` 16（`java.util.regex`）、`test_htmlparser` 1、
+  `test_http_cookies` 2、`test_email` 1、`test_apple` 1。
+
+### 5.3 已具名偏差（登记在 hard-walls-and-deviations.md，不改）
+
+- `test_marshal` 之外的 `_testinternalcapi` 指令序列/栈效应探针（§3.x）；
+- `test_apple` 的 UTF-16 代理对、`test_email` 的 `test_variable_tzname`、
+  `test_genexps` 的元组身份复用、`test_pep646_syntax` 的星号下标；
+- `test_traceback` 的 `_testcapi`/颜色/位置与 `types.TracebackType` 构造；
+- `test_ssl` 的会话恢复/SNI/逐消息 hook/TLS 版本与 options 常量；
+- `test_socket` 的 pid/fd 与 peer 连接细节；
+- `test_site` 的 `._pth` 与启动惰性导入（本运行时把内建模块在启动时登记进
+  `sys.modules`，`PYTHONNOUSERSITE` 也未进入 `sys.path` 计算）。
+
+### 5.4 仍有可能（普通实现缺口，已确认非硬墙）
+
+- `test_marshal` 33 块：`TYPE_SLICE ':'` 的 dump/load（5）、dump 期间 set 大小变化报
+  `RuntimeError: set changed size`（12，另需 PEP 688 `__buffer__` 触发 mutation）、
+  自引用容器/异常 `r` 引用的 `ValueError`（6）、以及 10 个类型严格性/reader/intern
+  单项。适合作为后续独立切片。
+- `test_builtin` 的 `exec(..., closure=...)` 手工 cell 元组未写回外层 cell（1）。
+- `test_site` 的 `PYTHONNOUSERSITE`、`._pth` 文件语义与启动惰性导入（6）。
+- `test_io` 的 `TextIOWrapper` 增量解码器/快照回放与 `BytesIO` 活导出 resize（部分）。
+- `test_socketserver` 之外的 `test_socket` 少量 fd/pid 行为（需逐条再核）。
+- `test_posix` 的 `test_osexlock`/`test_osshlock` 文件锁与 `TestPosixWeaklinking` 的
+  符号链接族（19 块，平台/`ctypes` 面，未在本轮逐条展开）。

@@ -3600,6 +3600,12 @@ public final class Compiler {
         if ("Tuple".equals(test.kind()) && !seq(test.field("elts")).isEmpty()) {
             warning(node, "assertion is always true, perhaps remove parentheses?");
         }
+        // The warning is owed whatever the level; the test itself is not. `codegen_assert` asks
+        // `OPTIMIZATION_LEVEL` before it emits the jump, so `compile(..., optimize=1)` drops the
+        // statement while `ast.parse(..., optimize=1)` still shows it.
+        if (optimize > 0) {
+            return;
+        }
         expression(test);
         CodeBuilder.Label end = builder.newLabel();
         // The failure belongs to the tested expression, not to the whole `assert` line: this is
@@ -6324,6 +6330,12 @@ public final class Compiler {
             case "USub" -> builder.emit(Opcodes.UNARY_NEGATIVE);
             case "Invert" -> builder.emit(Opcodes.UNARY_INVERT);
             case "Not" -> {
+                // `not (a is b)` leaves `IS_OP 0` on the stack. The reference's flow graph folds
+                // `IS_OP; UNARY_NOT` by flipping the operand's flag, so the `TO_BOOL`/`UNARY_NOT`
+                // pair is never emitted — a bytecode shape `test_positional_only_arg` reads.
+                if (builder.negateLastIsOp()) {
+                    return;
+                }
                 builder.emit(Opcodes.TO_BOOL);
                 builder.emit(Opcodes.UNARY_NOT);
             }

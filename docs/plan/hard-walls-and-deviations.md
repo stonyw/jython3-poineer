@@ -528,7 +528,8 @@ kinds 分别是 LOCAL 与 FREEVAR）；本运行时的 localsplus 按名字去�
 - **CPython 格式的 `co_linetable` 等 code 字段替换**：本运行时的 `co_code`／`co_linetable` 是原生
   格式（每 unit 16 字节），`code.replace(co_linetable=b'\\xf8')` 这类按 CPython 格式构造的替换无法
   接受。挡住 `test_dis`（第 228 行 `bug42562`）。
-- **`sys.getsizeof`**：硬墙第 3 条，挡住 `test_marshal`、`test_sys_settrace` 的余项。
+- **`sys.getsizeof`**：硬墙第 3 条，挡住 `test_sys_settrace` 的余项。（`test_marshal` 当前 33 块已在
+  M6-r 尾部复核中改归因为普通 marshal 实现缺口，见 [failure-clusters.md](failure-clusters.md) §5。）
 - **内建类型子类化（已收窄）**：`enumerate` 与 `functools.partial` 已可作基类（P1 第 5 项），
   `test_enumerate`、`test_functools` 因此可导入并分别跑到 105／325 例；`list`／`str` 等其余内建
   仍按 M3 切片 2 的具名偏差拒绝作基类，本项不做。

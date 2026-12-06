@@ -831,6 +831,30 @@ final class PosixModule {
                     Arguments.none("getpid", args, kwNames);
                     return PyInt.of(ProcessHandle.current().pid());
                 }));
+        // The JVM keeps no Unix credential of its own, but the JDK's `UnixSystem` reads the same
+        // passwd/group entries libc does. The four id rows answer through it, and a JVM without the
+        // exported class — or a platform without it — says the identity is unavailable rather than
+        // inventing a number.
+        module.set("getuid", unixIdentity("getuid", "getUid"));
+        module.set("geteuid", unixIdentity("geteuid", "getUid"));
+        module.set("getgid", unixIdentity("getgid", "getGid"));
+        module.set("getegid", unixIdentity("getegid", "getGid"));
+        module.set("getgroups", function(
+                "getgroups",
+                "getgroups($module, /)\n--\n\nReturn list of group ids that process belongs to.",
+                (args, kwNames) -> {
+                    Arguments.none("getgroups", args, kwNames);
+                    Object identity = unixSystem();
+                    long[] groups = identity == null ? null : unixGroups(identity);
+                    if (groups == null) {
+                        throw Slots.notImplemented(
+                                "getgroups: the JVM does not expose the process's Unix groups");                    }
+                    PyObject[] items = new PyObject[groups.length];
+                    for (int i = 0; i < groups.length; i++) {
+                        items[i] = PyInt.of(groups[i]);
+                    }
+                    return PyList.of(items);
+                }));
         module.set("terminal_size", PyType.TERMINAL_SIZE);
         module.set("uname_result", PyType.UNAME_RESULT);
         module.set("uname", function(
@@ -1419,6 +1443,59 @@ final class PosixModule {
     private static PyNativeFunction function(
             String name, String doc, PyNativeFunction.Body body) {
         return new PyNativeFunction(name, body).documented(doc);
+    }
+
+    /**
+     * One of the four Unix credential rows, answered by the JDK's {@code UnixSystem}.
+     *
+     * <p>The JVM exposes no uid/gid of its own, but {@code com.sun.security.auth.module.UnixSystem}
+     * reads the same passwd/group entries libc does. The class is optional (it belongs to the
+     * {@code jdk.security.auth} module), so it is reached reflectively: a runtime without it reports
+     * that the identity is unavailable rather than guessing a number.
+     */
+    private static PyNativeFunction unixIdentity(String name, String getter) {
+        return function(
+                name,
+                name + "($module, /)\n--\n\nReturn the process's Unix id.",
+                (args, kwNames) -> {
+                    Arguments.none(name, args, kwNames);
+                    Object identity = unixSystem();
+                    if (identity != null) {
+                        try {
+                            Object value = identity.getClass().getMethod(getter).invoke(identity);
+                            if (value instanceof Number number) {
+                                return PyInt.of(number.longValue());
+                            }
+                        } catch (ReflectiveOperationException unavailable) {
+                            // Fall through to the explicit refusal below.
+                        }
+                    }
+                    throw Slots.notImplemented(
+                            name + ": the JVM does not expose the process's Unix identity");
+                });
+    }
+
+    /** A fresh {@code UnixSystem}, or null when the JDK does not carry the class. */
+    private static Object unixSystem() {
+        try {
+            Class<?> kind = Class.forName("com.sun.security.auth.module.UnixSystem");
+            return kind.getConstructor().newInstance();
+        } catch (ReflectiveOperationException | LinkageError | SecurityException unavailable) {
+            return null;
+        }
+    }
+
+    /** The supplementary groups {@code UnixSystem} reports, or null when the row is unavailable. */
+    private static long[] unixGroups(Object identity) {
+        try {
+            Object value = identity.getClass().getMethod("getGroups").invoke(identity);
+            if (value instanceof long[] groups) {
+                return groups;
+            }
+        } catch (ReflectiveOperationException unavailable) {
+            // Fall through to the caller's refusal.
+        }
+        return null;
     }
 
     private static PyNativeFunction unimplemented(String name) {
