@@ -9201,3 +9201,20 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     1774 → **1773**（F 1037 / E 735）。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 106（`test_exceptions` 最后两个非墙块，2026-12-06）
+  - 未匹配 `except` 的 `RERAISE 0` 改挂最后一个 `except` 子句的行：`compileExceptHandlers`
+    只把 generic cleanup 留在不可见行，no-match 三连（`SWAP 2`/`POP_EXCEPT`/`RERAISE 0`）
+    继承子句头行；传播帧的 `f_lineno` 不再是 None，`test_lineno_after_other_except` 通过。
+  - 解析器按参考的 `invalid_expression` 退化路径处理“裸字符串在 `+`/`-` 左侧 + 无括号
+    genexp 实参”：`ParserExpr` 记录单个未加括号的字符串常量（括号分组会移除），`sum()`
+    在解析右侧时置位，`callArguments` 据此在 `for` 令牌上报 `invalid syntax`；
+    `test_encodings` 的 cp437 caret 落到 `for`（3 个 `^`）。
+  - 第 3、4 项按指示只登记不投入：`test_ast.test_issue31592`（tokenizer 对非 ASCII
+    标识符调用 `unicodedata.normalize` 的 C 内部钩子）已在 hard-walls §3.18；
+    `test_pep646_syntax` 星号下标已在 §3.31 指向 native front-end slice 5b。
+  - 度量：`test_exceptions` 6 → **4 块**（F 5→3 / E 1），单套件残余簇 56 → **54 块**；
+    总失败块 1773 → **1771**（F 1035 / E 735）。
+  - 回归：`test_ast` 1F、`test_compile` 29F/2E、`test_dis` 83F、`test_traceback`
+    7F/88E、`test_grammar` OK 均与基线相同；`test_syntax` 仍是已登记的 1F doctest。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

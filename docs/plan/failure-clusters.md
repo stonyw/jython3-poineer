@@ -3,7 +3,7 @@
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
 > 执行级 370 套：OK 235 / FAILED 131 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 135 套 = 下面 27 个簇之和；失败块合计 1773（timeout/crash 无块，计 0）。**
+> **非 OK 135 套 = 下面 27 个簇之和；失败块合计 1771（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
@@ -11,7 +11,7 @@
 | 排名 | 簇 | 套件数 | 失败块 | F | E | 主要状态 |
 |---|---|---|---|---|---|---|
 | 1 | CPython 私有/内部 API 与字节码内省 | 14 | 731 | 324 | 407 | FAILED×14 |
-| 2 | 单套件残余（彼此无共同机制） | 14 | 56 | 42 | 14 | FAILED×14 |
+| 2 | 单套件残余（彼此无共同机制） | 14 | 54 | 40 | 14 | FAILED×14 |
 | 3 | 引用计数/弱引用/确定性终结 | 10 | 167 | 104 | 63 | FAILED×10 |
 | 4 | async/await 语义 | 4 | 133 | 81 | 52 | FAILED×4 |
 | 5 | pickle 协议与宿主对象序列化 | 6 | 66 | 61 | 5 | FAILED×6 |
@@ -37,7 +37,7 @@
 | 25 | XML 解析（pyexpat/minidom） | 1 | 15 | 13 | 2 | FAILED×1 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 1 | 1 | 0 | FAILED×1 |
-| | **合计** | **135** | **1773** | **1037** | **735** | |
+| | **合计** | **135** | **1771** | **1035** | **735** | |
 
 ## 2. 体量与选取
 
@@ -280,7 +280,7 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
 `_testinternalcapi` 的代码对象/字节码探针缺席或被有意留空：`new_instruction_sequence`、`verify_stateless_code`、`get_code_var_counts`、`get_co_localskinds`、`SPECIALIZATION_COOLDOWN`，以及 `_testcapi`、`dis`、`opcache`、`monitoring` 依赖的 CPython C 层布局。Jython 没有对应的 C 结构，这是已声明的硬墙，本切片不动。
 
 - `test.test__opcode` — FAILED，ran=7，F/E/S=0/2/0，块=2；主签名：`NotImplementedError: stack_effect is not available in this runtime: it needs the interpreter's per-opcode p...`
-- `test.test_ast` — FAILED，ran=217，F/E/S=1/0/4，块=1；主签名：`AssertionError: TypeError not raised by parse`
+- `test.test_ast` — FAILED，ran=217，F/E/S=1/0/4，块=1；主签名：`AssertionError: TypeError not raised by parse`（`test_issue31592` 已在 hard-walls §3.18 登记：参考 tokenizer 对非 ASCII 标识符调用 `unicodedata.normalize` 并校验返回类型，本实现不经过该钩子；不投入）
 - `test.test_capi` — FAILED，ran=134，F/E/S=0/1/133，块=1；主签名：`ModuleNotFoundError: No module named '_testcapi'`
 - `test.test_code` — FAILED，ran=37，F/E/S=8/142/5，块=150；主签名：`AttributeError: module '_testinternalcapi' has no attribute 'verify_stateless_code'`（切片 85 后 9F→8F）
 - `test.test_compiler_assemble` — FAILED，ran=3，F/E/S=0/3/0，块=3；主签名：`AttributeError: module '_testinternalcapi' has no attribute 'new_instruction_sequence'`
@@ -294,7 +294,7 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
 - `test.test_positional_only_arg` — FAILED，ran=28，F/E/S=1/0/0，块=1；主签名：`AssertionError: ('IS_OP', 1) not found in [('RESUME', 0), ('LOAD_FAST', 'format'), ('LOAD_SMALL_INT', 2), (...`
 - `test.test_traceback` — FAILED，ran=377，F/E/S=7/88/134，块=95；主签名：`ModuleNotFoundError: No module named '_testcapi'`（复测时 92→88 个 error 转 ok；余下主体是 `_testcapi` 缺失与 traceback 位置硬墙）
 
-### 单套件残余（彼此无共同机制）（14 套 / 56 块）
+### 单套件残余（彼此无共同机制）（14 套 / 54 块）
 
 每套一件的小故障，彼此没有共同机制；逐套原因见下面的签名。切片 98 清掉了本簇两套：
 `test_mailbox` 的 4 块来自 `r+`/`rb+` 在文件不存在时被 `RandomAccessFile("rw")` 创建，
@@ -306,14 +306,14 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
 - `test.test_call` — FAILED，ran=189，F/E/S=2/1/131，块=3；主签名：`TypeError: print() got an unexpected keyword argument 'foo'`（切片 83 前为 18 块：unexpected keyword 的近似名建议、`deque.index()` 的限定名、`product`/`min` 的 keyword 计数、模块不可调用的建议均已转 ok；余 2 块是 `str` 子类作关键字名时 `__eq__` 与内容匹配的分歧，属第 3.27 节具名偏差；1 error 是 `_testinternalcapi.get_stack_pointer` 的 JVM 栈硬墙）
 - `test.test_dataclasses` — FAILED，ran=280，F/E/S=9/0/1，块=9；主签名：`AssertionError: 0 != 1`（切片 83 前为 13 块：`TestDescriptors` 的 3 块与 `test_is_dataclass_genericalias` 的 1 块已转 ok —— 描述符检测改为按类型 MRO 中名字是否存在而非必须是 Python 函数，`Mock` 一类的可调用对象也能当 `__get__`/`__set__`；`GenericAlias` 子类实例补上 `__dict__`，dataclass 写字段不再失败。余下 9 块是 `TestSlots` 的弱引用/GC 面，属第 2 节硬墙）
 - `test.test_email` — FAILED，ran=1809，F/E/S=1/0/1，块=1；主签名：`AssertionError: 'EET' != 'MSK'`（切片 79 前为 28 块；`BaseThing(str)` 与 `Thing(BaseThing)` 这类二级不可变内建子类现在按 MRO 而非直接父类选择布局，24 个 `TestContentManager.set_content` error 转 ok。切片 88 后 `test_invalid_character_in_charset` 转 ok；余 1 块是 `test_variable_tzname` 的历史时区缩写，见 hard-walls §3.29）
-- `test.test_exceptions` — FAILED，ran=113，F/E/S=5/1/13，块=6；主签名：`AttributeError: 'NoneType' object has no attribute 'err_msg'`（切片 82 前为 29 块；`assert` 失败指令的位置改用测试表达式而非整条语句，traceback 因此能画出 `^^^^` 下划线，`AssertionErrorTests` 的 13 个 subtest 转 ok。切片 99 把 16 块降到 6 块：`except*:` 空类型、bare `except:` 非最后、bare `*` 无命名参数、`{key=value}`、mapping pattern `**rest` 非末尾的语法错误位置；编译期 `SyntaxError` 从文件回读源码行；`Non-UTF-8 … in file`；f-string 字段跨行 comma hint 与未闭合 `{` 的选择；未闭合调用括号里的首个无括号 genexp。余 4 块是确定性终结/GC 硬墙——`test_unraisable`、`testExceptionCleanupState`、`test_3114`、`test_recursion_normalizing_exception`；2 块非硬墙留后：`test_lineno_after_other_except` 的未匹配 `except` 传播帧 `f_lineno`，`test_encodings` 的 cp437 caret 落点）
+- `test.test_exceptions` — FAILED，ran=113，F/E/S=3/1/13，块=4；主签名：`AttributeError: 'NoneType' object has no attribute 'err_msg'`（切片 82 前为 29 块；`assert` 失败指令的位置改用测试表达式而非整条语句，traceback 因此能画出 `^^^^` 下划线，`AssertionErrorTests` 的 13 个 subtest 转 ok。切片 99 把 16 块降到 6 块：`except*:` 空类型、bare `except:` 非最后、bare `*` 无命名参数、`{key=value}`、mapping pattern `**rest` 非末尾的语法错误位置；编译期 `SyntaxError` 从文件回读源码行；`Non-UTF-8 … in file`；f-string 字段跨行 comma hint 与未闭合 `{` 的选择；未闭合调用括号里的首个无括号 genexp。切片 106 收掉余下 2 块非墙：未匹配 `except` 的 `RERAISE 0` 改挂最后一个子句的行（传播帧 `f_lineno` 不再是 None），裸字符串在 `+`/`-` 左侧时未加括号 genexp 参数改按参考的 `invalid_expression` 退化路径在 `for` 上报 `invalid syntax`（cp437 caret 落点对上）。余 4 块是确定性终结/GC 硬墙——`test_unraisable`、`testExceptionCleanupState`、`test_3114`、`test_recursion_normalizing_exception`）
 - `test.test_functools` — FAILED，ran=325，F/E/S=4/0/5，块=4；主签名：`AssertionError: <weakref at ...; to 'function' at ...> is not None`（切片 97 后 12→4 块：`reduce(initial=)`、`cmp_to_key` 的 `__text_signature__`／`K.__hash__=None`、lru 的哈希次数、singledispatch 的包装命名、`total_ordering` 作用于元类均已转 ok；余 4 块为 lru weakref、`singledispatchmethod` 引用环与 `test_lazy_import`，见 hard-walls §3.32）
 - `test.test_generators` — FAILED，ran=59，F/E/S=4/2/1，块=6；主签名：`UnboundLocalError: cannot access local variable 'frame' where it is not associated with a value`（切片 100 复跑仍 6 块：`test_frame_resurrect`/`test_refcycle`/`test_generator_resurrect`/`test_close_clears_frame` 与两个 doctest 全部依赖 `__del__`/弱引用/`getrefcount` 的即时终结，见 hard-walls §3.35）
 - `test.test_genexps` — FAILED，ran=1，F/E/S=1/0/0，块=1；主签名：`Doctest: test.test_genexps.__test__.doctests`（元组身份复用与提示原文，见 hard-walls §3.31）
 - `test.test_htmlparser` — FAILED，ran=68，F/E/S=0/1/0，块=1；主签名：`RecursionError: maximum recursion depth exceeded`（`java.util.regex` 的栈随重复组次数线性增长，见 hard-walls §3.30）
 - `test.test_http_cookies` — FAILED，ran=33，F/E/S=0/2/0，块=2；主签名：`RecursionError: maximum recursion depth exceeded`（同上，见 hard-walls §3.30）
 - `test.test_logging` — FAILED，ran=277，F/E/S=2/2/10，块=4；主签名：`ModuleNotFoundError: No module named '_multiprocessing'`（四项均为硬墙，见 hard-walls §3.33：`_multiprocessing`/unix 数据报/解释器关闭时 `__del__` 的两次日志）
-- `test.test_pep646_syntax` — FAILED，ran=1，F/E/S=1/0/0，块=1；主签名：`Doctest: test.test_pep646_syntax.__test__.doctests`（星号下标待 native front-end slice 5b）
+- `test.test_pep646_syntax` — FAILED，ran=1，F/E/S=1/0/0，块=1；主签名：`Doctest: test.test_pep646_syntax.__test__.doctests`（星号下标待 native front-end slice 5b，已在 hard-walls §3.31 具名；本切片不投入）
 - `test.test_random` — FAILED，ran=116，F/E/S=0/1/3，块=1；主签名：`MemoryError`（切片 100 前为 6 块：`getrandbits(1<<1000)`/`randbytes(1<<1000)` 的 `OverflowError`、失败 setstate 保留旧状态、`_random.Random` 不可 pickle、有自定义 `__init__` 的子类接受关键字，均已转 ok；余 1 块是 `test_getrandbits_2G_bits`，JVM `BigInteger` 的最大幅值正好是 2^31 位，构造 256 MiB 值时报 `BigInteger would overflow supported range`，见 hard-walls §3.35）
 - `test.test_re` — FAILED，ran=166，F/E/S=12/4/4，块=16；主签名：`re_tests test suite`（切片 101 把 33 块降到 16 块：`Pattern` 弱引用/`__eq__`/`__hash__`/repr flags 与 200 字符截断、`Match.regs` 的分组元组与 `__index__` 取组、`Pattern.match/findall/finditer/split/sub/subn/scanner` 的关键字参数、`_sre.SRE_Scanner` 游标、`_sre.template` 的模板校验、`sub` 的 str/bytes replacement 一致性与 bytearray 模板。余 16 块都是 Java `java.util.regex` 引擎与参考 sre 指令解释器的差异、`_sre` 内部对象与 buffer 持有期，见 hard-walls §3.36）
 

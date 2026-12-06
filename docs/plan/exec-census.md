@@ -58,7 +58,8 @@
 > （33→16 块）；切片 102 后 `test_inspect` 复跑（32→26 块），切片 103 后
 > `test_inspect` 复跑（26→13 块）、`test_collections` 复跑（2→1 块）；切片 104 后
 > `test_time` 与 `test_xml_dom_minicompat` 转 OK（各 2、1 块清零）、`test_select` 复跑
-> （2→1 块）；切片 105 后 `test_frame` 复跑（4→3 块），表内为复跑值。
+> （2→1 块）；切片 105 后 `test_frame` 复跑（4→3 块）、切片 106 后 `test_exceptions`
+> 复跑（6→4 块），表内为复跑值。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 234 / FAILED 132 / timeout 1 / crash 3 / no-summary 0。**
@@ -179,7 +180,7 @@
 | 106 | `test.test_exception_group` | OK | 53 | 0 | 0 | 2 | 1.9 |
 | 107 | `test.test_exception_hierarchy` | OK | 16 | 0 | 0 | 1 | 1.7 |
 | 108 | `test.test_exception_variations` | OK | 30 | 0 | 0 | 0 | 1.8 |
-| 109 | `test.test_exceptions` | FAILED | 113 | 5 | 1 | 13 | 20.0 |
+| 109 | `test.test_exceptions` | FAILED | 113 | 3 | 1 | 13 | 20.0 |
 | 110 | `test.test_extcall` | OK | 1 | 0 | 0 | 0 | 2.3 |
 | 111 | `test.test_file` | FAILED | 36 | 0 | 1 | 2 | 2.4 |
 | 112 | `test.test_file_eintr` | FAILED | 18 | 0 | 18 | 0 | 19.7 |

@@ -2,7 +2,10 @@ package org.python.front.native314;
 
 import java.math.BigInteger;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Set;
 import org.python.core.PyRuntime;
 
 /**
@@ -39,6 +42,20 @@ abstract class ParserExpr extends Peg {
     private static final int R_STRINGS = 121;
     private static final int R_PATTERN = 122;
     private static final int R_CLOSED_PATTERN = 123;
+
+    /**
+     * Lone unparenthesized string constants, by identity.
+     *
+     * <p>3.14's grammar tries its {@code invalid_expression} alternative when such a string begins
+     * an expression, and that attempt turns a non-parenthesized genexp argument on the right of
+     * {@code +}/{@code -} into a plain {@code invalid syntax} at the {@code for} token instead of
+     * {@code Generator expression must be parenthesized}. Parenthesizing the string removes it here,
+     * which is why {@code ("s") + f(4, x for x in L)} keeps the specific message.
+     */
+    private final Set<Ast> bareStrings = Collections.newSetFromMap(new IdentityHashMap<>());
+
+    /** Whether the right operand of a {@code +}/{@code -} with a bare string on the left is being parsed. */
+    private boolean stringSumRight;
 
     protected ParserExpr(String source, List<Token> tokens) {
         super(source, tokens);
@@ -470,7 +487,14 @@ abstract class ParserExpr extends Peg {
                     return left;
                 }
                 advance();
-                Ast right = term();
+                boolean held = stringSumRight;
+                stringSumRight = left.kind().equals("Constant") && bareStrings.contains(left);
+                Ast right;
+                try {
+                    right = term();
+                } finally {
+                    stringSumRight = held;
+                }
                 left = at(Ast.node("BinOp", "left", left, "op", Ast.node(op), "right", right), start);
             }
         });
@@ -689,6 +713,7 @@ abstract class ParserExpr extends Peg {
                             tokenAt(valueStart));
                 }
                 if (isName("for")) {
+                    int forToken = pos;
                     List<Object> generators = forIfClauses();
                     int afterFor = mark();
                     if (isOp(",")) {
@@ -701,6 +726,11 @@ abstract class ParserExpr extends Peg {
                         throw Fail.INSTANCE;
                     }
                     reset(afterFor);
+                    if (stringSumRight) {
+                        // The reference's invalid_expression attempt gets here without its genexp
+                        // rule, so the farthest failure is the bare `for` token.
+                        throw error("SyntaxError", "invalid syntax", tokenAt(forToken));
+                    }
                     throw errorSpan("SyntaxError", "Generator expression must be parenthesized",
                             tokenAt(valueStart), toks[pos - 1]);
                 }
@@ -861,6 +891,8 @@ abstract class ParserExpr extends Peg {
             return at(Ast.node("GeneratorExp", "elt", first, "generators", generators), start);
         }
         expectOp(")");
+        // A parenthesis around the literal is a different expression to the reference's grammar.
+        bareStrings.remove(first);
         return first;
     }
 
@@ -1137,7 +1169,13 @@ abstract class ParserExpr extends Peg {
                 throw error("SyntaxError",
                         "invalid syntax. Is this intended to be part of the string?", tok());
             }
-            return concatenate(parts, start);
+            Ast result = concatenate(parts, start);
+            if (parts.size() == 1 && parts.get(0).kind().equals("Constant")) {
+                // One plain (or bytes) literal, not a concatenation or an f-string: this is the
+                // shape the reference's invalid_expression alternative reacts to.
+                bareStrings.add(result);
+            }
+            return result;
         });
     }
 

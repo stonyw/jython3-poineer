@@ -2470,17 +2470,19 @@ public final class Compiler {
         // The no-match re-raise is outside the guard: it runs with only the exception left on the
         // stack, which the guard's stack level does not describe, and must reach an enclosing handler.
         builder.endHandler(genericGuard);
-        // Neither the no-match re-raise nor the cleanup that can only run while matching is a line
-        // of its own: the reference keeps them in the clause's last line run, and giving them a new
-        // one would both invent a line event and split the run a jump may land on.
+        // The no-match `RERAISE 0` carries the last clause's own line, as the reference's does: a
+        // traceback frame that leaves through it reports the `except` line, not `None`.
+        builder.at(ast(handlers.get(handlers.size() - 1)));
+        builder.emit(Opcodes.SWAP, 2);
+        builder.emit(Opcodes.POP_EXCEPT);
+        builder.emit(Opcodes.RERAISE, 0);
+
+        // The cleanup that can only run while matching stays invisible: the reference keeps it in
+        // the clause's last line run, and a new line would invent a line event.
         boolean was = builder.unlocated();
         builder.unlocated(true);
         builder.atLine(-1);
         try {
-            builder.emit(Opcodes.SWAP, 2);
-            builder.emit(Opcodes.POP_EXCEPT);
-            builder.emit(Opcodes.RERAISE, 0);
-
             builder.mark(genericCleanup);
             builder.emit(Opcodes.COPY, 3);
             builder.emit(Opcodes.POP_EXCEPT);
