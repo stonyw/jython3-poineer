@@ -97,6 +97,13 @@ J2 也已完成。转换表在 `PyObject` 规范类型上把接口候选放宽�
 `InvocationHandler.invokeDefault` 走 Java 自己的实现。对应测试：
 `aPythonNamespaceImplementsAMultiMethodInterface`。
 
+J4 也已完成。`embedding` 新增 `org.python.jsr223.PythonScriptEngineFactory`／
+`PythonScriptEngine`，通过 `META-INF/services/javax.script.ScriptEngineFactory` 被
+`ScriptEngineManager` 发现；每个引擎持有自己的 `PythonInterpreter`，`eval` 前把引擎作用域
+bindings 拷入命名空间、执行后把普通名字拷回，表达式走 `eval`、只能按语句解析的源走 `exec`
+并返回 `null`；Python 异常转换为受检的 `ScriptException`。对应测试：
+`PythonScriptEngineTest`。
+
 ### 6.2 与现有实现的关系
 
 - J1 的 Map 映射协议与 List 切片都在 `PyJavaObject` 的容器协议里落地，不改变

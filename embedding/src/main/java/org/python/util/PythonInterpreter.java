@@ -149,6 +149,11 @@ public class PythonInterpreter {
 
     // --- names ---------------------------------------------------------------------------
 
+    /** The module this interpreter reads and writes, which is the dictionary its scripts see. */
+    public PyModule namespace() {
+        return namespace;
+    }
+
     /** Bind a Java value under a Python name, converting it the way the boundary converts everything. */
     public void set(String name, Object value) {
         namespace.set(name, JavaConvert.toPython(value));

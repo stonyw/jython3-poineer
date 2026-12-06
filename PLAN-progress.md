@@ -9255,4 +9255,19 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     SAM lambda 用例未回归。
   - 门禁：`HOME=/tmp/jy3-home ./gradlew :runtime:test :front-native314:test :embedding:test`
     全绿（8m02s）。
+- M7 J4 完成（2026-12-06）
+  - `embedding` 新增 `org.python.jsr223.PythonScriptEngineFactory` 与
+    `PythonScriptEngine`（`extends AbstractScriptEngine`），并在
+    `embedding/src/main/resources/META-INF/services/javax.script.ScriptEngineFactory` 注册，
+    `ScriptEngineManager` 可按 `jython3`／`python`／`jython` 发现。
+  - 引擎行为：每个实例持有独立 `PythonInterpreter`；`eval` 先把 ENGINE_SCOPE bindings 拷入
+    命名空间，表达式优先按 `eval` 解析，遇到语法错误再按语句 `exec` 并返回 `null`；执行成功后
+    把非双下划线名字拷回 bindings。Python 异常转成受检 `ScriptException`（消息带异常类型）。
+    工厂元数据：扩展名 `py`，MIME 与 Jython 2.7 对齐，`getOutputStatement` 使用 Python 3 的
+    `print(...)` 拼写；`THREADING` 参数返回 `null`（不宣称线程安全）。
+  - `PythonInterpreter` 增加 `namespace()` 只读访问器，供引擎读取脚本创建的全局名。
+  - 测试：新增 `PythonScriptEngineTest` 5 个用例（服务发现与求值、工厂元数据、bindings 双向、
+    显式 bindings、异常映射）；该模块测试全绿。
+  - 门禁：`HOME=/tmp/jy3-home ./gradlew :runtime:test :front-native314:test :embedding:test`
+    全绿（8m09s）。
 
