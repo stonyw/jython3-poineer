@@ -54,7 +54,8 @@
 > `test_fileio`，表内为复跑值；切片 99 后 `test_exceptions` 复跑（16→6 块）并复跑
 > `test_fstring`／`test_unparse`／`test_ast`／`test_compile`／`test_syntax`／
 > `test_grammar`，表内为复跑值；切片 100 后 `test_random` 复跑（6→1 块）并复跑
-> `test_generators`／`test_asyncgen`，表内为复跑值。
+> `test_generators`／`test_asyncgen`，表内为复跑值；切片 101 后 `test_re` 复跑
+> （33→16 块），表内为复跑值。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 234 / FAILED 132 / timeout 1 / crash 3 / no-summary 0。**
@@ -310,7 +311,7 @@
 | 241 | `test.test_raise` | FAILED | 37 | 1 | 2 | 0 | 1.7 |
 | 242 | `test.test_random` | FAILED | 116 | 0 | 1 | 3 | 2.5 |
 | 243 | `test.test_range` | OK | 29 | 0 | 0 | 0 | 2.9 |
-| 244 | `test.test_re` | FAILED | 166 | 21 | 12 | 4 | 5.1 |
+| 244 | `test.test_re` | FAILED | 166 | 12 | 4 | 4 | 2.7 |
 | 245 | `test.test_repl` | FAILED | 18 | 13 | 1 | 1 | 26.8 |
 | 246 | `test.test_reprlib` | OK | 33 | 0 | 0 | 2 | 2.1 |
 | 247 | `test.test_resource` | OK | 13 | 0 | 0 | 3 | 2.6 |

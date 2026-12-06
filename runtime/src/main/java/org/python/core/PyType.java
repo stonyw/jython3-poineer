@@ -1840,11 +1840,15 @@ public class PyType extends PyObject {
      * class, so the name has to exist before {@code import re} finishes.
      */
     public static final PyType SRE_PATTERN =
-            builtin("Pattern").filedUnder("re.Pattern");
+            builtin("Pattern").filedUnder("re.Pattern").withoutNew();
 
     /** {@code re.Match}: one successful match, taken from {@code Pattern.match} of the empty pattern. */
     public static final PyType SRE_MATCH =
-            builtin("Match").filedUnder("re.Match");
+            builtin("Match").filedUnder("re.Match").withoutNew();
+
+    /** {@code _sre.SRE_Scanner}: the cursor {@code Pattern.scanner} hands out. */
+    public static final PyType SRE_SCANNER =
+            builtin("SRE_Scanner").filedUnder("_sre.SRE_Scanner").withoutNew();
 
     /** {@code functools._lru_cache_wrapper}: what {@code lru_cache} wraps a function in. */
     public static final PyType LRU_CACHE_WRAPPER =

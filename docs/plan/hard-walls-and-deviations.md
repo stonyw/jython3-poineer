@@ -900,3 +900,31 @@ M6-j 把 M2 的三条残差按「先补能直接观察到的面」收口，每�
   `test_random` 的 `MersenneTwister_TestBasicOps.test_getrandbits_2G_bits`
   （合计 12 块）。
 
+### 3.36 M6-r 切片 101：`re` 的引擎差异、`_sre` 内部对象与 buffer 持有期（2026-12-06）
+
+- **参考怎么做**：参考的 `_sre` 是一个指令解释器，逐条执行
+  `INIT`/`LITERAL`/`MARK`/`REPEAT`/`ASSERT` 等 32 位码；因此零宽断言里的捕获组
+  （`^([ab]*?)(?=(b)?)c`）、长度不定的 lookbehind 反向引用（`(?<=\1)`）、
+  `REPEAT_ONE`/`MIN_REPEAT_ONE` 对回溯边界的选择、`zerowidth` 与若干 mark 语义都由
+  这些指令精确定义；`re.Scanner` 把 `_parser.SubPattern` 直接交给 `_sre.compile`
+  （`pattern` 参数为 `None`，只靠 `code` 执行）；`test_dealloc`/
+  `test_repeat_minmax_overflow_maxrepeat` 直接构造 `_sre.compile(..., code, ...)`
+  或探 `MAXREPEAT` 的边界；`finditer` 在迭代器存活期间持有源 buffer 的导出，
+  `bytearray` 因此不能在此时 resize。
+- **我方为什么做不到**：`PySrePattern` 把源码直接交给 `java.util.regex`，没有
+  `code` 指令数组可执行：零宽断言内是否保留捕获组、长度不定的 lookbehind、
+  `REPEAT_ONE` 的贪婪/回溯选择都是 Java 引擎自己的规则，与参考逐条指令的答案不同；
+  长串上的 `(a|b)*?c` 会让 Java 递归回溯到栈溢出（被转成 `RecursionError`），
+  而参考的迭代式指令循环不会。`_sre.compile` 因此只接受文本 pattern；`Scanner` 的
+  `SubPattern`（`pattern=None`）没有可交回 `java.util.regex` 的源码，无法编译。
+  `code` 数组与 `MAXREPEAT` 是参考解释器的内部表示，同样无从照搬。
+  `finditer` 立即把源转成 `String`，不留 buffer 导出，`bytearray` 的
+  `BufferError` 也就不会出现（回收后解除导出的后半个用例同样依赖确定性回收）。
+- **影响哪些用例**：`test_re` 的 `ExternalTests.test_re_tests`（3 个零宽断言
+  捕获组）、`ReTests.test_bug_418626`、`ReTests.test_lookbehind`、
+  `ReTests.test_REPEAT_ONE_mark_bug`、`ReTests.test_MIN_REPEAT_ONE_mark_bug`、
+  `ReTests.test_bug_29444`、`ReTests.test_bug_34294`、`ReTests.test_bug_527371`、
+  `ReTests.test_bug_725149`、`ReTests.test_zerowidth`、
+  `ImplementationTest.test_dealloc`、`ImplementationTest.test_repeat_minmax_overflow_maxrepeat`、
+  `ReTests.test_scanner`、`ReTests.test_keep_buffer`（合计 16 块）。
+

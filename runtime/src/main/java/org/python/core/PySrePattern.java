@@ -24,12 +24,14 @@ final class PySrePattern extends PyObject {
     /** The flags {@code repr} names, in the order the reference writes them. */
     private static final int[] REPR_FLAGS = {
         SreRegex.IGNORECASE, SreRegex.LOCALE, SreRegex.MULTILINE,
-        SreRegex.DOTALL, SreRegex.DEBUG, SreRegex.ASCII
+        SreRegex.DOTALL, SreRegex.UNICODE, SreRegex.VERBOSE,
+        SreRegex.DEBUG, SreRegex.ASCII
     };
 
     private static final String[] REPR_NAMES = {
         "re.IGNORECASE", "re.LOCALE", "re.MULTILINE",
-        "re.DOTALL", "re.DEBUG", "re.ASCII"
+        "re.DOTALL", "re.UNICODE", "re.VERBOSE",
+        "re.DEBUG", "re.ASCII"
     };
 
     private static final Members METHODS = Members.of(PyType.SRE_PATTERN)
@@ -57,6 +59,8 @@ final class PySrePattern extends PyObject {
                     (self, args, kwNames) -> ((PySrePattern) self).sub(args, kwNames, true))
             .add("split", "split(string, maxsplit=0) -> list",
                     (self, args, kwNames) -> ((PySrePattern) self).split(args, kwNames))
+            .add("scanner", "scanner(string[, pos[, endpos]]) -> scanner",
+                    (self, args, kwNames) -> ((PySrePattern) self).scanner(args, kwNames))
             .addNoArgument("__copy__", self -> self)
             .addOne("__deepcopy__", (self, memo) -> self)
             .addClassNamed("__class_getitem__", PyGenericAlias::classGetItem);
@@ -204,15 +208,39 @@ final class PySrePattern extends PyObject {
                 : PyStr.of(value);
     }
 
+    /**
+     * Positional and keyword arguments bound to a clinic parameter list, where a required argument
+     * may arrive by name — {@code match(string='a', pos=1)} is legal — which
+     * {@link Arguments#parameters} cannot express because it counts positionals only.
+     */
+    private static PyObject[] callSlots(String name, PyObject[] args, String[] kwNames,
+            String[] names, PyObject[] defaults, int required) {
+        if (args.length > names.length) {
+            throw Slots.typeError(
+                    "%s() takes at most %d argument%s (%d given)",
+                    name, names.length, names.length == 1 ? "" : "s", args.length);
+        }
+        PyObject[] values = Arguments.fill(name, args, kwNames, names, defaults);
+        for (int i = 0; i < required; i++) {
+            if (values[i] == null) {
+                throw Slots.typeError(
+                        "%s() missing required argument '%s' (pos %d)", name, names[i], i + 1);
+            }
+        }
+        return values;
+    }
+
     /** The three anchored forms: {@code 0} is {@code match}, {@code 1} {@code fullmatch}, {@code 2} {@code search}. */
-    private PyObject match(PyObject[] args, String[] kwNames, int kind) {
+    PyObject match(PyObject[] args, String[] kwNames, int kind) {
         String plain = kind == 0 ? "match" : kind == 1 ? "fullmatch" : "search";
-        Arguments.between(plain, args, kwNames, 1, 3);
+        PyObject[] slots = callSlots(plain, args, kwNames,
+                new String[] {"string", "pos", "endpos"},
+                new PyObject[] {PyInt.of(0), null}, 1);
         // The reference's clinic converts pos and endpos to Py_ssize_t before the body runs, so a
         // value too wide for the word is refused before the subject is looked at.
-        long start = args.length > 1 ? Numbers.size(args[1]) : 0;
-        long stop = args.length > 2 ? Numbers.size(args[2]) : Long.MAX_VALUE;
-        String text = subject(args[0]);
+        long start = slots[1] == null ? 0 : Numbers.size(slots[1]);
+        long stop = slots[2] == null ? Long.MAX_VALUE : Numbers.size(slots[2]);
+        String text = subject(slots[0]);
         int length = text.codePointCount(0, text.length());
         int pos = clamp(start, length);
         int endpos = clamp(stop, length);
@@ -229,10 +257,12 @@ final class PySrePattern extends PyObject {
     }
 
     private PyObject findall(PyObject[] args, String[] kwNames) {
-        Arguments.between("findall", args, kwNames, 1, 3);
-        long start = args.length > 1 ? Numbers.size(args[1]) : 0;
-        long stop = args.length > 2 ? Numbers.size(args[2]) : Long.MAX_VALUE;
-        String text = subject(args[0]);
+        PyObject[] slots = callSlots("findall", args, kwNames,
+                new String[] {"string", "pos", "endpos"},
+                new PyObject[] {PyInt.of(0), null}, 1);
+        long start = slots[1] == null ? 0 : Numbers.size(slots[1]);
+        long stop = slots[2] == null ? Long.MAX_VALUE : Numbers.size(slots[2]);
+        String text = subject(slots[0]);
         int length = text.codePointCount(0, text.length());
         int pos = clamp(start, length);
         int endpos = clamp(stop, length);
@@ -278,10 +308,12 @@ final class PySrePattern extends PyObject {
     }
 
     private PyObject finditer(PyObject[] args, String[] kwNames) {
-        Arguments.between("finditer", args, kwNames, 1, 3);
-        long start = args.length > 1 ? Numbers.size(args[1]) : 0;
-        long stop = args.length > 2 ? Numbers.size(args[2]) : Long.MAX_VALUE;
-        String text = subject(args[0]);
+        PyObject[] slots = callSlots("finditer", args, kwNames,
+                new String[] {"string", "pos", "endpos"},
+                new PyObject[] {PyInt.of(0), null}, 1);
+        long start = slots[1] == null ? 0 : Numbers.size(slots[1]);
+        long stop = slots[2] == null ? Long.MAX_VALUE : Numbers.size(slots[2]);
+        String text = subject(slots[0]);
         int length = text.codePointCount(0, text.length());
         int pos = clamp(start, length);
         int endpos = clamp(stop, length);
@@ -297,14 +329,32 @@ final class PySrePattern extends PyObject {
 
     private PyObject sub(PyObject[] args, String[] kwNames, boolean wantCount) {
         String plain = wantCount ? "subn" : "sub";
-        Arguments.between(plain, args, kwNames, 2, 3);
-        PyObject replacement = args[0];
-        String text = subject(args[1]);
-        int limit = args.length > 2 ? Numbers.asIndex(args[2]).intValue() : 0;
+        PyObject[] slots = callSlots(plain, args, kwNames,
+                new String[] {"repl", "string", "count"},
+                new PyObject[] {PyInt.of(0)}, 2);
+        PyObject replacement = slots[0];
+        String text = subject(slots[1]);
+        int limit = slots[2] == null ? 0 : Numbers.asIndex(slots[2]).intValue();
         int length = text.codePointCount(0, text.length());
         PyObject parsed = null;
-        if (replacement instanceof PyStr || replacement instanceof PyBytes) {
-            parsed = template(replacement, this);
+        boolean bytesLikeReplacement = replacement instanceof PyBytes
+                || replacement instanceof PyByteArray || replacement instanceof PyMemoryView;
+        // The replacement has to agree with the pattern's subject kind before it is read as a
+        // template; a callable is the one exception and runs per match instead.
+        if (bytes) {
+            if (replacement instanceof PyStr) {
+                throw Slots.typeError("cannot use a bytes pattern on a string-like object");
+            }
+            if (bytesLikeReplacement) {
+                parsed = template(replacement, this);
+            }
+        } else {
+            if (bytesLikeReplacement) {
+                throw Slots.typeError("cannot use a string pattern on a bytes-like object");
+            }
+            if (replacement instanceof PyStr) {
+                parsed = template(replacement, this);
+            }
         }
         Matcher matcher = bound(text, 0, length);
         StringBuilder out = new StringBuilder(text.length());
@@ -341,9 +391,11 @@ final class PySrePattern extends PyObject {
     }
 
     private PyObject split(PyObject[] args, String[] kwNames) {
-        Arguments.between("split", args, kwNames, 1, 2);
-        String text = subject(args[0]);
-        int maxsplit = args.length > 1 ? Numbers.asIndex(args[1]).intValue() : 0;
+        PyObject[] slots = callSlots("split", args, kwNames,
+                new String[] {"string", "maxsplit"},
+                new PyObject[] {PyInt.of(0)}, 1);
+        String text = subject(slots[0]);
+        int maxsplit = slots[1] == null ? 0 : Numbers.asIndex(slots[1]).intValue();
         int length = text.codePointCount(0, text.length());
         Matcher matcher = bound(text, 0, length);
         PyList out = PyList.empty();
@@ -359,6 +411,18 @@ final class PySrePattern extends PyObject {
         }
         out.add(text(text.substring(last)));
         return out;
+    }
+
+    /** {@code Pattern.scanner}: a cursor over one subject, advanced by each match/search. */
+    private PyObject scanner(PyObject[] args, String[] kwNames) {
+        PyObject[] slots = callSlots("scanner", args, kwNames,
+                new String[] {"string", "pos", "endpos"},
+                new PyObject[] {PyInt.of(0), null}, 1);
+        long start = slots[1] == null ? 0 : Numbers.size(slots[1]);
+        long stop = slots[2] == null ? Long.MAX_VALUE : Numbers.size(slots[2]);
+        String text = subject(slots[0]);
+        int length = text.codePointCount(0, text.length());
+        return new PySreScanner(this, slots[0], clamp(start, length), clamp(stop, length));
     }
 
     /**
@@ -398,26 +462,64 @@ final class PySrePattern extends PyObject {
         }
     }
 
-    @Override
-    public long hash() {
-        return System.identityHashCode(this);
-    }
-
     /** {@code re.compile('a')} or {@code re.compile('a', re.IGNORECASE|re.MULTILINE)}. */
     @Override
     public String repr() {
         StringBuilder out = new StringBuilder("re.compile(");
-        out.append(sourceObject.repr());
-        int shown = flags & ~SreRegex.UNICODE;
+        // `%.200R` cuts the pattern's own repr at 200 characters.
+        String shownPattern = sourceObject.repr();
+        if (shownPattern.length() > 200) {
+            shownPattern = shownPattern.substring(0, 200);
+        }
+        out.append(shownPattern);
+        int shown = flags;
+        // A str pattern keeps UNICODE implicit unless LOCALE or ASCII is also asked for.
+        if (!bytes
+                && (shown & (SreRegex.LOCALE | SreRegex.UNICODE | SreRegex.ASCII))
+                        == SreRegex.UNICODE) {
+            shown &= ~SreRegex.UNICODE;
+        }
         List<String> named = new ArrayList<>();
         for (int i = 0; i < REPR_FLAGS.length; i++) {
             if ((shown & REPR_FLAGS[i]) != 0) {
                 named.add(REPR_NAMES[i]);
+                shown &= ~REPR_FLAGS[i];
             }
+        }
+        if (shown != 0) {
+            // Bits the reference has no name for are written as one hexadecimal word, after the names.
+            named.add(String.format("0x%x", shown));
         }
         if (!named.isEmpty()) {
             out.append(", ").append(String.join("|", named));
         }
         return out.append(')').toString();
+    }
+
+    /** {@code pattern_hash}: same source and flags give the same answer, whatever the object. */
+    @Override
+    public long hash() {
+        long value = sourceObject.hash();
+        value ^= source.hashCode();
+        value ^= flags;
+        value ^= bytes ? 1 : 0;
+        value ^= source.length();
+        return value == -1 ? -2 : value;
+    }
+
+    /** {@code pattern_richcompare}: equal source, flags and subject kind, and nothing else. */
+    @Override
+    public PyObject richCompare(CompareOp cmp, PyObject other) {
+        if (cmp != CompareOp.EQ && cmp != CompareOp.NE) {
+            return PyNotImplemented.INSTANCE;
+        }
+        if (!(other instanceof PySrePattern right)) {
+            return PyNotImplemented.INSTANCE;
+        }
+        boolean equal = this == other
+                || (flags == right.flags
+                        && bytes == right.bytes
+                        && sourceObject.equals(right.sourceObject));
+        return PyBool.of(cmp == CompareOp.EQ ? equal : !equal);
     }
 }

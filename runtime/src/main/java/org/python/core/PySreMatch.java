@@ -126,6 +126,11 @@ final class PySreMatch extends PyObject {
     }
 
     /** The group index a Python argument names, with the reference's refusal for one it does not. */
+    /** The end offset of one group, for the scanner that advances past this match. */
+    int endOf(int group) {
+        return regs[2 * group + 1];
+    }
+
     private int resolve(PyObject group) {
         if (group instanceof PyStr name) {
             PyObject number = pattern.groupNumber(name.getValue());
@@ -133,6 +138,11 @@ final class PySreMatch extends PyObject {
                 throw Slots.indexError("no such group");
             }
             return Numbers.asIndex(number).intValue();
+        }
+        if (!(group instanceof PyInt) && !(group instanceof PyBool)
+                && Specials.member(group.getType(), "__index__") == null) {
+            // `m[0, 1]` and `m[None]` are looked up like a missing name, not converted to an index.
+            throw Slots.indexError("no such group");
         }
         BigInteger index = Numbers.asIndex(group);
         if (index.signum() < 0 || index.compareTo(BigInteger.valueOf(pattern.groups())) > 0) {
@@ -211,9 +221,11 @@ final class PySreMatch extends PyObject {
     }
 
     private PyTuple regsTuple() {
-        PyObject[] values = new PyObject[regs.length];
-        for (int i = 0; i < regs.length; i++) {
-            values[i] = PyInt.of(regs[i]);
+        // One (start, end) pair per group, including group zero.
+        int count = regs.length / 2;
+        PyObject[] values = new PyObject[count];
+        for (int i = 0; i < count; i++) {
+            values[i] = PyTuple.of(PyInt.of(regs[2 * i]), PyInt.of(regs[2 * i + 1]));
         }
         return PyTuple.of(values);
     }

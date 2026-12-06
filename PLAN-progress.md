@@ -9082,3 +9082,33 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     里建 aclose task，再由 `_cancel_all_tasks` 报 shutdown）。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 101（`re` 的 Pattern/Match 类型面，2026-12-06）
+  - `Pattern` 支持弱引用（`proxy(pattern)` 可用）；`Pattern.__eq__`/`__hash__` 按
+    「源码 + flags + str/bytes」比较，`re.compile('a') == re.compile('a')` 且
+    hash 相同；`Pattern.repr()` 补 `re.UNICODE`/`re.VERBOSE` 名称、未知位的
+    `0x%x` 尾项与 200 字符截断；`Match.regs` 改为每组一个 `(start, end)` 元组，
+    `m[True]`/`m[Index(1)]` 走 `__index__`，`m[(0, 1)]` 按参考报
+    `IndexError: no such group`。
+  - `Pattern.match/fullmatch/search/findall/finditer/split/sub/subn` 统一解析
+    `string`/`pos`/`endpos` 等关键字（`match(string='a', pos=1)` 可用），
+    `re.Pattern`/`re.Match`/`_sre.SRE_Scanner` 不可实例化。
+  - 新增 `_sre.SRE_Scanner`：`Pattern.scanner(string[, pos[, endpos]])` 返回游标，
+    `match()`/`search()` 每次从上次停点读并前进（空匹配也前进一格），支撑
+    `re.Scanner`。
+  - `_sre.template(pattern, template)` 按参考校验交错列表：空/偶数长度报
+    `invalid template`，组的槽位不是整数报 `an integer is required`、负数报
+    `invalid template`。
+  - `sub` 的 replacement 必须与 pattern 同属 str/bytes 世界（bytes/str 混用报
+    `TypeError`），bytes 路径接受 `bytearray`/`memoryview` 模板（`re.sub(b'y',
+    bytearray(b'a'), bytearray(b'xyz'))`）。
+  - 度量：`test_re` 33 → **16 块**（F 21→12、E 12→4，S 4）；单套件残余簇
+    **73 → 56 块 / 14 套**，总失败块 1815 → **1798**（F 1066→1057 / E 748→740）。
+  - 余下 16 块全部是 Java `java.util.regex` 与参考 sre 指令解释器的引擎/内部面：
+    3 个 `ExternalTests` 的零宽断言捕获组、`test_bug_418626` 的递归栈、
+    `test_lookbehind` 的 `(?<=\1)`、5 个贪婪/回溯语义用例、`test_zerowidth`；
+    `test_scanner` 因 `_sre.compile` 只接受文本 pattern（参考的 `sub` 可传
+    SubPattern 内部对象）；`test_dealloc`/`test_repeat_minmax_overflow_maxrepeat`
+    直接探 `_sre.compile` 的 code 数组与 MAXREPEAT；`test_keep_buffer` 依赖
+    buffer 导出与回收。见 hard-walls §3.36。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

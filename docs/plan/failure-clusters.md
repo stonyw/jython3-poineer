@@ -3,7 +3,7 @@
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
 > 执行级 370 套：OK 234 / FAILED 132 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 136 套 = 下面 27 个簇之和；失败块合计 1815（timeout/crash 无块，计 0）。**
+> **非 OK 136 套 = 下面 27 个簇之和；失败块合计 1798（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
@@ -11,7 +11,7 @@
 | 排名 | 簇 | 套件数 | 失败块 | F | E | 主要状态 |
 |---|---|---|---|---|---|---|
 | 1 | CPython 私有/内部 API 与字节码内省 | 14 | 731 | 324 | 407 | FAILED×14 |
-| 2 | 单套件残余（彼此无共同机制） | 14 | 73 | 51 | 22 | FAILED×14 |
+| 2 | 单套件残余（彼此无共同机制） | 14 | 56 | 42 | 14 | FAILED×14 |
 | 3 | 引用计数/弱引用/确定性终结 | 10 | 167 | 104 | 63 | FAILED×10 |
 | 4 | async/await 语义 | 4 | 133 | 81 | 52 | FAILED×4 |
 | 5 | pickle 协议与宿主对象序列化 | 6 | 67 | 61 | 6 | FAILED×6 |
@@ -37,13 +37,13 @@
 | 25 | XML 解析（pyexpat/minidom） | 2 | 16 | 13 | 3 | FAILED×2 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 1 | 1 | 0 | FAILED×1 |
-| | **合计** | **136** | **1815** | **1066** | **748** | |
+| | **合计** | **136** | **1798** | **1057** | **740** | |
 
 ## 2. 体量与选取
 
 按当前表（已含切片 45–52 的复测），最大的簇仍是 **CPython 私有/内部 API 与字节码内省（731 块 / 14 套）**，但它几乎全部是
 `_testinternalcapi`/`_testcapi` 的 C 层结构探针，属于 [hard-walls-and-deviations.md](hard-walls-and-deviations.md)
-已声明的硬墙，不能在应用层“修好”。除无共同机制的 `单套件残余（彼此无共同机制）`（73 块 / 14 套）外，最大的机制簇是
+已声明的硬墙，不能在应用层“修好”。除无共同机制的 `单套件残余（彼此无共同机制）`（56 块 / 14 套）外，最大的机制簇是
 `引用计数/弱引用/确定性终结`（167 块 / 10 套），仍是引用计数时序的硬墙。
 
 本次普查时最大的非硬墙可修簇是 `信号自投递与中断`（243 块 / 3 套），切片 45 已落地：
@@ -294,7 +294,7 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
 - `test.test_positional_only_arg` — FAILED，ran=28，F/E/S=1/0/0，块=1；主签名：`AssertionError: ('IS_OP', 1) not found in [('RESUME', 0), ('LOAD_FAST', 'format'), ('LOAD_SMALL_INT', 2), (...`
 - `test.test_traceback` — FAILED，ran=377，F/E/S=7/88/134，块=95；主签名：`ModuleNotFoundError: No module named '_testcapi'`（复测时 92→88 个 error 转 ok；余下主体是 `_testcapi` 缺失与 traceback 位置硬墙）
 
-### 单套件残余（彼此无共同机制）（14 套 / 73 块）
+### 单套件残余（彼此无共同机制）（14 套 / 56 块）
 
 每套一件的小故障，彼此没有共同机制；逐套原因见下面的签名。切片 98 清掉了本簇两套：
 `test_mailbox` 的 4 块来自 `r+`/`rb+` 在文件不存在时被 `RandomAccessFile("rw")` 创建，
@@ -315,7 +315,7 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
 - `test.test_logging` — FAILED，ran=277，F/E/S=2/2/10，块=4；主签名：`ModuleNotFoundError: No module named '_multiprocessing'`（四项均为硬墙，见 hard-walls §3.33：`_multiprocessing`/unix 数据报/解释器关闭时 `__del__` 的两次日志）
 - `test.test_pep646_syntax` — FAILED，ran=1，F/E/S=1/0/0，块=1；主签名：`Doctest: test.test_pep646_syntax.__test__.doctests`（星号下标待 native front-end slice 5b）
 - `test.test_random` — FAILED，ran=116，F/E/S=0/1/3，块=1；主签名：`MemoryError`（切片 100 前为 6 块：`getrandbits(1<<1000)`/`randbytes(1<<1000)` 的 `OverflowError`、失败 setstate 保留旧状态、`_random.Random` 不可 pickle、有自定义 `__init__` 的子类接受关键字，均已转 ok；余 1 块是 `test_getrandbits_2G_bits`，JVM `BigInteger` 的最大幅值正好是 2^31 位，构造 256 MiB 值时报 `BigInteger would overflow supported range`，见 hard-walls §3.35）
-- `test.test_re` — FAILED，ran=166，F/E/S=21/12/4，块=33；主签名：`re_tests test suite`
+- `test.test_re` — FAILED，ran=166，F/E/S=12/4/4，块=16；主签名：`re_tests test suite`（切片 101 把 33 块降到 16 块：`Pattern` 弱引用/`__eq__`/`__hash__`/repr flags 与 200 字符截断、`Match.regs` 的分组元组与 `__index__` 取组、`Pattern.match/findall/finditer/split/sub/subn/scanner` 的关键字参数、`_sre.SRE_Scanner` 游标、`_sre.template` 的模板校验、`sub` 的 str/bytes replacement 一致性与 bytearray 模板。余 16 块都是 Java `java.util.regex` 引擎与参考 sre 指令解释器的差异、`_sre` 内部对象与 buffer 持有期，见 hard-walls §3.36）
 
 ### 引用计数/弱引用/确定性终结（10 套 / 167 块）
 

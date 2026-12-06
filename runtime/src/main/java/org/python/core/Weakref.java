@@ -124,6 +124,8 @@ final class Weakref {
                 || value instanceof PyModule
                 || value instanceof PyMemoryView
                 || value instanceof PyMmap
+                // `re.Pattern` carries a weak list in the reference, base and subclass alike.
+                || value instanceof PySrePattern
                 || value instanceof PyGenerator
                 // `_tee` carries a weak list in the reference, which is what `test_itertools` holds a
                 // proxy of before dropping the only strong reference.

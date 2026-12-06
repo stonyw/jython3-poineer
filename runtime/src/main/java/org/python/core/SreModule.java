@@ -49,7 +49,27 @@ final class SreModule {
         module.set("compile", new PyNativeFunction("compile", SreModule::compile));
         module.set("template", new PyNativeFunction("template", (args, kwNames) -> {
             Arguments.exactly("template", args, kwNames, 2);
-            return args[1];
+            PyObject template = args[1];
+            // `_sre.template` checks the interleaved [literal, group, ...] list before anything
+            // reads it: an even or empty list is a bad template, and each group slot must be a
+            // non-negative integer, which is also where a non-integer slot is refused.
+            if (!(template instanceof PyList list)) {
+                throw Slots.typeError("invalid template");
+            }
+            int size = list.size();
+            if (size < 1 || size % 2 == 0) {
+                throw Slots.typeError("invalid template");
+            }
+            for (int i = 1; i < size; i += 2) {
+                PyObject item = list.getItem(PyInt.of(i));
+                if (!(item instanceof PyInt) && !(item instanceof PyBool)) {
+                    throw Slots.typeError("an integer is required");
+                }
+                if (Numbers.asIndex(item).signum() < 0) {
+                    throw Slots.typeError("invalid template");
+                }
+            }
+            return template;
         }));
         module.set("unicode_iscased", new PyNativeFunction("unicode_iscased",
                 (args, kwNames) -> PyBool.of(iscased(codePoint("unicode_iscased", args, kwNames)))));
