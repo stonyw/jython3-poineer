@@ -382,7 +382,7 @@ final class PyFrameLocals extends PyObject {
     }
 
     /** The bound locals followed by the extras, which is what every whole-mapping read walks. */
-    private PyDict snapshot() {
+    PyDict snapshot() {
         PyDict names = bound();
         PyIterator keys = (PyIterator) extra.iterator();
         for (PyObject key = keys.nextOrNull(); key != null; key = keys.nextOrNull()) {

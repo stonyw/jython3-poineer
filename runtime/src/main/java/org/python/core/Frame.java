@@ -239,7 +239,8 @@ public final class Frame {
      * live one — {@code fr.f_locals is fr.f_globals} is true at module level because CPython's frame
      * holds the same pointer twice. A function frame has no dictionary, and CPython builds a proxy over
      * its slots on request; this reads the slots into a new dict in the same order, following a cell to
-     * what it holds and leaving a name out while its slot is empty.
+     * what it holds and leaving a name out while its slot is empty. Once the proxy exists, its extra
+     * names are part of the answer, because 3.14's {@code locals()} is {@code dict(frame.f_locals)}.
      */
     PyObject localValues() {
         if (cleared) {
@@ -251,6 +252,11 @@ public final class Frame {
             // `update` (enum's collects members that way) or ask its type. The dictionary is the same
             // storage either way.
             return namespace != null ? namespace : locals;
+        }
+        if (frameLocals != null) {
+            // `locals()` is `dict(frame.f_locals)` in 3.14 once the proxy exists, so a name written
+            // through the proxy without a slot (`f_locals['y'] = 2`) is a local `locals()` lists.
+            return frameLocals.snapshot();
         }
         PyDict names = PyDict.empty();
         PyTuple localsPlus = code.localNames();

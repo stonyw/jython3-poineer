@@ -9188,3 +9188,16 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `test_descr` 4F/2E、`test_collections` 1F 均与基线相同。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 105（`f_locals` 额外名字进入 `locals()`，2026-12-06）
+  - 函数帧的 `locals()` 在 `f_locals` 代理已建立后改为返回 `frame.f_locals` 的快照，
+    与 3.14 的 `dict(frame.f_locals)` 一致：`sys._getframe().f_locals['y'] = 2` 之后
+    `locals()['y']` 读到 2。代理对象仍按帧缓存一次，额外名字仍由它保存。
+  - `test_frame.test_scope` 转 ok；`test_frame` 4 → **3 块**（2F/1E）。
+  - 余下 `test_clear_refcycles`、`test_sneaky_frame_object_teardown`、
+    `test_entry_frames_are_invisible_during_teardown` 均依赖 `__del__`/弱引用回调的
+    即时终结，属已登记的引用计数硬墙，不再投入。
+  - 回归：`test_bdb` 17F/1E、`test_sys_settrace` 6F、`test_inspect` 10F/3E、
+    `test_generators` 4F/2E 均与基线相同；trace 簇 33 → **32 块**（E 3→2），总失败块
+    1774 → **1773**（F 1037 / E 735）。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

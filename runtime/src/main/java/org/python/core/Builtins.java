@@ -1566,9 +1566,9 @@ final class Builtins {
      * {@code locals() is globals()} holds at module level and {@code vars() is locals()} holds in a class
      * body — and a name added to either is a name the scope has. A function frame has no dictionary: 3.14
      * walks its slots, follows each cell to what it holds, leaves a name out while the slot is empty, and
-     * hands back a plain dict made for the call, so writing into the answer writes into nothing.
-     * {@code frame.f_locals} is the other shape again, CPython's write-back proxy, which this runtime does
-     * not have.
+     * hands back a plain dict made for the call, so writing into the answer writes into nothing. A name
+     * written through {@code frame.f_locals} is the exception: the proxy keeps it beside the slots, and
+     * {@code locals()} lists it as well.
      */
     private static PyObject localNames(PyObject[] args, String[] kwNames) {
         Arguments.none("locals()", args, kwNames);

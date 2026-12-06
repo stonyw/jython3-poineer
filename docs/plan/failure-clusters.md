@@ -3,7 +3,7 @@
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
 > 执行级 370 套：OK 235 / FAILED 131 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 135 套 = 下面 27 个簇之和；失败块合计 1774（timeout/crash 无块，计 0）。**
+> **非 OK 135 套 = 下面 27 个簇之和；失败块合计 1773（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
@@ -19,7 +19,7 @@
 | 7 | socket/TLS/网络 | 4 | 63 | 36 | 27 | FAILED×4 |
 | 8 | `sys`/`platform` 与构建元数据 | 7 | 58 | 48 | 10 | FAILED×7 |
 | 9 | 子进程与解释器 flag | 5 | 27 | 22 | 5 | FAILED×5 |
-| 10 | 行号/trace 事件/位置元数据 | 6 | 33 | 30 | 3 | FAILED×6 |
+| 10 | 行号/trace 事件/位置元数据 | 6 | 32 | 30 | 2 | FAILED×6 |
 | 11 | codec 注册表与编码表 | 3 | 46 | 32 | 14 | FAILED×3 |
 | 12 | 导入与字节码缓存 | 4 | 17 | 5 | 12 | FAILED×3, crash×1 |
 | 13 | POSIX/os 运行时 API 缺口 | 4 | 41 | 21 | 20 | FAILED×4 |
@@ -37,7 +37,7 @@
 | 25 | XML 解析（pyexpat/minidom） | 1 | 15 | 13 | 2 | FAILED×1 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 1 | 1 | 0 | FAILED×1 |
-| | **合计** | **135** | **1774** | **1037** | **736** | |
+| | **合计** | **135** | **1773** | **1037** | **735** | |
 
 ## 2. 体量与选取
 
@@ -393,12 +393,14 @@ TLS 的警告/异常类型、socket 的 pid/fd 行为、`os.geteuid` 等平台�
 - `test.test_cprofile` — FAILED，ran=27，F/E/S=2/0/0，块=2；两处都是 `multiprocessing` 的 spawn/forkserver 子进程在 `resource_tracker` 处 `ModuleNotFoundError: _multiprocessing`（该模块未实现，硬墙）
 - `test.test_venv` — FAILED，ran=42，F/E/S=0/1/10，块=1；唯一 error 是 `test_zippath_from_non_installed_posix`：测试把 `sys.path` 里每个含 `os.py` 的目录逐棵树复制进假安装目录，而本环境同时有 `PYTHONPATH=refs/cpython/Lib` 与安装目录自带的 stdlib 两份，`shutil.copytree` 第二次创建 `encodings/` 时 `FileExistsError`；属测试环境重复 stdlib 的产物（与 CPython 源码树同目录测试时的假设不同），非运行时缺口
 
-### 行号/trace 事件/位置元数据（6 套 / 33 块）
+### 行号/trace 事件/位置元数据（6 套 / 32 块）
 
-frame locals 代理与行号/列号元数据仍有差异。切片 47 让 `pass` 像参考实现一样产生`NOP`（尾语句由隐式 `return` 承接其行号），`test_sys_settrace` 从 78 块降到 6 块：余下 5 块是生成器表达式被 `any()` 提前丢弃时的 close/finally 事件，1 块是 `__del__` 里改 trace 的确定性终结，二者都属于引用计数硬墙。
+frame locals 代理与行号/列号元数据仍有差异。切片 105 让 `locals()` 在函数帧里包含
+`f_locals` 代理的额外名字（3.14 的 `locals()` 就是 `dict(frame.f_locals)`），
+`test_frame.test_scope` 转 ok。切片 47 让 `pass` 像参考实现一样产生`NOP`（尾语句由隐式 `return` 承接其行号），`test_sys_settrace` 从 78 块降到 6 块：余下 5 块是生成器表达式被 `any()` 提前丢弃时的 close/finally 事件，1 块是 `__del__` 里改 trace 的确定性终结，二者都属于引用计数硬墙。
 
 - `test.test_bdb` — FAILED，ran=36，F/E/S=17/1/0，块=18；主签名：`TypeError: %d format: a real number is required, not NoneType`（切片 85 后模块帧的 `f_lineno` 不再是 None，3E→1E）
-- `test.test_frame` — FAILED，ran=61，F/E/S=2/2/10，块=4；主签名：`AttributeError: 'FrameLocalsProxy' object has no attribute '__getitem__'`（切片 75 前为 18 块；余下是类体命名空间 1 块与 GC/终结 3 块）
+- `test.test_frame` — FAILED，ran=61，F/E/S=2/1/10，块=3；主签名：`AssertionError: None is not <test.test_frame.ClearTest.test_clear_refcycles.<locals>.C object at ...>`（切片 75 前为 18 块；切片 105 修好 `f_locals` 额外名字写回后 4→3 块；余下 `test_clear_refcycles`、`test_sneaky_frame_object_teardown` 与 `test_entry_frames_are_invisible_during_teardown` 都依赖 `__del__`/弱引用回调的即时终结，属引用计数硬墙）
 - `test.test_setcomps` — FAILED，ran=2，F/E/S=2/0/0，块=2；主签名：`AssertionError: None != 167`
 - `test.test_sys_setprofile` — FAILED，ran=29，F/E/S=2/0/0，块=2；主签名：`[(1, 'call', (267, 'g'), None),`
 - `test.test_sys_settrace` — FAILED，ran=448，F/E/S=6/0/10，块=6；主签名：`- (-1, 'return')`

@@ -58,7 +58,7 @@
 > （33→16 块）；切片 102 后 `test_inspect` 复跑（32→26 块），切片 103 后
 > `test_inspect` 复跑（26→13 块）、`test_collections` 复跑（2→1 块）；切片 104 后
 > `test_time` 与 `test_xml_dom_minicompat` 转 OK（各 2、1 块清零）、`test_select` 复跑
-> （2→1 块），表内为复跑值。
+> （2→1 块）；切片 105 后 `test_frame` 复跑（4→3 块），表内为复跑值。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 234 / FAILED 132 / timeout 1 / crash 3 / no-summary 0。**
@@ -193,7 +193,7 @@
 | 120 | `test.test_fnmatch` | OK | 24 | 0 | 0 | 0 | 1.9 |
 | 121 | `test.test_format` | OK | 19 | 0 | 0 | 2 | 2.1 |
 | 122 | `test.test_fractions` | OK | 50 | 0 | 0 | 0 | 2.5 |
-| 123 | `test.test_frame` | FAILED | 61 | 2 | 2 | 10 | 1.5 |
+| 123 | `test.test_frame` | FAILED | 61 | 2 | 1 | 10 | 1.5 |
 | 124 | `test.test_frozen` | FAILED | 3 | 2 | 0 | 0 | 1.8 |
 | 125 | `test.test_fstring` | OK | 95 | 0 | 0 | 0 | 10.5 |
 | 126 | `test.test_ftplib` | OK | 96 | 0 | 0 | 1 | 5.6 |
