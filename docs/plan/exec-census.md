@@ -59,13 +59,15 @@
 > `test_inspect` 复跑（26→13 块）、`test_collections` 复跑（2→1 块）；切片 104 后
 > `test_time` 与 `test_xml_dom_minicompat` 转 OK（各 2、1 块清零）、`test_select` 复跑
 > （2→1 块）；切片 105 后 `test_frame` 复跑（4→3 块）、切片 106 后 `test_exceptions`
-> 复跑（6→4 块），表内为复跑值。
+> 复跑（6→4 块），表内为复跑值；切片 107 后 `test_fileio` 转 OK，并复跑 `test_io`／
+> `test_buffer`／`test_struct`／`test_mmap`，表内为复跑值（`test_io` 39 块、`test_buffer`
+> 8 块）。
 > 其余仍是本次普查基线。
 >
-> **370 套：OK 234 / FAILED 132 / timeout 1 / crash 3 / no-summary 0。**
+> **370 套：OK 235 / FAILED 131 / timeout 1 / crash 3 / no-summary 0。**
 > 导入级：ok 370 / err 63（err 为缺 C 模块、平台专属或模块自身 skip 条件，见
 > [regrtest-ledger.md](regrtest-ledger.md)，不构成执行级结论）。
-> 非 OK 的 136 套逐套归簇见 [failure-clusters.md](failure-clusters.md)，两份文件的合计一致。
+> 非 OK 的 135 套逐套归簇见 [failure-clusters.md](failure-clusters.md)，两份文件的合计一致。
 > 原始数据（构建产物，不入库）：`build/scratch/census/import.jsonl`、`exec_final.jsonl`（由 `exec.jsonl` + 复跑合并）、`logs/`。
 
 ## 1. 全量执行结果
@@ -98,7 +100,7 @@
 | 24 | `test.test_binop` | OK | 12 | 0 | 0 | 0 | 1.9 |
 | 25 | `test.test_bisect` | OK | 46 | 0 | 0 | 0 | 2.5 |
 | 26 | `test.test_bool` | OK | 31 | 0 | 0 | 0 | 2.3 |
-| 27 | `test.test_buffer` | FAILED | 95 | 3 | 6 | 80 | 2.4 |
+| 27 | `test.test_buffer` | FAILED | 95 | 5 | 3 | 80 | 3.1 |
 | 28 | `test.test_bufio` | OK | 4 | 0 | 0 | 0 | 4.1 |
 | 29 | `test.test_build_details` | OK | 17 | 0 | 0 | 10 | 2.1 |
 | 30 | `test.test_builtin` | FAILED | 147 | 4 | 0 | 8 | 5.1 |
@@ -186,7 +188,7 @@
 | 112 | `test.test_file_eintr` | FAILED | 18 | 0 | 18 | 0 | 19.7 |
 | 113 | `test.test_filecmp` | OK | 16 | 0 | 0 | 0 | 2.1 |
 | 114 | `test.test_fileinput` | OK | 57 | 0 | 0 | 0 | 2.2 |
-| 115 | `test.test_fileio` | FAILED | 100 | 4 | 1 | 3 | 0.3 |
+| 115 | `test.test_fileio` | OK | 100 | 0 | 0 | 3 | 2.7 |
 | 116 | `test.test_fileutils` | OK | 1 | 0 | 0 | 0 | 2.2 |
 | 117 | `test.test_finalization` | FAILED | 18 | 13 | 0 | 5 | 2.9 |
 | 118 | `test.test_float` | OK | 54 | 0 | 0 | 2 | 2.6 |
@@ -233,7 +235,7 @@
 | 159 | `test.test_int` | OK | 52 | 0 | 0 | 5 | 13.2 |
 | 160 | `test.test_int_literal` | OK | 6 | 0 | 0 | 0 | 1.5 |
 | 161 | `test.test_interpreters` | OK | 5 | 0 | 0 | 5 | 1.9 |
-| 162 | `test.test_io` | FAILED | 671 | 39 | 14 | 20 | 54.6 |
+| 162 | `test.test_io` | FAILED | 675 | 27 | 12 | 13 | 74.7 |
 | 163 | `test.test_ipaddress` | OK | 211 | 0 | 0 | 0 | 2.7 |
 | 164 | `test.test_isinstance` | OK | 23 | 0 | 0 | 4 | 1.8 |
 | 165 | `test.test_iter` | FAILED | 57 | 4 | 0 | 0 | 2.2 |

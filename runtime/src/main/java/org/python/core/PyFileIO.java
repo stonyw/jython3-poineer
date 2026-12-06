@@ -299,9 +299,49 @@ public final class PyFileIO extends PyIOStream {
     /**
      * The object {@code open()} was given as the path, when it was bytes: the reference reports
      * {@code name} as that same object, while the handle is still opened through a decoded string.
+     *
+     * <p>The name is filed through {@code PyObject_SetAttr}, not into the dictionary directly, because
+     * the reference's {@code fileio_init} does exactly that: a subclass that writes its own
+     * {@code __setattr__} sees the write, and a refusal from it unwinds the constructor. When the
+     * descriptor came from the caller it stays open — {@code fileio_init} clears {@code self->fd}
+     * without closing a handler it did not open — while a file this runtime opened is closed again.
      */
     void displayName(PyObject spelling) {
-        attributeStore().put(PyStr.interned("name"), spelling);
+        try {
+            Slots.setAttr(this, "name", spelling);
+        } catch (PyRaise refused) {
+            abandonFailedOpen();
+            throw refused;
+        }
+    }
+
+    /** Undo the half-built stream after {@code fileio_init} failed, without touching a borrowed fd. */
+    private void abandonFailedOpen() {
+        cancelFinalizer();
+        if (fd >= 0) {
+            // A descriptor the caller handed over is not this object's to close.
+            fd = -1;
+            cleanupFd.set(-1);
+        } else if (file != null) {
+            try {
+                file.close();
+            } catch (IOException ignored) {
+                // A half-built stream has nobody to report a lost handle to.
+            }
+        } else if (out != null) {
+            try {
+                out.close();
+            } catch (IOException ignored) {
+                // Same as above.
+            }
+        } else if (in != null) {
+            try {
+                in.close();
+            } catch (IOException ignored) {
+                // Same as above.
+            }
+        }
+        closed = true;
     }
 
     @Override
@@ -846,9 +886,9 @@ public final class PyFileIO extends PyIOStream {
             case "closed" -> PyBool.of(closed);
             case "mode" -> PyStr.of(mode);
             case "closefd" -> PyBool.of(closefd);
-            // `_blksize` is the block size `fstat` answers for the descriptor, which Java reports no
-            // equivalent of; the row is not filed here, so reading it is the AttributeError it would be
-            // on a stream with no such row. See the slice note in PLAN-progress.md.
+            // `fileio_init` files the block size `fstat` reported; this runtime's stat table has a
+            // single answer for every descriptor, so the member reports the same number.
+            case "_blksize" -> PyInt.of(PyStatResult.BLKSIZE);
             default -> super.getAttr(attribute);
         };
     }
@@ -859,19 +899,26 @@ public final class PyFileIO extends PyIOStream {
      *
      * <p>The second form is what {@code del raw.name} leaves behind — the constructor files the name in
      * the dictionary rather than in a slot, so removing it removes the half of the repr that read it.
+     * The class name comes from the type, so a Python subclass reports itself rather than {@code
+     * _io.FileIO}, and a file whose number was never asked for files it first, matching the reference
+     * where {@code open()} already holds a descriptor.
      */
     @Override
     public String repr() {
+        String typeName = getType().filedName();
         if (closed) {
-            return "<_io.FileIO [closed]>";
+            return "<" + typeName + " [closed]>";
         }
         PyObject name = attributeStore().get(PyStr.interned("name"));
-        return "<_io.FileIO "
-                + (name == null ? "fd=" + fd : "name=" + Slots.repr(name))
-                + " mode='"
-                + mode
-                + "' closefd="
-                + (closefd ? "True" : "False")
-                + ">";
+        if (name == null) {
+            int shown = fd;
+            if (shown < 0 && file != null) {
+                shown = ((PyInt) fileno()).getValue().intValue();
+            }
+            return "<" + typeName + " fd=" + shown + " mode='" + mode + "' closefd="
+                    + (closefd ? "True" : "False") + ">";
+        }
+        return "<" + typeName + " name=" + Slots.repr(name) + " mode='" + mode + "' closefd="
+                + (closefd ? "True" : "False") + ">";
     }
 }

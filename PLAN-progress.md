@@ -9389,3 +9389,18 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 验证：`HOME=/tmp/jy3-home ./gradlew :runtime:test :front-native314:test :embedding:test`
     全绿（8m23s）。
 
+
+- M6-r 切片 107 完成（2026-12-07）：`_io.FileIO` 的四个普通缺口
+  - `_blksize` 按参考 `fileio_init` 的口径回答：`stat_result.st_blksize` 在本运行时统一为
+    4096（`PyStatResult.BLKSIZE`，与 `os.stat` 同一常量），不再是 AttributeError。
+  - `_finalizing` 按 `Py_T_BOOL` 成员收紧：只接受 `bool`，其它值报
+    `TypeError: attribute value type must be bool`（原实现接受任意真值）。
+  - `displayName` 改走 `Slots.setAttr`，Python 子类声明的 `__setattr__` 因此在构造期被调用；
+    写入被拒时 `abandonFailedOpen()` 撤掉 finalizer 并放弃半成品——调用方给的 fd 不关闭，
+    自己打开的文件关闭，与 `fileio_init` 的 `fd_is_own` 分支一致。
+  - `repr` 使用 `type.filedName()`，子类报告自己的名字；`del raw.name` 后回退到
+    `fileno()` 得到的描述符号，不再固定打印构造期的 `-1`。
+  - 实测（`jy3 -m unittest`）：`test_fileio` 5→**0 块，整套 OK**（ran=100）；复跑
+    `test_io` 53→**39 块**、`test_buffer` 9→**8 块**（后两者的差额含此前切片未回填项）。
+  - 验证：`HOME=/tmp/jy3-home ./gradlew :runtime:test :front-native314:test :embedding:test`
+    全绿（8m32s；`JavaInheritanceTest`/`JavaFromPythonTest`/`PythonScriptEngineTest` 无回归）。

@@ -255,8 +255,19 @@ abstract class PyIOStream extends PyIterator {
     public PyObject setAttr(String attribute, PyObject value) {
         writeRefused(attribute);
         if (attribute.equals("_finalizing")) {
-            finalizing = value == PyBool.TRUE || Slots.truth(value);
+            // `_finalizing` is a `Py_T_BOOL` member in the reference's type tables: only a `bool`
+            // is accepted, and any other value is that member's own TypeError.
+            if (!(value instanceof PyBool)) {
+                throw Slots.typeError("attribute value type must be bool");
+            }
+            finalizing = value == PyBool.TRUE;
             return PyNone.INSTANCE;
+        }
+        if (type instanceof PyClass) {
+            // A class Python wrote over a stream takes part in writes the same way it takes part in
+            // reads: its `__setattr__`, when declared, is the row that runs. `fileio_init` reaches a
+            // subclass's hook through `PyObject_SetAttr`, and a refusal there unwinds the constructor.
+            return SubclassValue.setAttr(this, attribute, value);
         }
         GenericAttributes.write(this, attribute, value);
         return PyNone.INSTANCE;

@@ -11,6 +11,13 @@ package org.python.core;
  */
 public final class PyStatResult extends PyTuple {
 
+    /**
+     * The block size this runtime reports for every descriptor, which is also what
+     * {@code _io.FileIO._blksize} answers: the JDK exposes no {@code st_blksize}, so the table
+     * carries the value a macOS file system gives.
+     */
+    static final int BLKSIZE = 4096;
+
     /** The seven visible items that carry a name; items 7–9 are the unnamed timestamps. */
     private static final String[] VISIBLE_NAMES = {
         "st_mode", "st_ino", "st_dev", "st_nlink", "st_uid", "st_gid", "st_size"
@@ -92,7 +99,7 @@ public final class PyStatResult extends PyTuple {
             PyInt.of(atimeNs),
             PyInt.of(mtimeNs),
             PyInt.of(ctimeNs),
-            PyInt.of(4096),
+            PyInt.of(BLKSIZE),
             PyInt.of(0),
             PyInt.of(rdev),
             PyInt.of(0),

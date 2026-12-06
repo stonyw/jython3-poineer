@@ -15,7 +15,7 @@
 | 3 | 引用计数/弱引用/确定性终结 | 10 | 167 | 104 | 63 | FAILED×10 |
 | 4 | async/await 语义 | 4 | 133 | 81 | 52 | FAILED×4 |
 | 5 | pickle 协议与宿主对象序列化 | 6 | 66 | 61 | 5 | FAILED×6 |
-| 6 | I/O 与 buffer 协议 | 5 | 74 | 49 | 25 | FAILED×5 |
+| 6 | I/O 与 buffer 协议 | 4 | 54 | 35 | 19 | FAILED×4 |
 | 7 | socket/TLS/网络 | 4 | 63 | 36 | 27 | FAILED×4 |
 | 8 | `sys`/`platform` 与构建元数据 | 7 | 58 | 48 | 10 | FAILED×7 |
 | 9 | 子进程与解释器 flag | 5 | 27 | 22 | 5 | FAILED×5 |
@@ -354,11 +354,11 @@ property/iterator/weakref 等不可 pickle 对象、reducer 引用环、宿主�
 
 ### I/O 与 buffer 协议（5 套 / 74 块）
 
-buffer 协议写穿语义（`array.array` 仍是只读目标）、`sys.exc_info()` 返回 None、ResourceWarning/析构时机等差异。切片 50 让 `FileIO` 在描述符被外部 `close(2)` 后按 errno 报 `EBADF`：`read`/`write`/`seek`/`tell`/`truncate` 统一映射，失败的 close 仍把流标记为已关闭，负 fd 在构造时报 `ValueError`；`test_fileio` 15 块降到 6 块。切片 65 让可重入 `detach` 在 `TextIOWrapper` 的读/写/关闭路径上与参考一致：只读缓冲层的 `flush` 不再取读锁（raw 可以在自己的 `readinto` 里摘下文本层），`seek`/`tell` 先走完整的 `_PyFile_Flush`，`close` 在询问 `closed` 时被摘下则直接返回 None；`test_io` 65 块降到 **60 块**。切片 66 补上 `_IOBase` 子类自己的 `__next__` 优先于基类的 readline 行，并让 `os.readinto` 经 `WritableBuffer` 接受 `array.array` 一类的可写缓冲；`test_io` 再降到 **58 块**。切片 67 让 `TextIOWrapper` 接受注册表里标记为文本编码的 codec，并把构造时取得的 `CodecInfo` 留在流上供读写循环使用（不再在每次读写时重查 `_is_text_encoding`）；`test_io` 降到 **53 块**，余下 `test_seek_and_tell` 需要参考的增量解码器与快照回放。切片 98 让 `r+`/`rb+` 对不存在的名字报 `ENOENT`（只有 `w`/`a`/`x` 可以创建文件，`RandomAccessFile("rw")` 不再替它创建），`test_fileio` 6→**5 块**、`test_mailbox` 的 4 块清零并整套转 OK。余下多为析构/GC（引用计数硬墙），以及 `TextIOWrapper` 不认自定义/多字节 codec 的调用面（`_is_text_encoding` 与增量编解码器尚未接上）。
+buffer 协议写穿语义（`array.array` 仍是只读目标）、`sys.exc_info()` 返回 None、ResourceWarning/析构时机等差异。切片 50 让 `FileIO` 在描述符被外部 `close(2)` 后按 errno 报 `EBADF`：`read`/`write`/`seek`/`tell`/`truncate` 统一映射，失败的 close 仍把流标记为已关闭，负 fd 在构造时报 `ValueError`；`test_fileio` 15 块降到 6 块。切片 65 让可重入 `detach` 在 `TextIOWrapper` 的读/写/关闭路径上与参考一致：只读缓冲层的 `flush` 不再取读锁（raw 可以在自己的 `readinto` 里摘下文本层），`seek`/`tell` 先走完整的 `_PyFile_Flush`，`close` 在询问 `closed` 时被摘下则直接返回 None；`test_io` 65 块降到 **60 块**。切片 66 补上 `_IOBase` 子类自己的 `__next__` 优先于基类的 readline 行，并让 `os.readinto` 经 `WritableBuffer` 接受 `array.array` 一类的可写缓冲；`test_io` 再降到 **58 块**。切片 67 让 `TextIOWrapper` 接受注册表里标记为文本编码的 codec，并把构造时取得的 `CodecInfo` 留在流上供读写循环使用（不再在每次读写时重查 `_is_text_encoding`）；`test_io` 降到 **53 块**，余下 `test_seek_and_tell` 需要参考的增量解码器与快照回放。切片 98 让 `r+`/`rb+` 对不存在的名字报 `ENOENT`（只有 `w`/`a`/`x` 可以创建文件，`RandomAccessFile("rw")` 不再替它创建），`test_fileio` 6→**5 块**、`test_mailbox` 的 4 块清零并整套转 OK。切片 107 把 `_io.FileIO` 的四个普通缺口补齐：`_blksize` 按 `stat_result.st_blksize` 回答（本运行时统一 4096）、`_finalizing` 只接受 `bool`、Python 子类写的 `__setattr__` 参与构造期的 `name` 写入、写入被拒时按参考放弃这次半成品（调用方给的 fd 不关闭，自己打开的文件关闭），repr 改用类型名并在 `del name` 后回退到 fd；`test_fileio` 5→**0 块并转 OK**。本切片后复跑 `test_io` 为 **39 块**（台账原记 53；差额含此前切片未回填的项，不全是 107 的功劳），余项仍为析构/GC、`BytesIO` 活导出后的 resize 与 `TextIOWrapper` 增量 codec 面。
 
-- `test.test_buffer` — FAILED，ran=95，F/E/S=3/6/80，块=9；主签名：`TypeError: memoryview: a bytes-like object is required, not 'WhatToRelease'`
-- `test.test_fileio` — FAILED，ran=100，F/E/S=4/1/3，块=5；主签名：`AttributeError: '_io.FileIO' object has no attribute '_blksize'`
-- `test.test_io` — FAILED，ran=671，F/E/S=39/14/20，块=53；主签名：`+ [1, 2, 3]`
+- `test.test_buffer` — FAILED，ran=95，F/E/S=5/3/80，块=8；主签名：`TypeError: memoryview: a bytes-like object is required, not 'WhatToRelease'`（切片 107 复跑 5F/3E；余项是 buffer 写穿与活导出语义）
+- `test.test_fileio` — **OK**，ran=100（切片 107 后）；原 5 块（`AttributeError: '_io.FileIO' object has no attribute '_blksize'`、`_finalizing` 类型、子类 repr、构造失败未放弃 fd）
+- `test.test_io` — FAILED，ran=675，F/E/S=27/12/13，块=39；主签名：`+ [1, 2, 3]`（切片 107 复跑；余下为析构/GC、BufferError 与文本层增量 codec）
 - `test.test_mmap` — FAILED，ran=53，F/E/S=0/2/11，块=2；主签名：`OverflowError: mmap length is too large`
 - `test.test_struct` — FAILED，ran=44，F/E/S=3/2/2，块=5；主签名：`TypeError: object.__new__(_struct.Struct) is not safe, use _struct.Struct.__new__()`
 
