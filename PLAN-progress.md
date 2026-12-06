@@ -9313,3 +9313,12 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `aSwingListenerWrittenInPythonReceivesEvents`（ActionListener + JButton.doClick）、
     `anUnimplementedAbstractMethodFailsAtInstantiation`（InputStream 与 Runnable）。
 
+- M7 J3-4 完成（2026-12-07）
+  - 生成 override 时做特殊方法名映射：`__str__`→`toString()`、`__eq__`→`equals(Object)`、
+    `__hash__`→`hashCode()`；显式声明 Java 字面名时优先按字面名。
+  - `JavaSubclassSupport.invoke` 直接按映射后的 Python 名查找方法，参数/返回值沿用统一转换。
+  - 身份：`toPython` 遇到 `PythonProxy` 返回已绑定的 `PyJavaInstance`，Java 方法把对象回传
+    Python 时不产生第二个包装；`equals` 的 Java 实参也回到同一个包装。
+  - 测试：`objectContractMapsBothWaysAndIdentityIsShared`（str/String.valueOf、==/Objects.equals、
+    hash/Objects.hashCode、requireNonNull 身份）。
+

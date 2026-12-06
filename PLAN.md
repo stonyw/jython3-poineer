@@ -425,7 +425,7 @@ M6 整体 = **Python 扩展模块的兼容**。批次按对目标的实际价值
 |---|---|---|---|
 | J1（低） | `dict(java.util.Map)` 走映射协议；`ArrayList` 等 Java List 支持切片（对齐现有数组互操作语义）；补 `jarray` 兼容模块 | `dict(HashMap)` 得到与 Java `Map` 同键值的新 `dict`；`ArrayList()[1:4]` / `[::-1]` 读出同序复制且不改原表，写切片按既有数组语义拒绝；`from jarray import array, zeros` 能按类型码或 Java 类造数组并交给 Java 方法 | ✅ 完成（2026-12-06） |
 | J2（中） | `JavaInterop.proxy` 从"仅接受 callable"扩展到"任意 PyInstance / 类字典"，支持多方法接口实现 | 一个 Python 实例（或方法字典）作为 Java 多方法接口参数时逐方法分派，缺方法仍报 `AbstractMethodError`；SAM lambda 路径不回归 | ✅ 完成（2026-12-06） |
-| J3（高） | Python 类继承 Java 类：运行期生成子类字节码（不引入 ASM/ByteBuddy，直接写 class 文件并经 `MethodHandles.Lookup#defineClass` 定义），把 Python 方法槽接到 Java 虚分派 | 🚧 进行中（J3-1~J3-3 完成 2026-12-07）：构造器桥接、`this` 包装、按签名生成 override、Java 虚分派与重载选择、抽象类/接口（未实现抽象方法实例化即 `AbstractMethodError`）已通；J3-4 Object 契约、J3-5 边角待做 | 🚧 J3-1 ✅ J3-2 ✅ J3-3 ✅ |
+| J3（高） | Python 类继承 Java 类：运行期生成子类字节码（不引入 ASM/ByteBuddy，直接写 class 文件并经 `MethodHandles.Lookup#defineClass` 定义），把 Python 方法槽接到 Java 虚分派 | 🚧 进行中（J3-1~J3-4 完成 2026-12-07）：构造器桥接、`this` 包装、override/虚分派/重载、抽象类/接口、Object 契约与身份映射已通；J3-5 边角待做 | 🚧 J3-1 ✅ J3-2 ✅ J3-3 ✅ J3-4 ✅ |
 | J4（低中） | 基于 `PythonInterpreter` 实现 JSR-223 `ScriptEngineFactory` | `ScriptEngineManager` 能按名字发现引擎；`eval`/`put`/`get`/`createBindings` 与 Python 命名空间互通；`getFactory()` 元数据自洽 | ✅ 完成（2026-12-06） |
 | J5（不做） | 泛型推断 | 运行期擦除，收益不抵成本；明确不做 | ⬜ 不做 |
 

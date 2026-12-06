@@ -189,6 +189,45 @@ class JavaInheritanceTest {
                 """);
     }
 
+    @Test
+    void objectContractMapsBothWaysAndIdentityIsShared() throws Exception {
+        String out = run("""
+                import java.awt
+                import java.lang
+                import java.util
+
+                class P(java.awt.Point):
+                    def __init__(self, x, y):
+                        super().__init__(x, y)
+
+                    def __str__(self):
+                        return "P(%d,%d)" % (self.x, self.y)
+
+                    def __eq__(self, other):
+                        return isinstance(other, P) and self.x == other.x and self.y == other.y
+
+                    def __hash__(self):
+                        return self.x * 100 + self.y
+
+                p = P(1, 2)
+                q = P(1, 2)
+                print(str(p))
+                print(java.lang.String.valueOf(p))
+                print(p == q, p == p)
+                print(java.util.Objects.equals(p, q), java.util.Objects.hashCode(p))
+                same = java.util.Objects.requireNonNull(p)
+                print(same is p, type(same) is P)
+                """);
+
+        assertThat(out).isEqualTo("""
+                P(1,2)
+                P(1,2)
+                True True
+                True 102
+                True True
+                """);
+    }
+
     // --- running -------------------------------------------------------------------------
 
     private String run(String source) throws Exception {

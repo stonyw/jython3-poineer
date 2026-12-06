@@ -121,7 +121,7 @@ bindings 拷入命名空间、执行后把普通名字拷回，表达式走 `eva
 | J3-1 | 可行性骨架：运行期生成 Java 子类、构造器桥接、Python 侧拿到可用的 `this` 包装 | ✅ 完成（2026-12-07） |
 | J3-2 | 方法覆盖与虚分派：按 Java 方法签名生成 override，方法体回调到 Python；重载按参数匹配选签名 | ✅ 完成（2026-12-07） |
 | J3-3 | 抽象类与接口：未实现抽象方法在实例化时报 `AbstractMethodError`；与 `JavaInterop.proxy` 复用 | ✅ 完成（2026-12-07） |
-| J3-4 | 对象身份与 Object 契约：`toString`／`equals`／`hashCode` 双向映射，Java `this` 与 Python 包装同一身份 | ⬜ |
+| J3-4 | 对象身份与 Object 契约：`toString`／`equals`／`hashCode` 双向映射，Java `this` 与 Python 包装同一身份 | ✅ 完成（2026-12-07） |
 | J3-5 | 边角：字段访问控制、异常跨界、构造期虚调用 | ⬜ |
 
 J3-1 的落地方式：`runtime` 新增 `PyForeignType`（`allowsPythonSubclass`／`concreteForSubclass`／`allocateSubclass`），`PyJavaType` 改为继承它；`Classes.bestBase`
@@ -154,5 +154,13 @@ Python 类声明，缺一个就以 `AbstractMethodError`（经 `PyJavaException`
 抽象方法没有 `super` 实现，生成的方法在 Python 值未绑定时抛 `AbstractMethodError`。测试：
 `anInterfaceOnlyClassIsAJavaProxy`、`aSwingListenerWrittenInPythonReceivesEvents`、
 `anUnimplementedAbstractMethodFailsAtInstantiation`。
+
+J3-4 的落地方式：生成 override 时把 Python 的特殊方法名映射回 Object 契约 ——
+`__str__`→`toString()`、`__eq__`→`equals(Object)`、`__hash__`→`hashCode()`；显式写了 Java
+名字时仍按字面名字优先。`JavaSubclassSupport.invoke` 收到的是映射后的 Python 名，参数和
+返回值照常转换。身份由 `PythonProxy` 保证：`JavaConvert.toPython` 见到代理直接返回已绑定的
+`PyJavaInstance`，因此 `Objects.requireNonNull(p) is p` 为真；`equals` 的 Java 实参经同一
+路径回到 Python 包装，`__eq__` 看到的是自己人。测试：
+`objectContractMapsBothWaysAndIdentityIsShared`。
 
 

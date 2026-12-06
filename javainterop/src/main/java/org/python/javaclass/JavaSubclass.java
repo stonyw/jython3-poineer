@@ -407,7 +407,8 @@ final class JavaSubclass {
                         || method.isSynthetic()) {
                     continue;
                 }
-                if (!kind.declaresPythonMember(method.getName())) {
+                String pythonName = pythonName(method);
+                if (!kind.declaresPythonMember(pythonName)) {
                     continue;
                 }
                 Class<?>[] parameters = method.getParameterTypes();
@@ -415,12 +416,44 @@ final class JavaSubclass {
                 if (!done.add(method.getName() + descriptor)) {
                     continue;
                 }
-                addOverride(method, descriptor, parameters, pyField);
+                addOverride(method, pythonName, descriptor, parameters, pyField);
             }
         }
 
+        /**
+         * The Python member that answers a Java method.
+         *
+         * <p>{@code __str__}, {@code __eq__} and {@code __hash__} are Python's names for the contract
+         * every Java object has. A class that writes them is overriding {@code toString}, {@code equals}
+         * and {@code hashCode}, so those three Java methods are generated under the Python name.
+         */
+        private String pythonName(Method method) {
+            if (kind.declaresPythonMember(method.getName())) {
+                return method.getName();
+            }
+            Class<?>[] parameters = method.getParameterTypes();
+            if (method.getName().equals("toString")
+                    && parameters.length == 0
+                    && method.getReturnType() == String.class) {
+                return "__str__";
+            }
+            if (method.getName().equals("equals")
+                    && parameters.length == 1
+                    && parameters[0] == Object.class
+                    && method.getReturnType() == boolean.class) {
+                return "__eq__";
+            }
+            if (method.getName().equals("hashCode")
+                    && parameters.length == 0
+                    && method.getReturnType() == int.class) {
+                return "__hash__";
+            }
+            return method.getName();
+        }
+
         private void addOverride(
-                Method method, String descriptor, Class<?>[] parameters, int pyField) {
+                Method method, String pythonName, String descriptor, Class<?>[] parameters,
+                int pyField) {
             ByteArrayOutputStream code = new ByteArrayOutputStream();
             emit(code, 0x2a); // aload_0
             emit(code, 0xb4); // getfield
@@ -453,7 +486,7 @@ final class JavaSubclass {
                 emitReturn(code, method.getReturnType());
             } else {
                 emit(code, 0x12); // ldc
-                code.write(stringConstant(method.getName() + descriptor));
+                code.write(stringConstant(pythonName + descriptor));
                 emit(code, 0xb8); // invokestatic
                 writeShort(
                         code,
@@ -474,7 +507,7 @@ final class JavaSubclass {
 
             emit(dispatch, 0x2a); // aload_0
             emit(dispatch, 0x12); // ldc
-            dispatch.write(stringConstant(method.getName()));
+            dispatch.write(stringConstant(pythonName));
             emit(dispatch, 0x12); // ldc
             dispatch.write(stringConstant(descriptor));
             pushInt(dispatch, parameters.length);
