@@ -50,6 +50,12 @@ public final class JavaSubclassSupport {
         return converted;
     }
 
+    /** The exception a generated abstract method throws when the Python value is not attached. */
+    public static RuntimeException abstractError(String member) {
+        return JavaInterop.causedBy(new AbstractMethodError(
+                "abstract method " + member + " has no Python implementation"));
+    }
+
     /** The declared return type of a method descriptor. */
     private static Class<?> returnType(String descriptor) {
         String declared = descriptor.substring(descriptor.indexOf(')') + 1);

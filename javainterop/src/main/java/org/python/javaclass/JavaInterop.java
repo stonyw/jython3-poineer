@@ -115,6 +115,23 @@ public final class JavaInterop {
         return face.cast(Proxy.newProxyInstance(loader, new Class<?>[] {face}, new ToJava(value, face)));
     }
 
+    /**
+     * A Python value wearing every interface a Python class names.
+     *
+     * <p>{@link #proxy} is the public one-face form. A class like {@code class Runnable(Thing, Runnable)}
+     * names more than one, and the proxy also implements {@link PythonProxy} so that handing the object
+     * back to Python returns the same value rather than a fresh wrapper.
+     */
+    static Object proxyInterfaces(PyObject value, Class<?>[] faces) {
+        Class<?>[] all = new Class<?>[faces.length + 1];
+        all[0] = PythonProxy.class;
+        System.arraycopy(faces, 0, all, 1, faces.length);
+        ClassLoader loader = faces[0].getClassLoader() == null
+                ? JavaInterop.class.getClassLoader()
+                : faces[0].getClassLoader();
+        return Proxy.newProxyInstance(loader, all, new ToJava(value, faces[0]));
+    }
+
     /** One interface, one Python value, every abstract method forwarded to it or looked up on it. */
     private record ToJava(PyObject value, Class<?> face) implements InvocationHandler {
 
@@ -122,6 +139,11 @@ public final class JavaInterop {
         public Object invoke(Object proxy, Method method, Object[] arguments) throws Throwable {
             Object[] given = arguments == null ? new Object[0] : arguments;
             String name = method.getName();
+            if (method.getDeclaringClass() == PythonProxy.class) {
+                return name.equals("jy3$python")
+                        ? (given.length == 0 ? value : null)
+                        : null;
+            }
             if (given.length == 0 && name.equals("toString")) {
                 return Slots.str(value);
             }

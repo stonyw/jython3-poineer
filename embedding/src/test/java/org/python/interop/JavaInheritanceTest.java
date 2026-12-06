@@ -114,6 +114,81 @@ class JavaInheritanceTest {
                 """);
     }
 
+    @Test
+    void anInterfaceOnlyClassIsAJavaProxy() throws Exception {
+        String out = run("""
+                import java.lang
+
+                class Hello(java.lang.Runnable):
+                    def __init__(self):
+                        self.seen = []
+
+                    def run(self):
+                        self.seen.append("ran")
+
+                h = Hello()
+                java.lang.Thread(h).run()
+                print(h.seen)
+                print(isinstance(h, java.lang.Runnable))
+                """);
+
+        assertThat(out).isEqualTo("""
+                ['ran']
+                True
+                """);
+    }
+
+    @Test
+    void aSwingListenerWrittenInPythonReceivesEvents() throws Exception {
+        String out = run("""
+                import java.awt.event
+                import javax.swing
+
+                class Counting(java.awt.event.ActionListener):
+                    def __init__(self):
+                        self.count = 0
+
+                    def actionPerformed(self, event):
+                        self.count += 1
+
+                button = javax.swing.JButton("go")
+                listener = Counting()
+                button.addActionListener(listener)
+                button.doClick()
+                button.doClick()
+                print(listener.count)
+                """);
+
+        assertThat(out).isEqualTo("""
+                2
+                """);
+    }
+
+    @Test
+    void anUnimplementedAbstractMethodFailsAtInstantiation() throws Exception {
+        String out = run("""
+                import java.io
+                import java.lang
+
+                class Missing(java.io.InputStream):
+                    pass
+
+                class AlsoMissing(java.lang.Runnable):
+                    pass
+
+                for kind in (Missing, AlsoMissing):
+                    try:
+                        kind()
+                    except Exception as error:
+                        print(type(error).__name__)
+                """);
+
+        assertThat(out).isEqualTo("""
+                AbstractMethodError
+                AbstractMethodError
+                """);
+    }
+
     // --- running -------------------------------------------------------------------------
 
     private String run(String source) throws Exception {

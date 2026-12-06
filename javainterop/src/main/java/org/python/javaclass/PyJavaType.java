@@ -249,15 +249,15 @@ public final class PyJavaType extends PyForeignType {
     /**
      * A Java class is a base a Python class may name unless Java itself forbids subclassing it.
      *
-     * <p>Abstract classes and interfaces are refused for now: a generated subclass of one has to fill in
-     * the methods it leaves abstract, which is the next slice. A final class can never be extended, and a
-     * primitive, an array or an enum has no constructor worth bridging.
+     * <p>Abstract classes and interfaces are allowed: a generated subclass fills in the abstract
+     * methods Python declares, and an interface-only class is a {@link java.lang.reflect.Proxy}. A final
+     * class can never be extended, and a primitive, an array or an enum has no constructor worth
+     * bridging.
      */
     @Override
     public boolean allowsPythonSubclass() {
         int modifiers = reflected.getModifiers();
         return !Modifier.isFinal(modifiers)
-                && !Modifier.isAbstract(modifiers)
                 && !reflected.isPrimitive()
                 && !reflected.isArray()
                 && !reflected.isEnum();
@@ -270,6 +270,9 @@ public final class PyJavaType extends PyForeignType {
 
     @Override
     public PyObject allocateSubclass(PyClass kind, PyObject[] args, PyTuple kwNames) {
+        if (reflected.isInterface()) {
+            return JavaSubclass.allocateInterface(this, kind, args, kwNames);
+        }
         return JavaSubclass.allocate(this, kind, args, kwNames);
     }
 

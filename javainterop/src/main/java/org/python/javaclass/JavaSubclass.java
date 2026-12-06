@@ -54,6 +54,7 @@ final class JavaSubclass {
      */
     static PyObject allocate(
             PyJavaType base, PyClass kind, PyObject[] args, PyTuple kwNames) {
+        requireAbstractMethods(base.javaClass(), interfacesOf(kind), kind);
         Class<?> generated = generatedClass(base, kind);
         Constructor<?>[] constructors = generated.getConstructors();
         if (constructors.length == 0) {
@@ -78,6 +79,130 @@ final class JavaSubclass {
             proxy.jy3$python(instance);
         }
         return instance;
+    }
+
+    /**
+     * A Python class that names only interfaces is a {@link java.lang.reflect.Proxy}.
+     *
+     * <p>Interfaces have no constructor and no storage, so generating a class would add nothing Java's
+     * own proxy does not already do. The proxy also implements {@link PythonProxy}, which is what makes
+     * the value handed back to Python the same wrapper. Abstract methods still have to be declared by
+     * the Python class before the value exists; otherwise this is a failure at instantiation, as Jython
+     * reports it, rather than a later failure inside a Java call.
+     */
+    static PyObject allocateInterface(
+            PyJavaType base, PyClass kind, PyObject[] args, PyTuple kwNames) {
+        List<Class<?>> faces = interfacesOf(kind);
+        if (faces.isEmpty()) {
+            throw Slots.typeError("%s names no Java interface", kind.name());
+        }
+        requireAbstractMethods(null, faces, kind);
+        if (args.length > 0 && !kind.declaresPythonMember("__init__")) {
+            throw Slots.typeError("%s() takes no arguments", kind.name());
+        }
+        PyJavaInstance instance = new PyJavaInstance(kind);
+        Object proxy = JavaInterop.proxyInterfaces(instance, faces.toArray(new Class<?>[0]));
+        instance.attach(proxy);
+        if (proxy instanceof PythonProxy python) {
+            python.jy3$python(instance);
+        }
+        return instance;
+    }
+
+    /**
+     * The methods a subclass may override: public and protected instance methods of the class chain.
+     *
+     * <p>{@link Class#getMethods()} sees only public members, but an abstract protected method still has
+     * to be filled in or the generated class cannot be instantiated. Walking {@code getDeclaredMethods}
+     * covers both; the nearest declaration of a signature wins, as Java's own lookup does.
+     */
+    static List<Method> inheritableMethods(Class<?> type) {
+        List<Method> out = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (Class<?> current = type; current != null; current = current.getSuperclass()) {
+            for (Method method : current.getDeclaredMethods()) {
+                int modifiers = method.getModifiers();
+                if (Modifier.isPrivate(modifiers)
+                        || Modifier.isStatic(modifiers)
+                        || method.isBridge()
+                        || method.isSynthetic()
+                        || (!Modifier.isPublic(modifiers) && !Modifier.isProtected(modifiers))) {
+                    continue;
+                }
+                String key = method.getName()
+                        + ClassFile.methodDescriptor(
+                                method.getParameterTypes(), method.getReturnType());
+                if (seen.add(key)) {
+                    out.add(method);
+                }
+            }
+        }
+        return out;
+    }
+
+    /** The public Java interfaces in this Python class's order, in MRO order without duplicates. */
+    static List<Class<?>> interfacesOf(PyClass kind) {
+        List<Class<?>> faces = new ArrayList<>();
+        for (org.python.core.PyType owner : kind.mro()) {
+            if (owner instanceof PyJavaType java && java.javaClass().isInterface()) {
+                Class<?> face = java.javaClass();
+                if (Modifier.isPublic(face.getModifiers()) && !faces.contains(face)) {
+                    faces.add(face);
+                }
+            }
+        }
+        return faces;
+    }
+
+    /**
+     * Refuse an instance while an abstract method still has no Python implementation.
+     *
+     * <p>Java reports an unimplemented abstract method when it is called, but a Python class that
+     * claims to implement an interface and then leaves a method out is already wrong when it is
+     * instantiated. Reporting it here, as {@link AbstractMethodError} crossed into Python, keeps the
+     * failure at the line that made the object.
+     */
+    private static void requireAbstractMethods(Class<?> base, List<Class<?>> faces, PyClass kind) {
+        List<Class<?>> owners = new ArrayList<>();
+        if (base != null) {
+            owners.add(base);
+        }
+        owners.addAll(faces);
+        Set<String> seen = new HashSet<>();
+        for (Class<?> owner : owners) {
+            List<Method> declared = owner.isInterface()
+                    ? List.of(owner.getMethods())
+                    : inheritableMethods(owner);
+            for (Method method : declared) {
+                if (!Modifier.isAbstract(method.getModifiers())
+                        || Modifier.isStatic(method.getModifiers())) {
+                    continue;
+                }
+                String key = method.getName() + ClassFile.methodDescriptor(
+                        method.getParameterTypes(), method.getReturnType());
+                if (!seen.add(key) || kind.declaresPythonMember(method.getName())) {
+                    continue;
+                }
+                if (owner.isInterface() && base != null && concreteIn(base, method)) {
+                    // The Java superclass already has a body, so naming the interface beside it does
+                    // not make the method Python's to implement.
+                    continue;
+                }
+                throw JavaInterop.causedBy(new AbstractMethodError(
+                        owner.getName() + "." + method.getName() + " is abstract and "
+                                + kind.name() + " does not override it"));
+            }
+        }
+    }
+
+    /** Whether {@code base} has a body for this signature, inherited or declared. */
+    private static boolean concreteIn(Class<?> base, Method method) {
+        try {
+            Method found = base.getMethod(method.getName(), method.getParameterTypes());
+            return !Modifier.isAbstract(found.getModifiers());
+        } catch (NoSuchMethodException absent) {
+            return false;
+        }
     }
 
     /** The initialiser a Python class over a Java class inherits from the Java constructor. */    static PyObject initializer(PyObject value) {
@@ -145,6 +270,13 @@ final class JavaSubclass {
             int proxyInterface = classConstant("org/python/javaclass/PythonProxy");
             int thisClass = classConstant(internalName(thisName));
             int superClass = classConstant(internalName(superclass.getName()));
+            List<Integer> implemented = new ArrayList<>();
+            implemented.add(proxyInterface);
+            for (Class<?> face : interfacesOf(kind)) {
+                if (!face.isAssignableFrom(superclass)) {
+                    implemented.add(classConstant(internalName(face.getName())));
+                }
+            }
             int field = addField(
                     "jy3$python", "Lorg/python/core/PyObject;");
             addGetSet(field);
@@ -163,8 +295,10 @@ final class JavaSubclass {
                 out.writeShort(ACC_PUBLIC | ACC_SUPER);
                 out.writeShort(thisClass);
                 out.writeShort(superClass);
-                out.writeShort(1);
-                out.writeShort(proxyInterface);
+                out.writeShort(implemented.size());
+                for (int face : implemented) {
+                    out.writeShort(face);
+                }
                 out.writeShort(1);
                 out.writeShort(ACC_PRIVATE);
                 out.writeShort(utf8("jy3$python"));
@@ -259,7 +393,13 @@ final class JavaSubclass {
             int pyField = addFieldref(
                     classConstant(internalName(thisName)),
                     addField("jy3$python", "Lorg/python/core/PyObject;"));
-            for (Method method : superclass.getMethods()) {
+            List<Method> candidates = new ArrayList<>(inheritableMethods(superclass));
+            for (Class<?> face : interfacesOf(kind)) {
+                for (Method method : face.getMethods()) {
+                    candidates.add(method);
+                }
+            }
+            for (Method method : candidates) {
                 int modifiers = method.getModifiers();
                 if (Modifier.isStatic(modifiers)
                         || Modifier.isFinal(modifiers)
@@ -288,21 +428,41 @@ final class JavaSubclass {
             int branchAt = code.size();
             emit(code, 0xc7); // ifnonnull
             writeShort(code, 0); // patched below
-            // The Java implementation, used only before the Python value is attached.
-            emit(code, 0x2a); // aload_0
-            int slot = 1;
+            int maxLocals = 1;
             for (Class<?> parameter : parameters) {
-                emitLoad(code, parameter, slot);
-                slot += slots(parameter);
+                maxLocals += slots(parameter);
             }
-            emit(code, 0xb7); // invokespecial
-            writeShort(
-                    code,
-                    addMethodref(
-                            classConstant(internalName(superclass.getName())),
-                            utf8(method.getName()),
-                            utf8(descriptor)));
-            emitReturn(code, method.getReturnType());
+            boolean hasFallback = !Modifier.isAbstract(method.getModifiers())
+                    && !method.getDeclaringClass().isInterface()
+                    && Modifier.isPublic(method.getDeclaringClass().getModifiers());
+            if (hasFallback) {
+                // The Java implementation, used only before the Python value is attached.
+                emit(code, 0x2a); // aload_0
+                int slot = 1;
+                for (Class<?> parameter : parameters) {
+                    emitLoad(code, parameter, slot);
+                    slot += slots(parameter);
+                }
+                emit(code, 0xb7); // invokespecial
+                writeShort(
+                        code,
+                        addMethodref(
+                                classConstant(internalName(method.getDeclaringClass().getName())),
+                                utf8(method.getName()),
+                                utf8(descriptor)));
+                emitReturn(code, method.getReturnType());
+            } else {
+                emit(code, 0x12); // ldc
+                code.write(stringConstant(method.getName() + descriptor));
+                emit(code, 0xb8); // invokestatic
+                writeShort(
+                        code,
+                        addMethodref(
+                                classConstant("org/python/javaclass/JavaSubclassSupport"),
+                                utf8("abstractError"),
+                                utf8("(Ljava/lang/String;)Ljava/lang/RuntimeException;")));
+                emit(code, 0xbf); // athrow
+            }
 
             int dispatchAt = code.size();
             int offset = dispatchAt - branchAt;
@@ -336,8 +496,8 @@ final class JavaSubclass {
                             utf8("(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;"
                                     + "[Ljava/lang/Object;)Ljava/lang/Object;")));
             unbox(dispatch, method.getReturnType());
-            addMethod(ACC_PUBLIC, method.getName(), descriptor, 8 + 2 * parameters.length, slot,
-                    dispatch);
+            addMethod(ACC_PUBLIC, method.getName(), descriptor, 8 + 2 * parameters.length,
+                    maxLocals, dispatch);
         }
 
         private static int argumentSlots(Class<?>[] parameters, int upTo) {

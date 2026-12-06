@@ -120,7 +120,7 @@ bindings 拷入命名空间、执行后把普通名字拷回，表达式走 `eva
 |---|---|---|
 | J3-1 | 可行性骨架：运行期生成 Java 子类、构造器桥接、Python 侧拿到可用的 `this` 包装 | ✅ 完成（2026-12-07） |
 | J3-2 | 方法覆盖与虚分派：按 Java 方法签名生成 override，方法体回调到 Python；重载按参数匹配选签名 | ✅ 完成（2026-12-07） |
-| J3-3 | 抽象类与接口：未实现抽象方法在实例化时报 `AbstractMethodError`；与 `JavaInterop.proxy` 复用 | ⬜ |
+| J3-3 | 抽象类与接口：未实现抽象方法在实例化时报 `AbstractMethodError`；与 `JavaInterop.proxy` 复用 | ✅ 完成（2026-12-07） |
 | J3-4 | 对象身份与 Object 契约：`toString`／`equals`／`hashCode` 双向映射，Java `this` 与 Python 包装同一身份 | ⬜ |
 | J3-5 | 边角：字段访问控制、异常跨界、构造期虚调用 | ⬜ |
 
@@ -144,5 +144,15 @@ J3-2 的落地方式：`JavaSubclass` 对 Python 类声明过的每个方法名�
 `JavaMethods.receiverFor` 与 `JavaConvert` 接受 `PyJavaInstance`，使
 `ArrayList.size(t)` 这类显式 unbound 调用也走同一条虚分派。测试：
 `aPythonOverrideIsWhatJavaVirtualDispatchReaches`、`eachSignatureOfAnOverloadIsGenerated`。
+
+J3-3 的落地方式：`PyJavaType.allowsPythonSubclass` 放开 abstract 类与接口。接口-only 的 Python
+类不再生成字节码，而是复用 `JavaInterop.proxy` 的 `Proxy` 路线：新增
+`JavaInterop.proxyInterfaces`，代理同时实现 `PythonProxy`，因此 Java 回传时仍得到同一个包装；
+默认方法仍由 `InvocationHandler.invokeDefault` 执行。抽象类仍走生成子类，接口列表写进 class
+文件的 `interfaces`；`JavaSubclass.requireAbstractMethods` 在实例化前检查抽象方法名是否被
+Python 类声明，缺一个就以 `AbstractMethodError`（经 `PyJavaException` 包装）拒绝实例化。
+抽象方法没有 `super` 实现，生成的方法在 Python 值未绑定时抛 `AbstractMethodError`。测试：
+`anInterfaceOnlyClassIsAJavaProxy`、`aSwingListenerWrittenInPythonReceivesEvents`、
+`anUnimplementedAbstractMethodFailsAtInstantiation`。
 
 

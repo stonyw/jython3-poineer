@@ -9300,3 +9300,16 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 测试：`aPythonOverrideIsWhatJavaVirtualDispatchReaches`、`eachSignatureOfAnOverloadIsGenerated`
     （`Widget.label(int)`/`label(String)` 两个重载，Java 侧调用分别落到 Python）。
 
+- M7 J3-3 完成（2026-12-07）
+  - `PyJavaType.allowsPythonSubclass` 放开 abstract 类与接口。接口-only 的类复用
+    `JavaInterop.proxy`：新增 `proxyInterfaces`，代理同时实现 `PythonProxy`，Java 回传时
+    `toPython` 得到同一个包装；默认方法走 `InvocationHandler.invokeDefault`。
+  - 抽象类仍生成子类，`interfaces` 写入 class 文件；生成方法覆盖 public/protected
+    （`inheritableMethods`），抽象方法无 `super` 回落，Python 值未绑定则抛
+    `AbstractMethodError`。
+  - `JavaSubclass.requireAbstractMethods` 在实例化前核对 Python 类是否声明了抽象方法名，
+    缺失即以 `AbstractMethodError`（经 `JavaInterop.causedBy` 转成 Python 异常）拒绝。
+  - 测试：`anInterfaceOnlyClassIsAJavaProxy`（Runnable + Thread.run）、
+    `aSwingListenerWrittenInPythonReceivesEvents`（ActionListener + JButton.doClick）、
+    `anUnimplementedAbstractMethodFailsAtInstantiation`（InputStream 与 Runnable）。
+
