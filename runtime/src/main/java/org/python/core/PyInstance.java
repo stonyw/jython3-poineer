@@ -46,6 +46,15 @@ public class PyInstance extends PyObject {
      */
     private boolean inlineValuesValid;
 
+    /**
+     * The experiment D1 trigger that calls {@code __del__} once the JVM collects this value, or null
+     * when the class does not declare one.
+     *
+     * <p>The field is what keeps the trigger — and through it this value — reachable until the pair
+     * is collected together. See {@link FinalizeTrigger}.
+     */
+    private FinalizeTrigger finalizeTrigger;
+
     protected PyInstance(PyType kind) {
         this(kind, kind.hasValueDict());
     }
@@ -63,6 +72,9 @@ public class PyInstance extends PyObject {
         if (dictionary != null && TypeLayout.inlineValues(kind) && kind instanceof PyClass written) {
             written.spendInlineSlot();
             inlineValuesValid = true;
+        }
+        if (FinalizeTrigger.needed(kind)) {
+            finalizeTrigger = FinalizeTrigger.attach(this);
         }
     }
 

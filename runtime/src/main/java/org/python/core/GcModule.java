@@ -182,6 +182,17 @@ final class GcModule {
                     "invalid collection generation: %d (must be in the range 0..2)", generation);
         }
         System.gc();
+        if (FinalizeTrigger.onFinalizerThread()) {
+            // A `__del__` that asks for a collection is already on the JVM's finalizer thread. Asking
+            // the JVM for another collection is safe; replaying the weak-reference and resource
+            // drains here is not, because those callbacks belong to the Python thread that asked and
+            // re-entering them would call unrelated objects' callbacks at a time nobody requested.
+            return PyInt.of(0);
+        }
+        // Experiment D1: give the JVM's finalizer thread a bounded chance to run this round's
+        // `__del__` before the collection is reported as done. It releases the interpreter lock
+        // while it waits, so a deallocator that needs it can make progress.
+        FinalizeTrigger.awaitDeaths();
         // A weak reference's callback is owed at the moment its referent dies; the collection just
         // asked for is where that moment becomes observable here.
         Weakref.drainDeaths();

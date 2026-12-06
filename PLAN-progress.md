@@ -9359,3 +9359,33 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `aPackagePrivateClassElsewhereIsStillRefused`（`java.util` 的包级私有实现类仍
     `NotImplementedError`）。
 
+- D1 实验完成（2026-12-07）：Jython2 风格 `FinalizeTrigger` 补齐 `__del__`
+  - 实现：`PyInstance` 在类声明 `__del__` 时挂 `FinalizeTrigger`（值与触发器互持；
+    `PhantomReference` 看不到对象本体，只能管资源）。触发器在 JVM `finalize()` 里
+    `Gil.enter()` 后调用 `__del__`，`PyRaise` 转 `Unraisable.report`，文案为
+    `Exception ignored while calling deallocator <repr>`；`gc.collect()` 的 `System.gc()`
+    之后 `FinalizeTrigger.awaitDeaths()` 释放解释器锁做 ≤25ms 等待（每 0.2ms 轮询，
+    见到完成后静默 2ms 即返回）。从终结线程重入的 `gc.collect()` 只再 `System.gc()`，
+    不重放 `Weakref`／`PyAsyncGenerator`／`Finalization` 的 drain。
+  - 实测（`HOME=/tmp/jy3-home ./embedding/build/install/jy3/bin/jy3 -m test.*`，改前→改后）：
+    `test_gc` 33F/7E/7S → 30F/7E/7S（59 例，连跑 3 次稳定；转绿
+    `test_resurrection_only_happens_once_per_object`、`test_resurrection_is_transitive`、
+    `test_get_objects_during_gc`）；`test_exceptions` 3F/1E/13S → 2F/0E/13S（113 例；
+    转绿 `test_unraisable`、`test_3114`）；`test_generators` 4F/2E/1S 不变（59 例）；
+    `test_asyncgen` 5F/0E/0S 不变（85 例）。无新增 F/E，四套耗时分别约
+    10.4→12.6s、21.5→22.0s、0.66→0.79s、1.8→2.4s。
+  - 转不动：`test_generators` 的 `test_frame_resurrect`／`test_refcycle`／
+    `test_generator_resurrect`／`test_close_clears_frame` 是 generator 的 finalizer
+    （不是 `PyInstance`）；`test_asyncgen` 的 `TestUnawaitedWarnings` 与 `gc_aclose_09`
+    依赖未等待协程对象的 finalizer；`test_gc` 的 `*_at_shutdown`／
+    `test_global_del_SystemExit` 对象在 JVM 退出时仍可达，`finalize()` 不会运行；
+    其余 `test_gc` 余量依赖 `gc.collect()` 返回计数、`gc.garbage`、`gc.get_objects()`
+    等 JVM 看不到的堆面。
+  - 风险实测：未加“终结线程重入不 drain”时，前序用例遗留的 `Ouch.__del__`
+    （内部调用 `gc.collect()`）会在终结线程上重放 weakref 回调，令
+    `test_threshold_zero` 间歇失败（`i=31821 != 50001`）；加上隔离后连续 3 次稳定。
+  - 降级：`JY3_OPTS=--finalization=disabled` 下同一脚本 `__del__` 不运行、
+    `gc.collect()` 照常返回，整进程 0.7s、exit 0。
+  - 验证：`HOME=/tmp/jy3-home ./gradlew :runtime:test :front-native314:test :embedding:test`
+    全绿（8m23s）。
+
