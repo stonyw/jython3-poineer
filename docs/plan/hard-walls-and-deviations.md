@@ -823,3 +823,32 @@ M6-j 把 M2 的三条残差按「先补能直接观察到的面」收口，每�
   `test_lazy_import`（合计 4 块），以及 `test_typing.test_lazy_import`（1 块，已计入
   typing/PEP 695 簇的 1 块）。
 
+### 3.33 M6-r 切片 98：`test_logging` 收口后的四个宿主面（2026-12-06）
+
+- **参考怎么做**：`ConfigDictTest.test_multiprocessing_queues` 用
+  `multiprocessing.Queue()` 与 `Manager().Queue()` 造不可 pickle 的队列；前者在
+  `multiprocessing/synchronize.py` 里 `import _multiprocessing` 取 `SemLock`，后者要
+  起一个 manager 子进程。`UnixSysLogHandlerTest.test_udp_reconnection` 继承
+  `SysLogHandlerTest`，但 `server_class = TestUnixDatagramServer`，即在
+  `AF_UNIX` + `SOCK_DGRAM` 上 bind 一个套接字、再让 `SysLogHandler` 发数据报。
+  `test_logging_at_shutdown` 与 `test_logging_at_shutdown_open` 都跑子进程：模块全局的
+  `a = A()` 在解释器关闭、`__main__` 字典被清空时引用计数归零，`A.__del__` 因此执行并
+  调用 `logging.exception`/`logging.error`；后者还先把 `builtins.open` 删掉，要求
+  `FileHandler` 用它早先存下的 `open` 重新打开已关闭的文件。
+- **我方为什么做不到**：JVM 没有 `fork(2)`，`multiprocessing` 的 SemLock/Manager 这套
+  C 层与进程模型都无从提供，`_multiprocessing` 没有对应实现。Java 的
+  `DatagramChannel` 只支持 INET/INET6；UNIX domain 只有 stream 的
+  `SocketChannel`/`ServerSocketChannel`（JDK 16+），`SOCK_DGRAM` 在 JDK 上没有 API，
+  所以 `socket.socket(AF_UNIX, SOCK_DGRAM).bind()` 只能按 `EAFNOSUPPORT` 报错（见
+  `SocketModule.openDatagram` 的 `UnsupportedOperationException` 映射）。`test_udp_reconnection`
+  之所以是 error 而不是像 `test_output` 那样 skip，是因为参考测试只在 `test_output`
+  里检查 `server_exception`；只要 unix 数据报不可用，这一条就必然 AttributeError。
+  JVM 没有引用计数，解释器退出时既不保证对仍挂在模块字典里的对象执行 `__del__`，
+  也观察不到“只剩字典一个引用”的时机；`logging.shutdown()` 的 handler 关闭顺序与
+  `builtins.open` 删除后的重开都属于 CPython 的引用计数终结顺序。
+- **影响哪些用例**：`test_logging` 的
+  `ConfigDictTest.test_multiprocessing_queues`、
+  `UnixSysLogHandlerTest.test_udp_reconnection`、
+  `ModuleLevelMiscTest.test_logging_at_shutdown` 与
+  `test_logging_at_shutdown_open`（合计 4 块）。
+

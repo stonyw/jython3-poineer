@@ -49,13 +49,15 @@
 > `test_threading`／`test_thread`／`test_concurrent_futures`，表内为复跑值；切片 97 后
 > `test_functools` 复跑（12→4 块）并复跑 `test_typing`／`test_annotationlib`／`test_enum`／
 > `test_compare`／`test_class`／`test_descr`／`test_inspect`／`test_types`／
-> `test_funcattrs`／`test_sys`，表内为复跑值。
+> `test_funcattrs`／`test_sys`，表内为复跑值；切片 98 后 `test_mailbox`／`test_unparse`
+> 转 OK 并复跑 `test_logging`／`test_fstring`／`test_ast`／`test_compile`／`test_io`／
+> `test_fileio`，表内为复跑值。
 > 其余仍是本次普查基线。
 >
-> **370 套：OK 232 / FAILED 134 / timeout 1 / crash 3 / no-summary 0。**
+> **370 套：OK 234 / FAILED 132 / timeout 1 / crash 3 / no-summary 0。**
 > 导入级：ok 370 / err 63（err 为缺 C 模块、平台专属或模块自身 skip 条件，见
 > [regrtest-ledger.md](regrtest-ledger.md)，不构成执行级结论）。
-> 非 OK 的 138 套逐套归簇见 [failure-clusters.md](failure-clusters.md)，两份文件的合计一致。
+> 非 OK 的 136 套逐套归簇见 [failure-clusters.md](failure-clusters.md)，两份文件的合计一致。
 > 原始数据（构建产物，不入库）：`build/scratch/census/import.jsonl`、`exec_final.jsonl`（由 `exec.jsonl` + 复跑合并）、`logs/`。
 
 ## 1. 全量执行结果
@@ -176,7 +178,7 @@
 | 112 | `test.test_file_eintr` | FAILED | 18 | 0 | 18 | 0 | 19.7 |
 | 113 | `test.test_filecmp` | OK | 16 | 0 | 0 | 0 | 2.1 |
 | 114 | `test.test_fileinput` | OK | 57 | 0 | 0 | 0 | 2.2 |
-| 115 | `test.test_fileio` | FAILED | 100 | 4 | 2 | 3 | 2.0 |
+| 115 | `test.test_fileio` | FAILED | 100 | 4 | 1 | 3 | 0.3 |
 | 116 | `test.test_fileutils` | OK | 1 | 0 | 0 | 0 | 2.2 |
 | 117 | `test.test_finalization` | FAILED | 18 | 13 | 0 | 5 | 2.9 |
 | 118 | `test.test_float` | OK | 54 | 0 | 0 | 2 | 2.6 |
@@ -238,11 +240,11 @@
 | 174 | `test.test_listcomps` | FAILED | 66 | 2 | 6 | 0 | 2.5 |
 | 175 | `test.test_lltrace` | OK | 3 | 0 | 0 | 3 | 1.8 |
 | 176 | `test.test_locale` | OK | 66 | 0 | 0 | 1 | 4.3 |
-| 177 | `test.test_logging` | FAILED | 279 | 2 | 2 | 10 | 35.5 |
+| 177 | `test.test_logging` | FAILED | 277 | 2 | 2 | 10 | 31.6 |
 | 178 | `test.test_long` | FAILED | 48 | 2 | 3 | 0 | 6.1 |
 | 179 | `test.test_longexp` | OK | 1 | 0 | 0 | 0 | 1.7 |
 | 180 | `test.test_lzma` | FAILED | 121 | 2 | 0 | 1 | 2.1 |
-| 181 | `test.test_mailbox` | FAILED | 378 | 4 | 0 | 5 | 4.1 |
+| 181 | `test.test_mailbox` | OK | 376 | 0 | 0 | 5 | 1.5 |
 | 182 | `test.test_marshal` | FAILED | 79 | 10 | 23 | 14 | 11.3 |
 | 183 | `test.test_math` | timeout | 0 | 0 | 0 | 0 | 600.2 |
 | 184 | `test.test_math_property` | OK | 2 | 0 | 0 | 2 | 2.0 |
@@ -395,7 +397,7 @@
 | 331 | `test.test_univnewlines` | OK | 34 | 0 | 0 | 0 | 2.1 |
 | 332 | `test.test_unpack` | OK | 2 | 0 | 0 | 0 | 2.3 |
 | 333 | `test.test_unpack_ex` | OK | 1 | 0 | 0 | 0 | 2.4 |
-| 334 | `test.test_unparse` | FAILED | 79 | 3 | 0 | 0 | 250.6 |
+| 334 | `test.test_unparse` | OK | 79 | 0 | 0 | 0 | 212.4 |
 | 335 | `test.test_urllib` | OK | 106 | 0 | 0 | 2 | 2.9 |
 | 336 | `test.test_urllib2` | OK | 84 | 0 | 0 | 1 | 4.3 |
 | 337 | `test.test_urllib2_localnet` | OK | 21 | 0 | 0 | 0 | 4.9 |
@@ -439,7 +441,7 @@
 |---|---|---|
 | `test.test_datetime` | FAILED | 783.1 |
 | `test.test_math` | timeout | 600.2 |
-| `test.test_unparse` | FAILED | 250.6 |
+| `test.test_unparse` | OK | 212.4 |
 | `test.test_asyncio` | FAILED | 236.1 |
 | `test.test_statistics` | OK | 234.9 |
 | `test.test_zipfile64` | OK | 213.1 |

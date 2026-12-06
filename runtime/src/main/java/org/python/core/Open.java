@@ -503,6 +503,12 @@ final class Open {
                 throw osFailure(ExceptionTypes.FILE_EXISTS_ERROR, 17, "File exists", path);
             }
             boolean existed = new File(resolved).exists();
+            if (parsed.reading && parsed.updating && !existed) {
+                // `r+` is O_RDWR without O_CREAT: only `w`, `a` and `x` may create the file, while
+                // `RandomAccessFile("rw")` would make it. The reference reports the missing name.
+                throw osFailure(
+                        ExceptionTypes.FILE_NOT_FOUND_ERROR, 2, "No such file or directory", path);
+            }
             RandomAccessFile file = Gil.blockingIO(() -> new RandomAccessFile(resolved, "rw"));
             if (!existed) {
                 // The kernel would have asked for 0666 and applied the process mask. The mask the

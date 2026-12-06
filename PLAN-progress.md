@@ -9003,3 +9003,24 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `test_funcattrs` OK、`test_sys` 12F/5E，均与台账一致。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 98（`open` 的 `r+` 与 f-string 连接的 AST 形状，2026-12-06）
+  - `open(name, 'r+')`/`'rb+'`/`'r+t'` 在名字不存在时按参考报
+    `FileNotFoundError(ENOENT)`：`Open.descriptor` 只在 `w`/`a`/`x` 下创建文件，
+    `RandomAccessFile("rw")` 不再替只读写的 `r+` 建空文件。`mailbox.MH.remove`/
+    `__setitem__` 的 `open(path, 'rb+')` 因此重新抛出 `KeyError`。
+  - 解析器按 `_build_concatenated_str` 折叠 joined string：隐式连接与格式说明里的空
+    文本常量被丢弃（`f'{x}' ''` 只剩 `FormattedValue`），相邻文本常量合并
+    （`f'{x:h1{y=}h2}'` 的说明里是 `Constant('h1y=')`），`JoinedStr` 的
+    `values` 与参考同形；`f''` 解析为 `JoinedStr()`。
+  - 度量：`test_mailbox` 4 → **0 块**（整套转 OK），`test_unparse` 3 → **0 块**
+    （整套转 OK），`test_fileio` 6 → **5 块**（`r+` 相关 error 转 ok）；非 OK 套件
+    138 → **136 套**（OK 232→234、FAILED 134→132），总失败块 1838 → **1830**
+    （F 1085→1078 / E 751），单套件残余簇 **88 块 / 14 套**，I/O 簇 **74 块 / 5 套**。
+  - `test_logging` 复跑仍 4 块（`_multiprocessing`、unix 数据报、关闭期 `__del__`
+    两次日志），全部具名到 [hard-walls-and-deviations.md](docs/plan/hard-walls-and-deviations.md)
+    §3.33，不再追。
+  - 顺带核对：`test_fstring` OK、`test_ast` 1F/4S、`test_compile` 29F/2E/34S、
+    `test_io` 39F/14E/20S、`test_syntax` 1F、`test_grammar`/`test_tokenize`/
+    `test_string_literals` OK，均与台账一致。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

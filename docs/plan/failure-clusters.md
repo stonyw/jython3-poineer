@@ -2,8 +2,8 @@
 
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
-> 执行级 370 套：OK 232 / FAILED 134 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 138 套 = 下面 27 个簇之和；失败块合计 1838（timeout/crash 无块，计 0）。**
+> 执行级 370 套：OK 234 / FAILED 132 / timeout 1 / crash 3 / no-summary 0。
+> **非 OK 136 套 = 下面 27 个簇之和；失败块合计 1830（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
@@ -11,11 +11,11 @@
 | 排名 | 簇 | 套件数 | 失败块 | F | E | 主要状态 |
 |---|---|---|---|---|---|---|
 | 1 | CPython 私有/内部 API 与字节码内省 | 14 | 731 | 324 | 407 | FAILED×14 |
-| 2 | 单套件残余（彼此无共同机制） | 16 | 95 | 70 | 25 | FAILED×16 |
+| 2 | 单套件残余（彼此无共同机制） | 14 | 88 | 63 | 25 | FAILED×14 |
 | 3 | 引用计数/弱引用/确定性终结 | 10 | 167 | 104 | 63 | FAILED×10 |
 | 4 | async/await 语义 | 4 | 133 | 81 | 52 | FAILED×4 |
-| 5 | pickle 协议与宿主对象序列化 | 6 | 83 | 65 | 18 | FAILED×6 |
-| 6 | I/O 与 buffer 协议 | 5 | 59 | 45 | 14 | FAILED×5 |
+| 5 | pickle 协议与宿主对象序列化 | 6 | 67 | 61 | 6 | FAILED×6 |
+| 6 | I/O 与 buffer 协议 | 5 | 74 | 49 | 25 | FAILED×5 |
 | 7 | socket/TLS/网络 | 4 | 63 | 36 | 27 | FAILED×4 |
 | 8 | `sys`/`platform` 与构建元数据 | 7 | 58 | 48 | 10 | FAILED×7 |
 | 9 | 子进程与解释器 flag | 5 | 27 | 22 | 5 | FAILED×5 |
@@ -37,14 +37,14 @@
 | 25 | XML 解析（pyexpat/minidom） | 2 | 16 | 13 | 3 | FAILED×2 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 1 | 1 | 0 | FAILED×1 |
-| | **合计** | **138** | **1838** | **1085** | **751** | |
+| | **合计** | **136** | **1830** | **1078** | **751** | |
 
 ## 2. 体量与选取
 
-按当前表（已含切片 45–52 的复测），最大的簇仍是 **CPython 私有/内部 API 与字节码内省（736 块 / 14 套）**，但它几乎全部是
+按当前表（已含切片 45–52 的复测），最大的簇仍是 **CPython 私有/内部 API 与字节码内省（731 块 / 14 套）**，但它几乎全部是
 `_testinternalcapi`/`_testcapi` 的 C 层结构探针，属于 [hard-walls-and-deviations.md](hard-walls-and-deviations.md)
-已声明的硬墙，不能在应用层“修好”。除无共同机制的 `单套件残余（彼此无共同机制）`（95 块）外，最大的机制簇是
-`引用计数/弱引用/确定性终结`（168 块 / 10 套），仍是引用计数时序的硬墙。
+已声明的硬墙，不能在应用层“修好”。除无共同机制的 `单套件残余（彼此无共同机制）`（88 块 / 14 套）外，最大的机制簇是
+`引用计数/弱引用/确定性终结`（167 块 / 10 套），仍是引用计数时序的硬墙。
 
 本次普查时最大的非硬墙可修簇是 `信号自投递与中断`（243 块 / 3 套），切片 45 已落地：
 `test_unittest` 的 218 个 TestBreak 错误清零（223E→5E），`test_threadsignals` 从
@@ -294,9 +294,13 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
 - `test.test_positional_only_arg` — FAILED，ran=28，F/E/S=1/0/0，块=1；主签名：`AssertionError: ('IS_OP', 1) not found in [('RESUME', 0), ('LOAD_FAST', 'format'), ('LOAD_SMALL_INT', 2), (...`
 - `test.test_traceback` — FAILED，ran=377，F/E/S=7/88/134，块=95；主签名：`ModuleNotFoundError: No module named '_testcapi'`（复测时 92→88 个 error 转 ok；余下主体是 `_testcapi` 缺失与 traceback 位置硬墙）
 
-### 单套件残余（彼此无共同机制）（16 套 / 95 块）
+### 单套件残余（彼此无共同机制）（14 套 / 88 块）
 
-每套一件的小故障，彼此没有共同机制；逐套原因见下面的签名。
+每套一件的小故障，彼此没有共同机制；逐套原因见下面的签名。切片 98 清掉了本簇两套：
+`test_mailbox` 的 4 块来自 `r+`/`rb+` 在文件不存在时被 `RandomAccessFile("rw")` 创建，
+改为按参考报 `ENOENT` 后整套转 OK；`test_unparse` 的 3 块是隐式连接把空字符串留成
+`JoinedStr` 里多余的 `Constant("")`（含格式说明里的相邻常量不折叠），解析器按
+`_build_concatenated_str` 丢弃空常量并合并相邻常量后整套转 OK。
 
 - `test.test_apple` — FAILED，ran=12，F/E/S=1/0/0，块=1；主签名：`AssertionError: [call(42, b'\xf0\x90\x80\x80\n')] != [call(42, b'??\n')]`（切片 84 前为 2 块：`SystemLog.__repr__` 改写被 `TextIOWrapper` 的 Java `repr` 忽略的 1 块已转 ok；余 1 块是 `"\ud800\udc00"` 在 UTF-16 中与 `"\U00010000"` 同形，见 hard-walls §3.28）
 - `test.test_call` — FAILED，ran=189，F/E/S=2/1/131，块=3；主签名：`TypeError: print() got an unexpected keyword argument 'foo'`（切片 83 前为 18 块：unexpected keyword 的近似名建议、`deque.index()` 的限定名、`product`/`min` 的 keyword 计数、模块不可调用的建议均已转 ok；余 2 块是 `str` 子类作关键字名时 `__eq__` 与内容匹配的分歧，属第 3.27 节具名偏差；1 error 是 `_testinternalcapi.get_stack_pointer` 的 JVM 栈硬墙）
@@ -308,12 +312,10 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
 - `test.test_genexps` — FAILED，ran=1，F/E/S=1/0/0，块=1；主签名：`Doctest: test.test_genexps.__test__.doctests`（元组身份复用与提示原文，见 hard-walls §3.31）
 - `test.test_htmlparser` — FAILED，ran=68，F/E/S=0/1/0，块=1；主签名：`RecursionError: maximum recursion depth exceeded`（`java.util.regex` 的栈随重复组次数线性增长，见 hard-walls §3.30）
 - `test.test_http_cookies` — FAILED，ran=33，F/E/S=0/2/0，块=2；主签名：`RecursionError: maximum recursion depth exceeded`（同上，见 hard-walls §3.30）
-- `test.test_logging` — FAILED，ran=279，F/E/S=2/2/10，块=4；主签名：`ModuleNotFoundError: No module named '_multiprocessing'`
-- `test.test_mailbox` — FAILED，ran=378，F/E/S=4/0/5，块=4；主签名：`AssertionError: KeyError not raised by <lambda>`
+- `test.test_logging` — FAILED，ran=277，F/E/S=2/2/10，块=4；主签名：`ModuleNotFoundError: No module named '_multiprocessing'`（四项均为硬墙，见 hard-walls §3.33：`_multiprocessing`/unix 数据报/解释器关闭时 `__del__` 的两次日志）
 - `test.test_pep646_syntax` — FAILED，ran=1，F/E/S=1/0/0，块=1；主签名：`Doctest: test.test_pep646_syntax.__test__.doctests`（星号下标待 native front-end slice 5b）
 - `test.test_random` — FAILED，ran=116，F/E/S=2/4/3，块=6；主签名：`MemoryError`
 - `test.test_re` — FAILED，ran=166，F/E/S=21/12/4，块=33；主签名：`re_tests test suite`
-- `test.test_unparse` — FAILED，ran=79，F/E/S=3/0/0，块=3；主签名：`AssertionError: First list contains 1 additional elements.`
 
 ### 引用计数/弱引用/确定性终结（10 套 / 167 块）
 
@@ -339,7 +341,7 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
 - `test.test_builtin` — FAILED，ran=147，F/E/S=4/0/8，块=4；主签名：`?  ^^^^`
 - `test.test_coroutines` — FAILED，ran=100，F/E/S=8/10/3，块=18；主签名：`NotImplementedError: sys.getrefcount of a mortal object (the JVM keeps no reference counts) is not implemented`
 
-### pickle 协议与宿主对象序列化（6 套 / 90 块）
+### pickle 协议与宿主对象序列化（6 套 / 67 块）
 
 property/iterator/weakref 等不可 pickle 对象、reducer 引用环、宿主导出对象的序列化差异。
 
@@ -350,12 +352,12 @@ property/iterator/weakref 等不可 pickle 对象、reducer 引用环、宿主�
 - `test.test_pickle` — FAILED，ran=1014，F/E/S=29/0/51，块=29；主签名：`AssertionError: <function AbstractHookTests.test_reducer_override_no_reference_cycle.<locals>.f> is not None`
 - `test.test_picklebuffer` — FAILED，ran=9，F/E/S=0/1/3，块=1；主签名：`TypeError: cannot create weak reference to 'PickleBuffer' object`
 
-### I/O 与 buffer 协议（5 套 / 75 块）
+### I/O 与 buffer 协议（5 套 / 74 块）
 
-buffer 协议写穿语义（`array.array` 仍是只读目标）、`sys.exc_info()` 返回 None、ResourceWarning/析构时机等差异。切片 50 让 `FileIO` 在描述符被外部 `close(2)` 后按 errno 报 `EBADF`：`read`/`write`/`seek`/`tell`/`truncate` 统一映射，失败的 close 仍把流标记为已关闭，负 fd 在构造时报 `ValueError`；`test_fileio` 15 块降到 6 块。切片 65 让可重入 `detach` 在 `TextIOWrapper` 的读/写/关闭路径上与参考一致：只读缓冲层的 `flush` 不再取读锁（raw 可以在自己的 `readinto` 里摘下文本层），`seek`/`tell` 先走完整的 `_PyFile_Flush`，`close` 在询问 `closed` 时被摘下则直接返回 None；`test_io` 65 块降到 **60 块**。切片 66 补上 `_IOBase` 子类自己的 `__next__` 优先于基类的 readline 行，并让 `os.readinto` 经 `WritableBuffer` 接受 `array.array` 一类的可写缓冲；`test_io` 再降到 **58 块**。切片 67 让 `TextIOWrapper` 接受注册表里标记为文本编码的 codec，并把构造时取得的 `CodecInfo` 留在流上供读写循环使用（不再在每次读写时重查 `_is_text_encoding`）；`test_io` 降到 **53 块**，余下 `test_seek_and_tell` 需要参考的增量解码器与快照回放。余下多为析构/GC（引用计数硬墙），以及 `TextIOWrapper` 不认自定义/多字节 codec 的调用面（`_is_text_encoding` 与增量编解码器尚未接上）。
+buffer 协议写穿语义（`array.array` 仍是只读目标）、`sys.exc_info()` 返回 None、ResourceWarning/析构时机等差异。切片 50 让 `FileIO` 在描述符被外部 `close(2)` 后按 errno 报 `EBADF`：`read`/`write`/`seek`/`tell`/`truncate` 统一映射，失败的 close 仍把流标记为已关闭，负 fd 在构造时报 `ValueError`；`test_fileio` 15 块降到 6 块。切片 65 让可重入 `detach` 在 `TextIOWrapper` 的读/写/关闭路径上与参考一致：只读缓冲层的 `flush` 不再取读锁（raw 可以在自己的 `readinto` 里摘下文本层），`seek`/`tell` 先走完整的 `_PyFile_Flush`，`close` 在询问 `closed` 时被摘下则直接返回 None；`test_io` 65 块降到 **60 块**。切片 66 补上 `_IOBase` 子类自己的 `__next__` 优先于基类的 readline 行，并让 `os.readinto` 经 `WritableBuffer` 接受 `array.array` 一类的可写缓冲；`test_io` 再降到 **58 块**。切片 67 让 `TextIOWrapper` 接受注册表里标记为文本编码的 codec，并把构造时取得的 `CodecInfo` 留在流上供读写循环使用（不再在每次读写时重查 `_is_text_encoding`）；`test_io` 降到 **53 块**，余下 `test_seek_and_tell` 需要参考的增量解码器与快照回放。切片 98 让 `r+`/`rb+` 对不存在的名字报 `ENOENT`（只有 `w`/`a`/`x` 可以创建文件，`RandomAccessFile("rw")` 不再替它创建），`test_fileio` 6→**5 块**、`test_mailbox` 的 4 块清零并整套转 OK。余下多为析构/GC（引用计数硬墙），以及 `TextIOWrapper` 不认自定义/多字节 codec 的调用面（`_is_text_encoding` 与增量编解码器尚未接上）。
 
 - `test.test_buffer` — FAILED，ran=95，F/E/S=3/6/80，块=9；主签名：`TypeError: memoryview: a bytes-like object is required, not 'WhatToRelease'`
-- `test.test_fileio` — FAILED，ran=100，F/E/S=4/2/3，块=6；主签名：`AttributeError: '_io.FileIO' object has no attribute '_blksize'`
+- `test.test_fileio` — FAILED，ran=100，F/E/S=4/1/3，块=5；主签名：`AttributeError: '_io.FileIO' object has no attribute '_blksize'`
 - `test.test_io` — FAILED，ran=671，F/E/S=39/14/20，块=53；主签名：`+ [1, 2, 3]`
 - `test.test_mmap` — FAILED，ran=53，F/E/S=0/2/11，块=2；主签名：`OverflowError: mmap length is too large`
 - `test.test_struct` — FAILED，ran=44，F/E/S=3/2/2，块=5；主签名：`TypeError: object.__new__(_struct.Struct) is not safe, use _struct.Struct.__new__()`

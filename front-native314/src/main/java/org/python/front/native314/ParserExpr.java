@@ -1563,7 +1563,16 @@ abstract class ParserExpr extends Peg {
                     (template ? "t" : "f") + "-string: expecting '}', or format specs");
         }
         int last = lastNonWhite(pos - 1);
-        Ast spec = Ast.node("JoinedStr", "values", values);
+        List<Ast> parts = new ArrayList<>(values.size());
+        for (Object value : values) {
+            parts.add((Ast) value);
+        }
+        // `_PyPegen_setup_full_format_spec` folds the spec through the same concatenation the
+        // expression level uses, so `f"{x:h1{y=}h2}"` keeps one `h1y=` constant rather than two
+        // neighbours and every empty part disappears.
+        Ast spec = parts.isEmpty()
+                ? Ast.node("JoinedStr", "values", new ArrayList<>())
+                : joinedValues(parts);
         return span(spec, colon, last);
     }
 
@@ -1607,21 +1616,7 @@ abstract class ParserExpr extends Peg {
                             tokenAt(start), tokenAt(lastNonWhite(pos - 1)));
                 }
             }
-            List<Object> values = new ArrayList<>();
-            for (Ast part : parts) {
-                if (part.kind().equals("JoinedStr") || part.kind().equals("TemplateStr")) {
-                    Object raw = part.field("values");
-                    if (raw instanceof List<?> list) {
-                        for (Object value : list) {
-                            appendConstant(values, (Ast) value);
-                        }
-                    }
-                } else {
-                    appendConstant(values, part);
-                }
-            }
-            Ast node = Ast.node(anyJoined ? "JoinedStr" : "TemplateStr", "values", values);
-            return at(node, start);
+            return at(joinedValues(parts, anyTemplate ? "TemplateStr" : "JoinedStr"), start);
         }
         boolean bytes = false;
         boolean text = false;
@@ -1657,13 +1652,44 @@ abstract class ParserExpr extends Peg {
     }
 
     /**
+     * The values of a joined string, flattened and folded as {@code _build_concatenated_str}
+     * builds them: nested {@code JoinedStr}/{@code TemplateStr} values are spliced in, adjacent
+     * text constants are merged, and empty text parts are dropped.
+     */
+    private Ast joinedValues(List<Ast> parts, String kind) {
+        List<Object> values = new ArrayList<>();
+        for (Ast part : parts) {
+            if (part.kind().equals("JoinedStr") || part.kind().equals("TemplateStr")) {
+                Object raw = part.field("values");
+                if (raw instanceof List<?> list) {
+                    for (Object value : list) {
+                        appendConstant(values, (Ast) value);
+                    }
+                }
+            } else {
+                appendConstant(values, part);
+            }
+        }
+        return Ast.node(kind, "values", values);
+    }
+
+    private Ast joinedValues(List<Ast> parts) {
+        return joinedValues(parts, "JoinedStr");
+    }
+
+    /**
      * Appends one value to a concatenated string expression. Consecutive string constants are
      * merged with the first one's kind and span, as {@code _build_concatenated_joined_str} does;
      * {@code FormattedValue}/{@code Interpolation} are appended untouched.
      */
     private void appendConstant(List<Object> values, Ast value) {
-        if (!(value.field("value") instanceof String)) {
+        if (!(value.field("value") instanceof String text)) {
             values.add(value);
+            return;
+        }
+        if (text.isEmpty()) {
+            // A joined string never keeps an empty text part: `_build_concatenated_str` drops every
+            // empty constant, so `f"{x}" ""` is the FormattedValue alone.
             return;
         }
         if (!values.isEmpty()) {
