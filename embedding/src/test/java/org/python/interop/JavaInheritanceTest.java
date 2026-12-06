@@ -279,6 +279,62 @@ class JavaInheritanceTest {
                 """);
     }
 
+    @Test
+    void superCallsTheJavaBodyRatherThanThePythonOverride() throws Exception {
+        String out = run("""
+                import java.util
+                from org.python.interop.fixtures import Widget
+
+                class Deeper(Widget):
+                    def label(self, value):
+                        return "py+" + super().label(value)
+
+                d = Deeper("x", 2)
+                print(d.label(3))
+                print(d.label("y"))
+                print(Widget.label(d, 4))
+                print(d.area())
+
+                class Counted(java.util.ArrayList):
+                    def size(self):
+                        return super().size() + 100
+
+                c = Counted()
+                c.add("a")
+                c.add("b")
+                print(c.size(), java.util.ArrayList.size(c))
+                """);
+
+        assertThat(out).isEqualTo("""
+                py+int:3
+                py+str:y
+                py+int:4
+                4
+                102 102
+                """);
+    }
+
+    @Test
+    void superMapsTheObjectContractNamesBackToJava() throws Exception {
+        String out = run("""
+                from org.python.interop.fixtures import Widget
+
+                class Marked(Widget):
+                    def __init__(self, name, size):
+                        super().__init__(name, size)
+
+                    def __str__(self):
+                        return "M<" + super().__str__() + ">"
+
+                m = Marked("steel", 2)
+                print(str(m))
+                """);
+
+        assertThat(out).isEqualTo("""
+                M<Widget[steel,2]>
+                """);
+    }
+
     // --- running -------------------------------------------------------------------------
 
     private String run(String source) throws Exception {

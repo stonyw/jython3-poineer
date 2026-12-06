@@ -18,9 +18,11 @@ import java.util.Set;
 import org.python.core.PyBoundMethod;
 import org.python.core.PyClass;
 import org.python.core.PyForeignType;
+import org.python.core.PyInstance;
 import org.python.core.PyNone;
 import org.python.core.PyObject;
 import org.python.core.PyTuple;
+import org.python.core.PyType;
 import org.python.core.Slots;
 
 /**
@@ -39,6 +41,16 @@ final class JavaSubclass {
 
     /** One generated Java class per Python class. Identity, because a class is its own key. */
     private static final Map<PyClass, Class<?>> GENERATED = new IdentityHashMap<>();
+
+    /**
+     * The super bridges of each generated class, by Python name and by Java name.
+     *
+     * <p>A Python override that wants the Java body cannot call the method virtually — that call would
+     * come straight back to the override. The generated class therefore carries a second, uniquely named
+     * method per overridden signature whose body is an {@code invokespecial} of the base method, and this
+     * table is how {@code super()} finds them once the class is defined.
+     */
+    private static final Map<PyClass, Map<String, List<Method>>> SUPER = new IdentityHashMap<>();
 
     private static int counter;
 
@@ -237,12 +249,62 @@ final class JavaSubclass {
             Class<?> made = MethodHandles.privateLookupIn(JavaSubclass.class, MethodHandles.lookup())
                     .defineClass(bytes);
             GENERATED.put(kind, made);
+            SUPER.put(kind, bridgesOf(made, generated.superBridges()));
             return made;
         } catch (IllegalAccessException | LinkageError refused) {
             throw Slots.typeError(
                     "cannot generate a subclass of %s: %s: %s", base.javaClass().getName(),
                     refused.getClass().getSimpleName(), refused.getMessage());
         }
+    }
+
+    /** The bridge methods of a defined class, under every name {@code super()} may ask for. */
+    private static Map<String, List<Method>> bridgesOf(
+            Class<?> made, List<ClassFile.SuperBridge> bridges) {
+        Map<String, List<Method>> byName = new HashMap<>();
+        for (ClassFile.SuperBridge bridge : bridges) {
+            Method method;
+            try {
+                method = made.getDeclaredMethod(bridge.name(), bridge.parameters());
+            } catch (NoSuchMethodException impossible) {
+                throw new IllegalStateException(impossible);
+            }
+            byName.computeIfAbsent(bridge.pythonName(), name -> new ArrayList<>()).add(method);
+            if (!bridge.javaName().equals(bridge.pythonName())) {
+                byName.computeIfAbsent(bridge.javaName(), name -> new ArrayList<>()).add(method);
+            }
+        }
+        return byName;
+    }
+
+    /**
+     * The Java implementation {@code super().name} should reach, bound to {@code value}.
+     *
+     * <p>The bridge is invoked reflectively with the Java object as receiver, so its body runs
+     * {@code invokespecial} against the class that declared the base method. Invoking the original
+     * method instead would dispatch back to the Python override, which is the one answer {@code super}
+     * exists to avoid.
+     */
+    static PyObject superMember(String name, PyObject value) {
+        if (!(value instanceof PyInstance instance)) {
+            return null;
+        }
+        PyType type = value.getType();
+        if (!(type instanceof PyClass kind) || !(instance instanceof PyJavaInstance java)) {
+            return null;
+        }
+        Map<String, List<Method>> byName = SUPER.get(kind);
+        if (byName == null) {
+            return null;
+        }
+        List<Method> bridges = byName.get(name);
+        Object target = java.target();
+        if (bridges == null || target == null) {
+            return null;
+        }
+        return new PyBoundMethod(
+                value, name, (self, args, kwNames) ->
+                        Overloads.call(name, bridges, args, kwNames, target));
     }
 
     /** The class file writer, limited to the shapes this generator emits. */
@@ -258,12 +320,21 @@ final class JavaSubclass {
         private final ByteArrayOutputStream pool = new ByteArrayOutputStream();
         private final Map<String, Integer> constants = new HashMap<>();
         private final List<byte[]> methods = new ArrayList<>();
+        private final List<SuperBridge> superBridges = new ArrayList<>();
         private int nextConstant = 1;
 
         ClassFile(String thisName, Class<?> superclass, PyClass kind) {
             this.thisName = thisName;
             this.superclass = superclass;
             this.kind = kind;
+        }
+
+        /** A method of the generated class that calls one base implementation non-virtually. */
+        record SuperBridge(
+                String pythonName, String javaName, String name, Class<?>[] parameters) {}
+
+        List<SuperBridge> superBridges() {
+            return superBridges;
         }
 
         byte[] toBytes() {
@@ -416,8 +487,44 @@ final class JavaSubclass {
                 if (!done.add(method.getName() + descriptor)) {
                     continue;
                 }
-                addOverride(method, pythonName, descriptor, parameters, pyField);
+                boolean javaBody = !Modifier.isAbstract(modifiers)
+                        && !method.getDeclaringClass().isInterface()
+                        && Modifier.isPublic(method.getDeclaringClass().getModifiers());
+                addOverride(method, pythonName, descriptor, parameters, javaBody, pyField);
+                if (javaBody) {
+                    addSuperBridge(method, pythonName, descriptor, parameters);
+                }
             }
+        }
+
+        /**
+         * The bridge {@code super().name} calls: the same arguments, then the base body non-virtually.
+         *
+         * <p>{@code invokespecial} names the class that declared the method, so it reaches that
+         * implementation even though the generated class overrides it. The bridge is public and uniquely
+         * named so {@link Overloads} can choose among overloads by the arguments Python passed.
+         */
+        private void addSuperBridge(
+                Method method, String pythonName, String descriptor, Class<?>[] parameters) {
+            String bridgeName = "jy3$super$" + superBridges.size();
+            ByteArrayOutputStream code = new ByteArrayOutputStream();
+            emit(code, 0x2a); // aload_0
+            int slot = 1;
+            for (Class<?> parameter : parameters) {
+                emitLoad(code, parameter, slot);
+                slot += slots(parameter);
+            }
+            emit(code, 0xb7); // invokespecial
+            writeShort(
+                    code,
+                    addMethodref(
+                            classConstant(internalName(method.getDeclaringClass().getName())),
+                            utf8(method.getName()),
+                            utf8(descriptor)));
+            emitReturn(code, method.getReturnType());
+            addMethod(ACC_PUBLIC, bridgeName, descriptor, slot, slot, code);
+            superBridges.add(
+                    new SuperBridge(pythonName, method.getName(), bridgeName, parameters));
         }
 
         /**
@@ -453,7 +560,7 @@ final class JavaSubclass {
 
         private void addOverride(
                 Method method, String pythonName, String descriptor, Class<?>[] parameters,
-                int pyField) {
+                boolean javaBody, int pyField) {
             ByteArrayOutputStream code = new ByteArrayOutputStream();
             emit(code, 0x2a); // aload_0
             emit(code, 0xb4); // getfield
@@ -465,10 +572,7 @@ final class JavaSubclass {
             for (Class<?> parameter : parameters) {
                 maxLocals += slots(parameter);
             }
-            boolean hasFallback = !Modifier.isAbstract(method.getModifiers())
-                    && !method.getDeclaringClass().isInterface()
-                    && Modifier.isPublic(method.getDeclaringClass().getModifiers());
-            if (hasFallback) {
+            if (javaBody) {
                 // The Java implementation, used only before the Python value is attached.
                 emit(code, 0x2a); // aload_0
                 int slot = 1;

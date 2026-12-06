@@ -123,6 +123,7 @@ bindings 拷入命名空间、执行后把普通名字拷回，表达式走 `eva
 | J3-3 | 抽象类与接口：未实现抽象方法在实例化时报 `AbstractMethodError`；与 `JavaInterop.proxy` 复用 | ✅ 完成（2026-12-07） |
 | J3-4 | 对象身份与 Object 契约：`toString`／`equals`／`hashCode` 双向映射，Java `this` 与 Python 包装同一身份 | ✅ 完成（2026-12-07） |
 | J3-5 | 边角：字段访问控制、异常跨界、构造期虚调用 | ✅ 完成（2026-12-07） |
+| J3-6 | 方法级 `super()`：`super().method(args)` 直达 Java 基类非虚实现，不被生成 override 绕回 | ✅ 完成（2026-12-07） |
 
 J3-1 的落地方式：`runtime` 新增 `PyForeignType`（`allowsPythonSubclass`／`concreteForSubclass`／`allocateSubclass`），`PyJavaType` 改为继承它；`Classes.bestBase`
 把 Java 类视为自带存储的唯一基类、接口不占 layout；`PyClass` 的 `__init__` 在 Java 构造器
@@ -172,8 +173,17 @@ J3-5 的落地方式：字段访问沿用 Java 反射的可见性 —— 公共�
 Python 值。测试：`aJavaConstructorSeesTheBaseMethodBeforePythonIsAttached`、
 `aPythonExceptionCrossesJavaAndKeepsItsType`。
 
+J3-6 的落地方式：虚调用会把 `super().method()` 直接送回 Python override，所以生成类为每个
+被覆盖的 Java 签名额外生成一个唯一命名的 `jy3$super$N` 桥方法，桥体以 `invokespecial`
+调用声明类的原实现。桥方法按 Python 名（含 Object 契约映射）与 Java 名登记，`super` 的
+foreign 钩子返回一个绑定可调用对象，调用时经 `Overloads` 按参数选择桥并以 Java 对象为
+receiver 反射执行。这样 `super().label(3)`、`super().size()`、`super().__str__()` 都命中
+Java 基类实现，而 `java.util.ArrayList.size(t)` 这类 Java 侧虚调用仍然回到 Python override。
+测试：`superCallsTheJavaBodyRatherThanThePythonOverride`、
+`superMapsTheObjectContractNamesBackToJava`。
+
 至此 J3 达成“最小可用版”：可继承非抽象/抽象 Java 类与接口、覆盖方法并接收 Java 虚调用、
-Swing 监听器可用；更远的语义边界（如多重 Java 类继承、包级私有成员、泛型桥接细节）不在
-本轮范围。
+使用方法级 `super()`、Swing 监听器可用；更远的语义边界（如多重 Java 类继承、包级私有成员、
+泛型桥接细节）不在本轮范围。
 
 

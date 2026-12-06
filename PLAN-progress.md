@@ -9333,3 +9333,15 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `aJavaConstructorSeesTheBaseMethodBeforePythonIsAttached`、
     `aPythonExceptionCrossesJavaAndKeepsItsType`。
 
+- M7 J3-6 完成（2026-12-07）
+  - 生成类为每个被 Python 覆盖的 Java 签名再生成一个唯一命名的 `jy3$super$N` 桥方法，
+    方法体是 `aload_0` 载入原参数后对声明类做 `invokespecial`，返回原值；桥方法以
+    Python 名（含 `__str__`/`__eq__`/`__hash__` 映射）与 Java 名登记在
+    `JavaSubclass.SUPER` 中。
+  - `PyJavaType.superAttribute` 对非 `__init__` 名返回绑定到该实例的可调用对象：
+    调用时经 `Overloads` 按参数选桥、以 Java 对象为 receiver 反射执行，因此
+    `super().method(args)` 命中 Java 基类实现而不会绕回生成 override。
+  - 测试：`superCallsTheJavaBodyRatherThanThePythonOverride`（Widget 重载 + ArrayList
+    size 无递归、Java 显式虚调用仍到 Python）、
+    `superMapsTheObjectContractNamesBackToJava`（`super().__str__()` → `toString()`）。
+

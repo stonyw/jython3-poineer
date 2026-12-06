@@ -277,14 +277,18 @@ public final class PyJavaType extends PyForeignType {
     }
 
     /**
-     * {@code super().__init__(...)}: the Java object was built when the class was called, so the
-     * initialiser has nothing left to do beyond accepting the arguments {@code super} is given.
+     * {@code super().__init__(...)} and {@code super().method(...)}.
+     *
+     * <p>The constructor bridge exists because the Java object was built when the class was called, so
+     * the initialiser only accepts the arguments {@code super} is given. A method is answered by the
+     * generated class's non-virtual bridge, so the base implementation runs rather than the Python
+     * override that dispatched here.
      */
     @Override
     public PyObject superAttribute(String name, PyObject value) {
         if (name.equals("__init__")) {
             return JavaSubclass.initializer(value);
         }
-        return null;
+        return JavaSubclass.superMember(name, value);
     }
 }
