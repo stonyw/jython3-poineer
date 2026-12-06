@@ -96,6 +96,15 @@ public class Widget {
         return size * size;
     }
 
+    /** Two overloads with one name, so an override has to be selected by argument shape. */
+    public String label(int value) {
+        return "int:" + value;
+    }
+
+    public String label(String value) {
+        return "str:" + value;
+    }
+
     // --- behaviour that has to cross the boundary ----------------------------------------
 
     public List<String> names() {

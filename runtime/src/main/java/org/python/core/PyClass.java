@@ -229,6 +229,11 @@ public class PyClass extends PyType {
         return namespace;
     }
 
+    /** Whether a class Python wrote in this order declares {@code name}, omitting built-in bases. */
+    public boolean declaresPythonMember(String name) {
+        return Specials.lookUp(this, name) != null;
+    }
+
     /** The tuple {@code C.__bases__} answers and {@code type_set_bases} replaces. */
     PyTuple baseTuple() {
         return bases;

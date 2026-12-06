@@ -9287,3 +9287,16 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 测试：`JavaInheritanceTest` 两个用例（Point 继承与字段/方法读、Python `__init__` +
     `super()`）。
 
+- M7 J3-2 完成（2026-12-07）
+  - `JavaSubclass` 为 Python 类声明过的每个方法名生成 override：遍历目标类
+    `getMethods()`，跳过 static/final/bridge/synthetic，按 `name+descriptor` 去重；每个
+    Java 重载各生成一个方法。
+  - 方法体先读 `PythonProxy` 字段：构造期未绑定则 `invokespecial` 回落 `super`（为 J3-5
+    构造期虚调用留好行为）；已绑定则把参数装箱成 `Object[]`，经
+    `JavaSubclassSupport.invoke` 调用 Python 类字典方法，再按描述符拆箱/强转返回。
+  - `PyClass.declaresPythonMember` 只看 Python 类字典，避免把 Java 基类方法误当 override；
+    `JavaMethods.receiverFor`、`JavaConvert` 增加 `PyJavaInstance` 分支，显式 unbound
+    调用（`ArrayList.size(t)`）也走虚分派。
+  - 测试：`aPythonOverrideIsWhatJavaVirtualDispatchReaches`、`eachSignatureOfAnOverloadIsGenerated`
+    （`Widget.label(int)`/`label(String)` 两个重载，Java 侧调用分别落到 Python）。
+

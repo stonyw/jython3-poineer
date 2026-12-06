@@ -120,6 +120,9 @@ final class JavaMethods {
         if (candidate instanceof PyJavaObject java) {
             return java.target();
         }
+        if (candidate instanceof PyJavaInstance instance && instance.target() != null) {
+            return instance.target();
+        }
         throw Slots.typeError(
                 "%s() expects a Java instance as its first argument, got %s",
                 name, candidate.getType().name());

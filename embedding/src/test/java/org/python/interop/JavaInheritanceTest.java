@@ -67,6 +67,53 @@ class JavaInheritanceTest {
                 """);
     }
 
+    @Test
+    void aPythonOverrideIsWhatJavaVirtualDispatchReaches() throws Exception {
+        String out = run("""
+                import java.util
+
+                class Traced(java.util.ArrayList):
+                    def size(self):
+                        return 42
+
+                    def get(self, index):
+                        return "py:" + str(index)
+
+                t = Traced()
+                t.add("a")
+                t.add("b")
+                print(t.size(), t.get(1))
+                print(java.util.ArrayList.size(t), java.util.ArrayList.get(t, 1))
+                """);
+
+        assertThat(out).isEqualTo("""
+                42 py:1
+                42 py:1
+                """);
+    }
+
+    @Test
+    void eachSignatureOfAnOverloadIsGenerated() throws Exception {
+        String out = run("""
+                from org.python.interop.fixtures import Widget
+
+                class Labelled(Widget):
+                    def label(self, value):
+                        return type(value).__name__ + ":" + str(value)
+
+                w = Labelled("steel", 2)
+                print(Widget.label(w, 3))
+                print(Widget.label(w, "x"))
+                print(w.area())
+                """);
+
+        assertThat(out).isEqualTo("""
+                int:3
+                str:x
+                4
+                """);
+    }
+
     // --- running -------------------------------------------------------------------------
 
     private String run(String source) throws Exception {

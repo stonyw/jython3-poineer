@@ -6,12 +6,15 @@ import java.io.IOException;
 import java.lang.invoke.MethodHandles;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.python.core.PyBoundMethod;
 import org.python.core.PyClass;
 import org.python.core.PyForeignType;
@@ -103,7 +106,8 @@ final class JavaSubclass {
             return known;
         }
         String name = "org.python.javaclass.PySubclass$" + (counter++);
-        byte[] bytes = new ClassFile(name, base.javaClass()).toBytes();
+        ClassFile generated = new ClassFile(name, base.javaClass(), kind);
+        byte[] bytes = generated.toBytes();
         try {
             Class<?> made = MethodHandles.privateLookupIn(JavaSubclass.class, MethodHandles.lookup())
                     .defineClass(bytes);
@@ -125,14 +129,16 @@ final class JavaSubclass {
 
         private final String thisName;
         private final Class<?> superclass;
+        private final PyClass kind;
         private final ByteArrayOutputStream pool = new ByteArrayOutputStream();
         private final Map<String, Integer> constants = new HashMap<>();
         private final List<byte[]> methods = new ArrayList<>();
         private int nextConstant = 1;
 
-        ClassFile(String thisName, Class<?> superclass) {
+        ClassFile(String thisName, Class<?> superclass, PyClass kind) {
             this.thisName = thisName;
             this.superclass = superclass;
+            this.kind = kind;
         }
 
         byte[] toBytes() {
@@ -143,6 +149,7 @@ final class JavaSubclass {
                     "jy3$python", "Lorg/python/core/PyObject;");
             addGetSet(field);
             addConstructors();
+            addOverrides();
             try {
                 ByteArrayOutputStream bytes = new ByteArrayOutputStream();
                 DataOutputStream out = new DataOutputStream(bytes);
@@ -236,6 +243,224 @@ final class JavaSubclass {
                 emit(code, 0xb1); // return
                 addMethod(ACC_PUBLIC, "<init>", descriptor, slot, slot, code);
             }
+        }
+
+        /**
+         * The visible methods the Python class overrides, one generated method per Java signature.
+         *
+         * <p>Java chooses an overload before the call, so every signature of a name Python declares is
+         * generated. What the method body does is bridge the call: read the Python value, convert the
+         * arguments, call the Python member, and convert the answer back. A call during a superclass
+         * constructor — before the Python value is attached — falls back to the Java implementation,
+         * which is the only behaviour available at that point.
+         */
+        private void addOverrides() {
+            Set<String> done = new HashSet<>();
+            int pyField = addFieldref(
+                    classConstant(internalName(thisName)),
+                    addField("jy3$python", "Lorg/python/core/PyObject;"));
+            for (Method method : superclass.getMethods()) {
+                int modifiers = method.getModifiers();
+                if (Modifier.isStatic(modifiers)
+                        || Modifier.isFinal(modifiers)
+                        || method.isBridge()
+                        || method.isSynthetic()) {
+                    continue;
+                }
+                if (!kind.declaresPythonMember(method.getName())) {
+                    continue;
+                }
+                Class<?>[] parameters = method.getParameterTypes();
+                String descriptor = methodDescriptor(parameters, method.getReturnType());
+                if (!done.add(method.getName() + descriptor)) {
+                    continue;
+                }
+                addOverride(method, descriptor, parameters, pyField);
+            }
+        }
+
+        private void addOverride(
+                Method method, String descriptor, Class<?>[] parameters, int pyField) {
+            ByteArrayOutputStream code = new ByteArrayOutputStream();
+            emit(code, 0x2a); // aload_0
+            emit(code, 0xb4); // getfield
+            writeShort(code, pyField);
+            int branchAt = code.size();
+            emit(code, 0xc7); // ifnonnull
+            writeShort(code, 0); // patched below
+            // The Java implementation, used only before the Python value is attached.
+            emit(code, 0x2a); // aload_0
+            int slot = 1;
+            for (Class<?> parameter : parameters) {
+                emitLoad(code, parameter, slot);
+                slot += slots(parameter);
+            }
+            emit(code, 0xb7); // invokespecial
+            writeShort(
+                    code,
+                    addMethodref(
+                            classConstant(internalName(superclass.getName())),
+                            utf8(method.getName()),
+                            utf8(descriptor)));
+            emitReturn(code, method.getReturnType());
+
+            int dispatchAt = code.size();
+            int offset = dispatchAt - branchAt;
+            byte[] partial = code.toByteArray();
+            partial[branchAt + 1] = (byte) (offset >>> 8);
+            partial[branchAt + 2] = (byte) offset;
+            ByteArrayOutputStream dispatch = new ByteArrayOutputStream();
+            dispatch.writeBytes(partial);
+
+            emit(dispatch, 0x2a); // aload_0
+            emit(dispatch, 0x12); // ldc
+            dispatch.write(stringConstant(method.getName()));
+            emit(dispatch, 0x12); // ldc
+            dispatch.write(stringConstant(descriptor));
+            pushInt(dispatch, parameters.length);
+            emit(dispatch, 0xbd); // anewarray
+            writeShort(dispatch, classConstant("java/lang/Object"));
+            for (int i = 0; i < parameters.length; i++) {
+                emit(dispatch, 0x59); // dup
+                pushInt(dispatch, i);
+                emitLoad(dispatch, parameters[i], argumentSlots(parameters, i));
+                box(dispatch, parameters[i]);
+                emit(dispatch, 0x53); // aastore
+            }
+            emit(dispatch, 0xb8); // invokestatic
+            writeShort(
+                    dispatch,
+                    addMethodref(
+                            classConstant("org/python/javaclass/JavaSubclassSupport"),
+                            utf8("invoke"),
+                            utf8("(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;"
+                                    + "[Ljava/lang/Object;)Ljava/lang/Object;")));
+            unbox(dispatch, method.getReturnType());
+            addMethod(ACC_PUBLIC, method.getName(), descriptor, 8 + 2 * parameters.length, slot,
+                    dispatch);
+        }
+
+        private static int argumentSlots(Class<?>[] parameters, int upTo) {
+            int slot = 1;
+            for (int i = 0; i < upTo; i++) {
+                slot += slots(parameters[i]);
+            }
+            return slot;
+        }
+
+        private static void pushInt(ByteArrayOutputStream code, int value) {
+            if (value >= -1 && value <= 5) {
+                emit(code, 0x03 + value); // iconst_<n>
+            } else if (value >= Byte.MIN_VALUE && value <= Byte.MAX_VALUE) {
+                emit(code, 0x10); // bipush
+                code.write(value);
+            } else if (value >= Short.MIN_VALUE && value <= Short.MAX_VALUE) {
+                emit(code, 0x11); // sipush
+                writeShort(code, value);
+            } else {
+                emit(code, 0x12); // ldc
+                writeShort(code, 0);
+            }
+        }
+
+        private void box(ByteArrayOutputStream code, Class<?> type) {
+            if (!type.isPrimitive()) {
+                return;
+            }
+            String owner;
+            String descriptor;
+            if (type == int.class) {
+                owner = "java/lang/Integer";
+                descriptor = "(I)Ljava/lang/Integer;";
+            } else if (type == long.class) {
+                owner = "java/lang/Long";
+                descriptor = "(J)Ljava/lang/Long;";
+            } else if (type == float.class) {
+                owner = "java/lang/Float";
+                descriptor = "(F)Ljava/lang/Float;";
+            } else if (type == double.class) {
+                owner = "java/lang/Double";
+                descriptor = "(D)Ljava/lang/Double;";
+            } else if (type == boolean.class) {
+                owner = "java/lang/Boolean";
+                descriptor = "(Z)Ljava/lang/Boolean;";
+            } else if (type == char.class) {
+                owner = "java/lang/Character";
+                descriptor = "(C)Ljava/lang/Character;";
+            } else if (type == byte.class) {
+                emit(code, 0x91); // i2b
+                owner = "java/lang/Integer";
+                descriptor = "(I)Ljava/lang/Integer;";
+            } else {
+                emit(code, 0x93); // i2s
+                owner = "java/lang/Integer";
+                descriptor = "(I)Ljava/lang/Integer;";
+            }
+            emit(code, 0xb8); // invokestatic
+            writeShort(code, addMethodref(classConstant(owner), utf8("valueOf"), utf8(descriptor)));
+        }
+
+        private void unbox(ByteArrayOutputStream code, Class<?> type) {
+            if (type == void.class) {
+                emit(code, 0x57); // pop
+                emit(code, 0xb1); // return
+                return;
+            }
+            if (!type.isPrimitive()) {
+                emit(code, 0xc0); // checkcast
+                writeShort(code, classConstant(internalName(type.isArray()
+                        ? type.getName().replace('.', '/')
+                        : type.getName())));
+                emit(code, 0xb0); // areturn
+                return;
+            }
+            String owner;
+            String name;
+            String descriptor;
+            if (type == boolean.class) {
+                owner = "java/lang/Boolean";
+                name = "booleanValue";
+                descriptor = "()Z";
+            } else if (type == char.class) {
+                owner = "java/lang/Character";
+                name = "charValue";
+                descriptor = "()C";
+            } else {
+                owner = "java/lang/Number";
+                name = type.getName() + "Value";
+                descriptor = "()" + descriptor(type);
+            }
+            emit(code, 0xc0); // checkcast
+            writeShort(code, classConstant(owner));
+            emit(code, 0xb6); // invokevirtual
+            writeShort(code, addMethodref(classConstant(owner), utf8(name), utf8(descriptor)));
+            switch (descriptor(type)) {
+                case "Z", "C", "B", "S", "I" -> emit(code, 0xac); // ireturn
+                case "J" -> emit(code, 0xad); // lreturn
+                case "F" -> emit(code, 0xae); // freturn
+                default -> emit(code, 0xaf); // dreturn
+            }
+        }
+
+        private static void emitReturn(ByteArrayOutputStream code, Class<?> type) {
+            if (type == void.class) {
+                emit(code, 0xb1);
+            } else if (type == long.class) {
+                emit(code, 0xad);
+            } else if (type == float.class) {
+                emit(code, 0xae);
+            } else if (type == double.class) {
+                emit(code, 0xaf);
+            } else if (type.isPrimitive()) {
+                emit(code, 0xac);
+            } else {
+                emit(code, 0xb0);
+            }
+        }
+
+        private int stringConstant(String value) {
+            int text = utf8(value);
+            return add("S:" + value, 8, data -> data.writeShort(text));
         }
 
         private void addMethod(

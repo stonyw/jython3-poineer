@@ -119,13 +119,12 @@ bindings 拷入命名空间、执行后把普通名字拷回，表达式走 `eva
 | 子片 | 目标 | 状态 |
 |---|---|---|
 | J3-1 | 可行性骨架：运行期生成 Java 子类、构造器桥接、Python 侧拿到可用的 `this` 包装 | ✅ 完成（2026-12-07） |
-| J3-2 | 方法覆盖与虚分派：按 Java 方法签名生成 override，方法体回调到 Python；重载按参数匹配选签名 | ⬜ |
+| J3-2 | 方法覆盖与虚分派：按 Java 方法签名生成 override，方法体回调到 Python；重载按参数匹配选签名 | ✅ 完成（2026-12-07） |
 | J3-3 | 抽象类与接口：未实现抽象方法在实例化时报 `AbstractMethodError`；与 `JavaInterop.proxy` 复用 | ⬜ |
 | J3-4 | 对象身份与 Object 契约：`toString`／`equals`／`hashCode` 双向映射，Java `this` 与 Python 包装同一身份 | ⬜ |
 | J3-5 | 边角：字段访问控制、异常跨界、构造期虚调用 | ⬜ |
 
-J3-1 的落地方式：`runtime` 新增 `PyForeignType`（`allowsPythonSubclass`／
-`concreteForSubclass`／`allocateSubclass`），`PyJavaType` 改为继承它；`Classes.bestBase`
+J3-1 的落地方式：`runtime` 新增 `PyForeignType`（`allowsPythonSubclass`／`concreteForSubclass`／`allocateSubclass`），`PyJavaType` 改为继承它；`Classes.bestBase`
 把 Java 类视为自带存储的唯一基类、接口不占 layout；`PyClass` 的 `__init__` 在 Java 构造器
 已消费参数后不再回落到 `object.__init__`。`javainterop` 新增 `JavaSubclass`，手写
 class 文件（major 49，无 StackMapTable）生成继承目标类的子类，构造器逐一桥接；子类带
@@ -135,5 +134,15 @@ class 文件（major 49，无 StackMapTable）生成继承目标类的子类，�
 `PythonProxy` 返回同一个包装，保证身份。测试：`JavaInheritanceTest`
 （`aPythonClassExtendsAJavaClassAndKeepsItsJavaIdentity`、
 `aPythonInitialiserRunsAndSuperReachesTheJavaConstructor`）。
+
+J3-2 的落地方式：`JavaSubclass` 对 Python 类声明过的每个方法名，遍历目标类的
+`getMethods()`，按 Java 签名逐一生成 override（跳过 static/final/bridge/synthetic）。
+方法体先读 `PythonProxy` 字段：构造期尚未绑定 Python 值时回落到 `super` 的实现；已绑定则
+把参数装箱成 `Object[]`，经 `JavaSubclassSupport.invoke` 找到 Python 类字典里的方法并调用，
+再把结果拆箱/强转回 Java 返回类型。Java 侧的重载在进入 override 前按描述符选定，因此同名
+的 `label(int)` 与 `label(String)` 各生成一个方法；Python 侧按 Java 选择后的实参接收。
+`JavaMethods.receiverFor` 与 `JavaConvert` 接受 `PyJavaInstance`，使
+`ArrayList.size(t)` 这类显式 unbound 调用也走同一条虚分派。测试：
+`aPythonOverrideIsWhatJavaVirtualDispatchReaches`、`eachSignatureOfAnOverloadIsGenerated`。
 
 
