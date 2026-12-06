@@ -852,3 +852,22 @@ M6-j 把 M2 的三条残差按「先补能直接观察到的面」收口，每�
   `ModuleLevelMiscTest.test_logging_at_shutdown` 与
   `test_logging_at_shutdown_open`（合计 4 块）。
 
+### 3.34 M6-r 切片 99：`test_exceptions` 收口后的四个终结/回收面（2026-12-06）
+
+- **参考怎么做**：`test_unraisable` 用 `support.catch_unraisable_exception()` 包住
+  `del obj`（或 `gc.collect()`），期望 `__del__` 在同一语句内执行、其异常进入
+  `sys.unraisablehook`，测试随后读 `exc.err_msg`。`testExceptionCleanupState` 用
+  `weakref.ref(obj)` 观察 `obj = None` 之后（非 CPython 还会先 `gc_collect()`）引用
+  立即失效。`test_3114` 在 `gc_collect()` 后要求 `__del__` 已运行，且它在析构时看到的
+  `sys.exception()` 为 `None`。`test_recursion_normalizing_exception` 让递归生成器在
+  递归上限处被丢弃，未关闭的 `open()` 在回收时发 `ResourceWarning`。
+- **我方为什么做不到**：JVM 没有引用计数，`del`/赋 `None` 没有归零时点；`gc.collect()`
+  只是建议 GC，既不承诺立即回收某个具体对象，也不承诺回收时同步执行终结器。弱引用
+  因此不能在赋值后立即失效，`__del__` 里的异常无法按语句时机出现在
+  `sys.unraisablehook`，生成器被回收时也不会同步 `close()` 其中的 `open()` 来发
+  `ResourceWarning`。这些都是 [§1 第 1、2 条](#1-硬墙-12-条321-原文)的引用计数/确定性
+  终结硬墙，在应用层无法伪造。
+- **影响哪些用例**：`test_exceptions` 的 `ExceptionTests.test_unraisable`、
+  `ExceptionTests.testExceptionCleanupState`、`ExceptionTests.test_3114`、
+  `ExceptionTests.test_recursion_normalizing_exception`（合计 4 块）。
+

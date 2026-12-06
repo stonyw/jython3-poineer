@@ -690,6 +690,17 @@ abstract class ParserExpr extends Peg {
                 }
                 if (isName("for")) {
                     List<Object> generators = forIfClauses();
+                    int afterFor = mark();
+                    if (isOp(",")) {
+                        advance();
+                    }
+                    if (args.isEmpty() && type() == Tokens.ENDMARKER) {
+                        // The first argument is a parenthesized-less genexp and the call's `(`
+                        // was never closed; the reference leaves the unused bracket to the
+                        // tokenizer instead of naming this genexp.
+                        throw Fail.INSTANCE;
+                    }
+                    reset(afterFor);
                     throw errorSpan("SyntaxError", "Generator expression must be parenthesized",
                             tokenAt(valueStart), toks[pos - 1]);
                 }
@@ -954,6 +965,10 @@ abstract class ParserExpr extends Peg {
             List<Object> generators = forIfClauses();
             expectOp("}");
             return at(Ast.node("SetComp", "elt", first, "generators", generators), start);
+        }
+        if (isOp("=")) {
+            // `{key=value}` is not an assignment; the reference reports the element, not the `=`.
+            throw errorAt(first, "SyntaxError", "invalid syntax");
         }
         return setRest(start, List.of(first));
     }
@@ -2298,6 +2313,14 @@ abstract class ParserExpr extends Peg {
             if (isOp("**")) {
                 advance();
                 rest = captureTarget();
+                if (isOp(",")) {
+                    // `**rest` must be the last subpattern; the reference reports the item after
+                    // the comma, not the comma itself.
+                    advance();
+                    if (!isOp("}")) {
+                        throw error("SyntaxError", "invalid syntax", tok());
+                    }
+                }
             } else {
                 keyValuePattern(keys, values);
                 while (eatOp(",")) {
@@ -2593,8 +2616,22 @@ abstract class ParserExpr extends Peg {
                 }
                 if (isOp("*") || isOp("**")) {
                     boolean keyword = isOp("**");
+                    int starToken = mark();
                     advance();
                     sawStar = true;
+                    if (!keyword) {
+                        // A bare `*` separates keyword-only parameters; there has to be one after it.
+                        int afterStar = mark();
+                        if (isOp(",")) {
+                            advance();
+                        }
+                        if (isOp(")") || isOp(":") || isOp("->")
+                                || type() == Tokens.ENDMARKER) {
+                            throw errorSpan("SyntaxError", "named parameters must follow bare *",
+                                    tokenAt(starToken), tokenAt(starToken));
+                        }
+                        reset(afterStar);
+                    }
                     int equals = topLevelEqualsAhead();
                     if (equals >= 0) {
                         throw error("SyntaxError", keyword

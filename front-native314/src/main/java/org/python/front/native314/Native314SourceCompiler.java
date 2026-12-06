@@ -90,7 +90,7 @@ public final class Native314SourceCompiler implements SourceCompiler {
             int flags,
             int optimize,
             int featureVersion) {
-        return compile(decode(source, fileName), fileName, mode, flags, optimize, featureVersion);
+        return compile(decode(source, null), fileName, mode, flags, optimize, featureVersion);
     }
 
     /**
@@ -179,7 +179,7 @@ public final class Native314SourceCompiler implements SourceCompiler {
 
     @Override
     public String symtableBytes(byte[] source, String fileName, String mode) {
-        return symtable(decode(source, fileName), fileName, mode);
+        return symtable(decode(source, null), fileName, mode);
     }
 
     /**
@@ -206,7 +206,7 @@ public final class Native314SourceCompiler implements SourceCompiler {
                     fileName,
                     error.lineno(),
                     error.offset(),
-                    null,
+                    programText(fileName, error.lineno()),
                     error.endLineno(),
                     error.endOffset());
         } catch (IllegalStateException error) {
@@ -229,10 +229,19 @@ public final class Native314SourceCompiler implements SourceCompiler {
         }
     }
 
+    /**
+     * {@code PyErr_ProgramTextObject}: the source line a compile-time {@code SyntaxError} points at,
+     * read back from {@code filename} — which is why a real file shows the line and a pseudo name
+     * such as {@code <string>} leaves {@code text} as {@code None}.
+     */
+    private static String programText(String fileName, int lineno) {
+        return Native314AstParser.programText(fileName, lineno);
+    }
+
     private static String decode(byte[] source, String fileName) {
         try {
             SourceEncoding.Detection detection = SourceEncoding.detect(source);
-            return SourceEncoding.decode(detection);
+            return SourceEncoding.decode(detection, fileName);
         } catch (TokenizerException error) {
             throw Native314AstParser.refuse(ParseError.fromTokenizer(error, null, fileName));
         }

@@ -9024,3 +9024,33 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `test_string_literals` OK，均与台账一致。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 99（语法诊断面：except 校验、`SyntaxError` 的位置与源码回读，2026-12-06）
+  - `except*:`（空类型）、bare `except:` 之后还有 `except` 子句、bare `*` 之后没有
+    命名参数、`{key=value}`、mapping pattern 的 `**rest` 之后还有子模式，都按参考的
+    位置报语法错误：`expected one or more exception types` 指向 `:`，`default
+    'except:' must be last` 用整个 handler 的区间，`named parameters must follow
+    bare *` 指向 `*`，`{…}` 与 `**rest` 的情形指向元素起点。
+  - 编译期 `SyntaxError`（如 `'return' outside function`）按
+    `PyErr_ProgramTextObject` 从 `filename` 回读源码行：先按编码 cookie 检测编码、
+    丢掉 UTF-8 BOM、用 `errors="replace"` 解码；因此文件执行的错误带源码行与 caret，
+    而 `compile(str)`/`compile(bytes, '<string>')` 的 `text` 仍是 `None`。
+  - `Non-UTF-8 code starting with '\x89' in file <name> on line N` 只在文件执行
+    路径带文件名（`compile(bytes)` 与 `symtable` 的 bytes 路径不带），与参考一致。
+  - f-string 字段内的第二个表达式可以跨行地报 `invalid syntax. Perhaps you forgot
+    a comma?`；若未闭合的是 f-string 的 `{`，parser 的该诊断胜过 tokenizer 的
+    `f-string: expecting '}'`。普通括号未闭合到输入末尾时，仍由 tokenizer 报
+    `'(' was never closed`。
+  - 未加括号的 genexp 作为调用的第一个参数、且调用括号一直未闭合时，改由 tokenizer
+    报 `'(' was never closed`（`f(x for x in y` 与反斜杠续行案例）；尾逗号之后还有
+    内容或已有一个位置参数时仍报 `Generator expression must be parenthesized`。
+  - 度量：`test_exceptions` 16 → **6 块**（F 15→5、E 1，S 13）；单套件残余簇
+    **88 → 78 块 / 14 套**，总失败块 1830 → **1820**（F 1078→1068 / E 751）。
+  - 余下 6 块：4 块是确定性终结/GC 硬墙（`test_unraisable`、
+    `testExceptionCleanupState`、`test_3114`、`test_recursion_normalizing_exception`，
+    见 hard-walls §1 第 1、2 条）；2 块非硬墙留后——`test_lineno_after_other_except`
+    的未匹配 `except` 传播时帧 `f_lineno` 应为 `except` 行，`test_encodings` 的 cp437
+    caret 期望落在 `for`（3.14.10 与 3.14.8 的 genexp 定位差异）。
+  - 顺带核对：`test_fstring` OK、`test_unparse` OK、`test_ast` 1F/4S、
+    `test_compile` 29F/2E/34S、`test_syntax` 1F、`test_grammar` OK，均与台账一致。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

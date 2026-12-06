@@ -51,7 +51,9 @@
 > `test_compare`／`test_class`／`test_descr`／`test_inspect`／`test_types`／
 > `test_funcattrs`／`test_sys`，表内为复跑值；切片 98 后 `test_mailbox`／`test_unparse`
 > 转 OK 并复跑 `test_logging`／`test_fstring`／`test_ast`／`test_compile`／`test_io`／
-> `test_fileio`，表内为复跑值。
+> `test_fileio`，表内为复跑值；切片 99 后 `test_exceptions` 复跑（16→6 块）并复跑
+> `test_fstring`／`test_unparse`／`test_ast`／`test_compile`／`test_syntax`／
+> `test_grammar`，表内为复跑值。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 234 / FAILED 132 / timeout 1 / crash 3 / no-summary 0。**
@@ -172,7 +174,7 @@
 | 106 | `test.test_exception_group` | OK | 53 | 0 | 0 | 2 | 1.9 |
 | 107 | `test.test_exception_hierarchy` | OK | 16 | 0 | 0 | 1 | 1.7 |
 | 108 | `test.test_exception_variations` | OK | 30 | 0 | 0 | 0 | 1.8 |
-| 109 | `test.test_exceptions` | FAILED | 113 | 15 | 1 | 13 | 20.8 |
+| 109 | `test.test_exceptions` | FAILED | 113 | 5 | 1 | 13 | 20.0 |
 | 110 | `test.test_extcall` | OK | 1 | 0 | 0 | 0 | 2.3 |
 | 111 | `test.test_file` | FAILED | 36 | 0 | 1 | 2 | 2.4 |
 | 112 | `test.test_file_eintr` | FAILED | 18 | 0 | 18 | 0 | 19.7 |

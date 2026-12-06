@@ -2363,6 +2363,13 @@ public final class Compiler {
             int base,
             CodeBuilder.Label normalTarget,
             boolean tail) {
+        for (int index = 0; index < handlers.size() - 1; index++) {
+            Ast handler = ast(handlers.get(index));
+            if (handler.field("type") == null) {
+                // A bare `except:` catches everything, so a later clause could never run.
+                throw syntaxError(handler, "default 'except:' must be last");
+            }
+        }
         // The reference gives a handler's prologue no source line.
         builder.atLine(-1);
         builder.emit(Opcodes.PUSH_EXC_INFO);

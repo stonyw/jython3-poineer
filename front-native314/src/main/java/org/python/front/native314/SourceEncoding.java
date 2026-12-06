@@ -87,6 +87,15 @@ public final class SourceEncoding {
      * names the byte and its line instead of the decoder's position.
      */
     public static String decode(Detection detection) {
+        return decode(detection, null);
+    }
+
+    /**
+     * Decodes byte input for compilation from {@code filename}; a file's name is part of the
+     * lexer's non-UTF-8 complaint ({@code "in file <name>"}) while a {@code compile()} pseudo name is
+     * not part of it.
+     */
+    public static String decode(Detection detection, String filename) {
         byte[] data = detection.data();
         String encoding = detection.encoding();
         if (isUtf7(encoding)) {
@@ -115,7 +124,7 @@ public final class SourceEncoding {
             // validator, so the message names the byte and its line. A cookie naming another
             // spelling (e.g. `utf8`) is a real codec lookup and reports the decoder's position.
             if ("utf-8".equals(encoding)) {
-                throw nonUtf8Error(data, failure.position());
+                throw nonUtf8Error(data, failure.position(), filename);
             }
             throw codecError(encoding, data, failure.position());
         }
@@ -216,29 +225,27 @@ public final class SourceEncoding {
     }
 
     /** {@code _PyTokenizer_ensure_utf8}: a byte no undeclared source may contain. */
-    private static TokenizerException nonUtf8Error(byte[] data, int position) {
+    private static TokenizerException nonUtf8Error(byte[] data, int position, String filename) {
         LinePosition where = locate(data, position);
         int bad = data[position] & 0xFF;
         String line = new String(data, where.start(), where.end() - where.start(),
                 StandardCharsets.UTF_8);
+        String whereInFile = filename == null ? "" : " in file " + filename;
+        String message = String.format(
+                "Non-UTF-8 code starting with '\\x%02x'%s on line %d, "
+                        + "but no encoding declared; "
+                        + "see https://peps.python.org/pep-0263/ for details",
+                bad, whereInFile, where.line());
         return new TokenizerException(
                 TokenizerException.Kind.SYNTAX_ERROR,
-                String.format(
-                        "Non-UTF-8 code starting with '\\x%02x' on line %d, "
-                                + "but no encoding declared; "
-                                + "see https://peps.python.org/pep-0263/ for details",
-                        bad, where.line()),
+                message,
                 where.line(),
                 where.column() + 1,
                 line,
                 java.util.List.of(),
                 new TokenizerException.ParseShape(
                         "SyntaxError",
-                        String.format(
-                                "Non-UTF-8 code starting with '\\x%02x' on line %d, "
-                                        + "but no encoding declared; "
-                                        + "see https://peps.python.org/pep-0263/ for details",
-                                bad, where.line()),
+                        message,
                         where.line(),
                         where.column() + 1,
                         where.line(),

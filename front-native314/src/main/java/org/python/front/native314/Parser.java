@@ -331,6 +331,12 @@ public final class Parser extends ParserExpr {
                 // f-string, so the field diagnostic written by the parser survives.
                 return parserError;
             }
+            if (isFStringExpectingBrace(tokenizerError)
+                    && parserError.msg().equals("invalid syntax. Perhaps you forgot a comma?")) {
+                // The field's second expression is what the parser refused; the `}` the lazy
+                // tokenizer missed afterwards cannot replace that comma hint.
+                return parserError;
+            }
             if (isTooManyNestedFStrings(tokenizerError)) {
                 // This one is raised while still inside the innermost f-string, which is exactly
                 // where the reference keeps the parser's own error.
@@ -886,6 +892,11 @@ public final class Parser extends ParserExpr {
         }
         Ast type = null;
         String name = null;
+        if (star && (isOp(":") || type() == Tokens.NEWLINE)) {
+            // `except*:` has no exception to split; the reference names the missing types at the
+            // colon (or the newline that ends the clause) rather than accepting an empty split.
+            throw error("SyntaxError", "expected one or more exception types", tok());
+        }
         if (!isOp(":")) {
             if (type() == Tokens.NEWLINE) {
                 throw error("SyntaxError", "expected ':'", tok());
@@ -1788,6 +1799,12 @@ public final class Parser extends ParserExpr {
         if (levels[index] == 0 || insideParameterList(index, levels)) {
             return null;
         }
+        if (levels[toks.length - 1] > 0 && !unterminatedBracketIsFStringField()) {
+            // A bracket left open to the end of the input is the real problem; the reference
+            // reports that unused bracket rather than the two expressions it had read. An
+            // f-string's `{` is the exception: the reference prefers the field diagnostic there.
+            return null;
+        }
         int saved = mark();
         try {
             for (int start = Math.min(index, toks.length - 2); start > 0; start--) {
@@ -1818,11 +1835,6 @@ public final class Parser extends ParserExpr {
                 if (levels[mark() - 1] == 0) {
                     continue;
                 }
-                if (left.endLineno() != right.lineno()) {
-                    // The reference's hint pairs two expressions on one physical line; a line break
-                    // inside the brackets leaves the unused opening bracket as the real problem.
-                    continue;
-                }
                 return new ParseError("SyntaxError",
                         "invalid syntax. Perhaps you forgot a comma?",
                         left.lineno(), charCol(left.lineno(), left.colOffset()) + 1,
@@ -1848,6 +1860,29 @@ public final class Parser extends ParserExpr {
             }
         }
         return levels;
+    }
+
+    /** Whether the input ends inside an f-string replacement field rather than a plain bracket. */
+    private boolean unterminatedBracketIsFStringField() {
+        int depth = 0;
+        for (int i = toks.length - 1; i >= 0; i--) {
+            String text = toks[i].string();
+            if (isCloser(text)) {
+                depth++;
+            } else if (isOpener(text)) {
+                if (depth > 0) {
+                    depth--;
+                    continue;
+                }
+                if (!text.equals("{") || i == 0) {
+                    return false;
+                }
+                int previous = toks[i - 1].type();
+                return previous == Tokens.FSTRING_START || previous == Tokens.FSTRING_MIDDLE
+                        || previous == Tokens.TSTRING_START || previous == Tokens.TSTRING_MIDDLE;
+            }
+        }
+        return false;
     }
 
     /** {@code def NAME '('} starts a parameter list, where two names are not a comma hint. */

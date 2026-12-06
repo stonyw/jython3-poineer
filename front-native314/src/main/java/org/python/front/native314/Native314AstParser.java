@@ -533,6 +533,11 @@ public final class Native314AstParser implements AstParser {
         // An encoding refusal is reported at line 0 and leaves the end fields None; every other
         // refusal keeps the reference's -1, which its exception answers for an unnamed end.
         boolean encoding = error.lineno() == 0;
+        // `_PyErr_RaiseSyntaxError` reads the line back from the file when the parser did not hold
+        // it, which is why a compile-time refusal in a real script quotes its source and the same
+        // refusal from `compile(..., '<string>')` has `text is None`.
+        String text = error.text() != null
+                ? error.text() : programText(error.filename(), error.lineno());
         return new SourceRefused(
                 report(error),
                 error.typeName(),
@@ -540,9 +545,43 @@ public final class Native314AstParser implements AstParser {
                 error.filename(),
                 error.lineno() < 0 ? SourceRefused.ABSENT : error.lineno(),
                 error.offset(),
-                error.text(),
+                text,
                 encoding ? SourceRefused.ABSENT : error.endLineno(),
                 encoding ? SourceRefused.ABSENT : error.endOffset());
+    }
+
+    /** {@code PyErr_ProgramTextObject}: the pointed-at line read back from a real file. */
+    static String programText(String fileName, int lineno) {
+        if (fileName == null || fileName.isEmpty() || lineno <= 0) {
+            return null;
+        }
+        try {
+            byte[] raw = java.nio.file.Files.readAllBytes(java.nio.file.Path.of(fileName));
+            // `_PyErr_ProgramDecodedTextObject` re-detects the file's coding cookie and decodes the
+            // line with `errors="replace"`; `detect` has already dropped a UTF-8 BOM for us.
+            SourceEncoding.Detection detection = SourceEncoding.detect(raw);
+            java.nio.charset.Charset charset = SourceEncoding.charsetFor(detection.encoding());
+            if (charset == null) {
+                return null;
+            }
+            String text = new String(detection.data(), charset);
+            int start = 0;
+            for (int line = 1; line < lineno; line++) {
+                int end = text.indexOf('\n', start);
+                if (end < 0) {
+                    return null;
+                }
+                start = end + 1;
+            }
+            int end = text.indexOf('\n', start);
+            String line = end < 0 ? text.substring(start) : text.substring(start, end);
+            if (line.endsWith("\r")) {
+                line = line.substring(0, line.length() - 1);
+            }
+            return line + "\n";
+        } catch (java.io.IOException | RuntimeException error) {
+            return null;
+        }
     }
 
     /**
