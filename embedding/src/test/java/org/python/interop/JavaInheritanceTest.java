@@ -228,6 +228,57 @@ class JavaInheritanceTest {
                 """);
     }
 
+    @Test
+    void aJavaConstructorSeesTheBaseMethodBeforePythonIsAttached() throws Exception {
+        String out = run("""
+                from org.python.interop.fixtures import Eager
+
+                class PyEager(Eager):
+                    def describe(self):
+                        return "python"
+
+                eager = PyEager()
+                print(eager.seen(), eager.describe())
+
+                try:
+                    eager.id = 5
+                except AttributeError:
+                    print("final")
+
+                try:
+                    print(eager.secret)
+                except AttributeError:
+                    print("private")
+                """);
+
+        assertThat(out).isEqualTo("""
+                java python
+                final
+                private
+                """);
+    }
+
+    @Test
+    void aPythonExceptionCrossesJavaAndKeepsItsType() throws Exception {
+        String out = run("""
+                from org.python.interop.fixtures import Widget
+
+                class Boom(Widget):
+                    def area(self):
+                        raise ValueError("boom")
+
+                boom = Boom("x", 1)
+                try:
+                    Widget.area(boom)
+                except ValueError as error:
+                    print(type(error).__name__, str(error))
+                """);
+
+        assertThat(out).isEqualTo("""
+                ValueError boom
+                """);
+    }
+
     // --- running -------------------------------------------------------------------------
 
     private String run(String source) throws Exception {

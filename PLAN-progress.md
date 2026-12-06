@@ -9322,3 +9322,14 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 测试：`objectContractMapsBothWaysAndIdentityIsShared`（str/String.valueOf、==/Objects.equals、
     hash/Objects.hashCode、requireNonNull 身份）。
 
+- M7 J3-5 完成（2026-12-07）—— J3 最小可用版达成
+  - 字段访问：公共字段可读写，`final` 写入由 `PyJavaObject.writeMember` 转 `AttributeError`，
+    私有字段不暴露、同名赋值落回实例字典。
+  - 异常跨界：Python 方法抛出的 `PyRaise` 穿过 Java 虚调用后由 `Overloads`/`causedBy`
+    原样返回，Python 侧仍按原类型捕获。
+  - 构造期虚调用：生成方法在 `PythonProxy` 字段未绑定时回落到 `super`（抽象方法抛
+    `AbstractMethodError`），Java 构造器不会看到半初始化的 Python 值。
+  - 新增夹具 `Eager`（构造器调用可覆盖方法、public final 与 private 字段）；测试：
+    `aJavaConstructorSeesTheBaseMethodBeforePythonIsAttached`、
+    `aPythonExceptionCrossesJavaAndKeepsItsType`。
+

@@ -104,7 +104,7 @@ class JavaFromPythonTest {
 
         // `__all__` is a sorted list of the names themselves, so a star import loads exactly these.
         assertThat(published).isEqualTo("""
-                ['ExposedFactory', 'ExposedWidget', 'Panel', 'Widget']
+                ['Eager', 'ExposedFactory', 'ExposedWidget', 'Panel', 'Widget']
                 True True
                 False
                 """);

@@ -122,7 +122,7 @@ bindings 拷入命名空间、执行后把普通名字拷回，表达式走 `eva
 | J3-2 | 方法覆盖与虚分派：按 Java 方法签名生成 override，方法体回调到 Python；重载按参数匹配选签名 | ✅ 完成（2026-12-07） |
 | J3-3 | 抽象类与接口：未实现抽象方法在实例化时报 `AbstractMethodError`；与 `JavaInterop.proxy` 复用 | ✅ 完成（2026-12-07） |
 | J3-4 | 对象身份与 Object 契约：`toString`／`equals`／`hashCode` 双向映射，Java `this` 与 Python 包装同一身份 | ✅ 完成（2026-12-07） |
-| J3-5 | 边角：字段访问控制、异常跨界、构造期虚调用 | ⬜ |
+| J3-5 | 边角：字段访问控制、异常跨界、构造期虚调用 | ✅ 完成（2026-12-07） |
 
 J3-1 的落地方式：`runtime` 新增 `PyForeignType`（`allowsPythonSubclass`／`concreteForSubclass`／`allocateSubclass`），`PyJavaType` 改为继承它；`Classes.bestBase`
 把 Java 类视为自带存储的唯一基类、接口不占 layout；`PyClass` 的 `__init__` 在 Java 构造器
@@ -162,5 +162,18 @@ J3-4 的落地方式：生成 override 时把 Python 的特殊方法名映射回
 `PyJavaInstance`，因此 `Objects.requireNonNull(p) is p` 为真；`equals` 的 Java 实参经同一
 路径回到 Python 包装，`__eq__` 看到的是自己人。测试：
 `objectContractMapsBothWaysAndIdentityIsShared`。
+
+J3-5 的落地方式：字段访问沿用 Java 反射的可见性 —— 公共字段可读写，`final` 字段写入由
+`PyJavaObject.writeMember` 转成 `AttributeError`，私有字段不暴露、同名赋值落回 Python
+实例字典。异常跨界保持身份：Python 方法抛出的 `PyRaise` 穿过 Java 虚调用后，由
+`Overloads`/`JavaInterop.causedBy` 原样返回，`except ValueError` 仍能抓到。构造期虚调用
+在生成的方法体里显式处理：`PythonProxy` 字段尚未绑定时回落到 `super` 的 Java 实现（抽象
+方法则抛 `AbstractMethodError`），因此 Java 构造器调用被覆盖的方法不会看到半初始化的
+Python 值。测试：`aJavaConstructorSeesTheBaseMethodBeforePythonIsAttached`、
+`aPythonExceptionCrossesJavaAndKeepsItsType`。
+
+至此 J3 达成“最小可用版”：可继承非抽象/抽象 Java 类与接口、覆盖方法并接收 Java 虚调用、
+Swing 监听器可用；更远的语义边界（如多重 Java 类继承、包级私有成员、泛型桥接细节）不在
+本轮范围。
 
 
