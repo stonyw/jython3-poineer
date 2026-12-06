@@ -62,6 +62,18 @@ public class Widget {
         return names.size();
     }
 
+    /** Calls both methods of a multi-method interface, so a namespace has to answer each by name. */
+    public static String usePanel(Panel panel) {
+        panel.onOpen("open");
+        return "closed:" + panel.onClose(7, "bye");
+    }
+
+    /** Calls a default method of the interface, which no Python namespace has to implement itself. */
+    public static int applyAndThen(
+            java.util.function.BiFunction<Integer, Integer, Integer> fn, int a, int b) {
+        return fn.andThen(value -> value * 2).apply(a, b);
+    }
+
     // --- bean properties and fields ------------------------------------------------------
 
     public String getName() {

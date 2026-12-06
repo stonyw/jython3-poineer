@@ -91,6 +91,12 @@ Java `Long→Python int→Object` 回 Java 变 `Integer`；Java `Float` 提升�
 Jython 类型码或 Java 类。对应测试在 `JavaFromPythonTest`：`aJavaMapIsReadAsAPythonMapping`、
 `aJavaListIsSlicedLikeAJavaArray`、`jarrayCreatesJavaArraysByTypeCodeOrJavaClass`。
 
+J2 也已完成。转换表在 `PyObject` 规范类型上把接口候选放宽为“可调用值，或至少提供一个
+抽象方法名的 `PyInstance`／`PyDict`”，`PyDict` 同时仍可按参数选择被当作 `Map`；代理分派按方法名
+查实例属性或字典键，缺失的抽象方法报 `AbstractMethodError`，接口默认方法通过
+`InvocationHandler.invokeDefault` 走 Java 自己的实现。对应测试：
+`aPythonNamespaceImplementsAMultiMethodInterface`。
+
 ### 6.2 与现有实现的关系
 
 - J1 的 Map 映射协议与 List 切片都在 `PyJavaObject` 的容器协议里落地，不改变

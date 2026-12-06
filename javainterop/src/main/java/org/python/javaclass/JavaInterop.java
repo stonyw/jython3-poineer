@@ -102,10 +102,11 @@ public final class JavaInterop {
      * <p>Two shapes are worth distinguishing, because they answer a method call differently. A
      * <em>callable</em> — a function, a lambda, a bound method — has no members to look up, so every
      * abstract method of the interface is forwarded to it; that is what makes a lambda a
-     * {@code Function} or a {@code Runnable}. A <em>namespace</em> — a module, and from M3 an instance —
-     * is asked for each method by name, which is what lets one Python namespace implement an interface
-     * with four methods in it. A name the namespace does not have is a Java failure rather than a Python
-     * one: it is Java that called a method which does not exist.
+     * {@code Function} or a {@code Runnable}. A <em>namespace</em> — a Python instance or a dictionary
+     * of methods — is asked for each method by name, which is what lets one namespace implement an
+     * interface with four methods in it. A name the namespace does not have is a Java failure rather
+     * than a Python one: it is Java that called a method which does not exist, unless the interface
+     * supplies a default.
      */
     public static <I> I proxy(PyObject value, Class<I> face) {
         ClassLoader loader = face.getClassLoader() == null
@@ -118,7 +119,7 @@ public final class JavaInterop {
     private record ToJava(PyObject value, Class<?> face) implements InvocationHandler {
 
         @Override
-        public Object invoke(Object proxy, Method method, Object[] arguments) {
+        public Object invoke(Object proxy, Method method, Object[] arguments) throws Throwable {
             Object[] given = arguments == null ? new Object[0] : arguments;
             String name = method.getName();
             if (given.length == 0 && name.equals("toString")) {
@@ -130,7 +131,16 @@ public final class JavaInterop {
             if (given.length == 1 && name.equals("equals")) {
                 return proxy == given[0];
             }
-            PyObject callable = memberCalled(name);
+            PyObject callable = memberOrNull(name);
+            if (callable == null) {
+                if (method.isDefault()) {
+                    // A default method is Java's own code, so a namespace that only supplies the
+                    // abstract methods still gets the interface's default behaviour.
+                    return InvocationHandler.invokeDefault(proxy, method, arguments);
+                }
+                throw new AbstractMethodError(
+                        face.getName() + " has no member '" + name + "' in " + value.getType().name());
+            }
             PyObject[] wrapped = new PyObject[given.length];
             for (int i = 0; i < given.length; i++) {
                 wrapped[i] = JavaConvert.toPython(given[i]);
@@ -147,17 +157,20 @@ public final class JavaInterop {
             return converted;
         }
 
-        /** The Python callable for one interface method: the value's member of that name, or itself. */
-        private PyObject memberCalled(String name) {
-            PyObject member = value.getAttr(name);
-            if (member != Slots.DECLINED && JavaConvert.isCallable(member)) {
+        /**
+         * The Python callable for one interface method: the value's member of that name, or the value
+         * itself when it is callable.
+         *
+         * <p>A dictionary is a method table, so its entries are looked up by name just like an
+         * instance's attributes. Missing members answer null so the caller can decide whether a
+         * default method applies before reporting {@link AbstractMethodError}.
+         */
+        private PyObject memberOrNull(String name) {
+            PyObject member = JavaConvert.interfaceMember(value, name);
+            if (member != null) {
                 return member;
             }
-            if (JavaConvert.isCallable(value)) {
-                return value;
-            }
-            throw new AbstractMethodError(
-                    face.getName() + " has no member '" + name + "' in " + value.getType().name());
+            return JavaConvert.isCallable(value) ? value : null;
         }
     }
 }

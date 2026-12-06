@@ -9241,4 +9241,18 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     该文件 26 个用例全绿；既有数组切片、集合互操作、SAM lambda 用例未回归。
   - 门禁：`HOME=/tmp/jy3-home ./gradlew :runtime:test :front-native314:test :embedding:test`
     全绿（8m07s）。
+- M7 J2 完成（2026-12-06）
+  - `JavaConvert`：接口候选从 `isCallable(value)` 放宽为 `isCallable(value) ||
+    suppliesInterface(value, target)`；`suppliesInterface` 接受 `PyInstance` 或 `PyDict`，只要
+    至少提供一个接口抽象方法名即可进入代理（缺方法留给调用点报 `AbstractMethodError`）。
+    `PyDict` 仍优先按参数类型走 `Map` 转换。
+  - `JavaInterop.proxy`：按方法名查实例属性或字典键；接口默认方法用
+    `InvocationHandler.invokeDefault` 执行 Java 自身实现；缺少抽象方法报
+    `AbstractMethodError` 并带上接口名、方法名与 Python 类型名。
+  - 测试：`JavaFromPythonTest` 新增 `aPythonNamespaceImplementsAMultiMethodInterface`，覆盖
+    Python 实例、方法字典、`BiFunction.andThen` 默认方法与缺方法失败；新增 fixture
+    `Widget.usePanel(Panel)` / `Widget.applyAndThen(BiFunction,int,int)`。该文件 27 个用例全绿，
+    SAM lambda 用例未回归。
+  - 门禁：`HOME=/tmp/jy3-home ./gradlew :runtime:test :front-native314:test :embedding:test`
+    全绿（8m02s）。
 

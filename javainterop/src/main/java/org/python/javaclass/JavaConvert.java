@@ -1,12 +1,15 @@
 package org.python.javaclass;
 
 import java.lang.reflect.Array;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.python.core.ExceptionTypes;
 import org.python.core.PyBool;
 import org.python.core.PyDict;
 import org.python.core.PyFloat;
@@ -15,6 +18,7 @@ import org.python.core.PyInstance;
 import org.python.core.PyList;
 import org.python.core.PyNone;
 import org.python.core.PyObject;
+import org.python.core.PyRaise;
 import org.python.core.PyStr;
 import org.python.core.PyTuple;
 import org.python.core.Slots;
@@ -234,7 +238,7 @@ public final class JavaConvert {
             return IMPOSSIBLE;
         }
         if (from == PyObject.class) {
-            if (target.isInterface() && isCallable(value)) {
+            if (target.isInterface() && (isCallable(value) || suppliesInterface(value, target))) {
                 return LOOSE;
             }
             return assignable(from, target) ? STRICT : IMPOSSIBLE;
@@ -263,6 +267,10 @@ public final class JavaConvert {
             return assignable(from, target) ? LOOSE : IMPOSSIBLE;
         }
         if (from == Map.class) {
+            if (target.isInterface() && suppliesInterface(value, target)) {
+                // A dictionary is both a Java Map and a method table; the parameter decides which.
+                return LOOSE;
+            }
             return assignable(from, target) ? LOOSE : IMPOSSIBLE;
         }
         return assignable(from, target) ? STRICT : IMPOSSIBLE;
@@ -497,6 +505,48 @@ public final class JavaConvert {
         return hook != Slots.DECLINED && Slots.isCallable(hook);
     }
 
+    /**
+     * Whether this Python value supplies a Java interface member by name.
+     *
+     * <p>A callable implements every abstract method by being called, which is the SAM case above.
+     * Everything else — a Python instance, or a dictionary used as a method table — can only answer
+     * for the names it actually has. At least one abstract method must be present for the value to be
+     * accepted as a namespace at all; a missing method is left to fail at the Java call, where it is
+     * Java that asked for a method that does not exist, so the exception is {@code
+     * AbstractMethodError} rather than a Python {@code TypeError} at conversion time.
+     */
+    private static boolean suppliesInterface(PyObject value, Class<?> face) {
+        if (!(value instanceof PyInstance) && !(value instanceof PyDict)) {
+            return false;
+        }
+        for (Method method : face.getMethods()) {
+            if (!Modifier.isAbstract(method.getModifiers())) {
+                continue;
+            }
+            if (interfaceMember(value, method.getName()) != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** One member lookup, where a dictionary is a table of names rather than a Java object. */
+    static PyObject interfaceMember(PyObject value, String name) {
+        if (value instanceof PyDict dictionary) {
+            PyObject member = dictionary.get(PyStr.of(name));
+            return member != null && isCallable(member) ? member : null;
+        }
+        try {
+            PyObject member = value.getAttr(name);
+            return member != Slots.DECLINED && isCallable(member) ? member : null;
+        } catch (PyRaise raised) {
+            if (raised.value().exceptionType().matches(ExceptionTypes.ATTRIBUTE_ERROR)) {
+                return null;
+            }
+            throw raised;
+        }
+    }
+
     /** The rules of the conversion table, applied once {@code __tojava__} has had its turn. */
     private static Object direct(PyObject value, Class<?> target) {
         if (target == PyObject.class) {
@@ -552,7 +602,7 @@ public final class JavaConvert {
         if (target == Object.class) {
             return javaOf(value);
         }
-        if (target.isInterface() && isCallable(value)) {
+        if (target.isInterface() && (isCallable(value) || suppliesInterface(value, target))) {
             return JavaInterop.proxy(value, target);
         }
         return NO_CONVERSION;

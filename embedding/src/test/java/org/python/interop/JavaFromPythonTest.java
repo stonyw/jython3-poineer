@@ -760,6 +760,69 @@ class JavaFromPythonTest {
     }
 
     /**
+     * A namespace, not only a callable, can implement an interface with more than one method.
+     *
+     * <p>{@code Panel} has two abstract methods, so forwarding every method name to one callable would
+     * be meaningless. A Python instance answers each name with its own method; a dictionary answers as
+     * a method table. The interface's own default methods still work, because the namespace does not
+     * have to reimplement Java's code. A missing abstract method is left to the Java call, where the
+     * failure has Java's name: {@link AbstractMethodError}.
+     */
+    @Test
+    void aPythonNamespaceImplementsAMultiMethodInterface() throws Exception {
+        String out = run("""
+                from org.python.interop.fixtures import Widget
+
+                class Recorder:
+                    def __init__(self):
+                        self.calls = []
+                    def onOpen(self, title):
+                        self.calls.append(("open", title))
+                    def onClose(self, code, reason):
+                        self.calls.append(("close", code, reason))
+                        return code * 2
+
+                recorder = Recorder()
+                print(Widget.usePanel(recorder))
+                print(recorder.calls)
+
+                calls = []
+                def on_open(title):
+                    calls.append(("open", title))
+                def on_close(code, reason):
+                    calls.append(("close", code, reason))
+                    return code + 1
+                print(Widget.usePanel({"onOpen": on_open, "onClose": on_close}))
+                print(calls)
+
+                print(Widget.applyAndThen({"apply": lambda a, b: a + b}, 1, 2))
+                """);
+
+        assertThat(out).isEqualTo("""
+                closed:14
+                [('open', 'open'), ('close', 7, 'bye')]
+                closed:8
+                [('open', 'open'), ('close', 7, 'bye')]
+                6
+                """);
+
+        Result missing = run1("""
+                from org.python.interop.fixtures import Widget
+
+                class OnlyOpen:
+                    def onOpen(self, title):
+                        print("opened", title)
+
+                Widget.usePanel(OnlyOpen())
+                """);
+        assertThat(missing.exit()).isEqualTo(1);
+        assertThat(lastLine(missing.err()))
+                .isEqualTo(
+                        "java.lang.AbstractMethodError: org.python.interop.fixtures.Panel"
+                                + " has no member 'onClose' in OnlyOpen");
+    }
+
+    /**
      * A class that declares its Python surface instead of exposing everything Java made public.
      *
      * <p>{@code @ExposedType} names the type and switches it to the annotation-declared path:
