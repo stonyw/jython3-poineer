@@ -212,8 +212,14 @@ public final class PyList extends PyObject {
         if (op == BinaryOp.ADD) {
             // The slot declines for anything that is not a list, as CPython's does, so a right operand
             // that writes `__radd__` answers first; `Slots` reports the concatenation refusal when both
-            // sides decline, which is why `[1] + UserList([2])` is the UserList's value.
-            if (!(other instanceof PyList list)) {
+            // sides decline, which is why `[1] + UserList([2])` is the UserList's value. `list_Check`
+            // accepts a subclass, so `[1] + NodeList([2])` is a plain list of the subclass's items.
+            PyList list;
+            if (other instanceof PyList plain) {
+                list = plain;
+            } else if (other instanceof PyListInstance subclass) {
+                list = subclass.entries();
+            } else {
                 return PyNotImplemented.INSTANCE;
             }
             PyObject[] joined = concat(elements(), list.elements());

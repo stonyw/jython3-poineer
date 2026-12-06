@@ -2,8 +2,8 @@
 
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
-> 执行级 370 套：OK 234 / FAILED 132 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 136 套 = 下面 27 个簇之和；失败块合计 1778（timeout/crash 无块，计 0）。**
+> 执行级 370 套：OK 235 / FAILED 131 / timeout 1 / crash 3 / no-summary 0。
+> **非 OK 135 套 = 下面 27 个簇之和；失败块合计 1774（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
@@ -22,22 +22,22 @@
 | 10 | 行号/trace 事件/位置元数据 | 6 | 33 | 30 | 3 | FAILED×6 |
 | 11 | codec 注册表与编码表 | 3 | 46 | 32 | 14 | FAILED×3 |
 | 12 | 导入与字节码缓存 | 4 | 17 | 5 | 12 | FAILED×3, crash×1 |
-| 13 | POSIX/os 运行时 API 缺口 | 4 | 42 | 22 | 20 | FAILED×4 |
+| 13 | POSIX/os 运行时 API 缺口 | 4 | 41 | 21 | 20 | FAILED×4 |
 | 14 | `inspect` 签名面 | 1 | 13 | 10 | 3 | FAILED×1 |
 | 15 | 编译期诊断、警告与语法面 | 3 | 35 | 33 | 2 | FAILED×3 |
 | 16 | 压缩/归档 | 5 | 34 | 17 | 17 | FAILED×5 |
 | 17 | `unicodedata` API 缺口 | 1 | 4 | 4 | 0 | FAILED×1 |
-| 18 | 时间/locale/时区 | 4 | 28 | 28 | 0 | FAILED×4 |
+| 18 | 时间/locale/时区 | 3 | 26 | 26 | 0 | FAILED×3 |
 | 19 | 容器/迭代/序列协议 | 8 | 27 | 27 | 0 | FAILED×8 |
 | 20 | 信号自投递与中断 | 3 | 25 | 19 | 5 | FAILED×3 |
 | 21 | pty/终端/调试与 REPL | 5 | 24 | 13 | 11 | FAILED×3, crash×2 |
 | 22 | 文件系统语义 | 4 | 20 | 4 | 16 | FAILED×4 |
 | 23 | 编译器作用域/闭包 | 6 | 17 | 8 | 9 | FAILED×6 |
 | 24 | Java 宿主对象协议面 | 5 | 16 | 5 | 11 | FAILED×5 |
-| 25 | XML 解析（pyexpat/minidom） | 2 | 16 | 13 | 3 | FAILED×2 |
+| 25 | XML 解析（pyexpat/minidom） | 1 | 15 | 13 | 2 | FAILED×1 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 1 | 1 | 0 | FAILED×1 |
-| | **合计** | **136** | **1778** | **1040** | **737** | |
+| | **合计** | **135** | **1774** | **1037** | **736** | |
 
 ## 2. 体量与选取
 
@@ -428,9 +428,9 @@ frame locals 代理与行号/列号元数据仍有差异。切片 47 让 `pass` 
 - `test.test_file_eintr` — FAILED，ran=18，F/E/S=0/18/0，块=18；主签名：`readline() must handle signals and not lose data.`
 - `test.test_os` — FAILED，ran=385，F/E/S=2/1/176，块=3；主签名：`NotImplementedError: sys.getrefcount of a mortal object (the JVM keeps no reference counts) is not implemented`
 - `test.test_posix` — FAILED，ran=180，F/E/S=19/0/130，块=19；主签名：`AssertionError: OSError not raised by open`
-- `test.test_select` — FAILED，ran=6，F/E/S=1/1/1，块=2；主签名：`AttributeError: module 'select' has no attribute 'poll'`
+- `test.test_select` — FAILED，ran=6，F/E/S=0/1/1，块=1；主签名：`AttributeError: module 'select' has no attribute 'poll'`（切片 104 让 `select.select` 按参考的 `seq2set` 在活列表上边转换 `fileno()` 边重读长度，`test_select_mutated` 转 ok；`poll` 仍按本簇说明有意缺席，只剩 `test_disallow_instantiation`）
 
-### `inspect` 签名面（1 套 / 32 块）
+### `inspect` 签名面（1 套 / 13 块）
 
 `inspect.signature` 对非法签名的校验、闭包/builtins 展示差异。
 
@@ -465,14 +465,17 @@ zstd/lzma/zlib 的错误类型与边界、tarfile 的关闭文件和成员处理
   变更表 2 块、`str` 方法校验和 1 块、编译期子进程导入 1 块，见
   [hard-walls-and-deviations.md](hard-walls-and-deviations.md) §3.26）
 
-### 时间/locale/时区（4 套 / 28 块）
+### 时间/locale/时区（3 套 / 26 块）
 
-locale coercion、`time.clock_settime`、`strptime` 的格式与异常差异。
+locale coercion、`strptime` 的格式与异常差异。
 
 - `test.test__locale` — FAILED，ran=6，F/E/S=3/0/72，块=3；主签名：`+ ,`
 - `test.test_datetime` — FAILED，ran=3614，F/E/S=17/0/54，块=17；主签名：`---`
 - `test.test_strptime` — FAILED，ran=57，F/E/S=6/0/48，块=6；主签名：`?  ^^`
-- `test.test_time` — FAILED，ran=64，F/E/S=2/0/16，块=2；主签名：`AssertionError: module 'time' has no attribute 'clock_settime'`
+
+`test.test_time` 已在切片 104 转为 OK：`clock_settime`/`clock_settime_ns` 按 macOS 的
+libc 语义报 `EPERM`/`EINVAL`（JVM 不能改时钟），`sleep`/`gmtime` 的非数值参数改用参考的
+`integer or float` 文案，2 块清零。
 
 ### 容器/迭代/序列协议（8 套 / 27 块）
 
@@ -535,12 +538,14 @@ pty 设备数量限制、`fcntl` 缺失，以及 `pdb`/`pydoc` 的 JVM 崩溃。
 - `test.test_raise` — FAILED，ran=37，F/E/S=1/2/0，块=3；主签名：`AttributeError: 'NoneType' object has no attribute 'exc_type'`
 - `test.test_string` — FAILED，ran=55，F/E/S=0/2/0，块=2；主签名：`NotImplementedError: subclassing 'TemplateIter' is not implemented`
 
-### XML 解析（pyexpat/minidom）（2 套 / 16 块）
+### XML 解析（pyexpat/minidom）（1 套 / 15 块）
 
-expat 实体/错误处理与 minidom 的 NodeList 拼接。
+expat 实体与错误处理。
 
 - `test.test_pyexpat` — FAILED，ran=86，F/E/S=13/2/18，块=15；主签名：`Diff is 1696 characters long. Set self.maxDiff to None to see it.`
-- `test.test_xml_dom_minicompat` — FAILED，ran=11，F/E/S=0/1/0，块=1；主签名：`TypeError: can only concatenate list (not "NodeList") to list`
+
+`test.test_xml_dom_minicompat` 已在切片 104 转为 OK：`list.__add__` 现在接受 `list`
+子类（按 `PyList_Check` 语义），`[1] + NodeList([2])` 得到普通 list，1 块清零。
 
 ### 数值/比较/哈希语义（2 套 / 5 块）
 

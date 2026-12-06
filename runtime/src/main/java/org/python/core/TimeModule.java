@@ -24,10 +24,11 @@ import java.util.TimeZone;
  *
  * <p>What a Python program reaches for here is a small core — {@code time}, {@code monotonic},
  * {@code perf_counter}, {@code sleep}, and the {@code gmtime}/{@code localtime}/{@code strftime} family
- * over {@code struct_time}. Everything below that core is implemented; {@code clock_settime} and
- * {@code pthread_getcpuclockid} are named gaps, and {@code process_time} is the current thread's CPU
- * time rather than the process's, which is denoted in {@code PLAN.md}. {@code strptime} delegates to
- * {@code _strptime}, the same parser the reference's C body calls.
+ * over {@code struct_time}. Everything below that core is implemented; {@code clock_settime} reports
+ * the errno the host's {@code clock_settime(2)} would and cannot change the clock (the JVM has no such
+ * call), {@code pthread_getcpuclockid} is a named gap, and {@code process_time} is the current thread's
+ * CPU time rather than the process's, which is denoted in {@code PLAN.md}. {@code strptime} delegates
+ * to {@code _strptime}, the same parser the reference's C body calls.
  *
  * <p>The constants are the reference's macOS values, because that is the platform this runtime is
  * measured on. The zone offsets and abbreviations are read from the JVM's default zone at import time,
@@ -184,6 +185,10 @@ final class TimeModule {
             clock(args);
             return PyInt.of(1000);
         }));
+        module.set("clock_settime", PyNativeFunction.positional(
+                "clock_settime", args -> setClock(args, false)));
+        module.set("clock_settime_ns", PyNativeFunction.positional(
+                "clock_settime_ns", args -> setClock(args, true)));
         module.set("tzset",
                 PyNativeFunction.positional("tzset", args -> {
                     Arguments.none("tzset()", args, null);
@@ -250,6 +255,30 @@ final class TimeModule {
         throw Slots.valueError("invalid clock id");
     }
 
+    /**
+     * {@code clock_settime}/{@code clock_settime_ns}: the reference's libc call, which this runtime
+     * cannot make.
+     *
+     * <p>On macOS the reference itself refuses {@code CLOCK_MONOTONIC} with {@code EINVAL}, and an
+     * unprivileged {@code CLOCK_REALTIME} with {@code EPERM}; both spellings therefore answer the
+     * same errnos here rather than pretending the clock moved.
+     */
+    private static PyObject setClock(PyObject[] args, boolean nanoseconds) {
+        Arguments.exactly(nanoseconds ? "clock_settime_ns()" : "clock_settime()", args, null, 2);
+        int id = Numbers.asIndex(args[0]).intValueExact();
+        if (nanoseconds) {
+            Numbers.asIndex(args[1]);
+        } else {
+            numeric(args[1]);
+        }
+        throw PyRaise.of(PyOSError.create(
+                id == CLOCK_REALTIME ? ExceptionTypes.PERMISSION_ERROR : ExceptionTypes.OS_ERROR,
+                new PyObject[] {
+                    PyInt.of(id == CLOCK_REALTIME ? 1 : 22),
+                    PyStr.of(id == CLOCK_REALTIME ? "Operation not permitted" : "Invalid argument")
+                }));
+    }
+
     /** {@code get_clock_info(name)}: the four attributes the reference's namespace carries. */
     private static PyObject clockInfo(String name) {
         String implementation;
@@ -304,7 +333,11 @@ final class TimeModule {
     private static double numeric(PyObject value) {
         Double number = Numeric.doubleOf(value);
         if (number == null) {
-            throw Slots.typeError("must be real number, not %s", value.getType().filedName());
+            // `_PyTime_FromSecondsObject` replaces whatever `PyLong_AsLongLong` raised with this
+            // wording, which `test_sleep_exceptions` pins for a list, text and a complex.
+            throw Slots.typeError(
+                    "'%s' object cannot be interpreted as an integer or float",
+                    value.getType().filedName());
         }
         return number;
     }

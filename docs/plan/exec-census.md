@@ -56,7 +56,9 @@
 > `test_grammar`，表内为复跑值；切片 100 后 `test_random` 复跑（6→1 块）并复跑
 > `test_generators`／`test_asyncgen`，表内为复跑值；切片 101 后 `test_re` 复跑
 > （33→16 块）；切片 102 后 `test_inspect` 复跑（32→26 块），切片 103 后
-> `test_inspect` 复跑（26→13 块）、`test_collections` 复跑（2→1 块），表内为复跑值。
+> `test_inspect` 复跑（26→13 块）、`test_collections` 复跑（2→1 块）；切片 104 后
+> `test_time` 与 `test_xml_dom_minicompat` 转 OK（各 2、1 块清零）、`test_select` 复跑
+> （2→1 块），表内为复跑值。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 234 / FAILED 132 / timeout 1 / crash 3 / no-summary 0。**
@@ -325,7 +327,7 @@
 | 254 | `test.test_scope` | FAILED | 41 | 1 | 0 | 0 | 2.2 |
 | 255 | `test.test_script_helper` | OK | 10 | 0 | 0 | 0 | 7.8 |
 | 256 | `test.test_secrets` | OK | 11 | 0 | 0 | 0 | 2.1 |
-| 257 | `test.test_select` | FAILED | 6 | 1 | 1 | 1 | 3.3 |
+| 257 | `test.test_select` | FAILED | 6 | 0 | 1 | 1 | 3.3 |
 | 258 | `test.test_selectors` | OK | 121 | 0 | 0 | 89 | 4.8 |
 | 259 | `test.test_set` | FAILED | 630 | 8 | 0 | 0 | 19.2 |
 | 260 | `test.test_setcomps` | FAILED | 2 | 2 | 0 | 0 | 2.7 |
@@ -374,7 +376,7 @@
 | 303 | `test.test_threading` | FAILED | 230 | 15 | 11 | 26 | 68.8 |
 | 304 | `test.test_threading_local` | OK | 22 | 0 | 0 | 2 | 3.5 |
 | 305 | `test.test_threadsignals` | FAILED | 6 | 1 | 0 | 2 | 5.1 |
-| 306 | `test.test_time` | FAILED | 64 | 2 | 0 | 16 | 5.8 |
+| 306 | `test.test_time` | OK | 64 | 0 | 0 | 15 | 3.4 |
 | 307 | `test.test_timeit` | OK | 41 | 0 | 0 | 0 | 2.4 |
 | 308 | `test.test_timeout` | OK | 14 | 0 | 0 | 1 | 10.8 |
 | 309 | `test.test_tokenize` | OK | 132 | 0 | 0 | 0 | 91.1 |
@@ -424,7 +426,7 @@
 | 353 | `test.test_webbrowser` | OK | 58 | 0 | 0 | 4 | 2.3 |
 | 354 | `test.test_with` | FAILED | 54 | 1 | 0 | 0 | 1.7 |
 | 355 | `test.test_wsgiref` | OK | 45 | 0 | 0 | 1 | 2.7 |
-| 356 | `test.test_xml_dom_minicompat` | FAILED | 11 | 0 | 1 | 0 | 1.6 |
+| 356 | `test.test_xml_dom_minicompat` | OK | 11 | 0 | 0 | 0 | 0.1 |
 | 357 | `test.test_xml_dom_xmlbuilder` | OK | 4 | 0 | 0 | 0 | 2.1 |
 | 358 | `test.test_xml_etree` | OK | 233 | 0 | 0 | 8 | 4.0 |
 | 359 | `test.test_xml_etree_c` | OK | 250 | 0 | 0 | 8 | 6.4 |

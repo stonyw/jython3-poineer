@@ -303,6 +303,18 @@ final class SelectModule {
 
     /** Turns one argument into descriptors, keeping the objects to answer with. */
     private static List<Entry> entries(PyObject sequence) {
+        if (sequence instanceof PyList list) {
+            // `PySequence_Fast` answers a list with the list itself, and `seq2set` runs the fileno
+            // conversion inside a walk bounded by the list's live length: a `fileno()` that removes an
+            // item ends the walk early, which `test_select_mutated` pins. Snapshotting first would
+            // keep the removed objects.
+            List<Entry> entries = new ArrayList<>(list.size());
+            for (int i = 0; i < list.size(); i++) {
+                PyObject item = list.at(i);
+                entries.add(new Entry(item, descriptor(item)));
+            }
+            return entries;
+        }
         List<Entry> entries = new ArrayList<>();
         for (PyObject item : items(sequence)) {
             entries.add(new Entry(item, descriptor(item)));
@@ -311,11 +323,6 @@ final class SelectModule {
     }
 
     private static List<PyObject> items(PyObject sequence) {
-        if (sequence instanceof PyList list) {
-            // Snapshot: a signal handler may clear the list while the call is being set up, which the
-            // reference never sees because it copies the sequence into its fd set first.
-            return new ArrayList<>(list.getItems());
-        }
         if (sequence instanceof PyTuple tuple) {
             List<PyObject> items = new ArrayList<>(tuple.size());
             for (int i = 0; i < tuple.size(); i++) {

@@ -9167,3 +9167,24 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     均与基线相同；`test_class` 1F、`test_builtin` 4F、`test_functools` 4F 不变。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 104（`time`/`select`/list 拼接三个小面收口，2026-12-06）
+  - `time.sleep` 与 `gmtime`/`localtime` 的非数值参数改用参考
+    `_PyTime_FromSecondsObject` 的文案 `'<type>' object cannot be interpreted as an
+    integer or float`，`test_sleep_exceptions` 通过。
+  - `time.clock_settime`/`clock_settime_ns` 落地为与 macOS libc 相同的失败语义：
+    `CLOCK_REALTIME` 报 `PermissionError(EPERM)`，其余时钟报 `OSError(EINVAL)`；
+    JVM 不能改时钟，但属性面与负路径与参考一致，`test_clock_functions` 与
+    `test_clock_settime` 通过，`test_time` 转 OK。
+  - `select.select` 的 `entries` 改为在原始 list 上边读元素边调 `fileno()`、每步重读
+    长度（对齐 `seq2set` 的 `PySequence_Fast` 行为），`fileno()` 删除元素的调用提前
+    结束遍历，`test_select_mutated` 通过；`select.poll` 仍按簇说明有意缺席。
+  - `PyList.binaryOp(ADD)` 接受 `list` 子类（`PyListInstance`），`[1] + NodeList([2])`
+    返回普通 list，`test_xml_dom_minicompat` 转 OK。
+  - 度量：`test_time` 2 → **0**、`test_xml_dom_minicompat` 1 → **0**（均转 OK），
+    `test_select` 2 → **1**；时间簇 **28 → 26 块 / 4 → 3 套**，POSIX 簇
+    **42 → 41 块**（F 22→21），XML 簇 **16 → 15 块 / 2 → 1 套**（E 3→2）；总失败块
+    1778 → **1774**（F 1040→1037 / E 737→736），非 OK 136 → **135 套**。
+  - 回归：`test_selectors` OK、`test_minidom` OK、`test_list` 1F、`test_userlist` 1F、
+    `test_descr` 4F/2E、`test_collections` 1F 均与基线相同。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。
