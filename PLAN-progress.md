@@ -9218,3 +9218,16 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     7F/88E、`test_grammar` OK 均与基线相同；`test_syntax` 仍是已登记的 1F doctest。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M7 立项（Python 类继承 Java 类 / 实现 Java 接口，2026-12-06）
+  - 调研结论直接采用：`javainterop` 已覆盖包导入、类型包装、构造/重载、字段、异常映射、
+    数组互操作、第三方 jar 与 SAM lambda；缺口是 `Classes.canDeriveFrom()` 白名单没有
+    `PyJavaType`（约 304–315 行），`class X(java.awt.Point)` 报
+    `NotImplementedError: subclassing 'Point' is not implemented`。
+  - 切片：J1（Map 映射协议、Java List 切片、`jarray` 兼容模块）、J2（`JavaInterop.proxy`
+    支持任意 PyInstance / 类字典与多方法接口）、J4（基于 `PythonInterpreter` 的 JSR-223
+    `ScriptEngineFactory`）本轮实现；J3（运行期生成 Java 子类，ASM/ByteBuddy）只立项不实现；
+    J5（泛型推断）明确不做。计划入口见 `PLAN.md` §7.1，调研背景见
+    `docs/plan/embedding-interop.md` §6。
+  - 另在 `PLAN.md` §13 backlog 登记暂不排期的实验 D1（Jython2-style `FinalizeTrigger` 调
+    `__del__`），不并入 M7。
+

@@ -58,3 +58,38 @@ Java `Long→Python int→Object` 回 Java 变 `Integer`；Java `Float` 提升�
 - 「嵌入层无法注入编译器」与「CLI 无离线/classpath 入口」不是 M2 的遗留，而是
   [native-frontend.md](native-frontend.md) §2 的第 3、4 条拦路问题，落在 **M5.3**。
 - 类型边界里的缺口不阻塞 M5/M6；按需单独立项，不在本轮范围。
+
+## 6. M7：Python 类继承 Java 类 / 实现 Java 接口（2026-12-06 立项）
+
+调研已实测确认的事实（直接采用，不再重新调研）：
+
+- `javainterop` 已支持包导入、类型包装、构造与方法重载、字段、异常映射、数组互操作、
+  第三方 jar 与 SAM lambda。
+- 缺口在 `runtime/src/main/java/org/python/core/Classes.java` 的
+  `canDeriveFrom()` 白名单（约 304–315 行）：它只列 `PyClass`、`object`、`type`、内建容器与
+  少数可派生内建，没有 `PyJavaType`，所以 `class X(java.awt.Point)`（先 `import java.awt`）
+  报 `NotImplementedError: subclassing 'Point' is not implemented`。
+- Python 侧集合/代理面还有两个小缺口：`dict(java.util.HashMap)` 目前把 Map 当成键序列而
+  `ValueError: dictionary update sequence element #0 has length 1; 2 is required`；
+  `ArrayList()[1:4]` 目前报 `TypeError: ArrayList indices must be integers or slices, not slice`。
+  `jarray` 模块不存在（`ModuleNotFoundError`）。
+- 泛型在运行期擦除，Python 类继承 Java 类后也无法获得 Java 泛型参数，故不做泛型推断。
+
+### 6.1 切片
+
+| 切片 | 优先级 | 目标 | 验收判据 |
+|---|---|---|---|
+| J1 | 低 | `dict(java.util.Map)` 走映射协议；`ArrayList` 等 Java List 支持切片（对齐现有数组互操作语义）；补 `jarray` 兼容模块 | `dict(Map)` 与 Java Map 同键值；`ArrayList()[1:4]`／`[::-1]` 返回同序复制且不改原表，写切片按既有数组语义拒绝；`from jarray import array, zeros` 可按类型码或 Java 类造数组 |
+| J2 | 中 | `JavaInterop.proxy` 从"仅接受 callable"扩展到"任意 PyInstance / 类字典"，支持多方法接口实现 | Python 实例或方法字典满足多方法 Java 接口；缺方法仍在调用点报 `AbstractMethodError`；SAM lambda 不回归 |
+| J3 | 高（只立项） | Python 类继承 Java 类：运行期生成子类字节码（ASM/ByteBuddy），把 Python 方法槽接到 Java 虚分派 | 本次不实现；实现前先评估字节码生成依赖与 JPMS/模块边界 |
+| J4 | 低中 | 基于 `PythonInterpreter` 实现 JSR-223 `ScriptEngineFactory` | `ScriptEngineManager` 可发现；`eval`／`put`／`get`／`createBindings` 与 Python 命名空间互通；工厂元数据自洽 |
+| J5 | 不做 | 泛型推断 | 运行期擦除，收益不抵成本 |
+
+### 6.2 与现有实现的关系
+
+- J1 的 Map 映射协议与 List 切片都在 `PyJavaObject` 的容器协议里落地，不改变
+  `PyObject` 的通用槽；`jarray` 作为 `javainterop` 提供的兼容模块注册，不放进 `Lib/`。
+- J2 只放宽转换表与代理分派，`PyJavaType` 本身仍是 Java 类的 Python 视图，不做子类生成。
+- J3 才是真正的 `PyJavaType` 派生：需要在 `Classes.canDeriveFrom()` 承认 `PyJavaType`，
+  并让 `Classes.allocate`／虚方法分派把 Python 方法接到 Java 调用点；本轮不实现。
+

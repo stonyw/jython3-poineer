@@ -78,6 +78,9 @@
   红项：`test_futures` 的 `test_future_exception_never_retrieved`（含 `_debug` 变体）与
   `test_tasks` 的 `test_log_destroyed_pending_task`（「Task was destroyed but it is pending!」），
   它们在两种实现上成对失败。
+- **后续（2026-12-06）**：`PLAN.md` §13 的 backlog 实验 D1（Jython2-style `FinalizeTrigger`）
+  会尝试在 `gc.collect()` 内做一次带超时的 best-effort 等待；它不改变本条结论，转不动的用例
+  继续按具名偏差记账。
 
 ### 3.3 `test_asyncio.test_events` 整模块跑不完的三处阻断
 
