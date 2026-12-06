@@ -186,8 +186,24 @@ final class RandomModule {
 
     private static PyObject building(PyType kind, PyObject[] args, String[] kwNames) {
         Generator generator = kind == null ? new Random() : new Subclass(kind);
-        initialise(generator, args, kwNames, kind == null ? "Random" : kind.name());
+        if (kind != null && declaresOwnInit(kind)) {
+            // The subclass's `__init__` reads its own arguments; the reference's `tp_new` is
+            // `PyType_GenericNew`, which never looks at them.
+            seed(generator, null);
+        } else {
+            initialise(generator, args, kwNames, kind == null ? "Random" : kind.name());
+        }
         return (PyObject) generator;
+    }
+
+    /** Whether the first `__init__` in the MRO is one a Python subclass declared itself. */
+    private static boolean declaresOwnInit(PyType kind) {
+        for (PyType owner : kind.mro()) {
+            if (Specials.declared(owner, "__init__") != null) {
+                return owner != PyType.OBJECT && owner != PyType.RANDOM;
+            }
+        }
+        return false;
     }
 
     private static void initialise(Generator generator, PyObject[] args, String[] kwNames, String type) {
@@ -335,8 +351,11 @@ final class RandomModule {
         }
         int[] mt = ((Generator) self).state();
         PyObject[] items = state.getArray();
+        // Read every word before touching the live state: the reference validates the whole vector
+        // first, so a failed setstate leaves the generator exactly as it was.
+        int[] incoming = new int[N];
         for (int i = 0; i < N; i++) {
-            mt[i] = word(items[i]);
+            incoming[i] = word(items[i]);
         }
         BigInteger index = integer(items[N]);
         if (index == null) {
@@ -351,6 +370,7 @@ final class RandomModule {
         if (index.compareTo(BigInteger.valueOf(N)) > 0) {
             throw Slots.valueError("state index out of range");
         }
+        System.arraycopy(incoming, 0, mt, 0, N);
         ((Generator) self).setIndex(index.intValue());
         return PyNone.INSTANCE;
     }
@@ -385,6 +405,11 @@ final class RandomModule {
         if (k.signum() < 0) {
             throw Slots.valueError("Cannot convert negative int");
         }
+        // The reference's clinic signature takes a `uint64_t`; anything wider is an overflow, not
+        // an allocation failure.
+        if (k.bitLength() > 64) {
+            throw Slots.overflowError("Python int too large to convert to C unsigned long");
+        }
         Generator generator = (Generator) self;
         if (k.compareTo(BigInteger.valueOf(32)) <= 0) {
             if (k.signum() == 0) {
@@ -398,26 +423,27 @@ final class RandomModule {
         // that were asked for rather than to a whole word. The words are written straight into a
         // byte run, as `_random` does: shifting a growing BigInteger once per word is quadratic and
         // a 10 MiB `randbytes` took over a minute before this.
-        BigInteger remaining = k;
-        if (remaining.bitLength() > 31) {
+        if (k.bitLength() > 31) {
+            // 2**31 bits is exactly the largest magnitude a JVM BigInteger can hold, and building
+            // it needs a 256 MiB run; the reference's `malloc` is the thing that fails there.
             throw Slots.memoryError();
         }
-        int bits = remaining.intValue();
-        int bytes = (bits + 7) / 8;
+        // `2**31` itself does not fit an `int`, so the bit count and the running offset are longs.
+        long bits = k.longValue();
+        int bytes = (int) ((bits + 7) / 8);
         byte[] run = new byte[bytes];
-        int shift = 0;
-        while (remaining.signum() > 0) {
-            int take = remaining.min(BigInteger.valueOf(32)).intValue();
+        long shift = 0;
+        while (shift < bits) {
+            int take = (int) Math.min(32, bits - shift);
             long word = next(generator) & 0xFFFFFFFFL;
             if (take < 32) {
                 word >>>= 32 - take;
             }
-            int byteOffset = shift / 8;
+            int byteOffset = (int) (shift / 8);
             for (int b = 0; b < 4 && byteOffset + b < bytes; b++) {
                 // The run reads least-significant byte first, and the int is read from the far end.
                 run[bytes - 1 - (byteOffset + b)] = (byte) (word >>> (8 * b));
             }
-            remaining = remaining.subtract(BigInteger.valueOf(take));
             shift += take;
         }
         return PyInt.of(new BigInteger(1, run));

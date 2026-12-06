@@ -9054,3 +9054,31 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `test_compile` 29F/2E/34S、`test_syntax` 1F、`test_grammar` OK，均与台账一致。
   - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
     `HOME=/tmp/jy3-home` 下全绿。
+- M6-r 切片 100（`random` 的参数与状态面，`generators`/`asyncgen` 的终结面，2026-12-06）
+  - `Random.getrandbits(k)` 的 `k` 按参考的 `uint64_t` 签名收口：超过 64 位的参数报
+    `OverflowError`（此前落到 `MemoryError`），负数仍是 `ValueError`；`randbytes`
+    因此也按 `1<<1000` 报 `OverflowError`。
+  - `Random.setstate()` 先把 624 个字全部读入临时数组并校验 index，全部通过才写回
+    `mt` 与 index；失败的 setstate 不再留下半改的状态（参考在失败后仍能重放
+    `getrandbits` 的既有序列）。
+  - `_random.Random` 实例在任何 pickle 协议下都报 `TypeError`（协议 0/1 用
+    `tp_name` 的 `Random`，2+ 用 `_random.Random`），与参考 `object.__reduce_ex__`
+    对 C 私有布局的拒绝一致。
+  - `class Subclass(random.Random)` 自己声明 `__init__` 时，构造阶段不再检查
+    `Subclass(newarg=1)` 的关键字：参考的 `tp_new` 是 `PyType_GenericNew`，参数
+    留给子类 `__init__`；无自定义 `__init__` 的子类仍按 `random_init` 收 seed。
+  - 度量：`test_random` 6 → **1 块**（F 2→0、E 4→1）；`test_generators` 6 块与
+    `test_asyncgen` 5 块复跑不变，均为 GC/确定性终结硬墙；单套件残余簇
+    **78 → 73 块 / 14 套**，总失败块 1820 → **1815**（F 1068→1066 / E 751→748）。
+  - `test_random` 余下 1 块是 `test_getrandbits_2G_bits`：JVM `BigInteger` 的最大
+    幅值恰好是 2^31 位，构造 256 MiB 的 `new BigInteger(1, run)` 直接报
+    `BigInteger would overflow supported range`，参考的 CPython int 没有这个上限。
+  - `test_generators` 余下 6 块：`test_frame_resurrect`/`test_refcycle`/
+    `test_generator_resurrect`/`test_close_clears_frame` 与两个 doctest
+    (`coroutine`、`refleaks`)，全部依赖 `__del__`/弱引用/getrefcount 的即时终结。
+  - `test_asyncgen` 余下 5 块：`gc_aclose_09` 与三个 `TestUnawaitedWarnings`
+    依赖 `gc_collect()` 立即回收 async generator 并触发 finalizer/告警，
+    `shutdown_exception_02` 的文案差异也源于该回收时机（参考先在 `gc_collect()`
+    里建 aclose task，再由 `_cancel_all_tasks` 报 shutdown）。
+  - 门禁：`:runtime:test`、`:front-native314:test` 全绿；`:embedding:test` 在
+    `HOME=/tmp/jy3-home` 下全绿。

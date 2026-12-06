@@ -7960,6 +7960,14 @@ final class TypeDict {
         if (value instanceof PyMemoryView) {
             throw Slots.typeError("cannot pickle memoryview objects");
         }
+        // `_random.Random` keeps its whole state in C fields the recipe cannot describe, so the
+        // reference's `object.__reduce_ex__` refuses the value itself at every protocol; the old
+        // two protocols name the type by `tp_name`, the newer ones by the module-qualified file.
+        PyType random = value.getType();
+        if (random == PyType.RANDOM) {
+            throw Slots.typeError("cannot pickle '%s' object",
+                    protocol < 2 ? random.name() : random.filedName());
+        }
         if (protocol < 2) {
             PyObject copyreg = Copyreg.module();
             return Slots.call(

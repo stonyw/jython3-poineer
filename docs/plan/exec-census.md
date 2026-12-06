@@ -53,7 +53,8 @@
 > 转 OK 并复跑 `test_logging`／`test_fstring`／`test_ast`／`test_compile`／`test_io`／
 > `test_fileio`，表内为复跑值；切片 99 后 `test_exceptions` 复跑（16→6 块）并复跑
 > `test_fstring`／`test_unparse`／`test_ast`／`test_compile`／`test_syntax`／
-> `test_grammar`，表内为复跑值。
+> `test_grammar`，表内为复跑值；切片 100 后 `test_random` 复跑（6→1 块）并复跑
+> `test_generators`／`test_asyncgen`，表内为复跑值。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 234 / FAILED 132 / timeout 1 / crash 3 / no-summary 0。**
@@ -307,7 +308,7 @@
 | 239 | `test.test_queue` | OK | 164 | 0 | 0 | 6 | 24.5 |
 | 240 | `test.test_quopri` | OK | 11 | 0 | 0 | 0 | 3.4 |
 | 241 | `test.test_raise` | FAILED | 37 | 1 | 2 | 0 | 1.7 |
-| 242 | `test.test_random` | FAILED | 116 | 2 | 4 | 3 | 4.7 |
+| 242 | `test.test_random` | FAILED | 116 | 0 | 1 | 3 | 2.5 |
 | 243 | `test.test_range` | OK | 29 | 0 | 0 | 0 | 2.9 |
 | 244 | `test.test_re` | FAILED | 166 | 21 | 12 | 4 | 5.1 |
 | 245 | `test.test_repl` | FAILED | 18 | 13 | 1 | 1 | 26.8 |

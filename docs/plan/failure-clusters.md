@@ -3,7 +3,7 @@
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
 > 执行级 370 套：OK 234 / FAILED 132 / timeout 1 / crash 3 / no-summary 0。
-> **非 OK 136 套 = 下面 27 个簇之和；失败块合计 1820（timeout/crash 无块，计 0）。**
+> **非 OK 136 套 = 下面 27 个簇之和；失败块合计 1815（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
@@ -11,7 +11,7 @@
 | 排名 | 簇 | 套件数 | 失败块 | F | E | 主要状态 |
 |---|---|---|---|---|---|---|
 | 1 | CPython 私有/内部 API 与字节码内省 | 14 | 731 | 324 | 407 | FAILED×14 |
-| 2 | 单套件残余（彼此无共同机制） | 14 | 78 | 53 | 25 | FAILED×14 |
+| 2 | 单套件残余（彼此无共同机制） | 14 | 73 | 51 | 22 | FAILED×14 |
 | 3 | 引用计数/弱引用/确定性终结 | 10 | 167 | 104 | 63 | FAILED×10 |
 | 4 | async/await 语义 | 4 | 133 | 81 | 52 | FAILED×4 |
 | 5 | pickle 协议与宿主对象序列化 | 6 | 67 | 61 | 6 | FAILED×6 |
@@ -37,13 +37,13 @@
 | 25 | XML 解析（pyexpat/minidom） | 2 | 16 | 13 | 3 | FAILED×2 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 1 | 1 | 0 | FAILED×1 |
-| | **合计** | **136** | **1820** | **1068** | **751** | |
+| | **合计** | **136** | **1815** | **1066** | **748** | |
 
 ## 2. 体量与选取
 
 按当前表（已含切片 45–52 的复测），最大的簇仍是 **CPython 私有/内部 API 与字节码内省（731 块 / 14 套）**，但它几乎全部是
 `_testinternalcapi`/`_testcapi` 的 C 层结构探针，属于 [hard-walls-and-deviations.md](hard-walls-and-deviations.md)
-已声明的硬墙，不能在应用层“修好”。除无共同机制的 `单套件残余（彼此无共同机制）`（78 块 / 14 套）外，最大的机制簇是
+已声明的硬墙，不能在应用层“修好”。除无共同机制的 `单套件残余（彼此无共同机制）`（73 块 / 14 套）外，最大的机制簇是
 `引用计数/弱引用/确定性终结`（167 块 / 10 套），仍是引用计数时序的硬墙。
 
 本次普查时最大的非硬墙可修簇是 `信号自投递与中断`（243 块 / 3 套），切片 45 已落地：
@@ -294,7 +294,7 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
 - `test.test_positional_only_arg` — FAILED，ran=28，F/E/S=1/0/0，块=1；主签名：`AssertionError: ('IS_OP', 1) not found in [('RESUME', 0), ('LOAD_FAST', 'format'), ('LOAD_SMALL_INT', 2), (...`
 - `test.test_traceback` — FAILED，ran=377，F/E/S=7/88/134，块=95；主签名：`ModuleNotFoundError: No module named '_testcapi'`（复测时 92→88 个 error 转 ok；余下主体是 `_testcapi` 缺失与 traceback 位置硬墙）
 
-### 单套件残余（彼此无共同机制）（14 套 / 78 块）
+### 单套件残余（彼此无共同机制）（14 套 / 73 块）
 
 每套一件的小故障，彼此没有共同机制；逐套原因见下面的签名。切片 98 清掉了本簇两套：
 `test_mailbox` 的 4 块来自 `r+`/`rb+` 在文件不存在时被 `RandomAccessFile("rw")` 创建，
@@ -308,13 +308,13 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
 - `test.test_email` — FAILED，ran=1809，F/E/S=1/0/1，块=1；主签名：`AssertionError: 'EET' != 'MSK'`（切片 79 前为 28 块；`BaseThing(str)` 与 `Thing(BaseThing)` 这类二级不可变内建子类现在按 MRO 而非直接父类选择布局，24 个 `TestContentManager.set_content` error 转 ok。切片 88 后 `test_invalid_character_in_charset` 转 ok；余 1 块是 `test_variable_tzname` 的历史时区缩写，见 hard-walls §3.29）
 - `test.test_exceptions` — FAILED，ran=113，F/E/S=5/1/13，块=6；主签名：`AttributeError: 'NoneType' object has no attribute 'err_msg'`（切片 82 前为 29 块；`assert` 失败指令的位置改用测试表达式而非整条语句，traceback 因此能画出 `^^^^` 下划线，`AssertionErrorTests` 的 13 个 subtest 转 ok。切片 99 把 16 块降到 6 块：`except*:` 空类型、bare `except:` 非最后、bare `*` 无命名参数、`{key=value}`、mapping pattern `**rest` 非末尾的语法错误位置；编译期 `SyntaxError` 从文件回读源码行；`Non-UTF-8 … in file`；f-string 字段跨行 comma hint 与未闭合 `{` 的选择；未闭合调用括号里的首个无括号 genexp。余 4 块是确定性终结/GC 硬墙——`test_unraisable`、`testExceptionCleanupState`、`test_3114`、`test_recursion_normalizing_exception`；2 块非硬墙留后：`test_lineno_after_other_except` 的未匹配 `except` 传播帧 `f_lineno`，`test_encodings` 的 cp437 caret 落点）
 - `test.test_functools` — FAILED，ran=325，F/E/S=4/0/5，块=4；主签名：`AssertionError: <weakref at ...; to 'function' at ...> is not None`（切片 97 后 12→4 块：`reduce(initial=)`、`cmp_to_key` 的 `__text_signature__`／`K.__hash__=None`、lru 的哈希次数、singledispatch 的包装命名、`total_ordering` 作用于元类均已转 ok；余 4 块为 lru weakref、`singledispatchmethod` 引用环与 `test_lazy_import`，见 hard-walls §3.32）
-- `test.test_generators` — FAILED，ran=59，F/E/S=4/2/1，块=6；主签名：`UnboundLocalError: cannot access local variable 'frame' where it is not associated with a value`
+- `test.test_generators` — FAILED，ran=59，F/E/S=4/2/1，块=6；主签名：`UnboundLocalError: cannot access local variable 'frame' where it is not associated with a value`（切片 100 复跑仍 6 块：`test_frame_resurrect`/`test_refcycle`/`test_generator_resurrect`/`test_close_clears_frame` 与两个 doctest 全部依赖 `__del__`/弱引用/`getrefcount` 的即时终结，见 hard-walls §3.35）
 - `test.test_genexps` — FAILED，ran=1，F/E/S=1/0/0，块=1；主签名：`Doctest: test.test_genexps.__test__.doctests`（元组身份复用与提示原文，见 hard-walls §3.31）
 - `test.test_htmlparser` — FAILED，ran=68，F/E/S=0/1/0，块=1；主签名：`RecursionError: maximum recursion depth exceeded`（`java.util.regex` 的栈随重复组次数线性增长，见 hard-walls §3.30）
 - `test.test_http_cookies` — FAILED，ran=33，F/E/S=0/2/0，块=2；主签名：`RecursionError: maximum recursion depth exceeded`（同上，见 hard-walls §3.30）
 - `test.test_logging` — FAILED，ran=277，F/E/S=2/2/10，块=4；主签名：`ModuleNotFoundError: No module named '_multiprocessing'`（四项均为硬墙，见 hard-walls §3.33：`_multiprocessing`/unix 数据报/解释器关闭时 `__del__` 的两次日志）
 - `test.test_pep646_syntax` — FAILED，ran=1，F/E/S=1/0/0，块=1；主签名：`Doctest: test.test_pep646_syntax.__test__.doctests`（星号下标待 native front-end slice 5b）
-- `test.test_random` — FAILED，ran=116，F/E/S=2/4/3，块=6；主签名：`MemoryError`
+- `test.test_random` — FAILED，ran=116，F/E/S=0/1/3，块=1；主签名：`MemoryError`（切片 100 前为 6 块：`getrandbits(1<<1000)`/`randbytes(1<<1000)` 的 `OverflowError`、失败 setstate 保留旧状态、`_random.Random` 不可 pickle、有自定义 `__init__` 的子类接受关键字，均已转 ok；余 1 块是 `test_getrandbits_2G_bits`，JVM `BigInteger` 的最大幅值正好是 2^31 位，构造 256 MiB 值时报 `BigInteger would overflow supported range`，见 hard-walls §3.35）
 - `test.test_re` — FAILED，ran=166，F/E/S=21/12/4，块=33；主签名：`re_tests test suite`
 
 ### 引用计数/弱引用/确定性终结（10 套 / 167 块）
@@ -336,7 +336,7 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
 
 事件循环/`Future` 的宿主实现细节、`getrefcount`、以及 `RuntimeError`/mock 调用次数等断言的语义差异。切片 48 接上了 async generator 的驱动状态机：`ag_running_async` 在挂起于内部 await 时保持置位，`aclose()`/`athrow()` 按 INIT/ITER 多步驱动 `finally` 里的 await，3 参数 `athrow()` 告警，`await` 只接受 `types.coroutine` 标记的生成器，`anext()` 的 awaitable 逐步校验内层对象；`test_asyncgen` 28 块降到 5 块，`test_contextlib_async` 清零。余下 5 块是 GC 终结/未 await 告警（引用计数硬墙）与 asyncio.run 关闭文案。
 
-- `test.test_asyncgen` — FAILED，ran=85，F/E/S=5/0/0，块=5；主签名：`AssertionError: RuntimeWarning not triggered`
+- `test.test_asyncgen` — FAILED，ran=85，F/E/S=5/0/0，块=5；主签名：`AssertionError: RuntimeWarning not triggered`（切片 100 复跑仍 5 块：`gc_aclose_09` 与三个 `TestUnawaitedWarnings` 依赖 `gc_collect()` 立即回收 async generator 并触发 finalizer/告警；`shutdown_exception_02` 的 asyncio.run 文案差异也源于该回收时机，见 hard-walls §3.35）
 - `test.test_asyncio` — FAILED，ran=2587，F/E/S=64/42/94，块=106；主签名：`AssertionError: False is not true`
 - `test.test_builtin` — FAILED，ran=147，F/E/S=4/0/8，块=4；主签名：`?  ^^^^`
 - `test.test_coroutines` — FAILED，ran=100，F/E/S=8/10/3，块=18；主签名：`NotImplementedError: sys.getrefcount of a mortal object (the JVM keeps no reference counts) is not implemented`

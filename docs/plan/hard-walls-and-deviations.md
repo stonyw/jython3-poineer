@@ -871,3 +871,32 @@ M6-j 把 M2 的三条残差按「先补能直接观察到的面」收口，每�
   `ExceptionTests.testExceptionCleanupState`、`ExceptionTests.test_3114`、
   `ExceptionTests.test_recursion_normalizing_exception`（合计 4 块）。
 
+### 3.35 M6-r 切片 100：`generators`/`asyncgen` 的回收时机与 `BigInteger` 的幅值上限（2026-12-06）
+
+- **参考怎么做**：`test_generators` 的 `test_frame_resurrect`、`test_generator_resurrect`
+  与 `test_close_clears_frame` 都在 `del`/`close()` 之后立刻观察 `__del__`、frame 里的
+  局部变量或弱引用；`test_refcycle` 直接断言 `sys.getrefcount(g) >= 2`；两个 doctest
+  用 `del g; gc_collect()` 要求生成器的 `finally` 立即打印 `exiting`、或让
+  `support.catch_unraisable_exception()` 收到 deallocator 的异常。`test_asyncgen` 的
+  `gc_aclose_09` 与三个 `TestUnawaitedWarnings` 同样在 `gc_collect()` 后要求 async
+  generator 的 finalizer 立刻调度 `aclose()`/发 `RuntimeWarning`；
+  `shutdown_exception_02` 的文案也取决于这个回收是否发生在 `asyncio.run` 的
+  `_cancel_all_tasks` 之前。`test_getrandbits_2G_bits` 要求 `getrandbits(2**31)`
+  返回一个 2^31 位的 int（CPython 的 int 只受 `malloc` 限制）。
+- **我方为什么做不到**：前 11 块仍落在 [§1 第 1、2 条](#1-硬墙-12-条321-原文)：JVM
+  没有引用计数，`del`/`close()` 没有归零时点，`gc.collect()` 也不承诺回收具体对象或
+  同步执行终结器，因此弱引用不会立即失效、`__del__`/async generator finalizer 的时机
+  不可观察、`ResourceWarning`/`RuntimeWarning` 无法在 `gc_collect()` 后出现。
+  最后一块是 `java.math.BigInteger` 自身的上限：`MAX_MAG_LENGTH = 2^31/32`，
+  2^31 位恰好等于该上限，`new BigInteger(1, 256MiB_run)` 会报
+  `ArithmeticException: BigInteger would overflow supported range`；这是表示层的上限，
+  与内存无关，应用层无法绕开。
+- **影响哪些用例**：`test_generators` 的 `FinalizationTest.test_frame_resurrect`、
+  `FinalizationTest.test_refcycle`、`FinalizationTest.test_generator_resurrect`、
+  `GeneratorTest.test_close_clears_frame` 与 doctest `coroutine`、`refleaks`；
+  `test_asyncgen` 的 `AsyncGenAsyncioTest.test_async_gen_asyncio_gc_aclose_09`、
+  `AsyncGenAsyncioTest.test_async_gen_asyncio_shutdown_exception_02`、
+  `TestUnawaitedWarnings.test_aclose`/`test_asend`/`test_athrow`；
+  `test_random` 的 `MersenneTwister_TestBasicOps.test_getrandbits_2G_bits`
+  （合计 12 块）。
+
