@@ -264,16 +264,22 @@ final class MarshalModule {
                 putByte(TYPE_STOPITER);
                 return;
             }
-            if (value instanceof PyBytes || value instanceof PyByteArray
-                    || value instanceof PyMemoryView || value instanceof PyArray) {
-                // The reference reads a buffer argument straight into TYPE_STRING and does not put it in
-                // the reference table, because what it writes is a copy rather than the argument.
-                byte[] octets = PyMemoryView.bufferOctets(value);
-                putByte(TYPE_STRING);
-                putInt(octets.length);
-                putBytes(octets, 0, octets.length);
-                return;
-            }
+            // Which values the reference table holds is a question about the exact class: the reference
+            // registers ints, floats, complexes, strings, tuples, lists, dicts, sets, slices, code
+            // objects and bytes, and nothing that merely subclasses one of them.
+            Class<?> kind = value.getClass();
+            boolean registerable = kind == PyBytes.class
+                    || kind == PyInt.class
+                    || kind == PyFloat.class
+                    || kind == PyComplex.class
+                    || kind == PyStr.class
+                    || kind == PyTuple.class
+                    || kind == PyList.class
+                    || kind == PyDict.class
+                    || kind == PySlice.class
+                    || kind == PySet.class
+                    || kind == PyFrozenSet.class
+                    || value instanceof PyCode;
 
             boolean flag = false;
             if (references) {
@@ -287,19 +293,39 @@ final class MarshalModule {
                     putInt(prior);
                     return;
                 }
-                flag = true;
-                seen.put(value, refs++);
-                if (value instanceof PySlice || value instanceof PyCode) {
-                    inProgress.put(value, Boolean.TRUE);
+                if (registerable) {
+                    flag = true;
+                    seen.put(value, refs++);
+                    if (value instanceof PySlice || value instanceof PyCode) {
+                        inProgress.put(value, Boolean.TRUE);
+                    }
                 }
             }
 
-            if (value instanceof PyInt number) {
-                putInteger(number.getValue(), flag);
+            // A buffer argument is written as TYPE_STRING. Exact bytes was registered above, so a
+            // repeated one is a TYPE_REF; the mutable exporters and a subclass of bytes are written
+            // whole and never registered, because what is written is a copy of the octets rather than
+            // the argument itself. A Python class that files `__buffer__` (PEP 688) is asked for its
+            // view here, which is the one place a marshal walk can run user code.
+            if (value instanceof PyBytes || value instanceof PyByteArray
+                    || value instanceof PyMemoryView || value instanceof PyArray
+                    || PyMemoryView.supportsBuffer(value)) {
+                byte[] octets = PyMemoryView.bufferIfAny(value);
+                if (octets == null) {
+                    throw PyRaise.raise(ExceptionTypes.VALUE_ERROR, "unmarshallable object");
+                }
+                putByte(TYPE_STRING | (flag ? FLAG_REF : 0));
+                putInt(octets.length);
+                putBytes(octets, 0, octets.length);
                 return;
             }
-            if (value instanceof PyFloat number) {
-                double real = number.getValue();
+
+            if (value.getClass() == PyInt.class) {
+                putInteger(((PyInt) value).getValue(), flag);
+                return;
+            }
+            if (value.getClass() == PyFloat.class) {
+                double real = ((PyFloat) value).getValue();
                 if (version.compareTo(VERSION_TWO) >= 0) {
                     putByte(TYPE_BINARY_FLOAT | (flag ? FLAG_REF : 0));
                     putDouble(real);
@@ -309,7 +335,8 @@ final class MarshalModule {
                 }
                 return;
             }
-            if (value instanceof PyComplex number) {
+            if (value.getClass() == PyComplex.class) {
+                PyComplex number = (PyComplex) value;
                 if (version.compareTo(VERSION_TWO) >= 0) {
                     putByte(TYPE_BINARY_COMPLEX | (flag ? FLAG_REF : 0));
                     putDouble(number.real());
@@ -321,27 +348,36 @@ final class MarshalModule {
                 }
                 return;
             }
-            if (value instanceof PyStr text) {
+            if (value.getClass() == PyStr.class) {
+                PyStr text = (PyStr) value;
                 byte[] octets = utf8(text.getValue());
                 boolean ascii = octets.length == text.getValue().length();
-                if (ascii && version.compareTo(BigInteger.valueOf(4)) >= 0) {
+                // Version 4 adds the ASCII codes and, for an ASCII string, writes the interned
+                // variant when the value is interned; the longer and non-ASCII forms keep the
+                // TYPE_INTERNED/TYPE_UNICODE pair version 3 introduced.
+                boolean interned = text.isInterned()
+                        && version.compareTo(VERSION_THREE) >= 0;
+                int code;
+                if (ascii && version.compareTo(VERSION_FOUR) >= 0) {
                     if (octets.length < 256) {
-                        putByte(TYPE_SHORT_ASCII | (flag ? FLAG_REF : 0));
+                        code = interned ? TYPE_SHORT_ASCII_INTERNED : TYPE_SHORT_ASCII;
+                        putByte(code | (flag ? FLAG_REF : 0));
                         putByte(octets.length);
                     } else {
-                        putByte(TYPE_ASCII | (flag ? FLAG_REF : 0));
+                        code = interned ? TYPE_ASCII_INTERNED : TYPE_ASCII;
+                        putByte(code | (flag ? FLAG_REF : 0));
                         putInt(octets.length);
                     }
                 } else {
-                    // Everything the short codes would say, TYPE_UNICODE says too: the reference reads
-                    // it back as the same string, and versions before 4 were written this way anyway.
-                    putByte(TYPE_UNICODE | (flag ? FLAG_REF : 0));
+                    code = interned ? TYPE_INTERNED : TYPE_UNICODE;
+                    putByte(code | (flag ? FLAG_REF : 0));
                     putInt(octets.length);
                 }
                 putBytes(octets, 0, octets.length);
                 return;
             }
-            if (value instanceof PyTuple tuple) {
+            if (value.getClass() == PyTuple.class) {
+                PyTuple tuple = (PyTuple) value;
                 if (version.compareTo(VERSION_FOUR) >= 0 && tuple.size() < 256) {
                     putByte(TYPE_SMALL_TUPLE | (flag ? FLAG_REF : 0));
                     putByte(tuple.size());
@@ -354,7 +390,8 @@ final class MarshalModule {
                 }
                 return;
             }
-            if (value instanceof PyList list) {
+            if (value.getClass() == PyList.class) {
+                PyList list = (PyList) value;
                 putByte(TYPE_LIST | (flag ? FLAG_REF : 0));
                 putInt(list.size());
                 for (int i = 0; i < list.size(); i++) {
@@ -362,7 +399,8 @@ final class MarshalModule {
                 }
                 return;
             }
-            if (value instanceof PyDict dict) {
+            if (value.getClass() == PyDict.class) {
+                PyDict dict = (PyDict) value;
                 putByte(TYPE_DICT | (flag ? FLAG_REF : 0));
                 for (PyObject key : dict.keys()) {
                     object(key);
@@ -371,7 +409,8 @@ final class MarshalModule {
                 putByte(TYPE_NULL);
                 return;
             }
-            if (value instanceof PySlice slice) {
+            if (value.getClass() == PySlice.class) {
+                PySlice slice = (PySlice) value;
                 try {
                     if (version.compareTo(VERSION_FIVE) < 0) {
                         throw PyRaise.raise(ExceptionTypes.VALUE_ERROR, "unmarshallable object");
@@ -385,12 +424,27 @@ final class MarshalModule {
                     inProgress.remove(value);
                 }
             }
-            if (value instanceof PySet set) {
-                putByte((set instanceof PyFrozenSet ? TYPE_FROZENSET : TYPE_SET)
-                        | (flag ? FLAG_REF : 0));
-                putInt(set.size());
-                for (PyObject item : set.items) {
-                    object(item);
+            if (value.getClass() == PySet.class || value.getClass() == PyFrozenSet.class) {
+                PySet set = (PySet) value;
+                boolean frozen = value instanceof PyFrozenSet;
+                putByte((frozen ? TYPE_FROZENSET : TYPE_SET) | (flag ? FLAG_REF : 0));
+                int length = set.size();
+                putInt(length);
+                // The reference walks a set iterator, which refuses to continue once the set's
+                // entry count has changed — a `__buffer__` written below can run user code that
+                // does exactly that. The items are copied so the size test is the only thing that
+                // decides, as it is for `set_next`.
+                Object[] items = set.items.toArray();
+                for (int i = 0; i < length; i++) {
+                    if (set.size() != length) {
+                        throw PyRaise.raise(
+                                ExceptionTypes.RUNTIME_ERROR, "set changed size during iteration");
+                    }
+                    object((PyObject) items[i]);
+                }
+                if (set.size() != length) {
+                    throw PyRaise.raise(
+                            ExceptionTypes.RUNTIME_ERROR, "set changed size during iteration");
                 }
                 return;
             }
@@ -506,28 +560,38 @@ final class MarshalModule {
 
         private final byte[] data;
         private int at;
-        private final PyObject file;
         private final PyObject read;
+        private final PyObject readinto;
 
         Input(byte[] data) {
             this.data = data;
-            this.file = null;
             this.read = null;
+            this.readinto = null;
         }
 
-        private Input(PyObject file, PyObject read) {
+        private Input(PyObject read, PyObject readinto) {
             this.data = null;
-            this.file = file;
             this.read = read;
+            this.readinto = readinto;
         }
 
         /**
          * A file-backed source: each request asks the file for exactly the octets it needs, so the rest
          * of the file is still there for the next {@code load} — which is how the reference's byte at a
          * time reader leaves it.
+         *
+         * <p>The reference prefers {@code readinto} when the object has it, and it is the only route by
+         * which a stream can be caught over-reporting: a {@code readinto} that claims more than it was
+         * given is the reference's own {@code ValueError}, not a value silently taken on trust.
          */
         static Input ofFile(PyObject file) {
-            return new Input(file, Slots.getAttr(file, "read"));
+            PyObject readinto;
+            try {
+                readinto = Slots.getAttr(file, "readinto");
+            } catch (PyRaise absent) {
+                readinto = null;
+            }
+            return new Input(Slots.getAttr(file, "read"), readinto);
         }
 
         int readByte() {
@@ -549,6 +613,24 @@ final class MarshalModule {
                 }
                 System.arraycopy(data, at, into, offset, count);
                 at += count;
+                return;
+            }
+            if (readinto != null) {
+                PyByteArray buffer = PyByteArray.wrap(new byte[count]);
+                PyObject answer =
+                        Slots.call(readinto, new PyObject[] {buffer}, null);
+                long filled = Numbers.asIndex(answer).longValue();
+                if (filled > count) {
+                    throw Slots.valueError(
+                            "read() returned too much data: %d bytes requested, %d returned",
+                            count, filled);
+                }
+                if (filled != count) {
+                    // A short read (nought at end of file included) is what the reference reports for
+                    // a stream that ended inside an object.
+                    throw eof("EOF read where not expected");
+                }
+                System.arraycopy(PyMemoryView.bufferOctets(buffer), 0, into, offset, count);
                 return;
             }
             int got = 0;
@@ -670,13 +752,14 @@ final class MarshalModule {
                 return checked(PyBytes.wrap(octets), flag);
             }
             if (type == TYPE_UNICODE || type == TYPE_INTERNED) {
-                return checked(text(length()), flag);
+                return checked(text(length(), type == TYPE_INTERNED), flag);
             }
             if (type == TYPE_ASCII || type == TYPE_ASCII_INTERNED) {
-                return checked(ascii(length()), flag);
+                return checked(ascii(length(), type == TYPE_ASCII_INTERNED), flag);
             }
             if (type == TYPE_SHORT_ASCII || type == TYPE_SHORT_ASCII_INTERNED) {
-                return checked(ascii(input.readByte()), flag);
+                return checked(
+                        ascii(input.readByte(), type == TYPE_SHORT_ASCII_INTERNED), flag);
             }
             if (type == TYPE_TUPLE || type == TYPE_SMALL_TUPLE) {
                 int length = type == TYPE_SMALL_TUPLE ? input.readByte() : length();
@@ -884,20 +967,22 @@ final class MarshalModule {
             return value;
         }
 
-        private PyObject text(int length) {
+        private PyObject text(int length, boolean interned) {
             byte[] octets = new byte[length];
             input.read(octets, 0, length);
-            return PyStr.of(utf8(octets));
+            String value = utf8(octets);
+            return interned ? PyStr.interned(value) : PyStr.of(value);
         }
 
-        private PyObject ascii(int length) {
+        private PyObject ascii(int length, boolean interned) {
             byte[] octets = new byte[length];
             input.read(octets, 0, length);
             char[] text = new char[length];
             for (int i = 0; i < length; i++) {
                 text[i] = (char) (octets[i] & 0xff);
             }
-            return PyStr.of(new String(text));
+            String value = new String(text);
+            return interned ? PyStr.interned(value) : PyStr.of(value);
         }
 
         private int length() {
@@ -918,9 +1003,20 @@ final class MarshalModule {
                 throw bad("bad marshal data (long too large)");
             }
             BigInteger value = BigInteger.ZERO;
+            int top = 0;
             for (int i = 0; i < digits; i++) {
                 int digit = (input.readByte() & 0xff) | ((input.readByte() & 0xff) << 8);
+                // One base-2**15 digit is one 16-bit word with its top bit clear.
+                if ((digit & 0x8000) != 0) {
+                    throw bad("bad marshal data (digit out of range in long)");
+                }
+                top = digit;
                 value = value.or(BigInteger.valueOf(digit).shiftLeft(15 * i));
+            }
+            // A long with more than one digit whose top digit is zero is not a value the reference
+            // would have written, and reading it would leave two spellings of the same number.
+            if (digits > 1 && top == 0) {
+                throw bad("bad marshal data (unnormalized long data)");
             }
             return PyInt.of(negative ? value.negate() : value);
         }

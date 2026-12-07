@@ -3,14 +3,14 @@
 > 数据来源与口径见 [exec-census.md](exec-census.md)。本文件的每个套件恰好归入一个簇，簇大小之和必须等于执行级非 OK 总数；不再沿用旧行叠加。
 >
 > 执行级 370 套：OK 238 / FAILED 128 / timeout 1 / crash 3 / no-summary 0（M6-r 尾部复核，切片 107/108 后）。
-> **非 OK 132 套 = 下面 27 个簇之和；失败块合计 1706（timeout/crash 无块，计 0）。**
+> **非 OK 132 套 = 下面 27 个簇之和；失败块合计 1686（timeout/crash 无块，计 0）。**
 > 排序：先按失败块数，再按套件数。timeout/crash 的“体量”用套件数体现，不折算成块。
 
 ## 1. 排名与校验
 
 | 排名 | 簇 | 套件数 | 失败块 | F | E | 主要状态 |
 |---|---|---|---|---|---|---|
-| 1 | CPython 私有/内部 API 与字节码内省 | 14 | 723 | 324 | 399 | FAILED×14 |
+| 1 | CPython 私有/内部 API 与字节码内省 | 14 | 703 | 316 | 387 | FAILED×14 |
 | 2 | 单套件残余（彼此无共同机制） | 14 | 52 | 39 | 13 | FAILED×14 |
 | 3 | 引用计数/弱引用/确定性终结 | 10 | 152 | 89 | 63 | FAILED×10 |
 | 4 | async/await 语义 | 4 | 112 | 63 | 49 | FAILED×4 |
@@ -37,12 +37,12 @@
 | 25 | XML 解析（pyexpat/minidom） | 1 | 15 | 13 | 2 | FAILED×1 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 1 | 1 | 0 | FAILED×1 |
-| | **合计** | **132** | **1706** | **989** | **716** | |
+| | **合计** | **132** | **1686** | **981** | **704** | |
 
 ## 2. 体量与选取
 
 按当前表（M6-r 尾部复核后），最大的簇仍是 **CPython 私有/内部 API 与字节码内省（735 块 / 14 套）**，但其中
-`test_marshal` 的 21 块已在第 5 节降级为普通实现缺口；其余几乎全部是
+`test_marshal` 的 1 块已在第 5 节降级为普通实现缺口；其余几乎全部是
 `_testinternalcapi`/`_testcapi` 的 C 层结构探针，属于 [hard-walls-and-deviations.md](hard-walls-and-deviations.md)
 已声明的硬墙，不能在应用层“修好”。除无共同机制的 `单套件残余（彼此无共同机制）`（52 块 / 14 套）外，最大的机制簇是
 `引用计数/弱引用/确定性终结`（152 块 / 10 套），仍是引用计数时序的硬墙（D1 已把确定性 `__del__` 的多数用例转绿）。
@@ -288,7 +288,12 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
 - `test.test_compiler_codegen` — FAILED，ran=5，F/E/S=0/5/0，块=5；主签名：`AttributeError: module '_testinternalcapi' has no attribute 'compiler_codegen'`
 - `test.test_concurrent_futures` — FAILED，ran=9，F/E/S=0/9/0，块=9；主签名：`AttributeError: module 'concurrent.futures' has no attribute 'InterpreterPoolExecutor'`。**核实为结构不可做**：`test/util.py` 在类体里直接取 `futures.InterpreterPoolExecutor`，该执行器建立在 CPython sub-interpreter/`_interpreters` 上；本运行时没有子解释器，不能用一个桩类绕过（桩会让 9 个模块继续按同一执行器矩阵跑出更多虚假失败）。
 - `test.test_dis` — FAILED，ran=145，F/E/S=83/0/10，块=83；主签名：`+               RETURN_VALUE`
-- `test.test_marshal` — FAILED，ran=79，F/E/S=9/12/14，块=21（切片 109/110 后）；主签名：`ValueError: unmarshallable object`。**改归因（M6-r 尾部复核）**：均为普通 `marshal` 实现缺口，不是 C 结构硬墙。切片 109 已实现 `TYPE_SLICE ':'`；切片 110 已补写/读两侧的 2000 层深度上限、`code`/`slice` 的 in-progress 环路检测、`TYPE_REF` 指向未初始化槽时的 `ValueError`，以及 `frozenset` 的延迟登记；余 12 个 `test_set_changed_size` 和 9 个类型严格性/reader/intern/singleton/代码相等性单项。降级为“仍有可能”，见第 5 节。
+- `test.test_marshal` — FAILED，ran=79，F/E/S=1/0/14，块=1（切片 111 后）；主签名：
+  `AssertionError`（`test_unorderable_set_items_in_code`）。**改归因**：切片 109–111 已补
+  `TYPE_SLICE`、引用环/深度上限、exact 类型严格性、`bytes` 引用表与单例、interned 字符串、
+  `readinto` 短读/多读校验、`TYPE_LONG` 规范化、code 内容哈希与 set 变更检测；唯一残块的根因在
+  前端而非 marshal：参考在编译期把全常量 set display 折成 frozenset 常量，并把
+  `(1e999-1e999)*1j` 折成 `nan+nanj`，本前端没有这两步常量折叠。降级为“仍有可能”，见第 5 节。
 - `test.test_monitoring` — FAILED，ran=89，F/E/S=79/0/0，块=79；主签名：`AssertionError: 16 != 0`
 - `test.test_opcache` — FAILED，ran=73，F/E/S=40/11/0，块=51；主签名：`AttributeError: module '_testinternalcapi' has no attribute 'SPECIALIZATION_COOLDOWN'. Did you mean: 'SPECI...`
 - `test.test_peepholer` — FAILED，ran=142，F/E/S=96/123/0，块=219；主签名：`AttributeError: module '_testinternalcapi' has no attribute 'new_instruction_sequence'`（切片 107/108 之间复跑 218→219；多出 1 块仍是 `_testinternalcapi` 的指令序列面）
@@ -583,7 +588,7 @@ expat 实体与错误处理。
 
 | 簇 | 抽检套件（当前块数） | 结论 |
 |---|---|---|
-| 1. CPython 私有/内部 API 与字节码内省 | `test_marshal`(21)、`test_dis`(83)、`test_traceback`(98)、`test_monitoring`(79)、`test_opcache`(51)、`test_peepholer`(219)、`test_code`(150)、`test_concurrent_futures`(9)、`test_positional_only_arg`(1) | **1 处降级 + 2 处改归因**：`test_marshal` 为普通 marshal 缺口（set 变更/类型严格性/reader/intern），降级；“positional_only” 的折叠已实现，残项是 `dis` 的内联缓存视图；“concurrent_futures” 9 个导入错误确认来自 sub-interpreter，核实为结构不可做。其余 `_testcapi`/`_testinternalcapi` 探针与 `TracebackType` 探针核实为硬墙。 |
+| 1. CPython 私有/内部 API 与字节码内省 | `test_marshal`(1)、`test_dis`(83)、`test_traceback`(98)、`test_monitoring`(79)、`test_opcache`(51)、`test_peepholer`(219)、`test_code`(150)、`test_concurrent_futures`(9)、`test_positional_only_arg`(1) | **1 处降级 + 2 处改归因**：`test_marshal` 为普通 marshal 缺口（切片 109–111 已收口至前端常量折叠 1 块），降级；“positional_only” 的折叠已实现，残项是 `dis` 的内联缓存视图；“concurrent_futures” 9 个导入错误确认来自 sub-interpreter，核实为结构不可做。其余 `_testcapi`/`_testinternalcapi` 探针与 `TracebackType` 探针核实为硬墙。 |
 | 2. 单套件残余 | `test_exceptions`(2)、`test_dataclasses`(9)、`test_re`(16)、`test_functools`(4)、`test_generators`(6)、`test_genexps`(1)、`test_pep646_syntax`(1)、`test_email`(1)、`test_apple`(1) | 核实：`TestSlots` 弱引用、`java.util.regex` 栈、doctest 的元组身份/星号下标、历史时区缩写、UTF-16 代理对均是已具名偏差或硬墙；D1 后 `test_exceptions` 4→2。 |
 | 3. 引用计数/弱引用/确定性终结 | `test_finalization`(1)、`test_gc`(37)、`test_threading`(26)、`test_trace`(9)、`test_enumerate`(8)、`test_memoryview`(20)、`test_weakref`(37) | 核实：D1 的 `FinalizeTrigger` 把 `test_finalization` 13→1、`test_gc` 40→37；余项是 `gc.get_objects`/`gc.get_referrers`、`gc.collect()` 计数、弱引用时序与 `getrefcount`，结构不可做。 |
 | 4. async/await | `test_asyncio`(87)、`test_coroutines`(18)、`test_asyncgen`(5)、`test_builtin`(2) | **台账修正**：`test_asyncio` 复跑 106→87（汇总完整，但进程在 `test_subprocess` 的 SIGHUP 子进程上不退出）；`test_builtin` 4→2，`test_compile` 的两个 `optimize` subtest 已在切片 108 转 ok。余项是 future 回调次数、subprocess 信号与 finalizer 时序。 |
@@ -625,9 +630,10 @@ expat 实体与错误处理。
 
 ### 5.4 仍有可能（普通实现缺口，已确认非硬墙）
 
-- `test_marshal` 21 块（切片 109/110 后）：`TYPE_SLICE`、引用环与递归深度已修；余
-  dump 期间 set 大小变化 12（需 PEP 688 `__buffer__` 触发 mutation）、类型严格性/reader/
-  intern/singleton/代码相等性等 9（切片 111 起逐族收口）。
+- `test_marshal` 1 块（切片 111 后）：唯一残块 `test_unorderable_set_items_in_code` 需要前端在编译期
+  折叠全常量 set display（frozenset 常量）并把 `(1e999-1e999)*1j` 折成 `nan+nanj`；marshal 的
+  exact 类型、`bytes` 引用/单例、interned 字符串、`readinto` 校验、long 规范化、code 内容哈希与
+  set 变更检测均已收口。
 - `test_builtin` 的 `exec(..., closure=...)` 手工 cell 元组未写回外层 cell（1）。
 - `test_site` 的 `PYTHONNOUSERSITE`、`._pth` 文件语义与启动惰性导入（6）。
 - `test_io` 的 `TextIOWrapper` 增量解码器/快照回放与 `BytesIO` 活导出 resize（部分）。

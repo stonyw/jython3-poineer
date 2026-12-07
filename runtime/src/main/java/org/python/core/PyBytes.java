@@ -28,6 +28,22 @@ public class PyBytes extends PyObject {
 
     public static final PyBytes EMPTY = new PyBytes(new byte[0]);
 
+    /**
+     * The one {@code bytes} each single octet answers with.
+     *
+     * <p>The reference keeps a shared value for every length nought or one, so
+     * {@code b'' is b''.replace(b'a', b'')} and {@code b'x' is bytes([120])} both hold. Those two
+     * lengths are observable through identity, and {@code marshal.loads} relies on it too: a stream
+     * carries the octet, not an address, and reading one back has to answer the shared value.
+     */
+    private static final PyBytes[] SINGLE = new PyBytes[256];
+
+    static {
+        for (int i = 0; i < SINGLE.length; i++) {
+            SINGLE[i] = new PyBytes(new byte[] {(byte) i});
+        }
+    }
+
     private final byte[] value;
 
     PyBytes(PyType kind, byte[] value) {
@@ -40,12 +56,24 @@ public class PyBytes extends PyObject {
     }
 
     public static PyBytes of(byte[] value) {
-        return value.length == 0 ? EMPTY : new PyBytes(value.clone());
+        if (value.length == 0) {
+            return EMPTY;
+        }
+        if (value.length == 1) {
+            return SINGLE[value[0] & 0xff];
+        }
+        return new PyBytes(value.clone());
     }
 
     /** Without copying: for literals read straight out of a marshal stream. */
     public static PyBytes wrap(byte[] value) {
-        return value.length == 0 ? EMPTY : new PyBytes(value);
+        if (value.length == 0) {
+            return EMPTY;
+        }
+        if (value.length == 1) {
+            return SINGLE[value[0] & 0xff];
+        }
+        return new PyBytes(value);
     }
 
     public byte[] getValue() {

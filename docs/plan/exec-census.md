@@ -65,6 +65,7 @@
 > `test_httpservers` 与本轮抽检的 `test_asyncio`（87 块）／`test_exceptions`（2 块）／
 > `test_gc`（37 块）／`test_finalization`（1 块）／`test_ordered_dict`（23 块）／
 > `test_pickle`（28 块）／`test_memoryio`（7 块）／`test_ssl`（46 块）等，表内为复跑值。
+> 切片 109/110/111 后 `test_marshal` 复跑（35→21→1 块），表内为复跑值（F/E=1/0）。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 238 / FAILED 128 / timeout 1 / crash 3 / no-summary 0。**
@@ -258,7 +259,7 @@
 | 179 | `test.test_longexp` | OK | 1 | 0 | 0 | 0 | 1.7 |
 | 180 | `test.test_lzma` | FAILED | 121 | 2 | 0 | 1 | 2.1 |
 | 181 | `test.test_mailbox` | OK | 376 | 0 | 0 | 5 | 1.5 |
-| 182 | `test.test_marshal` | FAILED | 79 | 9 | 12 | 14 | 8.7 |
+| 182 | `test.test_marshal` | FAILED | 79 | 1 | 0 | 14 | 8.7 |
 | 183 | `test.test_math` | timeout | 0 | 0 | 0 | 0 | 600.2 |
 | 184 | `test.test_math_property` | OK | 2 | 0 | 0 | 2 | 2.0 |
 | 185 | `test.test_memoryio` | FAILED | 188 | 2 | 5 | 2 | 2.5 |

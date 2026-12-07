@@ -9447,3 +9447,25 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - `test_reference_loop_{list,dict,tuple,code,slice}`、`test_loads_recursion`、
     `test_recursion_limit`、`test_loads_abnormal_reference_loops` 全部转 ok；`test_marshal`
     33→**21 块**（F/E=9/12），余 set 变更 12 与类型/reader/intern 单项 9。
+
+- M6-r 切片 111 完成（2026-12-07）：marshal 的单值族与 set 变更检测
+  - 写端把引用表限定在参考的 exact 类型（int/float/complex/str/tuple/list/dict/set/frozenset/
+    slice/code/bytes）：`bytes` 进入引用表使重复 bytes 共享身份，`bytes` 子类仍走 buffer；
+    int/float/complex/str/tuple/list/dict/set/frozenset 的子类在 dump 时报
+    `ValueError: unmarshallable object`。PEP 688 的 `__buffer__` 对象在 dump 时被询问并写成
+    `TYPE_STRING`；set 迭代按参考 `set_next` 在写每个元素前后核对大小，变化时报
+    `RuntimeError: set changed size during iteration`。
+  - 写端按 `PyStr.isInterned` 在 v≥3 发 `TYPE_INTERNED`、v≥4 的 ASCII 发
+    `TYPE_*_ASCII_INTERNED`，读端对应返回 `PyStr.interned`；`CodeMembers` 的
+    `co_filename`/`co_name`/`co_qualname` 改为 interned，`testIntern`/`testNoIntern` 与
+    `test_same_filename_used` 因此同解。`PyBytes` 补 0/1 长度单例，
+    `marshal.loads(marshal.dumps(b'x')) is b'x'` 成立。
+  - 读端 `TYPE_LONG` 拒绝高位 digit 与非规格化 long；`load` 优先走 `readinto`，返回字节数多于请求时
+    按参考报 `ValueError: read() returned too much data`。`CodeMembers.hash` 改为按
+    `code_richcompare` 的字段计内容哈希（`Cpython314Code`/`NativeCode` 同时改），使含 code 的
+    set 在反序列化后仍相等。
+  - 度量：`test_marshal` 21→**1 块**（F/E=1/0，ran=79，skip=14）。唯一残块
+    `test_unorderable_set_items_in_code` 的根因不在 marshal：参考在编译期把全常量 set display
+    折成 frozenset 常量，并把 `(1e999-1e999)*1j` 折成 `nan+nanj`，本前端没有这两步常量折叠；
+    已登记为前端缺口。`CodeConstructorTest` 两例随参考语义更新：三个名字为 interned、
+    `code_hash` 按内容。

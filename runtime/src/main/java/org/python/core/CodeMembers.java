@@ -159,9 +159,11 @@ public final class CodeMembers {
             case "co_stacksize" -> PyInt.of(code.stackSize());
             case "co_flags" -> PyInt.of(code.flags());
             case "co_firstlineno" -> PyInt.of(code.firstLine());
-            case "co_filename" -> PyStr.of(code.fileName());
-            case "co_name" -> PyStr.of(code.name());
-            case "co_qualname" -> PyStr.of(code.qualName());
+            // The reference interns the three names when it builds a code object, so two nested
+            // bodies compiled in one file answer the same `co_filename` object.
+            case "co_filename" -> PyStr.interned(code.fileName());
+            case "co_name" -> PyStr.interned(code.name());
+            case "co_qualname" -> PyStr.interned(code.qualName());
             case "co_consts" -> code.constants();
             case "co_names" -> code.names();
             // co_nlocals is the count of names that are plain locals, which is len(co_varnames); cells
@@ -273,6 +275,32 @@ public final class CodeMembers {
     private static long sizeOf(PyCode code) {
         long raw = CODE_HEADER + (long) UNIT_WIDTH * code.unitCount();
         return (raw + WORD - 1) & -(long) WORD;
+    }
+
+    /**
+     * {@code code_hash}: content, not address, so two equal code objects land in one bucket.
+     *
+     * <p>The walk covers what {@link #agrees} compares and nothing it does not: a copy whose filename
+     * differs still hashes the same, exactly as the reference's {@code ==} ignores the file name. The
+     * constants are left out because they may hold a list, which has no hash, and leaving a compared
+     * field out can only make two unequal bodies collide, never two equal ones differ.
+     */
+    public static long hash(PyCode code) {
+        long h = code.name().hashCode();
+        h = h * 31 + code.argCount();
+        h = h * 31 + code.posOnlyArgCount();
+        h = h * 31 + code.kwOnlyArgCount();
+        h = h * 31 + code.flags();
+        h = h * 31 + code.firstLine();
+        h = h * 31 + code.unitCount();
+        CodeInstructions body = code.instructions();
+        for (int i = 0; i < body.length(); i++) {
+            h = h * 31 + body.opcodeAt(i);
+            h = h * 31 + body.argAt(i);
+            h = h * 31 + body.unitOffsetAt(i);
+        }
+        // CPython reserves -1 for a hash that raised.
+        return h == -1 ? -2 : h;
     }
 
     /**

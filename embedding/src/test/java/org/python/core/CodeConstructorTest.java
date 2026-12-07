@@ -68,10 +68,15 @@ class CodeConstructorTest {
     /** The seven of the eighteen the C reads into a C {@code int}, as indexes into {@link #FIELDS}. */
     private static final int[] COUNTS = {0, 1, 2, 3, 4, 5, 13};
 
-    /** The six fields this runtime answers afresh from the body and the reference answers with the object kept. */
+    /** The three fields this runtime answers afresh from the body and the reference answers with the object kept. */
     private static final List<String> DERIVED =
-            List.of(
-                    "co_code", "co_linetable", "co_varnames", "co_filename", "co_name", "co_qualname");
+            List.of("co_code", "co_linetable", "co_varnames");
+
+    /**
+     * The three names the reference interns when it builds a code object, so every read answers the one
+     * shared string rather than a copy.
+     */
+    private static final List<String> INTERNED = List.of("co_filename", "co_name", "co_qualname");
 
     /** The three objects this runtime files the way it was handed them, as the reference also does. */
     private static final List<String> KEPT = List.of("co_consts", "co_names", "co_exceptiontable");
@@ -377,7 +382,7 @@ class CodeConstructorTest {
     }
 
     @Test
-    void aCopyKeepsThreeOfTheObjectsItWasGivenAndDerivesTheOtherSix() throws IOException {
+    void aCopyKeepsThreeOfTheObjectsItWasGivenAndDerivesTheOtherThree() throws IOException {
         PyModule work = run();
         PyObject body = work.get("body");
         PyObject copy = work.get("copy");
@@ -385,24 +390,29 @@ class CodeConstructorTest {
         for (String name : KEPT) {
             assertThat(Slots.getAttr(copy, name)).as(name).isSameAs(Slots.getAttr(body, name));
         }
-        // The derived six answer afresh on every read, where the reference answers the object it was given.
+        // The derived three answer afresh on every read.
         for (String name : DERIVED) {
             PyObject read = Slots.getAttr(body, name);
             assertThat(Slots.getAttr(copy, name)).as(name).isNotSameAs(read);
             assertThat(Slots.getAttr(body, name)).as(name).isNotSameAs(read);
         }
+        // The three names are interned, which is what makes `co.co_filename is nested.co_filename`
+        // hold for a code object read back from a marshal stream.
+        for (String name : INTERNED) {
+            assertThat(Slots.getAttr(copy, name)).as(name).isSameAs(Slots.getAttr(body, name));
+        }
     }
 
     @Test
-    void theHashOfACopyIsItsOwnIdentityNotItsBody() throws IOException {
+    void theHashOfACopyWeighsItsBodyLikeTheReference() throws IOException {
         PyModule work = run();
         PyObject body = work.get("body");
         PyObject copy = work.get("copy");
 
-        // `code_hash` weighs the tables and the runs there; here it is the object, as `id` is.
-        assertThat(copy.hash()).isEqualTo(System.identityHashCode(copy));
-        assertThat(body.hash()).isEqualTo(System.identityHashCode(body));
+        // `code_hash` weighs the tables and the runs rather than the address, so two equal bodies
+        // share a hash even when they are different objects.
         assertThat(Slots.compare(CompareOp.EQ, copy, body)).isSameAs(PyBool.TRUE);
+        assertThat(copy.hash()).isEqualTo(body.hash());
     }
 
     @Test

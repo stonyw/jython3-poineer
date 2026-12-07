@@ -398,7 +398,7 @@ public final class NativeCode extends PyObject implements PyCode {
 
     @Override
     public long hash() {
-        return System.identityHashCode(this);
+        return CodeMembers.hash(this);
     }
 
     @Override
