@@ -108,6 +108,9 @@
 > 切片 124 后 `test_getpass` 5→**OK**（0F/5E；`types.MethodType` 不在构造时读
 > `__qualname__`/`__name__`，改为读时转调被包裹的 callable），表内为复跑值；
 > `test_types`、`test_funcattrs` 仍 OK，`test_call`（2F/1E）、`test_descr`（1F/3E）不变。
+> 切片 125 后 `test_ntpath` 1→**OK**（0F/1E；unlinked 描述符的合成 stat 用句柄身份作
+> `st_ino`，`sameopenfile` 不再把两个临时文件认成同一个），表内为复跑值；
+> `test_tempfile`（3F/2E）、`test_os`（2F/1E）、`test_posix`（17F）不变。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 238 / FAILED 128 / timeout 1 / crash 3 / no-summary 0。**
@@ -318,7 +321,7 @@
 | 196 | `test.test_multiprocessing_spawn` | OK | 4 | 0 | 0 | 4 | 2.3 |
 | 197 | `test.test_named_expressions` | OK | 74 | 0 | 0 | 0 | 2.0 |
 | 198 | `test.test_netrc` | OK | 24 | 0 | 0 | 2 | 2.1 |
-| 199 | `test.test_ntpath` | FAILED | 108 | 0 | 1 | 26 | 165.5 |
+| 199 | `test.test_ntpath` | OK | 108 | 0 | 0 | 26 | 165.5 |
 | 200 | `test.test_nturl2path` | OK | 6 | 0 | 0 | 0 | 1.8 |
 | 201 | `test.test_numeric_tower` | OK | 9 | 0 | 0 | 0 | 2.6 |
 | 202 | `test.test_opcache` | FAILED | 73 | 40 | 11 | 0 | 2.3 |

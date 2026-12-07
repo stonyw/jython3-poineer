@@ -9668,3 +9668,14 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     不会在构造或 repr 时炸成非预期异常，repr 用参考的 `"?"`。
   - 度量：`test_getpass` 5E（5 块）→ **OK（24 例）**；`test_types`（128 例）、
     `test_funcattrs`（38 例）仍 OK，`test_call` 2F/1E、`test_descr` 1F/3E 不变；全量 gate 绿（8m27s）。
+
+- M6-r 切片 125 完成（2026-12-07）：unlinked 描述符的 `fstat` 给每个句柄不同的 inode
+  - 切片 121 的合成 stat 把 `st_ino` 填 0；`tempfile.TemporaryFile` 的两个描述符因此
+    `(st_dev, st_ino)` 相同，`ntpath.sameopenfile(fd1, fd2)` 误答 True（`test_ntpath`
+    `test_sameopenfile` 由原来的 `FileNotFoundError` 变成 `AssertionError`）。参考的
+    `fstat` 报告的是两个不同 inode。
+  - `Fds.inode(fd)` 用底层 `RandomAccessFile` 的 `System.identityHashCode`（转无符号，
+    0 改成 1）作为该描述符存活期间的稳定 inode；`descriptorStat` 的 unlinked 分支把第二个
+    字段从 0 改为它。路径仍在时依旧走 `statPath` 的真实 inode，不受影响。
+  - 度量：`test_ntpath` 0F/1E（1 块）→ **OK（108 例，skip=26）**；`test_tempfile` 仍 3F/2E、
+    `test_os` 2F/1E、`test_posix` 17F（weaklink 硬墙）不变；全量 gate 绿（8m29s）。

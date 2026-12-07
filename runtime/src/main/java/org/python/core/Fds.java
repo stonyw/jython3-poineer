@@ -390,6 +390,23 @@ final class Fds {
     }
 
     /**
+     * A stable inode number for a descriptor whose path no longer exists.
+     *
+     * <p>{@code fstat} on an unlinked-but-open file has no path left to read the real inode from, but two
+     * different handles must still compare unequal: {@code os.path.sameopenfile} decides by
+     * {@code (st_dev, st_ino)}, and {@code tempfile.TemporaryFile} hands out descriptors whose names are
+     * already gone. The handle's identity is stable for the life of the descriptor.
+     */
+    static long inode(int fd) {
+        Slot slot = peek(fd);
+        if (slot == null || slot.file == null) {
+            return 0;
+        }
+        long value = Integer.toUnsignedLong(System.identityHashCode(slot.file));
+        return value == 0 ? 1 : value;
+    }
+
+    /**
      * Whether {@code fd} is one of this table's numbers that has not been closed.
      *
      * <p>A number {@code close(2)} dropped is no longer open, which is how a stream learns that someone

@@ -1784,7 +1784,7 @@ final class PosixModule {
             return PyStatResult.of(
                     new PyObject[] {
                         PyInt.of(directory ? 0040000 | 0555 : 0100000 | 0666),
-                        PyInt.of(0),
+                        PyInt.of(Fds.inode(fd)),
                         PyInt.of(0),
                         PyInt.of(0),
                         PyInt.of(0),
