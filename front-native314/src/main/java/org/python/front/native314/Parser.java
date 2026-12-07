@@ -1390,6 +1390,11 @@ public final class Parser extends ParserExpr {
         while (eatOp(",")) {
             names.add(alias());
         }
+        // `import a from b`: the reference recognizes the misordered statement and names the fix.
+        if (isName("from")) {
+            throw error("SyntaxError",
+                    "Did you mean to use 'from ... import ...' instead?", tok());
+        }
         return at(Ast.node("Import", "names", names), start);
     }
 
@@ -1410,9 +1415,51 @@ public final class Parser extends ParserExpr {
         String asname = null;
         if (isName("as")) {
             advance();
-            asname = expectName();
+            asname = importTarget();
         }
         return at(Ast.node("alias", "name", name, "asname", asname), start);
+    }
+
+    /**
+     * The name after {@code as}, with the reference's names for the shapes it refuses.
+     *
+     * <p>{@code from a import (b as c.d)} is not an alias to a dotted name: the grammar wants a bare
+     * name, and the reference tells the writer which node it saw instead of the generic message.
+     */
+    private String importTarget() {
+        if (type() == Tokens.OP) {
+            String op = tok().string();
+            if (op.equals("(")) {
+                throw error("SyntaxError", "cannot use tuple as import target", tok());
+            }
+            if (op.equals("[")) {
+                throw error("SyntaxError", "cannot use list as import target", tok());
+            }
+        }
+        if (type() == Tokens.NUMBER || type() == Tokens.STRING) {
+            throw error("SyntaxError", "cannot use literal as import target", tok());
+        }
+        if (type() == Tokens.NAME) {
+            Token name = tok();
+            switch (name.string()) {
+                case "True", "False", "None" -> throw error("SyntaxError",
+                        "cannot use literal as import target", name);
+                default -> {
+                }
+            }
+            advance();
+            if (isOp(".")) {
+                throw error("SyntaxError", "cannot use attribute as import target", name);
+            }
+            if (isOp("(")) {
+                throw error("SyntaxError", "cannot use function call as import target", name);
+            }
+            if (isOp("[")) {
+                throw error("SyntaxError", "cannot use subscript as import target", name);
+            }
+            return name.string();
+        }
+        return expectName();
     }
 
     private String dottedName() {

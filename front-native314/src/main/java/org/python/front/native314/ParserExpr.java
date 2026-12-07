@@ -182,11 +182,22 @@ abstract class ParserExpr extends Peg {
         return (Ast) rule(R_STAR_NAMED_EXPRESSION, () -> {
             int start = mark();
             if (isOp("*")) {
+                int star = mark();
                 advance();
+                if (!startsExpression()) {
+                    throw error("SyntaxError", "Invalid star expression", tokenAt(star));
+                }
                 // `starred_expression` — the form calls and displays use — takes a full
                 // `expression` after the star, which is why `f(*[] or [2])` parses. The star of an
                 // assignment target (`star_expression`) stays at `bitwise_or`.
-                Ast value = expression();
+                Ast value;
+                try {
+                    value = expression();
+                } catch (ParseError | Fail failure) {
+                    // A parenthesized slice is the shape a starred subscript gets wrong:
+                    // `A[*(1:2)]` is not an expression, and the reference says so by name.
+                    throw error("SyntaxError", "Invalid star expression", tokenAt(star));
+                }
                 return at(Ast.node("Starred", "value", value, "ctx", Ast.node("Load")), start);
             }
             return namedExpression();
@@ -554,6 +565,14 @@ abstract class ParserExpr extends Peg {
             }
             try {
                 int start = mark();
+                // `not` binds looser than every operator, so reaching an operand position with it
+                // means the writer left out the parentheses the reference demands. Only an operator
+                // just before it says that; a `not` at the start of the expression is legal and is
+                // handled by not_test before factor is asked.
+                if (isName("not") && followsOperator()) {
+                    throw error("SyntaxError",
+                            "'not' after an operator must be parenthesized", tok());
+                }
                 String op = null;
                 if (isOp("+")) {
                     op = "UAdd";
@@ -572,6 +591,21 @@ abstract class ParserExpr extends Peg {
                 parseDepth--;
             }
         });
+    }
+
+    /** Whether the token before the current position is an operator an operand may follow. */
+    private boolean followsOperator() {
+        if (pos == 0) {
+            return false;
+        }
+        Token previous = toks[pos - 1];
+        if (previous.type() != Tokens.OP) {
+            return false;
+        }
+        return switch (previous.string()) {
+            case "+", "-", "~", "*", "/", "//", "%", "@", "**" -> true;
+            default -> false;
+        };
     }
 
     private Ast power() {
@@ -679,14 +713,24 @@ abstract class ParserExpr extends Peg {
                 keywords.add(at(Ast.node("keyword", "arg", null, "value", value), kstart));
                 sawKeywordUnpack = true;
             } else if (isOp("*")) {
+                int astart = mark();
+                advance();
+                // The star must carry an expression before any argument-order rule is reported;
+                // `f(**x, *)` is an invalid star, not a misplaced iterable unpacking.
+                if (!startsExpression()) {
+                    throw error("SyntaxError", "Invalid star expression", tokenAt(astart));
+                }
                 if (sawKeywordUnpack) {
                     throw error("SyntaxError",
                             "iterable argument unpacking follows keyword argument unpacking",
                             tok());
                 }
-                int astart = mark();
-                advance();
-                Ast value = expression();
+                Ast value;
+                try {
+                    value = expression();
+                } catch (ParseError | Fail failure) {
+                    throw error("SyntaxError", "Invalid star expression", tokenAt(astart));
+                }
                 args.add(at(Ast.node("Starred", "value", value, "ctx", Ast.node("Load")),
                         astart));
             } else if (isIdentifier() && isOpAt(1, "=")) {
@@ -767,9 +811,18 @@ abstract class ParserExpr extends Peg {
     private Ast sliceOrStarred() {
         int start = mark();
         if (isOp("*")) {
+            int star = mark();
             advance();
+            if (!startsExpression()) {
+                throw error("SyntaxError", "Invalid star expression", tokenAt(star));
+            }
             // `starred_expression` again: the star of a subscript takes an `expression`.
-            Ast value = expression();
+            Ast value;
+            try {
+                value = expression();
+            } catch (ParseError | Fail failure) {
+                throw error("SyntaxError", "Invalid star expression", tokenAt(star));
+            }
             return at(Ast.node("Starred", "value", value, "ctx", Ast.node("Load")), start);
         }
         return slice();
@@ -2629,6 +2682,8 @@ abstract class ParserExpr extends Peg {
         boolean sawDefault = false;
         boolean sawSlash = false;
         boolean sawStar = false;
+        boolean sawKwarg = false;
+        boolean slashJustSeen = false;
         try {
             if (isOp("/")) {
                 throw error("SyntaxError", "at least one argument must precede /", tok());
@@ -2639,7 +2694,15 @@ abstract class ParserExpr extends Peg {
                 }
                 if (isOp(",")) {
                     advance();
+                    slashJustSeen = false;
                     continue;
+                }
+                // Once `**name` has been read nothing may follow it: the reference's grammar moves
+                // straight to the closing delimiter.
+                if (sawKwarg && (isOp("/") || isOp("*") || isOp("**")
+                        || type() == Tokens.NAME)) {
+                    throw error("SyntaxError", "arguments cannot follow var-keyword argument",
+                            tok());
                 }
                 if (isOp("/")) {
                     if (sawStar) {
@@ -2649,12 +2712,19 @@ abstract class ParserExpr extends Peg {
                         throw error("SyntaxError", "/ may appear only once", tok());
                     }
                     sawSlash = true;
+                    slashJustSeen = true;
                     advance();
                     continue;
                 }
                 if (isOp("*") || isOp("**")) {
                     boolean keyword = isOp("**");
                     int starToken = mark();
+                    if (!keyword && slashJustSeen) {
+                        throw error("SyntaxError", "expected comma between / and *", tok());
+                    }
+                    if (!keyword && sawStar) {
+                        throw error("SyntaxError", "* argument may appear only once", tok());
+                    }
                     advance();
                     sawStar = true;
                     if (!keyword) {
@@ -2665,7 +2735,7 @@ abstract class ParserExpr extends Peg {
                         }
                         if (isOp(")") || isOp(":") || isOp("->")
                                 || type() == Tokens.ENDMARKER) {
-                            throw errorSpan("SyntaxError", "named parameters must follow bare *",
+                            throw errorSpan("SyntaxError", "named arguments must follow bare *",
                                     tokenAt(starToken), tokenAt(starToken));
                         }
                         reset(afterStar);
@@ -2688,7 +2758,24 @@ abstract class ParserExpr extends Peg {
                             advance();
                         }
                     }
+                    if (keyword) {
+                        sawKwarg = true;
+                    }
                     continue;
+                }
+                if (isOp("(") || isOp("[")) {
+                    throw error("SyntaxError", lambda
+                            ? "Lambda expression parameters cannot be parenthesized"
+                            : "Function parameters cannot be parenthesized",
+                            tok());
+                }
+                int equals = topLevelEqualsAhead();
+                if (equals >= 0) {
+                    int after = equals + 1;
+                    if (after >= toks.length || isDelimiterAt(after)) {
+                        throw error("SyntaxError", "expected default value expression",
+                                tokenAt(after < toks.length ? after : equals));
+                    }
                 }
                 int saved = mark();
                 Token name = tok();
@@ -2712,6 +2799,20 @@ abstract class ParserExpr extends Peg {
         } finally {
             reset(start);
         }
+    }
+
+    /** Whether the token at {@code index} closes a parameter list or ends the line. */
+    private boolean isDelimiterAt(int index) {
+        if (toks[index].type() == Tokens.NEWLINE || toks[index].type() == Tokens.ENDMARKER) {
+            return true;
+        }
+        if (toks[index].type() != Tokens.OP) {
+            return false;
+        }
+        return switch (toks[index].string()) {
+            case ",", ")", ":", "->" -> true;
+            default -> false;
+        };
     }
 
     /** The index of a top-level {@code =} before the next comma or closing delimiter, or -1. */

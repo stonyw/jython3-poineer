@@ -115,6 +115,9 @@
 > 内联推导式的 `GET_ITER`/`FOR_ITER` 改记可迭代表达式的位置（`next()`/`__iter__` 的
 > traceback 因此指向 `BrokenIter(...)`），`__exit__` 调用改记 `item.context_expr`；
 > 相关 `test_listcomps`（2F/6E）、`test_genexps`（1F）、`test_asyncgen`（5F）不变。
+> 切片 127 后 `test_syntax` 的 doctest 失败例 121→**51**（参数列表具名拒绝、`'not' after an
+> operator`、import 目标提示、`Invalid star expression`；行内仍是 1 个 doctest F），
+> `test_grammar`（75 例）与 `test_compile`（28F/2E）不变。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 238 / FAILED 128 / timeout 1 / crash 3 / no-summary 0。**

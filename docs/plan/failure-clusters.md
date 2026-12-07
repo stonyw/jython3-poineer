@@ -467,7 +467,7 @@ frame locals 代理与行号/列号元数据仍有差异。切片 105 让 `local
 错误消息、列号与警告面：多数字面量/诊断文本比 CPython 少一层位置信息。
 
 - `test.test_compile` — FAILED，ran=185，F/E/S=28/2/34，块=30；主签名：`AssertionError: 7 not less than or equal to 3`（切片 85 后 30F→29F；切片 112 后 29F→28F，`co_cellvars`/`co_freevars` 槽序与参考一致）
-- `test.test_syntax` — FAILED，ran=48，F/E/S=1/0/0，块=1；主签名：`Doctest: test.test_syntax`
+- `test.test_syntax` — FAILED，ran=48，F/E/S=1/0/0，块=1；主签名：`Doctest: test.test_syntax`（切片 127 后 doctest 失败例 121→51：参数列表五类具名拒绝、`'not' after an operator`、`import ... from ...` 提示与 `as` 目标种类、`Invalid star expression` 已对齐；余项为 `Maybe you meant '=='` 7、`positional patterns follow keyword patterns` 4、`Type parameter list cannot be empty` 3 等分散项）
 - `test.test_warnings` — FAILED，ran=201，F/E/S=3/0/8，块=3；主签名：`+ <string>:7: UserWarning: test`
 
 ### 压缩/归档（5 套 / 24 块）
@@ -524,7 +524,7 @@ libc 语义报 `EPERM`/`EINVAL`（JVM 不能改时钟），`sleep`/`gmtime` 的�
 `os.kill(pid, sig)` 原先只支持 0/SIGTERM/SIGKILL，向本进程投递其它信号会抛 `NotImplementedError`。切片 45 已把“发给自己的信号”接到 `_signal` 已有的处理器表；`test_unittest` 的 218 个 TestBreak 错误清零，`test_threadsignals` 从 600s 挂起变为 5s 完成。余下 `test_threadsignals` 1F 是 `signal_blackboard[...]["tripped_by"]`期望主线程、而同步投递在调用线程执行；需要跨线程 eval-breaker 投递，具名保留。
 
 - `test.test_signal` — FAILED，ran=57，F/E/S=2/0/38，块=3；主签名：`E`
-- `test.test_threadsignals` — FAILED，ran=6，F/E/S=1/0/2，块=1；主签名：`AssertionError: 5 != 1`
+- `test.test_threadsignals` — FAILED，ran=6，F/E/S=1/0/2，块=1；主签名：`AssertionError: 5 != 1`；切片 127 复核：要按 `signal_blackboard[...]["tripped_by"]` 把处理器投递到主线程，而 JVM 没有可定向打断任意线程的 eval-breaker，属跨线程投递硬墙，保留不实现
 - `test.test_unittest` — FAILED，ran=952，F/E/S=16/5/4，块=21；主签名：`AssertionError: RuntimeWarning not triggered`
 
 ### pty/终端/调试与 REPL（5 套 / 24 块）
@@ -558,7 +558,7 @@ pty 设备数量限制、`fcntl` 缺失，以及 `pdb`/`pydoc` 的 JVM 崩溃。
 - `test.test_dynamic` — **OK**（切片 123 后，ran=11）：函数帧的 `f_builtins` 在建立时定下
 - `test.test_listcomps` — FAILED，ran=66，F/E/S=2/6/0，块=8；主签名：`KeyError: 'a'`
 - `test.test_scope` — **OK**（切片 123 复跑，ran=41）
-- `test.test_super` — FAILED，ran=40，F/E/S=1/2/0，块=3；主签名：`NameError: cannot access free variable '__class__' where it is not associated with a value in enclosing scope`
+- `test.test_super` — FAILED，ran=40，F/E/S=1/2/0，块=3；主签名：`NameError: cannot access free variable '__class__' where it is not associated with a value in enclosing scope`；切片 127 复核：这是类体 `__class__` cell 的编译器作用域缺口（推导式/嵌套函数里的零参 `super`），不是 JVM 层硬墙，保留待后续切片
 
 ### Java 宿主对象协议面（4 套 / 9 块）
 
@@ -702,3 +702,7 @@ expat 实体与错误处理。
   `__exit__` 调用与异常路径的 `WITH_EXCEPT_START` 改记 `item.context_expr`
   （`test_with` 全绿）；余下的位置差异（`test_bdb`/`test_frame`/`test_sys_setprofile`/
   `test_sys_settrace`）是 trace 事件与引用计数硬墙。
+- `test_syntax` 的早期诊断已在切片 127 按参考对齐一批：参数列表五类具名拒绝、
+  `'not' after an operator must be parenthesized`、`import ... from ...` 提示与 `as` 目标
+  种类、`Invalid star expression`，doctest 失败例 121→51；余项是分散的单条措辞
+  （`Maybe you meant '=='` 7、模式/类型参数各 3–4 条），仍可继续逐条收。

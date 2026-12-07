@@ -9696,3 +9696,24 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     1F（1 块）→ **OK（54 例）**。
   - 回归面：`test_listcomps` 仍 2F/6E（8 块，余项是作用域/`KeyError` 语义）、
     `test_genexps` 1F、`test_asyncgen` 5F 均与基线一致；全量 gate 绿（8m28s）。
+
+- M6-r 切片 127 完成（2026-12-07）：早期语法诊断按参考对齐（`test_syntax` doctest 121→51 例）
+  - 参数列表的 `diagnoseParameters` 补上参考的五类具名拒绝：`**name` 之后再来参数/`*`/`**`/`/`
+    → `arguments cannot follow var-keyword argument`；第二个 `*` → `* argument may appear only
+    once`；`/` 后直接跟 `*` → `expected comma between / and *`；`name=` 后为空 →
+    `expected default value expression`；参数位置出现 `(`/`[` → `Function parameters cannot be
+    parenthesized`（lambda 用 `Lambda expression parameters cannot be parenthesized`）。
+    另把 `named parameters must follow bare *` 更正为参考的 `named arguments must follow
+    bare *`。
+  - 表达式操作数位置遇到 `not`（前一个 token 是 `+ - ~ * / // % @ **`）→ `'not' after an
+    operator must be parenthesized`；表达式开头的 `not 1 +` 之类仍保持普通 `invalid syntax`。
+  - import 面：`import ... from ...` → `Did you mean to use 'from ... import ...' instead?`；
+    `as` 后按节点种类给出 `cannot use attribute/function call/list/tuple/subscript/literal as
+    import target`。
+  - 星号操作数：调用参数、下标、赋值外的 `*` 后面不是表达式（`f(x, *)`、`f(x, *:)`、
+    `A[*]`、`A[*:]`、`A[*(1:2)]`、`f(**x, *)`）→ `Invalid star expression`，且该判断先于
+    `iterable argument unpacking follows keyword argument unpacking`。
+  - 度量：`test_syntax` 的 doctest 失败例 **121→51**（`Ran 48 tests` 仍只有 doctest 一个 F，
+    剩余是 `Maybe you meant '=='` 7、`positional patterns follow keyword patterns` 4、
+    `Type parameter list cannot be empty` 3 等分散项）；`test_grammar` 75 例、`test_compile`
+    28F/2E 均与基线一致；全量 gate 绿（8m46s）。
