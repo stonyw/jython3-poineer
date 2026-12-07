@@ -95,6 +95,9 @@
 > `%c` 的 `%T` 名收口），`test_codeccallbacks` 11→**9 块**（4F/5E，转义解码接受缓冲；余项
 > 全为代理对同一性硬墙），`test_descr` 6→**4 块**（1F/3E），`test_class` 1F→**OK**，
 > `test_format`（19 例）仍 OK；`test_codecs`（10F）、`test_tarfile`（1E）不变。表内为复跑值。
+> 切片 121 后 `test_tempfile` 10→**5 块**（4F/6E→3F/2E；名字被 unlink 的打开描述符上
+> `fstat` 改按句柄合成 stat，`SpooledTemporaryFile` 的 5 个块清零；余项为析构/GC/引用计数
+> 与 `dir_fd` 硬墙），表内为复跑值；`test_fileio`、`test_file` 仍 OK，`test_os`（2F/1E）不变。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 238 / FAILED 128 / timeout 1 / crash 3 / no-summary 0。**
@@ -403,7 +406,7 @@
 | 294 | `test.test_sysconfig` | FAILED | 39 | 5 | 1 | 6 | 12.2 |
 | 295 | `test.test_tabnanny` | OK | 20 | 0 | 0 | 0 | 11.1 |
 | 296 | `test.test_tarfile` | FAILED | 768 | 0 | 1 | 39 | 191.2 |
-| 297 | `test.test_tempfile` | FAILED | 121 | 4 | 6 | 8 | 13.1 |
+| 297 | `test.test_tempfile` | FAILED | 121 | 3 | 2 | 8 | 13.1 |
 | 298 | `test.test_termios` | OK | 21 | 0 | 0 | 18 | 2.4 |
 | 299 | `test.test_textwrap` | OK | 68 | 0 | 0 | 0 | 2.5 |
 | 300 | `test.test_thread` | FAILED | 35 | 0 | 3 | 2 | 5.0 |

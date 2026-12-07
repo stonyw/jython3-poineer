@@ -9614,3 +9614,17 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `test_codeccallbacks` 5F/6E（11 块）→ **4F/5E（9 块，余项全是 §3.28 代理对同一性）**，
     `test_descr` 4F/2E→**1F/3E**，`test_class` 1F→**OK**，`test_format`（19 例）仍 OK；
     `test_codecs` 10F、`test_tarfile` 1E 不变；全量 gate 绿（8m30s）。
+
+- M6-r 切片 121 完成（2026-12-07）：fstat 在名字被 unlink 后仍按句柄作答
+  - `posix.fstat(fd)` 以前只按 `Fds.path(fd)` 去 `statPath`，`tempfile.TemporaryFile`/
+    `SpooledTemporaryFile` 这类已经把名字 unlink 掉的普通文件在 `fstat` 上报
+    `FileNotFoundError`；与 `fstat` 的语义（描述符仍然有效，就按句柄作答）不符。
+    `descriptorStat` 现在先看路径是否还在：在则照旧走 `statPath`（保留真实 inode/size/时间）；
+    不在则用句柄自身合成 `PyStatResult`——`Fds.isDirectory(fd)` 决定 `S_IFDIR|0555` 还是
+    `S_IFREG|0666`，`nlink`/`uid`/`gid` 为 0，`size` 取 `Fds.size(fd)`，时间全 0。
+    参考在 unlinked 文件上给出的也是描述符所指向 inode 的 stat，nlink 为 0 正是它的可见特征。
+  - 度量：`test_tempfile` 4F/6E（10 块）→ **3F/2E（5 块）**，`TestSpooledTemporaryFile`
+    的 `test_fileno`/`test_truncate` 等 5 个块清零；相关套件 `test_fileio`、`test_file` 仍 OK，
+    `test_os` 2F/1E 不变。余 5 块是 `TestMktemp.test_basic` 的析构时机、
+    `TemporaryDirectory.test_del_on_collection(_ignore_errors)` 的 GC、
+    `test_method_lookup` 的引用计数与 `test_cleanup_safe` 的 `dir_fd` 硬墙。全量 gate 绿（8m27s）。

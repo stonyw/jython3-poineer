@@ -383,6 +383,12 @@ final class Fds {
         return slot != null && (slot.file != null || slot.directory);
     }
 
+    /** Whether the descriptor is a directory opened read-only, which {@code fstat} describes. */
+    static boolean isDirectory(int fd) {
+        Slot slot = peek(fd);
+        return slot != null && slot.directory;
+    }
+
     /**
      * Whether {@code fd} is one of this table's numbers that has not been closed.
      *

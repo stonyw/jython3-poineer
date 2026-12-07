@@ -1774,7 +1774,27 @@ final class PosixModule {
      */
     private static PyObject descriptorStat(int fd) {
         if (Fds.isFile(fd)) {
-            return statPath(new FsPath(Fds.path(fd).toString(), false), true);
+            Path target = Fds.path(fd);
+            if (Files.exists(target)) {
+                return statPath(new FsPath(target.toString(), false), true);
+            }
+            // The descriptor outlives a name that has been unlinked — tempfile.TemporaryFile is exactly
+            // that — and the reference's fstat still describes the open file, with no links left.
+            boolean directory = Fds.isDirectory(fd);
+            return PyStatResult.of(
+                    new PyObject[] {
+                        PyInt.of(directory ? 0040000 | 0555 : 0100000 | 0666),
+                        PyInt.of(0),
+                        PyInt.of(0),
+                        PyInt.of(0),
+                        PyInt.of(0),
+                        PyInt.of(0),
+                        PyInt.of(Fds.size(fd)),
+                        PyInt.of(0),
+                        PyInt.of(0),
+                        PyInt.of(0),
+                    },
+                    0, 0, 0, 0, 0);
         }
         long size = Fds.size(fd);
         boolean devnull = Fds.isDevnull(fd);

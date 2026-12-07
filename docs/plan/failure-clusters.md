@@ -31,7 +31,7 @@
 | 19 | 容器/迭代/序列协议 | 8 | 27 | 27 | 0 | FAILED×8 |
 | 20 | 信号自投递与中断 | 3 | 25 | 19 | 5 | FAILED×3 |
 | 21 | pty/终端/调试与 REPL | 5 | 24 | 13 | 11 | FAILED×3, crash×2 |
-| 22 | 文件系统语义 | 4 | 20 | 4 | 16 | FAILED×4 |
+| 22 | 文件系统语义 | 4 | 15 | 3 | 12 | FAILED×4 |
 | 23 | 编译器作用域/闭包 | 6 | 17 | 8 | 9 | FAILED×6 |
 | 24 | Java 宿主对象协议面 | 5 | 16 | 5 | 11 | FAILED×5 |
 | 25 | XML 解析（pyexpat/minidom） | 1 | 15 | 13 | 2 | FAILED×1 |
@@ -537,14 +537,17 @@ pty 设备数量限制、`fcntl` 缺失，以及 `pdb`/`pydoc` 的 JVM 崩溃。
 - `test.test_pyrepl` — FAILED，ran=62，F/E/S=0/6/15，块=6；主签名：`ModuleNotFoundError: No module named 'fcntl'`
 - `test.test_repl` — FAILED，ran=18，F/E/S=13/1/1，块=14；主签名：`AssertionError: 1 != 0`
 
-### 文件系统语义（4 套 / 20 块）
+### 文件系统语义（4 套 / 15 块）
 
-`dir_fd` 相关参数、tarfile 的关闭文件行为、shutil 的 `posix._fcopyfile`/`_COPYFILE_DATA`，以及 zstd 错误语义。切片 51 让 `unlink`/`remove`/`rmdir`/`readlink` 与 `rename` 接受参考签名里的 `dir_fd` 关键字：`None` 表示调用方没有目录句柄、按普通路径解析，真值则按平台能力报 `NotImplementedError`；`test_tempfile` 59 块降到 10 块。
+`dir_fd` 相关参数、tarfile 的关闭文件行为、shutil 的 `posix._fcopyfile`/`_COPYFILE_DATA`，以及 zstd 错误语义。切片 51 让 `unlink`/`remove`/`rmdir`/`readlink` 与 `rename` 接受参考签名里的 `dir_fd` 关键字：`None` 表示调用方没有目录句柄、按普通路径解析，真值则按平台能力报 `NotImplementedError`；`test_tempfile` 59 块降到 10 块。切片 121 让名字已 unlink 的打开描述符上的 `fstat` 按句柄作答，`test_tempfile` 再降到 5 块。
 
 - `test.test_file` — FAILED，ran=36，F/E/S=0/1/2，块=1；主签名：`AttributeError: '_io.FileIO' object has no attribute '_blksize'`
 - `test.test_ntpath` — FAILED，ran=108，F/E/S=0/1/26，块=1；主签名：`FileNotFoundError: [Errno 2] No such file or directory: '/var/folders/ky/t_n222js0j30wpjbgkq6j0t00000gn/T/t...`
 - `test.test_shutil` — FAILED，ran=225，F/E/S=0/8/81，块=8；主签名：`AttributeError: module 'posix' has no attribute '_COPYFILE_DATA'`
-- `test.test_tempfile` — FAILED，ran=121，F/E/S=4/6/8，块=10；主签名：`OSError: [Errno 66] Directory not empty: '/var/folders/ky/t_n222js0j30wpjbgkq6j0t00000gn/T/tmp6monyxw9'`
+- `test.test_tempfile` — FAILED，ran=121，F/E/S=3/2/8，块=5（切片 121 后）；主签名：
+  `OSError: [Errno 66] Directory not empty: '/var/folders/ky/t_n222js0j30wpjbgkq6j0t00000gn/T/tmp6monyxw9'`；
+  余项是 `TestMktemp.test_basic` 的析构、`TemporaryDirectory.test_del_on_collection(_ignore_errors)`
+  的 GC、`test_method_lookup` 的引用计数与 `test_cleanup_safe` 的 `dir_fd`
 
 ### 编译器作用域/闭包（5 套 / 16 块）
 
