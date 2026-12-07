@@ -9584,3 +9584,15 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     清零；余 1E 是 `os.pathconf_names`/`os.pathconf` 未实现的普通缺口。相关套件
     `test_io` 28F/11E、`test_bufio` OK、`test_fileio` OK、`test_buffer` 5F/3E、
     `test_memoryio` 2F/5E 均与台账一致；全量 gate 绿（8m26s）。
+
+- M6-r 切片 119 完成（2026-12-07）：socket 的挂起连接地址与负 fileno
+  - `getsockname()` 在 `SocketChannel.isConnectionPending()` 时先调用一次
+    `finishConnect()`（不等待），再读 `getLocalAddress()`：参考的内核在 `connect()` 已定下本地
+    地址，`java.nio` 要到 `finishConnect()` 才绑定。`socket._fallback_socketpair` 的地址
+    互相认证（`ssock.getsockname() == csock.getpeername()` 与反向）因此同解，
+    `PurePythonSocketPairTest` 的 `test_ipv4`/`test_ipv6`/`test_recv`/`test_send`/
+    `test_injected_authentication_failure` 五个 error 清零。
+  - `_jy3_index`（`_socket.socket(fileno=...)` 的入口）按参考 `sock_initobj` 先拒负数，
+    报 `ValueError: negative file descriptor`，不再落到 `_jy3_info` 的 `OSError: EBADF`。
+  - 度量：`test_socket` 7F/12E（19 块）→ **7F/4E（11 块）**；`test_socketserver` 2E、
+    `test_httpservers` OK、`test_ssl` 35F/11E 均与台账一致；全量 gate 绿（8m25s）。

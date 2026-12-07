@@ -88,6 +88,9 @@
 > 10 个 `test_extractfile_attrs` 清零；余 1E 是 `os.pathconf_names`/`os.pathconf` 缺口），表内为复跑值；
 > `test_io`（28F/11E）、`test_bufio`（OK）、`test_fileio`（OK）、`test_buffer`（5F/3E）、
 > `test_memoryio`（2F/5E）不变。
+> 切片 119 后 `test_socket` 19→**11 块**（7F/12E→7F/4E；挂起连接上的 `getsockname()` 先
+> `finishConnect()`、负 `fileno` 报 `ValueError`；`test_socketserver` 2E、`test_httpservers` OK、
+> `test_ssl` 35F/11E 不变），表内为复跑值。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 238 / FAILED 128 / timeout 1 / crash 3 / no-summary 0。**
@@ -368,7 +371,7 @@
 | 266 | `test.test_slice` | OK | 11 | 0 | 0 | 0 | 2.3 |
 | 267 | `test.test_smtplib` | OK | 85 | 0 | 0 | 0 | 4.1 |
 | 268 | `test.test_smtpnet` | OK | 8 | 0 | 0 | 0 | 19.7 |
-| 269 | `test.test_socket` | FAILED | 749 | 7 | 12 | 505 | 58.9 |
+| 269 | `test.test_socket` | FAILED | 749 | 7 | 4 | 505 | 58.9 |
 | 270 | `test.test_socketserver` | FAILED | 27 | 0 | 2 | 7 | 2.2 |
 | 271 | `test.test_sort` | FAILED | 21 | 1 | 0 | 0 | 3.1 |
 | 272 | `test.test_source_encoding` | OK | 94 | 0 | 0 | 1 | 48.5 |

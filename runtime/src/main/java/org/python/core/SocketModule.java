@@ -326,7 +326,12 @@ final class SocketModule {
 
     private static PyObject index(PyObject[] args) {
         Arguments.exactlyOne("index", args, null);
-        return PyInt.of(Numbers.asIndex(args[0]));
+        java.math.BigInteger value = Numbers.asIndex(args[0]);
+        if (value.signum() < 0) {
+            // `sock_initobj` refuses a negative descriptor before it looks it up.
+            throw Slots.valueError("negative file descriptor");
+        }
+        return PyInt.of(value);
     }
 
     private static PyObject asDouble(PyObject[] args) {
@@ -1296,6 +1301,17 @@ final class SocketModule {
             } else if (handle.reservation != null) {
                 local = handle.reservation.getLocalAddress();
             } else if (handle.stream != null) {
+                // A non-blocking connect may still be in flight: the kernel has already picked the
+                // local address, while java.nio only binds it once finishConnect() runs. Completing
+                // the handshake here (without waiting) keeps this question answering what the
+                // reference's getsockname() sees.
+                if (handle.stream.isConnectionPending()) {
+                    try {
+                        handle.stream.finishConnect();
+                    } catch (IOException ignored) {
+                        // A refusal belongs to the next read/write/connect; the address still answers.
+                    }
+                }
                 local = handle.stream.getLocalAddress();
             } else if (handle.datagram != null) {
                 local = handle.datagram.getLocalAddress();

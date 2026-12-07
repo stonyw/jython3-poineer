@@ -368,12 +368,18 @@ buffer 协议写穿语义（`array.array` 仍是只读目标）、`sys.exc_info(
 - `test.test_mmap` — FAILED，ran=53，F/E/S=0/2/11，块=2；主签名：`OverflowError: mmap length is too large`
 - `test.test_struct` — FAILED，ran=44，F/E/S=3/2/2，块=5；主签名：`TypeError: object.__new__(_struct.Struct) is not safe, use _struct.Struct.__new__()`
 
-### socket/TLS/网络（4 套 / 63 块）
+### socket/TLS/网络（4 套 / 55 块）
 
 TLS 的警告/异常类型、socket 的 pid/fd 行为、`os.geteuid` 等平台接口缺失。切片 108 补上 POSIX 身份五元组 `getuid`/`geteuid`/`getgid`/`getegid`/`getgroups`（经 JDK `UnixSystem` 反射读取，缺失时明确报 `NotImplementedError`），`test_httpservers` 唯一的一块转 ok。
 
 - `test.test_httpservers` — **OK**，ran=93（切片 108 后）；原 1 块：`AttributeError: module 'os' has no attribute 'geteuid'`
-- `test.test_socket` — FAILED，ran=749，F/E/S=7/12/505，块=19；主签名：`ConnectionError: Unexpected peer connection`
+- `test.test_socket` — FAILED，ran=749，F/E/S=7/4/505，块=11（切片 119 后）；切片 119 让
+  `getsockname()` 在连接挂起时先不等待地 `finishConnect()`（内核在 `connect()` 时已定本地地址，
+  `java.nio` 要到 `finishConnect()` 才绑），纯 Python `_fallback_socketpair` 的 5 个
+  `ConnectionError: Unexpected peer connection` 清零；`socket(fileno=<0)` 按 `sock_initobj`
+  报 `ValueError: negative file descriptor`，2 个 fileno 用例清零。余 11 块是 `sendto` 三参
+  形状、IDN 解析、未知 family 的惰性 socket、`setblocking` 的坏 fd、AF_UNIX 空地址与类型
+  不可变等逐条缺口
 - `test.test_socketserver` — FAILED，ran=27，F/E/S=0/2/7，块=2；主签名：`OSError: [Errno 47] Protocol family not supported`
 - `test.test_ssl` — FAILED，ran=207，F/E/S=35/11/32，块=46；主签名：`AssertionError: <Options.OP_NO_SSLv2: 0> != <Options.OP_LEGACY_SERVER_CONNECT: 4>`（切片 72 前为 58 块；M6-r 尾部复核 41→46，多出的是会话恢复/SNI 子进程面；余项是逐消息 hook、证书库/AIA、版本与 options 常量）
 
@@ -648,7 +654,9 @@ expat 实体与错误处理。
 - `test_site` 的 `PYTHONNOUSERSITE`、`._pth` 文件语义与启动惰性导入已在切片 113 清零（43 例 OK）。
 - `test_io` 的 `TextIOWrapper` 增量解码器/快照回放已在切片 114 收口（`tell`/`seek` 用参考的
   打包 cookie 与重放算法）；余下 39 块是析构/GC、`getsizeof` 与关机输出硬墙。
-- `test_socketserver` 之外的 `test_socket` 少量 fd/pid 行为（需逐条再核）。
+- `test_socket` 的非阻塞 connect 后 `getsockname()`（切片 119：挂起时先 `finishConnect()`）与负
+  `fileno` 的 `ValueError` 已收口；余 11 块里 `sendto` 三参形状、IDN、未知 family 的惰性 socket、
+  `setblocking` 坏 fd、AF_UNIX 空地址与类型不可变仍是逐条缺口。
 - `test_posix` 的 `test_osexlock`/`test_osshlock` 已在切片 115 收口（`O_EXLOCK`/`O_SHLOCK`
   走进程内共享/独占锁表，随 fd 关闭释放）；余 17 块全是 `TestPosixWeaklinking`：`posix._have_functions`
   有意为空（`dir_fd`/`follow_symlinks=False` 未实现，若填入 `HAVE_*AT` 会把虚假能力暴露给
