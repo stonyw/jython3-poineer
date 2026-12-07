@@ -31,8 +31,8 @@
 | 19 | 容器/迭代/序列协议 | 8 | 27 | 27 | 0 | FAILED×8 |
 | 20 | 信号自投递与中断 | 3 | 25 | 19 | 5 | FAILED×3 |
 | 21 | pty/终端/调试与 REPL | 5 | 24 | 13 | 11 | FAILED×3, crash×2 |
-| 22 | 文件系统语义 | 4 | 15 | 3 | 12 | FAILED×4 |
-| 23 | 编译器作用域/闭包 | 6 | 17 | 8 | 9 | FAILED×6 |
+| 22 | 文件系统语义 | 3 | 14 | 3 | 11 | FAILED×3 |
+| 23 | 编译器作用域/闭包 | 3 | 13 | 5 | 8 | FAILED×3 |
 | 24 | Java 宿主对象协议面 | 5 | 14 | 4 | 10 | FAILED×5 |
 | 25 | XML 解析（pyexpat/minidom） | 1 | 15 | 13 | 2 | FAILED×1 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
@@ -537,11 +537,11 @@ pty 设备数量限制、`fcntl` 缺失，以及 `pdb`/`pydoc` 的 JVM 崩溃。
 - `test.test_pyrepl` — FAILED，ran=62，F/E/S=0/6/15，块=6；主签名：`ModuleNotFoundError: No module named 'fcntl'`
 - `test.test_repl` — FAILED，ran=18，F/E/S=13/1/1，块=14；主签名：`AssertionError: 1 != 0`
 
-### 文件系统语义（4 套 / 15 块）
+### 文件系统语义（3 套 / 14 块）
 
 `dir_fd` 相关参数、tarfile 的关闭文件行为、shutil 的 `posix._fcopyfile`/`_COPYFILE_DATA`，以及 zstd 错误语义。切片 51 让 `unlink`/`remove`/`rmdir`/`readlink` 与 `rename` 接受参考签名里的 `dir_fd` 关键字：`None` 表示调用方没有目录句柄、按普通路径解析，真值则按平台能力报 `NotImplementedError`；`test_tempfile` 59 块降到 10 块。切片 121 让名字已 unlink 的打开描述符上的 `fstat` 按句柄作答，`test_tempfile` 再降到 5 块。
 
-- `test.test_file` — FAILED，ran=36，F/E/S=0/1/2，块=1；主签名：`AttributeError: '_io.FileIO' object has no attribute '_blksize'`
+- `test.test_file` — **OK**（切片 123 复跑，ran=36，skip=2）
 - `test.test_ntpath` — FAILED，ran=108，F/E/S=0/1/26，块=1；主签名：`FileNotFoundError: [Errno 2] No such file or directory: '/var/folders/ky/t_n222js0j30wpjbgkq6j0t00000gn/T/t...`
 - `test.test_shutil` — FAILED，ran=225，F/E/S=0/8/81，块=8；主签名：`AttributeError: module 'posix' has no attribute '_COPYFILE_DATA'`
 - `test.test_tempfile` — FAILED，ran=121，F/E/S=3/2/8，块=5（切片 121 后）；主签名：
@@ -549,15 +549,15 @@ pty 设备数量限制、`fcntl` 缺失，以及 `pdb`/`pydoc` 的 JVM 崩溃。
   余项是 `TestMktemp.test_basic` 的析构、`TemporaryDirectory.test_del_on_collection(_ignore_errors)`
   的 GC、`test_method_lookup` 的引用计数与 `test_cleanup_safe` 的 `dir_fd`
 
-### 编译器作用域/闭包（5 套 / 16 块）
+### 编译器作用域/闭包（3 套 / 13 块）
 
 `__class__` cell、推导式作用域、`super()` 与闭包的组合差异。
 
 - `test.test_class` — **OK**（切片 120 后，ran=42，skip=3）
 - `test.test_dictcomps` — FAILED，ran=10，F/E/S=2/0/0，块=2；主签名：`AssertionError: None != 144`
-- `test.test_dynamic` — FAILED，ran=11，F/E/S=1/1/0，块=2；主签名：`NameError: name 'next' is not defined. Did you mean: 'anext'?`
+- `test.test_dynamic` — **OK**（切片 123 后，ran=11）：函数帧的 `f_builtins` 在建立时定下
 - `test.test_listcomps` — FAILED，ran=66，F/E/S=2/6/0，块=8；主签名：`KeyError: 'a'`
-- `test.test_scope` — FAILED，ran=41，F/E/S=1/0/0，块=1；主签名：`AssertionError: 100 != 0`
+- `test.test_scope` — **OK**（切片 123 复跑，ran=41）
 - `test.test_super` — FAILED，ran=40，F/E/S=1/2/0，块=3；主签名：`NameError: cannot access free variable '__class__' where it is not associated with a value in enclosing scope`
 
 ### Java 宿主对象协议面（5 套 / 14 块）
@@ -688,3 +688,6 @@ expat 实体与错误处理。
 - `test_module` 的模块类型自带 `__doc__`（`type(sys).__dict__['__doc__']` 是 clinic 文本去掉
   参数表后的字符串）与其子类 `__slots__` 的描述符写入已在切片 122 收口；余 3 块里
   `NamespaceLoader` 的调用仍是普通缺口，`__del__` GC 与关机输出是硬墙。
+- `test_dynamic` 的函数帧 `f_builtins` 已在切片 123 收口：帧建立时从函数的 `func_builtins`
+  取（`exec`/`eval`/模块帧读一次 `globals["__builtins__"]`），运行期间不再现查 globals；
+  11 例全 OK。同期复跑确认 `test_file`、`test_scope` 也已 OK。

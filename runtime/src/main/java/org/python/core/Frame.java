@@ -23,6 +23,15 @@ public final class Frame {
      */
     private final PyObject globals;
     /**
+     * {@code f_builtins}: the mapping a global miss is answered from, fixed when the frame is built.
+     *
+     * <p>A function call hands its own captured builtins over; a module or an {@code exec} frame reads
+     * {@code globals["__builtins__"]} once, here, rather than on every miss. The reference fills this
+     * field at push time, which is why a later swap of the globals entry is invisible to a frame that is
+     * already running.
+     */
+    private final PyObject builtins;
+    /**
      * {@code f_locals}: the mapping a module or class body writes its names into, null in optimized
      * code. {@code exec}/{@code eval} may be given any mapping here, which is why this is not a
      * dictionary.
@@ -145,6 +154,12 @@ public final class Frame {
         this(code, globals, (code.flags() & PyCode.CO_OPTIMIZED) == 0 ? globals : null, slots);
     }
 
+    /** A function call's frame: the same shape as above, with the function's captured builtins. */
+    Frame(PyCode code, PyObject globals, PyObject[] slots, PyObject builtins) {
+        this(code, globals, (code.flags() & PyCode.CO_OPTIMIZED) == 0 ? globals : null, null, slots,
+                builtins);
+    }
+
     /**
      * A frame whose names go into a dictionary the caller chose.
      *
@@ -166,11 +181,25 @@ public final class Frame {
      * lets {@code LOAD_NAME} and {@code f_locals} read the same names back without a mapping call.
      */
     Frame(PyCode code, PyObject globals, PyObject locals, PyObject namespace, PyObject[] slots) {
+        this(code, globals, locals, namespace, slots, builtinsFrom(globals));
+    }
+
+    /**
+     * A frame whose builtins were already decided, which is every call of a function.
+     *
+     * <p>CPython copies {@code func_builtins} into {@code frame.f_builtins} when the call pushes the
+     * frame; it does not read {@code globals["__builtins__"]} again. Capturing it in the function is what
+     * keeps {@code next} resolvable when a caller swaps the module's {@code __builtins__} between two
+     * calls of a function that was defined before the swap.
+     */
+    Frame(PyCode code, PyObject globals, PyObject locals, PyObject namespace, PyObject[] slots,
+            PyObject builtins) {
         this.code = code;
         this.globals = globals;
         this.locals = locals;
         this.namespace = namespace;
         this.slots = slots;
+        this.builtins = builtins;
         // co_stacksize bounds the frame's own needs; the extra room is for the values a call opcode
         // has not yet moved into the callee.
         this.stack = new PyObject[Math.max(8, code.stackSize() + 8)];
@@ -194,11 +223,20 @@ public final class Frame {
      * its own; that is what makes a read-only or checked builtins table observable.
      */
     PyObject builtins() {
+        return builtins;
+    }
+
+    /** What {@code _PyEval_BuiltinsFromGlobals} answers for a globals mapping, read once per frame. */
+    private static PyObject builtinsFrom(PyObject globals) {
         PyObject value = Slots.mappingGet(globals, PyStr.interned("__builtins__"));
         if (value instanceof PyModule module) {
             return module.dictionary();
         }
-        return value != null ? value : PyRuntime.builtins();
+        if (value != null) {
+            return value;
+        }
+        Frame creator = Interpreter.currentFrame();
+        return creator != null ? creator.builtins() : PyRuntime.builtins();
     }
 
     /** The mapping {@code LOAD_NAME} and {@code STORE_NAME} address, or null when there is none. */

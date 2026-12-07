@@ -9644,3 +9644,14 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     的 `__del__` GC、`test_module_finalization_at_shutdown` 的关机输出，以及
     `NamespaceLoader` 未实现的调用面。相关套件 `test_types`（128 例）、`test_class`（42 例）
     仍 OK，`test_descr` 1F/3E 不变；全量 gate 绿（8m27s）。
+
+- M6-r 切片 123 完成（2026-12-07）：帧的 `f_builtins` 在建立时定下
+  - 函数调用以前每帧按 `globals["__builtins__"]` 现查内置名字，`test_dynamic` 的
+    `swap_item(globals(), "__builtins__", {"len": ...})` 因此在函数定义之后、下一帧建立时
+    生效：`next(g)` 报 `NameError: name 'next' is not defined`，`foo()` 得到 7 而不是 3。
+    参考在调用时把 `func_builtins` 抄进 `frame.f_builtins`，帧运行期间不再看 globals。
+    `Frame` 新增 `builtins` 字段与带 builtins 的构造器：`PyFunction.call` 传自己的
+    `builtins`（建函数时已按 `_PyEval_BuiltinsFromGlobals` 捕获），`runClassBody` 同样传入；
+    `exec`/`eval`/模块帧在建立时读一次 globals（缺键则沿用当前帧），之后只读字段。
+  - 度量：`test_dynamic` 1F/1E（2 块）→ **OK（11 例）**；`test_builtin` 仍 1F（关机
+    `__del__` 输出），`test_funcattrs` 38 例、`test_scope` 41 例仍 OK；全量 gate 绿（8m28s）。

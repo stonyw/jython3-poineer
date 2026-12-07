@@ -101,6 +101,10 @@
 > 切片 122 后 `test_module` 5→**3 块**（3F/2E→2F/1E；模块类型补上自带的 `__doc__`，
 > 其子类的 `__slots__` 写入改走描述符；余项为 `__del__` GC、关机输出与 `NamespaceLoader`），
 > 表内为复跑值；`test_types`、`test_class` 仍 OK，`test_descr`（1F/3E）不变。
+> 切片 123 后 `test_dynamic` 2→**OK**（1F/1E；函数帧的 `f_builtins` 在建立时定下，
+> 不再现查 `globals["__builtins__"]`），同时复核 `test_file` 0F/1E→**OK**、
+> `test_scope` 1F→**OK**（两者均为此前切片收口，本次复跑确认），表内为复跑值；
+> `test_builtin`（1F）、`test_funcattrs`（OK）不变。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 238 / FAILED 128 / timeout 1 / crash 3 / no-summary 0。**
@@ -207,7 +211,7 @@
 | 92 | `test.test_doctest` | OK | 73 | 0 | 0 | 0 | 23.2 |
 | 93 | `test.test_docxmlrpc` | OK | 9 | 0 | 0 | 0 | 6.9 |
 | 94 | `test.test_dtrace` | OK | 0 | 0 | 0 | 5 | 1.9 |
-| 95 | `test.test_dynamic` | FAILED | 11 | 1 | 1 | 0 | 1.8 |
+| 95 | `test.test_dynamic` | OK | 11 | 0 | 0 | 0 | 1.8 |
 | 96 | `test.test_dynamicclassattribute` | OK | 12 | 0 | 0 | 1 | 1.6 |
 | 97 | `test.test_eintr` | OK | 1 | 0 | 0 | 1 | 2.0 |
 | 98 | `test.test_email` | FAILED | 1809 | 1 | 0 | 1 | 14.5 |
@@ -223,7 +227,7 @@
 | 108 | `test.test_exception_variations` | OK | 30 | 0 | 0 | 0 | 1.8 |
 | 109 | `test.test_exceptions` | FAILED | 113 | 2 | 0 | 13 | 31.3 |
 | 110 | `test.test_extcall` | OK | 1 | 0 | 0 | 0 | 2.3 |
-| 111 | `test.test_file` | FAILED | 36 | 0 | 1 | 2 | 2.4 |
+| 111 | `test.test_file` | OK | 36 | 0 | 0 | 2 | 2.4 |
 | 112 | `test.test_file_eintr` | FAILED | 18 | 0 | 18 | 0 | 19.7 |
 | 113 | `test.test_filecmp` | OK | 16 | 0 | 0 | 0 | 2.1 |
 | 114 | `test.test_fileinput` | OK | 57 | 0 | 0 | 0 | 2.2 |
@@ -366,7 +370,7 @@
 | 251 | `test.test_runpy` | FAILED | 40 | 0 | 11 | 0 | 10.9 |
 | 252 | `test.test_sax` | FAILED | 191 | 3 | 0 | 1 | 3.7 |
 | 253 | `test.test_sched` | OK | 11 | 0 | 0 | 0 | 2.6 |
-| 254 | `test.test_scope` | FAILED | 41 | 1 | 0 | 0 | 2.2 |
+| 254 | `test.test_scope` | OK | 41 | 0 | 0 | 0 | 2.2 |
 | 255 | `test.test_script_helper` | OK | 10 | 0 | 0 | 0 | 7.8 |
 | 256 | `test.test_secrets` | OK | 11 | 0 | 0 | 0 | 2.1 |
 | 257 | `test.test_select` | FAILED | 6 | 0 | 1 | 1 | 3.3 |

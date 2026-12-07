@@ -379,7 +379,7 @@ public final class PyFunction extends PyObject implements Descriptors.Protocol {
     @Override
     public PyObject call(PyObject[] args, PyTuple kwNames) {
         int positional = kwNames == null ? args.length : args.length - kwNames.size();
-        Frame frame = new Frame(code, globals, bind(args, positional, kwNames));
+        Frame frame = new Frame(code, globals, bind(args, positional, kwNames), builtins);
         frame.function = this;
         return Interpreter.run(frame);
     }
@@ -417,7 +417,8 @@ public final class PyFunction extends PyObject implements Descriptors.Protocol {
                         globals,
                         namespace,
                         mapping == null || mapping == namespace ? null : mapping,
-                        new PyObject[code.localCount()]);
+                        new PyObject[code.localCount()],
+                        builtins);
         frame.function = this;
         return Interpreter.run(frame);
     }
