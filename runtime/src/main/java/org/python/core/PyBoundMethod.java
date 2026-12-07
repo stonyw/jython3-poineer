@@ -69,7 +69,10 @@ public final class PyBoundMethod extends PyObject {
     PyBoundMethod(PyObject target, PyObject wrapped, Body body) {
         super(PyType.METHOD);
         this.target = target;
-        this.name = wrappedName(wrapped);
+        // The wrapped callable is not asked for a name here: CPython's `method_new` only checks that it
+        // is callable, and `method_repr`/`method_getattro` ask it lazily. A mock raises AttributeError
+        // for `__qualname__`, which must not turn into a construction failure.
+        this.name = null;
         this.body = body;
         this.doc = null;
         this.function = null;
@@ -95,7 +98,7 @@ public final class PyBoundMethod extends PyObject {
     /** {@code method_repr}'s name: {@code __qualname__}, then {@code __name__}, then {@code "?"}. */
     private static String wrappedName(PyObject callable) {
         for (String attribute : new String[] {"__qualname__", "__name__"}) {
-            PyObject name = callable.getAttr(attribute);
+            PyObject name = Slots.findAttr(callable, attribute);
             if (name instanceof PyStr text) {
                 return text.getValue();
             }
@@ -172,15 +175,17 @@ public final class PyBoundMethod extends PyObject {
             // may have changed after the code object was built; the field above is only the code name.
             case "__name__" -> function != null
                     ? function.getAttr("__name__")
-                    : PyStr.of(wrapped != null ? wrappedName(wrapped) : name);
+                    : wrapped != null ? wrapped.getAttr("__name__") : PyStr.of(name);
             case "__qualname__" -> function != null
                     ? function.getAttr("__qualname__")
-                    : PyStr.of(wrapped != null
-                            ? wrappedName(wrapped)
-                            : target.getType().name() + "." + name);
+                    : wrapped != null
+                            ? wrapped.getAttr("__qualname__")
+                            : PyStr.of(target.getType().name() + "." + name);
             case "__doc__" -> function != null
                     ? function.getAttr("__doc__")
-                    : PyNativeFunction.docOf(name, doc);
+                    : wrapped != null
+                            ? wrapped.getAttr("__doc__")
+                            : PyNativeFunction.docOf(name, doc);
             // `method_get`: a bound method of a Python function is a descriptor, but since gh-113157
             // `a.meth.__get__(b, B)` does not rebind — it answers a fresh method still bound to `a`, so
             // the call is only the argument check and the one refusal, `__get__(None)`. A built-in method

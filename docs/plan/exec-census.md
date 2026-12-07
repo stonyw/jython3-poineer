@@ -105,6 +105,9 @@
 > 不再现查 `globals["__builtins__"]`），同时复核 `test_file` 0F/1E→**OK**、
 > `test_scope` 1F→**OK**（两者均为此前切片收口，本次复跑确认），表内为复跑值；
 > `test_builtin`（1F）、`test_funcattrs`（OK）不变。
+> 切片 124 后 `test_getpass` 5→**OK**（0F/5E；`types.MethodType` 不在构造时读
+> `__qualname__`/`__name__`，改为读时转调被包裹的 callable），表内为复跑值；
+> `test_types`、`test_funcattrs` 仍 OK，`test_call`（2F/1E）、`test_descr`（1F/3E）不变。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 238 / FAILED 128 / timeout 1 / crash 3 / no-summary 0。**
@@ -254,7 +257,7 @@
 | 135 | `test.test_genericpath` | OK | 25 | 0 | 0 | 2 | 1.7 |
 | 136 | `test.test_genexps` | FAILED | 1 | 1 | 0 | 0 | 2.3 |
 | 137 | `test.test_getopt` | OK | 10 | 0 | 0 | 1 | 2.3 |
-| 138 | `test.test_getpass` | FAILED | 24 | 0 | 5 | 0 | 2.4 |
+| 138 | `test.test_getpass` | OK | 24 | 0 | 0 | 0 | 2.4 |
 | 139 | `test.test_gettext` | OK | 74 | 0 | 0 | 0 | 4.2 |
 | 140 | `test.test_glob` | OK | 24 | 0 | 0 | 2 | 4.6 |
 | 141 | `test.test_global` | OK | 20 | 0 | 0 | 0 | 1.7 |

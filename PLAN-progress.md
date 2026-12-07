@@ -9655,3 +9655,16 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `exec`/`eval`/模块帧在建立时读一次 globals（缺键则沿用当前帧），之后只读字段。
   - 度量：`test_dynamic` 1F/1E（2 块）→ **OK（11 例）**；`test_builtin` 仍 1F（关机
     `__del__` 输出），`test_funcattrs` 38 例、`test_scope` 41 例仍 OK；全量 gate 绿（8m28s）。
+
+- M6-r 切片 124 完成（2026-12-07）：`types.MethodType` 不在构造时读被包裹者的名字
+  - `MethodType(cm_exit, mock)` 以前在 `PyBoundMethod` 构造器里调 `wrappedName` 读
+    `__qualname__`/`__name__`；`unittest.mock.Mock.__getattr__` 对 dunder 直接
+    `raise AttributeError(name)`，于是 `contextlib._create_exit_wrapper` 的这一步构造失败，
+    `test_getpass` 的 5 个 error 全落在这里。参考的 `method_new` 只检查 callable，
+    `method_repr` 与 `method_getattro` 才按需去问被包裹者。
+  - 现在构造器不再取名；`__name__`/`__qualname__`/`__doc__` 读时转调 wrapped
+    （`__doc__` 按 `method_get_doc` 读 `im_func.__doc__`），`wrappedName` 改用
+    `Slots.findAttr`（`PyObject_GetOptionalAttr` 吞掉 AttributeError），因此 mock 的拒绝
+    不会在构造或 repr 时炸成非预期异常，repr 用参考的 `"?"`。
+  - 度量：`test_getpass` 5E（5 块）→ **OK（24 例）**；`test_types`（128 例）、
+    `test_funcattrs`（38 例）仍 OK，`test_call` 2F/1E、`test_descr` 1F/3E 不变；全量 gate 绿（8m27s）。

@@ -33,7 +33,7 @@
 | 21 | pty/终端/调试与 REPL | 5 | 24 | 13 | 11 | FAILED×3, crash×2 |
 | 22 | 文件系统语义 | 3 | 14 | 3 | 11 | FAILED×3 |
 | 23 | 编译器作用域/闭包 | 3 | 13 | 5 | 8 | FAILED×3 |
-| 24 | Java 宿主对象协议面 | 5 | 14 | 4 | 10 | FAILED×5 |
+| 24 | Java 宿主对象协议面 | 4 | 9 | 4 | 5 | FAILED×4 |
 | 25 | XML 解析（pyexpat/minidom） | 1 | 15 | 13 | 2 | FAILED×1 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 1 | 1 | 0 | FAILED×1 |
@@ -560,12 +560,12 @@ pty 设备数量限制、`fcntl` 缺失，以及 `pdb`/`pydoc` 的 JVM 崩溃。
 - `test.test_scope` — **OK**（切片 123 复跑，ran=41）
 - `test.test_super` — FAILED，ran=40，F/E/S=1/2/0，块=3；主签名：`NameError: cannot access free variable '__class__' where it is not associated with a value in enclosing scope`
 
-### Java 宿主对象协议面（5 套 / 14 块）
+### Java 宿主对象协议面（4 套 / 9 块）
 
 宿主对象的方法绑定、`__qualname__`、内建类型的子类化限制。
 
 - `test.test_context` — FAILED，ran=58，F/E/S=1/0/24，块=1；主签名：`+ finalizer`
-- `test.test_getpass` — FAILED，ran=24，F/E/S=0/5/0，块=5；主签名：`AttributeError: __qualname__`
+- `test.test_getpass` — **OK**（切片 124 后，ran=24）：`types.MethodType` 不在构造时读名字
 - `test.test_module` — FAILED，ran=39，F/E/S=2/1/0，块=3（切片 122 后）；主签名：
   `NotImplementedError: calling 'NamespaceLoader' is not implemented`；余项是
   `test_clear_dict_in_ref_cycle` 的 `__del__` GC 与 `test_module_finalization_at_shutdown`
@@ -691,3 +691,6 @@ expat 实体与错误处理。
 - `test_dynamic` 的函数帧 `f_builtins` 已在切片 123 收口：帧建立时从函数的 `func_builtins`
   取（`exec`/`eval`/模块帧读一次 `globals["__builtins__"]`），运行期间不再现查 globals；
   11 例全 OK。同期复跑确认 `test_file`、`test_scope` 也已 OK。
+- `test_getpass` 的 `types.MethodType` 构造已在切片 124 收口：构造时不读被包裹 callable 的
+  `__qualname__`/`__name__`，`repr`/属性读时才去问，`wrappedName` 用 `Slots.findAttr` 吞掉
+  AttributeError；mock 的 dunder 拒绝不再打断 `contextlib._create_exit_wrapper`，24 例 OK。
