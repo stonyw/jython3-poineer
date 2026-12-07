@@ -80,6 +80,10 @@
 > 与 `raw_unicode_escape` 的 `final` 缺省与 `str` 入参、无效转义告警、`escape_decode` 行连接
 > 均已收口；余 10F 为 UTF-16 代理对同一性硬墙，5E 为增量解码续读，1E 为 `readbuffer_encode`
 > 的 `array.array` 缓冲），表内为复跑值；`test_pickletools`/`test_ucn`/`test_source_encoding` 仍 OK。
+> 切片 117 后 `test_codecs` 16→**10 块**（10F/6E→10F/0E；增量 UTF-16 携留高位代理、
+> 非 final 的 `ED A0..BF` 截断代理三元组携留、`readbuffer_encode` 的缓冲协议均已收口；
+> 余 10F 全为 §3.28 代理对同一性硬墙），表内为复跑值；`test_io`（28F/11E）、
+> `test_buffer`（5F/3E）、`test_memoryio`（2F/5E）、`test_struct`（3F/2E）与 `test_fileio`（OK）不变。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 238 / FAILED 128 / timeout 1 / crash 3 / no-summary 0。**
@@ -148,7 +152,7 @@
 | 54 | `test.test_codecmaps_jp` | OK | 15 | 0 | 0 | 0 | 4.5 |
 | 55 | `test.test_codecmaps_kr` | OK | 9 | 0 | 0 | 0 | 4.1 |
 | 56 | `test.test_codecmaps_tw` | OK | 6 | 0 | 0 | 0 | 3.7 |
-| 57 | `test.test_codecs` | FAILED | 288 | 10 | 6 | 14 | 7.7 |
+| 57 | `test.test_codecs` | FAILED | 288 | 10 | 0 | 14 | 7.7 |
 | 58 | `test.test_codeop` | OK | 13 | 0 | 0 | 0 | 2.4 |
 | 59 | `test.test_collections` | FAILED | 116 | 1 | 0 | 0 | 22.3 |
 | 60 | `test.test_colorsys` | OK | 8 | 0 | 0 | 0 | 1.9 |

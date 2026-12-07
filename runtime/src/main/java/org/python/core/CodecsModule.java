@@ -170,9 +170,10 @@ final class CodecsModule {
 
         module.set("readbuffer_encode", PyNativeFunction.positional("readbuffer_encode", args -> {
             Arguments.between("readbuffer_encode", args, null, 1, 2);
+            // The reference asks for a buffer, so an array or memoryview is read the way a bytes is.
             byte[] data = args[0] instanceof PyStr text
                     ? text.getValue().getBytes(java.nio.charset.StandardCharsets.UTF_8)
-                    : octets(args[0]);
+                    : PyMemoryView.bufferOctets(args[0]);
             return PyTuple.of(PyBytes.wrap(data), PyInt.of(data.length));
         }));
         module.set("escape_decode", PyNativeFunction.positional("escape_decode", args -> {

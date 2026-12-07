@@ -9558,3 +9558,18 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     UTF-8-surrogatepass 序列的续读，1E 是 `readbuffer_encode` 未接受 `array.array` 缓冲。
     `test_pickletools`（190 例）、`test_ucn`（18 例）、`test_source_encoding`（94 例）复跑
     仍 OK；全量 `:runtime:test :front-native314:test :embedding:test` 绿（8m26s）。
+
+- M6-r 切片 117 完成（2026-12-07）：增量解码器的携留语义与 `readbuffer_encode` 缓冲面
+  - `Incremental.complete` 的 UTF-16 家族改为按 `PyUnicode_DecodeUTF16Stateful` 的
+    `consumed` 口径：整单元之后若尾随高位代理，就把它退回（`utf16Whole`，带 BOM 时偏移 2
+    并按 BOM 定端序）。`codecs.utf_16_decode`/`utf_16_le_decode`/`utf_16_be_decode` 在
+    `final=False` 下因此与参考同解，`UTF16Test`/`UTF16LETest`/`UTF16BETest` 的
+    `test_partial` 三个错误清零。
+  - `Incremental.utf8Complete` 补上参考在 `Objects/unicodeobject.c:5347` 的特例：非 final
+    时 `ED A0..BF` 只到两字节按“截断的代理三元组”携留，不再当无效续字节拒绝；
+    `UTF8Test`/`UTF8SigTest` 的 `test_incremental_surrogatepass` 两个错误清零。
+  - `_codecs.readbuffer_encode` 改问 `PyMemoryView.bufferOctets`，`array.array` 一类缓冲
+    不再被当作非 bytes 拒绝（`ReadBufferTest.test_array`）。
+  - 度量：`test_codecs` 10F/6E（16 块）→ **10F/0E（10 块）**，余项全是 §3.28 的代理对
+    同一性硬墙；相关套件 `test_io` 28F/11E、`test_buffer` 5F/3E、`test_memoryio` 2F/5E、
+    `test_struct` 3F/2E、`test_fileio` OK，均与台账一致；全量 gate 绿（8m26s）。

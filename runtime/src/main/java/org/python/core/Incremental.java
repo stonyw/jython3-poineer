@@ -465,13 +465,17 @@ final class Incremental {
                 }
                 return prefixOf(data, UTF8_BOM) ? 0 : utf8Complete(data);
             case "utf_16":
-                if (startsWith(data, UTF16_LE_BOM) || startsWith(data, UTF16_BE_BOM)) {
-                    return 2 + whole(data.length - 2, 2);
+                if (startsWith(data, UTF16_LE_BOM)) {
+                    return utf16Whole(data, 2, false);
                 }
-                return whole(data.length, 2);
+                if (startsWith(data, UTF16_BE_BOM)) {
+                    return utf16Whole(data, 2, true);
+                }
+                return utf16Whole(data, 0, false);
             case "utf_16_le":
+                return utf16Whole(data, 0, false);
             case "utf_16_be":
-                return whole(data.length, 2);
+                return utf16Whole(data, 0, true);
             case "utf_32":
                 if (startsWith(data, UTF32_LE_BOM) || startsWith(data, UTF32_BE_BOM)) {
                     return 4 + whole(data.length - 4, 4);
@@ -494,6 +498,24 @@ final class Incremental {
     /** The largest multiple of {@code width} at most {@code length}. */
     private static int whole(int length, int width) {
         return length - length % width;
+    }
+
+    /**
+     * The longest prefix of a UTF-16 run that ends on a whole unit, with a trailing high surrogate held
+     * back: {@code PyUnicode_DecodeUTF16Stateful} answers its {@code consumed} with that unit's start, so
+     * a pair split over two calls is read once the low half arrives.
+     */
+    private static int utf16Whole(byte[] data, int offset, boolean big) {
+        int complete = offset + whole(data.length - offset, 2);
+        if (complete - offset >= 2) {
+            int unit = big
+                    ? ((data[complete - 2] & 0xff) << 8) | (data[complete - 1] & 0xff)
+                    : (data[complete - 2] & 0xff) | ((data[complete - 1] & 0xff) << 8);
+            if (unit >= 0xD800 && unit <= 0xDBFF) {
+                complete -= 2;
+            }
+        }
+        return complete;
     }
 
     /**
@@ -526,6 +548,14 @@ final class Incremental {
             if (at + need < data.length) {
                 at += need + 1;
                 continue;
+            }
+            if (lead == 0xED
+                    && at + 2 == data.length
+                    && (data[at + 1] & 0xff) >= 0xA0
+                    && (data[at + 1] & 0xff) <= 0xBF) {
+                // A truncated surrogate triplet: the reference treats ED A0..BF as incomplete rather than
+                // as an invalid continuation when it is not final (Objects/unicodeobject.c:5347).
+                return at;
             }
             if (plausible(data, at, need, lead)) {
                 return at;

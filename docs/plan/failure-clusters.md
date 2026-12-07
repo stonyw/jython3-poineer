@@ -414,7 +414,7 @@ frame locals 代理与行号/列号元数据仍有差异。切片 105 让 `local
 - `test.test_sys_settrace` — FAILED，ran=448，F/E/S=6/0/10，块=6；主签名：`- (-1, 'return')`
 - `test.test_with` — FAILED，ran=54，F/E/S=1/0/0，块=1；主签名：`AssertionError: 834 != 833`
 
-### codec 注册表与编码表（3 套 / 30 块）
+### codec 注册表与编码表（3 套 / 24 块）
 
 编解码器的错误处理与状态、utf-16 截断、SAX 的编码名处理。切片 116 把 `test_codecs` 的 UTF-7
 代理对/移位状态机按参考 `PyUnicode_DecodeUTF7Stateful` 重写，并让 `unicode_escape`/`raw_unicode_escape`
@@ -422,11 +422,10 @@ frame locals 代理与行号/列号元数据仍有差异。切片 105 让 `local
 `escape_decode` 的行连接：32 块降到 **16 块**。
 
 - `test.test_codeccallbacks` — FAILED，ran=44，F/E/S=5/6/0，块=11；主签名：`+ ('\\ud800\\udfff', 2)`
-- `test.test_codecs` — FAILED，ran=288，F/E/S=10/6/14，块=16（切片 116 后）；主签名：
-  `"[\uD800\uDC80]".encode(...) != ...`。余 10F 是 JVM 字符串把代理对合成一个码点的同一性
-  硬墙（§3.28），5E 是增量解码器对不完整 UTF-16/UTF-8-surrogatepass 序列的续读（utf-16
-  的 `test_partial`×3、`test_incremental_surrogatepass`×2），1E 是 `readbuffer_encode`
-  未接受 `array.array` 缓冲
+- `test.test_codecs` — FAILED，ran=288，F/E/S=10/0/14，块=10（切片 117 后）；主签名：
+  `"[\uD800\uDC80]".encode(...) != ...`。10F 全是 JVM 字符串把代理对合成一个码点的同一性
+  硬墙（§3.28）；切片 117 把增量 UTF-16 的高位代理携留、非 final 的 `ED A0..BF` 截断三元组
+  携留与 `readbuffer_encode` 的缓冲协议收口，错误面清零
 - `test.test_sax` — FAILED，ran=191，F/E/S=3/0/1，块=3；主签名：`+ [('GIF', '-//CompuServe//NOTATION Graphics Interchange Format 89a//EN', None)]`
 
 ### 导入与字节码缓存（4 套 / 17 块）
@@ -654,4 +653,6 @@ expat 实体与错误处理。
   断言这些名字必须存在——属能力模型与构建元数据不一致的硬墙，不靠改 `_have_functions` 过关。
 - `test_codecs` 的 UTF-7 移位状态机（代理对合并/丢弃、`partial character` 与 `ill-formed` 的先后）
   与 `unicode_escape`/`raw_unicode_escape` 的 `final` 缺省、`str` 入参、无效转义告警已在切片 116
-  收口；`escape_decode` 的行连接一并补上。余下 16 块中 10F 是代理对同一性硬墙，5E 与 1E 见上。
+  收口；`escape_decode` 的行连接一并补上。切片 117 又收口了增量 UTF-16 的高位代理携留、
+  非 final 的 `ED A0..BF` 截断携留与 `readbuffer_encode` 的缓冲协议，余下 10F 全是代理对
+  同一性硬墙。
