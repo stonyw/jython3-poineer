@@ -111,6 +111,10 @@
 > 切片 125 后 `test_ntpath` 1→**OK**（0F/1E；unlinked 描述符的合成 stat 用句柄身份作
 > `st_ino`，`sameopenfile` 不再把两个临时文件认成同一个），表内为复跑值；
 > `test_tempfile`（3F/2E）、`test_os`（2F/1E）、`test_posix`（17F）不变。
+> 切片 126 后 `test_dictcomps`（2F）、`test_setcomps`（2F）、`test_with`（1F）→ **OK**：
+> 内联推导式的 `GET_ITER`/`FOR_ITER` 改记可迭代表达式的位置（`next()`/`__iter__` 的
+> traceback 因此指向 `BrokenIter(...)`），`__exit__` 调用改记 `item.context_expr`；
+> 相关 `test_listcomps`（2F/6E）、`test_genexps`（1F）、`test_asyncgen`（5F）不变。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 238 / FAILED 128 / timeout 1 / crash 3 / no-summary 0。**
@@ -210,7 +214,7 @@
 | 85 | `test.test_descr` | FAILED | 163 | 1 | 3 | 10 | 5.4 |
 | 86 | `test.test_descrtut` | OK | 8 | 0 | 0 | 0 | 2.5 |
 | 87 | `test.test_dict` | FAILED | 122 | 3 | 0 | 1 | 3.8 |
-| 88 | `test.test_dictcomps` | FAILED | 10 | 2 | 0 | 0 | 2.6 |
+| 88 | `test.test_dictcomps` | OK | 10 | 0 | 0 | 0 | 2.6 |
 | 89 | `test.test_dictviews` | OK | 16 | 0 | 0 | 1 | 2.4 |
 | 90 | `test.test_difflib` | OK | 59 | 0 | 0 | 0 | 4.5 |
 | 91 | `test.test_dis` | FAILED | 145 | 83 | 0 | 10 | 3.6 |
@@ -382,7 +386,7 @@
 | 257 | `test.test_select` | FAILED | 6 | 0 | 1 | 1 | 3.3 |
 | 258 | `test.test_selectors` | OK | 121 | 0 | 0 | 89 | 4.8 |
 | 259 | `test.test_set` | FAILED | 630 | 8 | 0 | 0 | 19.2 |
-| 260 | `test.test_setcomps` | FAILED | 2 | 2 | 0 | 0 | 2.7 |
+| 260 | `test.test_setcomps` | OK | 2 | 0 | 0 | 0 | 2.7 |
 | 261 | `test.test_shelve` | OK | 182 | 0 | 0 | 0 | 3.1 |
 | 262 | `test.test_shlex` | OK | 45 | 0 | 0 | 0 | 4.4 |
 | 263 | `test.test_shutil` | FAILED | 225 | 0 | 8 | 81 | 3.5 |
@@ -476,7 +480,7 @@
 | 351 | `test.test_weakref` | FAILED | 139 | 24 | 13 | 2 | 36.7 |
 | 352 | `test.test_weakset` | FAILED | 46 | 9 | 1 | 0 | 3.2 |
 | 353 | `test.test_webbrowser` | OK | 58 | 0 | 0 | 4 | 2.3 |
-| 354 | `test.test_with` | FAILED | 54 | 1 | 0 | 0 | 1.7 |
+| 354 | `test.test_with` | OK | 54 | 0 | 0 | 0 | 1.7 |
 | 355 | `test.test_wsgiref` | OK | 45 | 0 | 0 | 1 | 2.7 |
 | 356 | `test.test_xml_dom_minicompat` | OK | 11 | 0 | 0 | 0 | 0.1 |
 | 357 | `test.test_xml_dom_xmlbuilder` | OK | 4 | 0 | 0 | 0 | 2.1 |

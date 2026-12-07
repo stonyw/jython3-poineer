@@ -9679,3 +9679,20 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     字段从 0 改为它。路径仍在时依旧走 `statPath` 的真实 inode，不受影响。
   - 度量：`test_ntpath` 0F/1E（1 块）→ **OK（108 例，skip=26）**；`test_tempfile` 仍 3F/2E、
     `test_os` 2F/1E、`test_posix` 17F（weaklink 硬墙）不变；全量 gate 绿（8m29s）。
+
+- M6-r 切片 126 完成（2026-12-07）：推导式与 `with` 清理的源码位置按参考落点
+  - `test_dictcomps`/`test_setcomps`：内联推导式的 `GET_ITER` 以前取整个推导式的位置
+    （`{x:x for x in BrokenIter(...)}`，8..51），`FOR_ITER` 干脆没有位置
+    `(None, None, 0, 0)`；参考把两者都记在可迭代表达式上（`BrokenIter(...)`，22..50）。
+    `comprehension()`/`comprehensionLoop()`/`generatorExpression()`/`genexprLoop()` 现在
+    都在编译完 `iter` 后 `builder.at(iter)`，内层 `GET_ITER` 同样取内层 `iter`。
+    于是 `next()`/`__iter__` 抛出的 traceback 指向迭代表达式本身，`test_dictcomps`
+    2F（2 块）→ **OK（10 例）**，`test_setcomps` 2F（2 块）→ **OK（2 例）**。
+  - `test_with`：`__exit__` 的调用以前取整个 `with` 语句的位置，语句跨行时
+    `end_lineno` 落到了 body 的末行（834 而不是 833）；参考把正常路径的 `__exit__`
+    调用与异常路径的 `WITH_EXCEPT_START` 都记在 `item.context_expr` 上
+    （`self.ExitRaises()`，13..25）。`withItem` 的两处 `builder.at` 改为
+    `builder.at(item.context_expr)`（`emitWithExit` 收到该表达式），`test_with`
+    1F（1 块）→ **OK（54 例）**。
+  - 回归面：`test_listcomps` 仍 2F/6E（8 块，余项是作用域/`KeyError` 语义）、
+    `test_genexps` 1F、`test_asyncgen` 5F 均与基线一致；全量 gate 绿（8m28s）。

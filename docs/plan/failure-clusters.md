@@ -19,7 +19,7 @@
 | 7 | socket/TLS/网络 | 3 | 67 | 42 | 25 | FAILED×3 |
 | 8 | `sys`/`platform` 与构建元数据 | 7 | 58 | 48 | 10 | FAILED×7 |
 | 9 | 子进程与解释器 flag | 5 | 27 | 22 | 5 | FAILED×5 |
-| 10 | 行号/trace 事件/位置元数据 | 6 | 32 | 30 | 2 | FAILED×6 |
+| 10 | 行号/trace 事件/位置元数据 | 4 | 29 | 27 | 2 | FAILED×4 |
 | 11 | codec 注册表与编码表 | 3 | 46 | 32 | 14 | FAILED×3 |
 | 12 | 导入与字节码缓存 | 4 | 17 | 5 | 12 | FAILED×3, crash×1 |
 | 13 | POSIX/os 运行时 API 缺口 | 4 | 41 | 21 | 20 | FAILED×4 |
@@ -32,7 +32,7 @@
 | 20 | 信号自投递与中断 | 3 | 25 | 19 | 5 | FAILED×3 |
 | 21 | pty/终端/调试与 REPL | 5 | 24 | 13 | 11 | FAILED×3, crash×2 |
 | 22 | 文件系统语义 | 2 | 13 | 3 | 10 | FAILED×2 |
-| 23 | 编译器作用域/闭包 | 3 | 13 | 5 | 8 | FAILED×3 |
+| 23 | 编译器作用域/闭包 | 2 | 11 | 3 | 8 | FAILED×2 |
 | 24 | Java 宿主对象协议面 | 4 | 9 | 4 | 5 | FAILED×4 |
 | 25 | XML 解析（pyexpat/minidom） | 1 | 15 | 13 | 2 | FAILED×1 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
@@ -410,7 +410,7 @@ TLS 的警告/异常类型、socket 的 pid/fd 行为、`os.geteuid` 等平台�
 - `test.test_cprofile` — FAILED，ran=27，F/E/S=2/0/0，块=2；两处都是 `multiprocessing` 的 spawn/forkserver 子进程在 `resource_tracker` 处 `ModuleNotFoundError: _multiprocessing`（该模块未实现，硬墙）
 - `test.test_venv` — FAILED，ran=42，F/E/S=0/1/10，块=1；唯一 error 是 `test_zippath_from_non_installed_posix`：测试把 `sys.path` 里每个含 `os.py` 的目录逐棵树复制进假安装目录，而本环境同时有 `PYTHONPATH=refs/cpython/Lib` 与安装目录自带的 stdlib 两份，`shutil.copytree` 第二次创建 `encodings/` 时 `FileExistsError`；属测试环境重复 stdlib 的产物（与 CPython 源码树同目录测试时的假设不同），非运行时缺口
 
-### 行号/trace 事件/位置元数据（6 套 / 32 块）
+### 行号/trace 事件/位置元数据（4 套 / 29 块）
 
 frame locals 代理与行号/列号元数据仍有差异。切片 105 让 `locals()` 在函数帧里包含
 `f_locals` 代理的额外名字（3.14 的 `locals()` 就是 `dict(frame.f_locals)`），
@@ -418,10 +418,10 @@ frame locals 代理与行号/列号元数据仍有差异。切片 105 让 `local
 
 - `test.test_bdb` — FAILED，ran=36，F/E/S=17/1/0，块=18；主签名：`TypeError: %d format: a real number is required, not NoneType`（切片 85 后模块帧的 `f_lineno` 不再是 None，3E→1E）
 - `test.test_frame` — FAILED，ran=61，F/E/S=2/1/10，块=3；主签名：`AssertionError: None is not <test.test_frame.ClearTest.test_clear_refcycles.<locals>.C object at ...>`（切片 75 前为 18 块；切片 105 修好 `f_locals` 额外名字写回后 4→3 块；余下 `test_clear_refcycles`、`test_sneaky_frame_object_teardown` 与 `test_entry_frames_are_invisible_during_teardown` 都依赖 `__del__`/弱引用回调的即时终结，属引用计数硬墙）
-- `test.test_setcomps` — FAILED，ran=2，F/E/S=2/0/0，块=2；主签名：`AssertionError: None != 167`
+- `test.test_setcomps` — **OK**（切片 126 后，ran=2）：`GET_ITER` 记在迭代表达式上
 - `test.test_sys_setprofile` — FAILED，ran=29，F/E/S=2/0/0，块=2；主签名：`[(1, 'call', (267, 'g'), None),`
 - `test.test_sys_settrace` — FAILED，ran=448，F/E/S=6/0/10，块=6；主签名：`- (-1, 'return')`
-- `test.test_with` — FAILED，ran=54，F/E/S=1/0/0，块=1；主签名：`AssertionError: 834 != 833`
+- `test.test_with` — **OK**（切片 126 后，ran=54）：`__exit__` 调用记在 `item.context_expr` 上
 
 ### codec 注册表与编码表（3 套 / 22 块）
 
@@ -549,12 +549,12 @@ pty 设备数量限制、`fcntl` 缺失，以及 `pdb`/`pydoc` 的 JVM 崩溃。
   余项是 `TestMktemp.test_basic` 的析构、`TemporaryDirectory.test_del_on_collection(_ignore_errors)`
   的 GC、`test_method_lookup` 的引用计数与 `test_cleanup_safe` 的 `dir_fd`
 
-### 编译器作用域/闭包（3 套 / 13 块）
+### 编译器作用域/闭包（2 套 / 11 块）
 
 `__class__` cell、推导式作用域、`super()` 与闭包的组合差异。
 
 - `test.test_class` — **OK**（切片 120 后，ran=42，skip=3）
-- `test.test_dictcomps` — FAILED，ran=10，F/E/S=2/0/0，块=2；主签名：`AssertionError: None != 144`
+- `test.test_dictcomps` — **OK**（切片 126 后，ran=10）：`GET_ITER`/`FOR_ITER` 记在迭代表达式上
 - `test.test_dynamic` — **OK**（切片 123 后，ran=11）：函数帧的 `f_builtins` 在建立时定下
 - `test.test_listcomps` — FAILED，ran=66，F/E/S=2/6/0，块=8；主签名：`KeyError: 'a'`
 - `test.test_scope` — **OK**（切片 123 复跑，ran=41）
@@ -697,3 +697,8 @@ expat 实体与错误处理。
 - `test_ntpath` 的 `sameopenfile` 已在切片 125 收口：名字已 unlink 的描述符上，合成 `fstat`
   用句柄的 `identityHashCode` 作 `st_ino`，两个 `TemporaryFile` 不再因 ino 都是 0 而被认成
   同一个文件；108 例 OK。
+- 位置表的落点已在切片 126 收口：内联推导式的 `GET_ITER`/`FOR_ITER` 与生成器表达式的同类
+  指令改记可迭代表达式（`test_dictcomps`/`test_setcomps` 全绿），`with` 正常路径的
+  `__exit__` 调用与异常路径的 `WITH_EXCEPT_START` 改记 `item.context_expr`
+  （`test_with` 全绿）；余下的位置差异（`test_bdb`/`test_frame`/`test_sys_setprofile`/
+  `test_sys_settrace`）是 trace 事件与引用计数硬墙。

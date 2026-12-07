@@ -3417,7 +3417,7 @@ public final class Compiler {
         cleanups.remove(cleanups.size() - 1);
         builder.endHandler(bodyRange);
 
-        emitWithExit(node);
+        emitWithExit(ast(item.field("context_expr")));
         builder.at(node);
         builder.emitJump(Opcodes.JUMP_FORWARD, end);
 
@@ -3425,7 +3425,9 @@ public final class Compiler {
         CodeBuilder.Label cleanup = builder.newLabel();
         CodeBuilder.Handler guard =
                 builder.startHandler(cleanup, savedBase + 4, true);
-        builder.at(node);
+        // The reference attributes the `__exit__` call to the context expression, so a raise from
+        // `__exit__` points at `self.ExitRaises()` rather than the whole `with` statement.
+        builder.at(ast(item.field("context_expr")));
         builder.emit(Opcodes.PUSH_EXC_INFO);
         builder.emit(Opcodes.WITH_EXCEPT_START);
         builder.emit(Opcodes.TO_BOOL);
@@ -5685,7 +5687,9 @@ public final class Compiler {
         int savedBase = stackBase;
         Ast first = ast(generators.get(0));
         expression(ast(first.field("iter")));
-        builder.at(node);
+        // The iterator instruction carries the iterable expression's span, which is where a traceback
+        // of a failing `__iter__`/`__next__` points, not the whole comprehension.
+        builder.at(ast(first.field("iter")));
         builder.emit(isAsync(first) ? Opcodes.GET_AITER : Opcodes.GET_ITER);
 
         List<String> targetNames = new ArrayList<>();
@@ -5857,10 +5861,12 @@ public final class Compiler {
     private void comprehensionLoop(Ast node, List<Object> generators, int index, int appendDepth,
             int entryDepth) {
         Ast generator = ast(generators.get(index));
+        Ast iterable = ast(generator.field("iter"));
         CodeBuilder.Label loop = builder.newLabel();
         CodeBuilder.Label exhausted = builder.newLabel();
         CodeBuilder.Label next = builder.newLabel();
-        builder.at(generator);
+        // FOR_ITER's position is the iterable expression; a raise from `next()` is reported there.
+        builder.at(iterable);
         builder.mark(loop);
         AsyncLoop asyncLoop = null;
         if (isAsync(generator)) {
@@ -5878,7 +5884,7 @@ public final class Compiler {
         if (index + 1 < generators.size()) {
             Ast inner = ast(generators.get(index + 1));
             expression(ast(inner.field("iter")));
-            builder.at(inner);
+            builder.at(ast(inner.field("iter")));
             builder.emit(isAsync(inner) ? Opcodes.GET_AITER : Opcodes.GET_ITER);
             comprehensionLoop(node, generators, index + 1, appendDepth, entryDepth + 1);
         } else {
@@ -5984,7 +5990,7 @@ public final class Compiler {
         exprDepth = base + 1;
         expression(ast(ast(generators.get(0)).field("iter")));
         exprDepth = base;
-        builder.at(node);
+        builder.at(ast(ast(generators.get(0)).field("iter")));
         builder.emit(isAsync(ast(generators.get(0))) ? Opcodes.GET_AITER : Opcodes.GET_ITER);
         builder.emit(Opcodes.CALL, 0);
     }
@@ -6068,10 +6074,12 @@ public final class Compiler {
 
     private void genexprLoop(Ast node, List<Object> generators, int index, int entryDepth) {
         Ast generator = ast(generators.get(index));
+        Ast iterable = ast(generator.field("iter"));
         CodeBuilder.Label loop = builder.newLabel();
         CodeBuilder.Label exhausted = builder.newLabel();
         CodeBuilder.Label next = builder.newLabel();
-        builder.at(generator);
+        // FOR_ITER's position is the iterable expression; a raise from `next()` is reported there.
+        builder.at(iterable);
         builder.mark(loop);
         AsyncLoop asyncLoop = null;
         if (isAsync(generator)) {
@@ -6089,7 +6097,7 @@ public final class Compiler {
         if (index + 1 < generators.size()) {
             Ast inner = ast(generators.get(index + 1));
             expression(ast(inner.field("iter")));
-            builder.at(inner);
+            builder.at(ast(inner.field("iter")));
             builder.emit(isAsync(inner) ? Opcodes.GET_AITER : Opcodes.GET_ITER);
             genexprLoop(node, generators, index + 1, entryDepth + 1);
         } else {
