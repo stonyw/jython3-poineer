@@ -9469,3 +9469,19 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     折成 frozenset 常量，并把 `(1e999-1e999)*1j` 折成 `nan+nanj`，本前端没有这两步常量折叠；
     已登记为前端缺口。`CodeConstructorTest` 两例随参考语义更新：三个名字为 interned、
     `code_hash` 按内容。
+
+- M6-r 切片 112 完成（2026-12-07）：`co_cellvars`/`co_freevars` 的参考槽序
+  - 前端 `collectSymbols` 按参考 `dictbytype()` 的口径排序：`co_freevars` 全按名字排序；
+    `co_cellvars` 先列同时是 fast local 的 cell（按 varnames 顺序，实参在前），其余按名字排序；
+    `__conditional_annotations__` 由编译器追加在 free 列表末尾，不参与排序。
+  - 闭包元组改由**子 code 自身的 `freeVars()`** 顺序构建（`function`/`lambda`/`comprehension`/
+    `genexpr` 与 generic parameters 五处），删除按符号表插入序的 `freeVarsOf` 与
+    “类型参数前置”特判；`slots` 编号随排序后的 cell/free 列表走。
+  - `exec(code, ..., closure=...)` 的手工 cell 元组因此按参考顺序落到槽位：
+    `test_builtin.test_exec_closure` 由 `AssertionError: 0 != 2520` 转 ok。
+  - 与 CPython 3.14.10 逐例对照（`co_freevars`/`co_cellvars`/`co_varnames`）：普通闭包、
+    参数 cell、`Z`/`a` 大小写混排、条件注解 `__conditional_annotations__`、
+    generic class/函数注解作用域全部一致。
+  - 度量：`test_builtin` 2→**1 块**（仅 `test_cleanup` 关机终结硬墙）；`test_compile`
+    29F→**28F**；`test_peepholer` 96F→**94F**；`test_code`（8F/142E）、`test_dis`（83F）、
+    `test_generators`（4F/2E）、`test_coroutines`（8F/10E）、`test_scope`（OK）不变。

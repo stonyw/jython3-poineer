@@ -296,7 +296,7 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
   `(1e999-1e999)*1j` 折成 `nan+nanj`，本前端没有这两步常量折叠。降级为“仍有可能”，见第 5 节。
 - `test.test_monitoring` — FAILED，ran=89，F/E/S=79/0/0，块=79；主签名：`AssertionError: 16 != 0`
 - `test.test_opcache` — FAILED，ran=73，F/E/S=40/11/0，块=51；主签名：`AttributeError: module '_testinternalcapi' has no attribute 'SPECIALIZATION_COOLDOWN'. Did you mean: 'SPECI...`
-- `test.test_peepholer` — FAILED，ran=142，F/E/S=96/123/0，块=219；主签名：`AttributeError: module '_testinternalcapi' has no attribute 'new_instruction_sequence'`（切片 107/108 之间复跑 218→219；多出 1 块仍是 `_testinternalcapi` 的指令序列面）
+- `test.test_peepholer` — FAILED，ran=142，F/E/S=94/123/0，块=217；主签名：`AttributeError: module '_testinternalcapi' has no attribute 'new_instruction_sequence'`（切片 107/108 之间复跑 218→219；切片 112 后 96F→94F，多出 1 块仍是 `_testinternalcapi` 的指令序列面）
 - `test.test_positional_only_arg` — FAILED，ran=28，F/E/S=1/0/0，块=1；主签名仍为 `AssertionError: ('IS_OP', 1) not found in [...]`，但**改归因（M6-r 尾部复核）**：切片 108 已在 `not (a is b)` 上落地参考 flowgraph 的 `IS_OP; UNARY_NOT → IS_OP(!arg)` 折叠，`co_code` 里确实是 `LOAD_GLOBAL int; LOAD_GLOBAL int; IS_OP 1; RETURN_VALUE`；`dis` 仍吞掉第二条 `LOAD_GLOBAL` 与 `IS_OP`，因为本前端不发射 CPython 的内联缓存单元而 `dis` 按参考的 `LOAD_GLOBAL` 4 个缓存槽解析。残余是字节码内省/缓存布局硬墙，不再是缺少折叠。
 - `test.test_traceback` — FAILED，ran=377，F/E/S=7/91/134，块=98；主签名：`ModuleNotFoundError: No module named '_testcapi'`（切片 107/108 之间复跑 95→98；+3 为 `types.TracebackType(...)` 构造未实现与 C 报告路径，其余主体仍是 `_testcapi` 缺失与 traceback 位置硬墙）
 
@@ -344,7 +344,7 @@ Python 实现）。内建函数不是描述符，所以 `class C: cmp_to_key = _
 
 - `test.test_asyncgen` — FAILED，ran=85，F/E/S=5/0/0，块=5；主签名：`AssertionError: RuntimeWarning not triggered`（切片 100 复跑仍 5 块：`gc_aclose_09` 与三个 `TestUnawaitedWarnings` 依赖 `gc_collect()` 立即回收 async generator 并触发 finalizer/告警；`shutdown_exception_02` 的 asyncio.run 文案差异也源于该回收时机，见 hard-walls §3.35）
 - `test.test_asyncio` — FAILED，ran=2587，F/E/S=48/39/94，块=87；主签名：`AssertionError: Expected 'mock' to have been called once. Called 0 times.`（M6-r 尾部复核复跑 106→87；汇总完整打印，但进程在汇总后未退出——`test_subprocess` 的 SIGHUP 子进程仍 sleep，按 600s 口径会记 timeout；块数取已打印的汇总。余项集中在 `test_tasks` 的 future 回调次数、subprocess 信号与协议 mock）
-- `test.test_builtin` — FAILED，ran=147，F/E/S=2/0/8，块=2；主签名：`test_exec_closure` 与 `test_cleanup`（切片 108 前为 4 块：`test_compile` 的 `optimize=1/2` 两个 subtest 期望 `assert` 在编译期被丢弃，`assertStatement` 已补上 `optimize > 0` 的提前返回，两块转 ok。余下 `exec(..., closure=...)` 的手工 cell 元组未写回外层 cell（普通实现缺口，仍有可能）与 `__del__` 里打印在关机时丢失（终结/GC 硬墙））
+- `test.test_builtin` — FAILED，ran=147，F/E/S=1/0/8，块=1；主签名：`test_cleanup`（切片 108 前为 4 块：`test_compile` 的 `optimize=1/2` 两个 subtest 期望 `assert` 在编译期被丢弃，`assertStatement` 已补上 `optimize > 0` 的提前返回，两块转 ok；切片 112 后 `test_exec_closure` 转 ok——前端把 `co_freevars`/`co_cellvars` 按参考 `dictbytype` 排序，闭包元组改按子 code 的槽序构建。余下 `__del__` 里打印在关机时丢失，属终结/GC 硬墙）
 - `test.test_coroutines` — FAILED，ran=100，F/E/S=8/10/3，块=18；主签名：`NotImplementedError: sys.getrefcount of a mortal object (the JVM keeps no reference counts) is not implemented`
 
 ### pickle 协议与宿主对象序列化（6 套 / 67 块）
@@ -448,7 +448,7 @@ frame locals 代理与行号/列号元数据仍有差异。切片 105 让 `local
 
 错误消息、列号与警告面：多数字面量/诊断文本比 CPython 少一层位置信息。
 
-- `test.test_compile` — FAILED，ran=185，F/E/S=29/2/34，块=31；主签名：`AssertionError: 7 not less than or equal to 3`（切片 85 后 30F→29F）
+- `test.test_compile` — FAILED，ran=185，F/E/S=28/2/34，块=30；主签名：`AssertionError: 7 not less than or equal to 3`（切片 85 后 30F→29F；切片 112 后 29F→28F，`co_cellvars`/`co_freevars` 槽序与参考一致）
 - `test.test_syntax` — FAILED，ran=48，F/E/S=1/0/0，块=1；主签名：`Doctest: test.test_syntax`
 - `test.test_warnings` — FAILED，ran=201，F/E/S=3/0/8，块=3；主签名：`+ <string>:7: UserWarning: test`
 
@@ -634,7 +634,8 @@ expat 实体与错误处理。
   折叠全常量 set display（frozenset 常量）并把 `(1e999-1e999)*1j` 折成 `nan+nanj`；marshal 的
   exact 类型、`bytes` 引用/单例、interned 字符串、`readinto` 校验、long 规范化、code 内容哈希与
   set 变更检测均已收口。
-- `test_builtin` 的 `exec(..., closure=...)` 手工 cell 元组未写回外层 cell（1）。
+- `test_builtin` 的 `exec(..., closure=...)` 已在切片 112 收口（cell/free 槽序按参考排序），余 1 块是
+  关机时 `__del__` 输出丢失的终结硬墙。
 - `test_site` 的 `PYTHONNOUSERSITE`、`._pth` 文件语义与启动惰性导入（6）。
 - `test_io` 的 `TextIOWrapper` 增量解码器/快照回放与 `BytesIO` 活导出 resize（部分）。
 - `test_socketserver` 之外的 `test_socket` 少量 fd/pid 行为（需逐条再核）。

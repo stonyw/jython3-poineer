@@ -209,14 +209,6 @@ public final class Compiler {
                     && !cellVars.contains("__conditional_annotations__")) {
                 cellVars.add("__conditional_annotations__");
             }
-            if (annotationScope && parent != null && parent.classBody
-                    && parent.entry.annotationBlock == entry
-                    && parent.entry.hasConditionalAnnotations
-                    && !freeVars.contains("__conditional_annotations__")) {
-                // The annotate function asks whether a conditional statement actually ran; the
-                // class body owns the set, so it arrives as one more free variable.
-                freeVars.add("__conditional_annotations__");
-            }
             if (entry.type == Symtable.FUNCTION_BLOCK && !varNames.contains(RETURN_TEMP)) {
                 varNames.add(RETURN_TEMP);
             }
@@ -226,21 +218,6 @@ public final class Compiler {
                 // global itself is untouched.
                 if (!varNames.contains(name)) {
                     varNames.add(name);
-                }
-            }
-            if ((annotationScope || typeParamValueScope) && parent != null) {
-                // CPython lists a type parameter ahead of the other free variables in the code
-                // objects that carry a generic declaration's body (annotations, `type` values and
-                // bounds), so the slot numbers line up with the reference disassembly.
-                List<String> typeParameterFree = new ArrayList<>();
-                List<String> otherFree = new ArrayList<>();
-                for (String name : freeVars) {
-                    (isTypeParameterName(name) ? typeParameterFree : otherFree).add(name);
-                }
-                if (!typeParameterFree.isEmpty()) {
-                    freeVars.clear();
-                    freeVars.addAll(typeParameterFree);
-                    freeVars.addAll(otherFree);
                 }
             }
             if (body != null) {
@@ -265,6 +242,36 @@ public final class Compiler {
                     }
                 }
             }
+            // CPython's dictbytype() sorts the symbol table's keys before numbering the cell and
+            // free storage, so co_freevars is alphabetical and co_cellvars is the fast locals that
+            // are cells in varname order followed by the rest alphabetically. The slot numbers below
+            // inherit that order, which is what disassemblies and co_cellvars report.
+            List<String> orderedCells = new ArrayList<>();
+            for (String name : varNames) {
+                if (cellVars.contains(name)) {
+                    orderedCells.add(name);
+                }
+            }
+            List<String> pureCells = new ArrayList<>();
+            for (String name : cellVars) {
+                if (!varNames.contains(name)) {
+                    pureCells.add(name);
+                }
+            }
+            pureCells.sort(null);
+            orderedCells.addAll(pureCells);
+            cellVars.clear();
+            cellVars.addAll(orderedCells);
+            freeVars.sort(null);
+            if (annotationScope && parent != null && parent.classBody
+                    && parent.entry.annotationBlock == entry
+                    && parent.entry.hasConditionalAnnotations
+                    && !freeVars.contains("__conditional_annotations__")) {
+                // The annotate function asks whether a conditional statement actually ran; the
+                // class body owns the set, and CPython appends this compiler-owned name after the
+                // sorted free variables rather than sorting it with them.
+                freeVars.add("__conditional_annotations__");
+            }
             int next = 0;
             for (String name : varNames) {
                 slots.put(name, next++);
@@ -281,18 +288,6 @@ public final class Compiler {
                     freeSlots.put(name, next++);
                 }
             }
-        }
-
-        private boolean isTypeParameterName(String name) {
-            for (Scope outer = parent; outer != null; outer = outer.parent) {
-                if (outer.entry.type == Symtable.TYPE_PARAMETERS_BLOCK) {
-                    Integer flags = outer.entry.symbols.get(name);
-                    if (flags != null && (flags & Symtable.DEF_TYPE_PARAM) != 0) {
-                        return true;
-                    }
-                }
-            }
-            return false;
         }
 
         int scopeOf(String name) {
@@ -3669,7 +3664,7 @@ public final class Compiler {
                         arguments,
                         null,
                         seq(node.field("body")));
-        emitFunctionValue(node, arguments, code, freeVarsOf(entry), annotate);
+        emitFunctionValue(node, arguments, code, closureFreeVars(code), annotate);
         // CALL 0 takes the function below as its self slot and the decorator as its callable, so
         // the decorators are applied bottom up before the result is stored. Each application keeps
         // its decorator expression's line, which is what a trace reports before the call.
@@ -4070,7 +4065,7 @@ public final class Compiler {
                             firstLine,
                             typeParams,
                             value);
-            List<String> freeVars = freeVarsOf(typeParamsEntry);
+            List<String> freeVars = closureFreeVars(code);
             builder.at(node);
             emitClosureTuple(node, freeVars);
             builder.emit(Opcodes.LOAD_CONST, builder.addConst(code));
@@ -5215,21 +5210,11 @@ public final class Compiler {
         return first.lineno() < 0 ? 1 : first.lineno();
     }
 
-    private static List<String> freeVarsOf(Symtable.Entry entry) {
-        List<String> names = new ArrayList<>();
-        for (Map.Entry<String, Integer> symbol : entry.symbols.entrySet()) {
-            if (((symbol.getValue() >> 12) & 0xF) == Symtable.FREE) {
-                names.add(symbol.getKey());
-            }
-        }
-        return names;
-    }
-
     /**
      * The free variables a finished code object actually carries, in its own slot order.
      *
-     * <p>A closure tuple has to be built in the child's order, which is not always the symbol table's:
-     * an annotation, a {@code type} value or a type-parameter bound lists its type parameters first.
+     * <p>A closure tuple has to be built in the child's order: the symbol table's insertion order is
+     * not that order, because the cell and free storage is numbered from sorted names.
      */
     private static List<String> closureFreeVars(NativeCode code) {
         List<String> names = new ArrayList<>();
@@ -5667,7 +5652,7 @@ public final class Compiler {
                         arguments,
                         ast(node.field("body")),
                         List.of());
-        emitFunctionValue(node, arguments, code, freeVarsOf(entry), null);
+        emitFunctionValue(node, arguments, code, closureFreeVars(code), null);
     }
 
     /** Compiles a list/set/dict comprehension, inlined where the symbol table inlined it. */
@@ -5685,7 +5670,7 @@ public final class Compiler {
             // function, and the symbol table left that entry a child of this block.
             int base = exprDepth;
             NativeCode code = comprehensionCode(node, entry, scopeName);
-            emitFunctionValue(node, implicitArguments(), code, freeVarsOf(entry), null);
+            emitFunctionValue(node, implicitArguments(), code, closureFreeVars(code), null);
             List<Object> generators = seq(node.field("generators"));
             exprDepth = base + 1;
             expression(ast(ast(generators.get(0)).field("iter")));
@@ -5995,7 +5980,7 @@ public final class Compiler {
         emitFunctionValue(node, Ast.node("arguments", "posonlyargs", List.of(),
                 "args", List.of(), "vararg", null, "kwonlyargs", List.of(),
                 "kw_defaults", List.of(), "kwarg", null, "defaults", List.of()), code,
-                freeVarsOf(entry), null);
+                closureFreeVars(code), null);
         exprDepth = base + 1;
         expression(ast(ast(generators.get(0)).field("iter")));
         exprDepth = base;

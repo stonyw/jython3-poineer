@@ -66,6 +66,8 @@
 > `test_gc`（37 块）／`test_finalization`（1 块）／`test_ordered_dict`（23 块）／
 > `test_pickle`（28 块）／`test_memoryio`（7 块）／`test_ssl`（46 块）等，表内为复跑值。
 > 切片 109/110/111 后 `test_marshal` 复跑（35→21→1 块），表内为复跑值（F/E=1/0）。
+> 切片 112 后 `test_builtin`（2→1 块）、`test_compile`（29→28）、`test_peepholer`
+> （96→94）复跑，表内为复跑值；`test_code`（8F/142E）与 `test_dis`（83F）不变。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 238 / FAILED 128 / timeout 1 / crash 3 / no-summary 0。**
@@ -107,7 +109,7 @@
 | 27 | `test.test_buffer` | FAILED | 95 | 5 | 3 | 80 | 3.1 |
 | 28 | `test.test_bufio` | OK | 4 | 0 | 0 | 0 | 4.1 |
 | 29 | `test.test_build_details` | OK | 17 | 0 | 0 | 10 | 2.1 |
-| 30 | `test.test_builtin` | FAILED | 147 | 2 | 0 | 8 | 5.2 |
+| 30 | `test.test_builtin` | FAILED | 147 | 1 | 0 | 8 | 5.2 |
 | 31 | `test.test_bz2` | OK | 102 | 0 | 0 | 1 | 4.9 |
 | 32 | `test.test_c_locale_coercion` | OK | 8 | 0 | 0 | 0 | 42.3 |
 | 33 | `test.test_calendar` | OK | 79 | 0 | 0 | 0 | 75.7 |
@@ -139,7 +141,7 @@
 | 59 | `test.test_collections` | FAILED | 116 | 1 | 0 | 0 | 22.3 |
 | 60 | `test.test_colorsys` | OK | 8 | 0 | 0 | 0 | 1.9 |
 | 61 | `test.test_compare` | OK | 16 | 0 | 0 | 0 | 2.4 |
-| 62 | `test.test_compile` | FAILED | 185 | 29 | 2 | 34 | 7.6 |
+| 62 | `test.test_compile` | FAILED | 185 | 28 | 2 | 34 | 7.6 |
 | 63 | `test.test_compiler_assemble` | FAILED | 3 | 0 | 3 | 0 | 2.1 |
 | 64 | `test.test_compiler_codegen` | FAILED | 5 | 0 | 5 | 0 | 2.0 |
 | 65 | `test.test_complex` | OK | 38 | 0 | 0 | 1 | 2.8 |
@@ -290,7 +292,7 @@
 | 210 | `test.test_pathlib` | OK | 1369 | 0 | 0 | 412 | 18.0 |
 | 211 | `test.test_patma` | OK | 328 | 0 | 0 | 0 | 2.1 |
 | 212 | `test.test_pdb` | crash | 0 | 0 | 0 | 0 | 117.4 |
-| 213 | `test.test_peepholer` | FAILED | 142 | 96 | 123 | 0 | 5.4 |
+| 213 | `test.test_peepholer` | FAILED | 142 | 94 | 123 | 0 | 5.4 |
 | 214 | `test.test_peg_generator` | OK | 4 | 0 | 0 | 4 | 2.1 |
 | 215 | `test.test_pep646_syntax` | FAILED | 1 | 1 | 0 | 0 | 2.4 |
 | 216 | `test.test_pickle` | FAILED | 1014 | 28 | 0 | 51 | 79.1 |
