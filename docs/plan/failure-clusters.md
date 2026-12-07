@@ -460,13 +460,16 @@ frame locals 代理与行号/列号元数据仍有差异。切片 105 让 `local
 - `test.test_syntax` — FAILED，ran=48，F/E/S=1/0/0，块=1；主签名：`Doctest: test.test_syntax`
 - `test.test_warnings` — FAILED，ran=201，F/E/S=3/0/8，块=3；主签名：`+ <string>:7: UserWarning: test`
 
-### 压缩/归档（5 套 / 34 块）
+### 压缩/归档（5 套 / 24 块）
 
-zstd/lzma/zlib 的错误类型与边界、tarfile 的关闭文件和成员处理。
+zstd/lzma/zlib 的错误类型与边界、tarfile 的关闭文件和成员处理。切片 118 让
+`BufferedReader.readable()` 只转调 raw（参考 `_io._Buffered.readable` 的 `CHECK_INITIALIZED`
+语义），tarfile 的 `_FileInFile` raw 在缓冲层关闭后仍答 True，10 块清零。
 
 - `test.test_gzip` — FAILED，ran=76，F/E/S=1/0/0，块=1；主签名：`AssertionError: ResourceWarning not triggered`
 - `test.test_lzma` — FAILED，ran=121，F/E/S=2/0/1，块=2；主签名：`AssertionError: LZMAError not raised by decompress`
-- `test.test_tarfile` — FAILED，ran=768，F/E/S=0/11/39，块=11；主签名：`ValueError: I/O operation on closed file`
+- `test.test_tarfile` — FAILED，ran=768，F/E/S=0/1/39，块=1（切片 118 后）；主签名：
+  `AttributeError: module 'os' has no attribute 'pathconf_names'`（`os.pathconf` 未实现）
 - `test.test_zlib` — FAILED，ran=79，F/E/S=2/3/2，块=5；主签名：`zlib.error: Error -3 while decompressing data: invalid distance too far back`
 - `test.test_zstd` — FAILED，ran=121，F/E/S=12/3/3，块=15；主签名：`AssertionError: ZstdError not raised`
 
@@ -656,3 +659,7 @@ expat 实体与错误处理。
   收口；`escape_decode` 的行连接一并补上。切片 117 又收口了增量 UTF-16 的高位代理携留、
   非 final 的 `ED A0..BF` 截断携留与 `readbuffer_encode` 的缓冲协议，余下 10F 全是代理对
   同一性硬墙。
+- `test_tarfile` 的 10 个 `test_extractfile_attrs` 已在切片 118 收口：`BufferedReader.readable()`
+  只转调 raw，不查缓冲层是否已关（参考 `_io._Buffered.readable` 只做 `CHECK_INITIALIZED`），
+  关闭的 `FileIO`/`BytesIO` 仍由 raw 自己抛 ValueError。余 1E 需要 `os.pathconf_names` 与
+  `os.pathconf`（含 `PC_PATH_MAX`），是普通缺口。

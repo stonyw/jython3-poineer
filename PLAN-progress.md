@@ -9573,3 +9573,14 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 度量：`test_codecs` 10F/6E（16 块）→ **10F/0E（10 块）**，余项全是 §3.28 的代理对
     同一性硬墙；相关套件 `test_io` 28F/11E、`test_buffer` 5F/3E、`test_memoryio` 2F/5E、
     `test_struct` 3F/2E、`test_fileio` OK，均与台账一致；全量 gate 绿（8m26s）。
+
+- M6-r 切片 118 完成（2026-12-07）：`BufferedReader.readable()` 改为只问 raw
+  - 参考 `_io._Buffered.readable` 只做 `CHECK_INITIALIZED` 后转调 `self->raw.readable()`，
+    不查缓冲层是否已关；旧的实现先 `checkGetter()`，对 `tarfile.ExFileObject` 这类 raw
+    仍能作答（`_FileInFile.readable()` 恒 True）的层错误地抛 `I/O operation on closed file`。
+    改为 `held()`（只拒 detach）后直接 `ask("readable")`：关闭的 `FileIO`/`BytesIO` raw 仍由
+    自己的行抛 ValueError，而 tarfile 的 raw 在缓冲层关闭后继续答 True。
+  - 度量：`test_tarfile` 0F/11E（11 块）→ **0F/1E（1 块）**，10 个 `test_extractfile_attrs`
+    清零；余 1E 是 `os.pathconf_names`/`os.pathconf` 未实现的普通缺口。相关套件
+    `test_io` 28F/11E、`test_bufio` OK、`test_fileio` OK、`test_buffer` 5F/3E、
+    `test_memoryio` 2F/5E 均与台账一致；全量 gate 绿（8m26s）。

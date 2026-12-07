@@ -1503,17 +1503,15 @@ public final class PyBufferedReader extends PyIOStream {
                 return ((PyBufferedReader) self).ask("isatty");
             })
             .addNoArgument("readable", self -> {
-                // The layer answers its own direction, so a `BufferedWriter` over a readable raw is
-                // still not readable. Only a layer that is readable carries `_Buffered.readable`, and
-                // that row asks the raw — which is why a closed reader refuses here while a closed
-                // writer keeps answering False.
+                // `_Buffered.readable` asks the raw, and only asks it: a closed `FileIO` raw refuses
+                // through its own row, while a raw that still answers (tarfile's `_FileInFile`) keeps
+                // saying True after the buffered layer around it was closed.
                 PyBufferedReader buffer = (PyBufferedReader) self;
                 buffer.held();
                 if (!buffer.readable) {
                     return PyBool.FALSE;
                 }
-                buffer.checkGetter();
-                return PyBool.TRUE;
+                return buffer.ask("readable");
             })
             .addNoArgument("seekable", self -> {
                 ((PyBufferedReader) self).held();

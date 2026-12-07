@@ -84,6 +84,10 @@
 > 非 final 的 `ED A0..BF` 截断代理三元组携留、`readbuffer_encode` 的缓冲协议均已收口；
 > 余 10F 全为 §3.28 代理对同一性硬墙），表内为复跑值；`test_io`（28F/11E）、
 > `test_buffer`（5F/3E）、`test_memoryio`（2F/5E）、`test_struct`（3F/2E）与 `test_fileio`（OK）不变。
+> 切片 118 后 `test_tarfile` 11→**1 块**（0F/11E→0F/1E；`BufferedReader.readable()` 改为只问 raw，
+> 10 个 `test_extractfile_attrs` 清零；余 1E 是 `os.pathconf_names`/`os.pathconf` 缺口），表内为复跑值；
+> `test_io`（28F/11E）、`test_bufio`（OK）、`test_fileio`（OK）、`test_buffer`（5F/3E）、
+> `test_memoryio`（2F/5E）不变。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 238 / FAILED 128 / timeout 1 / crash 3 / no-summary 0。**
@@ -391,7 +395,7 @@
 | 293 | `test.test_sys_settrace` | FAILED | 448 | 6 | 0 | 10 | 5.1 |
 | 294 | `test.test_sysconfig` | FAILED | 39 | 5 | 1 | 6 | 12.2 |
 | 295 | `test.test_tabnanny` | OK | 20 | 0 | 0 | 0 | 11.1 |
-| 296 | `test.test_tarfile` | FAILED | 768 | 0 | 11 | 39 | 191.2 |
+| 296 | `test.test_tarfile` | FAILED | 768 | 0 | 1 | 39 | 191.2 |
 | 297 | `test.test_tempfile` | FAILED | 121 | 4 | 6 | 8 | 13.1 |
 | 298 | `test.test_termios` | OK | 21 | 0 | 0 | 18 | 2.4 |
 | 299 | `test.test_textwrap` | OK | 68 | 0 | 0 | 0 | 2.5 |
