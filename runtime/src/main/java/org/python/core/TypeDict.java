@@ -3227,6 +3227,7 @@ final class TypeDict {
         table.wrapper(
                 "__delattr__", DELATTR_DOC, (args, kwNames, qualified) -> PyModule.delete(args, kwNames));
         table.method("__dir__", DIR_DOC, (args, kwNames, qualified) -> PyModule.names(args, kwNames));
+        table.value("__doc__", docValue(PyType.MODULE));
     }
 
     /**

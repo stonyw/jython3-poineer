@@ -98,6 +98,9 @@
 > 切片 121 后 `test_tempfile` 10→**5 块**（4F/6E→3F/2E；名字被 unlink 的打开描述符上
 > `fstat` 改按句柄合成 stat，`SpooledTemporaryFile` 的 5 个块清零；余项为析构/GC/引用计数
 > 与 `dir_fd` 硬墙），表内为复跑值；`test_fileio`、`test_file` 仍 OK，`test_os`（2F/1E）不变。
+> 切片 122 后 `test_module` 5→**3 块**（3F/2E→2F/1E；模块类型补上自带的 `__doc__`，
+> 其子类的 `__slots__` 写入改走描述符；余项为 `__del__` GC、关机输出与 `NamespaceLoader`），
+> 表内为复跑值；`test_types`、`test_class` 仍 OK，`test_descr`（1F/3E）不变。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 238 / FAILED 128 / timeout 1 / crash 3 / no-summary 0。**
@@ -300,7 +303,7 @@
 | 188 | `test.test_mimetypes` | OK | 46 | 0 | 0 | 3 | 19.0 |
 | 189 | `test.test_minidom` | OK | 133 | 0 | 0 | 0 | 2.6 |
 | 190 | `test.test_mmap` | FAILED | 53 | 0 | 2 | 11 | 2.6 |
-| 191 | `test.test_module` | FAILED | 39 | 3 | 2 | 0 | 5.2 |
+| 191 | `test.test_module` | FAILED | 39 | 2 | 1 | 0 | 5.2 |
 | 192 | `test.test_modulefinder` | FAILED | 17 | 3 | 1 | 0 | 1.6 |
 | 193 | `test.test_monitoring` | FAILED | 89 | 79 | 0 | 0 | 3.5 |
 | 194 | `test.test_multibytecodec` | OK | 39 | 0 | 0 | 1 | 4.6 |

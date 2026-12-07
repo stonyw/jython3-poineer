@@ -9628,3 +9628,19 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     `test_os` 2F/1E 不变。余 5 块是 `TestMktemp.test_basic` 的析构时机、
     `TemporaryDirectory.test_del_on_collection(_ignore_errors)` 的 GC、
     `test_method_lookup` 的引用计数与 `test_cleanup_safe` 的 `dir_fd` 硬墙。全量 gate 绿（8m27s）。
+
+- M6-r 切片 122 完成（2026-12-07）：module 类型自带的 `__doc__` 与其子类的 `__slots__`
+  - `type(sys).__dict__` 里缺 `__doc__`：参考的静态类型把 `tp_doc`（clinic 文本去掉参数表后的
+    “Create a module object. …”）作为普通字符串放进类型字典，未初始化模块读 `__doc__` 时就从
+    模块类型取到它；本运行时缺这一行，读到的是 MRO 里 `object.__doc__`。给
+    `PyType.MODULE` 加上 `documented(MODULE_DOC)`，并在 `moduleTable` 里补
+    `table.value("__doc__", docValue(PyType.MODULE))`，`test_uninitialized` 转 ok。
+  - `class M(ModuleType): __slots__ = ("a", "b")` 的写入以前只进模块字典，槽位从未被赋值，
+    随后读 `m.a` 走 member descriptor 的 `slotValue` 便报 `AttributeError`。参考的
+    `module_setattro` 就是 `PyObject_GenericSetAttr`，数据描述符先于字典：`writeDirect`
+    在 `__dict__`/注解名之后先问 `Specials.lookUp(getType(), name)`，命中可写描述符就
+    `Descriptors.set`，否则才写字典；`test_subclass_with_slots` 转 ok。
+  - 度量：`test_module` 3F/2E（5 块）→ **2F/1E（3 块）**；余项是 `test_clear_dict_in_ref_cycle`
+    的 `__del__` GC、`test_module_finalization_at_shutdown` 的关机输出，以及
+    `NamespaceLoader` 未实现的调用面。相关套件 `test_types`（128 例）、`test_class`（42 例）
+    仍 OK，`test_descr` 1F/3E 不变；全量 gate 绿（8m27s）。

@@ -456,6 +456,16 @@ public class PyModule extends PyObject {
             dictionary.put(PyStr.interned("__annotate__"), PyNone.INSTANCE);
             return PyNone.INSTANCE;
         }
+        // A class Python wrote over `module` may declare a data descriptor under the name, and a
+        // `__slots__` field is the one this reaches: CPython's module write is the generic one, so the
+        // member owns the name before the module's dictionary does.
+        if (getType() instanceof PyClass) {
+            PyObject member = Specials.lookUp(getType(), attribute);
+            if (member != null && Descriptors.writes(member)) {
+                Descriptors.set(member, this, value);
+                return PyNone.INSTANCE;
+            }
+        }
         dictionary.put(PyStr.interned(attribute), value);
         return PyNone.INSTANCE;
     }

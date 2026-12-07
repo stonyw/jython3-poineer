@@ -33,7 +33,7 @@
 | 21 | pty/终端/调试与 REPL | 5 | 24 | 13 | 11 | FAILED×3, crash×2 |
 | 22 | 文件系统语义 | 4 | 15 | 3 | 12 | FAILED×4 |
 | 23 | 编译器作用域/闭包 | 6 | 17 | 8 | 9 | FAILED×6 |
-| 24 | Java 宿主对象协议面 | 5 | 16 | 5 | 11 | FAILED×5 |
+| 24 | Java 宿主对象协议面 | 5 | 14 | 4 | 10 | FAILED×5 |
 | 25 | XML 解析（pyexpat/minidom） | 1 | 15 | 13 | 2 | FAILED×1 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 1 | 1 | 0 | FAILED×1 |
@@ -560,13 +560,16 @@ pty 设备数量限制、`fcntl` 缺失，以及 `pdb`/`pydoc` 的 JVM 崩溃。
 - `test.test_scope` — FAILED，ran=41，F/E/S=1/0/0，块=1；主签名：`AssertionError: 100 != 0`
 - `test.test_super` — FAILED，ran=40，F/E/S=1/2/0，块=3；主签名：`NameError: cannot access free variable '__class__' where it is not associated with a value in enclosing scope`
 
-### Java 宿主对象协议面（5 套 / 16 块）
+### Java 宿主对象协议面（5 套 / 14 块）
 
 宿主对象的方法绑定、`__qualname__`、内建类型的子类化限制。
 
 - `test.test_context` — FAILED，ran=58，F/E/S=1/0/24，块=1；主签名：`+ finalizer`
 - `test.test_getpass` — FAILED，ran=24，F/E/S=0/5/0，块=5；主签名：`AttributeError: __qualname__`
-- `test.test_module` — FAILED，ran=39，F/E/S=3/2/0，块=5；主签名：`NotImplementedError: calling 'NamespaceLoader' is not implemented`
+- `test.test_module` — FAILED，ran=39，F/E/S=2/1/0，块=3（切片 122 后）；主签名：
+  `NotImplementedError: calling 'NamespaceLoader' is not implemented`；余项是
+  `test_clear_dict_in_ref_cycle` 的 `__del__` GC 与 `test_module_finalization_at_shutdown`
+  的关机输出，模块类型自带的 `__doc__` 与其子类的 `__slots__` 已收口
 - `test.test_raise` — FAILED，ran=37，F/E/S=1/2/0，块=3；主签名：`AttributeError: 'NoneType' object has no attribute 'exc_type'`
 - `test.test_string` — FAILED，ran=55，F/E/S=0/2/0，块=2；主签名：`NotImplementedError: subclassing 'TemplateIter' is not implemented`
 
@@ -682,3 +685,6 @@ expat 实体与错误处理。
   （`"{:0{:d}X}"` 允许、`"{0:{1:{2}}}"` 拒绝）、超长元素键的 `ValueError`、`%c` 的 `%T`
   全限定类型名与转义解码的缓冲入参已在切片 120 收口；`test_str` 余 6 块、`test_class` 转 OK、
   `test_descr` 余 4 块。
+- `test_module` 的模块类型自带 `__doc__`（`type(sys).__dict__['__doc__']` 是 clinic 文本去掉
+  参数表后的字符串）与其子类 `__slots__` 的描述符写入已在切片 122 收口；余 3 块里
+  `NamespaceLoader` 的调用仍是普通缺口，`__del__` GC 与关机输出是硬墙。

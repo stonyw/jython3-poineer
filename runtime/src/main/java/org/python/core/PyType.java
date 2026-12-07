@@ -618,7 +618,18 @@ public class PyType extends PyObject {
             builtin("classmethod").documented(CLASSMETHOD_DOC);
     public static final PyType STATIC_METHOD =
             builtin("staticmethod").documented(STATICMETHOD_DOC);
-    public static final PyType MODULE = builtin("module");
+    /**
+     * The module type's own sentence, {@code module___init___impl}'s clinic text without its table.
+     *
+     * <p>{@code type(sys).__dict__['__doc__']} holds it as a plain string, and an uninitialized module
+     * answers its {@code __doc__} from there rather than from {@code object}'s.
+     */
+    private static final String MODULE_DOC =
+            "Create a module object.\n"
+                    + "\n"
+                    + "The name must be a string; the optional doc argument can have any type.";
+
+    public static final PyType MODULE = builtin("module").documented(MODULE_DOC);
     public static final PyType CELL = builtin("cell").documented(CELL_DOC);
     public static final PyType ITERATOR = builtin("iterator");
 
