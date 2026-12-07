@@ -145,6 +145,9 @@ final class Fds {
         int references = 1;
         /** Whether a read with nothing buffered waits for a writer, as {@code set_blocking(fd, True)} says. */
         volatile boolean blocking = true;
+        /** {@code O_EXLOCK}/{@code O_SHLOCK}: the path this descriptor holds a lock on, or null. */
+        String fileLockKey;
+        boolean fileLockExclusive;
 
         Slot(Pipe pipe, boolean writable, boolean devnull) {
             this(pipe, null, false, false, writable, devnull, null, null, false, false, -1);
@@ -201,6 +204,17 @@ final class Fds {
      */
     private static final java.util.Map<Integer, Boolean> INHERITABLE = new java.util.HashMap<>();
 
+    /**
+     * The process-wide {@code flock} table for {@code O_EXLOCK}/{@code O_SHLOCK}.
+     *
+     * <p>Java's {@link java.nio.channels.FileLock} refuses two overlapping locks in one JVM even when
+     * both are shared, while {@code O_SHLOCK} allows exactly that, so the compatibility rule is kept
+     * here: one exclusive holder excludes everything, any number of shared holders coexist, and a
+     * shared holder refuses an exclusive one. The key is the normalized absolute path because the
+     * tests, like a shell, name the same file the same way. Cross-process locks are not represented.
+     */
+    private static final java.util.Map<String, int[]> FILE_LOCKS = new java.util.HashMap<>();
+
     private Fds() {
     }
 
@@ -237,7 +251,8 @@ final class Fds {
      * handle cannot take, so it is remembered on the slot and every write seeks to the end first.
      */
     static synchronized int open(java.nio.file.Path path, boolean read, boolean write,
-            boolean append, boolean create, boolean exclusive, boolean truncate) throws IOException {
+            boolean append, boolean create, boolean exclusive, boolean truncate, int lock)
+            throws IOException {
         if (exclusive && java.nio.file.Files.exists(path)) {
             throw new java.nio.file.FileAlreadyExistsException(path.toString());
         }
@@ -259,12 +274,53 @@ final class Fds {
             // will not open one, so the path is kept on its own.
             return allocate(new Slot(path));
         }
-        java.io.RandomAccessFile file =
-                new java.io.RandomAccessFile(path.toFile(), writable ? "rw" : "r");
-        if (truncate && writable) {
-            file.setLength(0);
+        java.io.RandomAccessFile file;
+        String lockKey = lock == 0 ? null : path.toAbsolutePath().normalize().toString();
+        boolean locked = false;
+        try {
+            if (lockKey != null) {
+                acquireFileLock(lockKey, lock == 2);
+                locked = true;
+            }
+            file = new java.io.RandomAccessFile(path.toFile(), writable ? "rw" : "r");
+            if (truncate && writable) {
+                file.setLength(0);
+            }
+        } catch (IOException | RuntimeException error) {
+            if (locked) {
+                releaseFileLock(lockKey, lock == 2);
+            }
+            throw error;
         }
-        return allocate(new Slot(file, path, writable, append));
+        int fd = allocate(new Slot(file, path, writable, append));
+        if (locked) {
+            Slot held = slot(fd);
+            held.fileLockKey = lockKey;
+            held.fileLockExclusive = lock == 2;
+        }
+        return fd;
+    }
+
+    /** Takes one holder of {@code O_EXLOCK} (exclusive) or {@code O_SHLOCK} (shared) on a path. */
+    private static void acquireFileLock(String key, boolean exclusive) throws IOException {
+        int[] counts = FILE_LOCKS.computeIfAbsent(key, unused -> new int[2]);
+        if (exclusive ? counts[0] != 0 || counts[1] != 0 : counts[1] != 0) {
+            throw new java.nio.file.AccessDeniedException(
+                    key, null, "Resource temporarily unavailable");
+        }
+        counts[exclusive ? 1 : 0]++;
+    }
+
+    /** Drops one holder, leaving the entry in place only while someone still holds a lock. */
+    private static void releaseFileLock(String key, boolean exclusive) {
+        int[] counts = FILE_LOCKS.get(key);
+        if (counts == null) {
+            return;
+        }
+        counts[exclusive ? 1 : 0]--;
+        if (counts[0] == 0 && counts[1] == 0) {
+            FILE_LOCKS.remove(key);
+        }
     }
 
     /**
@@ -449,6 +505,10 @@ final class Fds {
             slot.references--;
             if (slot.references > 0) {
                 return;
+            }
+            if (slot.fileLockKey != null) {
+                releaseFileLock(slot.fileLockKey, slot.fileLockExclusive);
+                slot.fileLockKey = null;
             }
         }
         if (slot.devnull || slot.standard >= 0 || slot.directory) {

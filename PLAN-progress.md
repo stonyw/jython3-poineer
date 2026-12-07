@@ -9523,3 +9523,16 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     析构/GC/`sys.getsizeof`/关机输出硬墙，台账里的“活导出 resize”在当前 `test_io` 已无失败项
     （`test_buffer_freeing` 是 `getsizeof` 硬墙，不是缓冲导出）。`test_codecs` 24F/8E、
     `test_unicodedata` 4F 与台账一致。
+
+- M6-r 切片 115 完成（2026-12-07）：`test_posix` 文件锁族收口
+  - `os.open` 现在解释 `O_EXLOCK`/`O_SHLOCK`（macOS 的 0x20/0x10）：在 `Fds` 维护一张按
+    规范化绝对路径索引的进程内锁表——独占持有者排除一切，共享持有者可共存，共享持有者拒绝
+    独占；锁记在 fd 的 `Slot` 上，随最后一个引用关闭释放，open 失败时回滚。Java 的
+    `FileChannel` 不允许同 JVM 内两个重叠的共享锁，故不能用它表达 `O_SHLOCK` 的语义。
+  - `test_osexlock`/`test_osshlock` 转 ok：`test_posix` 19→**17 块**。
+  - 余 17 块全是 `TestPosixWeaklinking`：`posix._have_functions` 有意为空，因为
+    `dir_fd`、`follow_symlinks=False` 等 weaklink 变体尚未实现；若把 `HAVE_*AT` 填进去，
+    `os.supports_dir_fd`/`supports_follow_symlinks` 会向标准库广告不存在的支持。macOS
+    ≥ 10.10 的测试按 `sysconfig` 的 `HAVE_*` 断言这些名字必须出现在 `_have_functions`，
+    属分发能力模型与构建元数据不一致的硬墙，本轮不改 `_have_functions` 去“骗过”它。
+  - 度量：`test_posix` 19F→17F（skip 129）；`test_os` 2F/1E 与台账一致，无回归。

@@ -74,6 +74,8 @@
 > 切片 114 后 `test_io` 的增量 codec 族（`test_seek_and_tell`/`test_multibyte_seek_and_tell`/
 > `test_reentrant_seek_during_tell`）转 ok，块数仍 39（28F/11E/20S），余项全为析构/GC/
 > `getsizeof`/关机输出硬墙；`test_codecs`（24F/8E）与 `test_unicodedata`（4F）不变。
+> 切片 115 后 `test_posix` 19→**17 块**（`test_osexlock`/`test_osshlock` 转 ok；余 17 块为
+> `TestPosixWeaklinking` 的 `_have_functions` 能力模型硬墙）；`test_os`（2F/1E）不变。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 238 / FAILED 128 / timeout 1 / crash 3 / no-summary 0。**
@@ -310,7 +312,7 @@
 | 222 | `test.test_popen` | OK | 5 | 0 | 0 | 0 | 4.3 |
 | 223 | `test.test_poplib` | OK | 71 | 0 | 0 | 0 | 3.9 |
 | 224 | `test.test_positional_only_arg` | FAILED | 28 | 1 | 0 | 0 | 2.3 |
-| 225 | `test.test_posix` | FAILED | 180 | 19 | 0 | 130 | 2.9 |
+| 225 | `test.test_posix` | FAILED | 180 | 17 | 0 | 129 | 0.6 |
 | 226 | `test.test_posixpath` | OK | 94 | 0 | 0 | 7 | 90.9 |
 | 227 | `test.test_pow` | OK | 7 | 0 | 0 | 0 | 3.9 |
 | 228 | `test.test_pprint` | OK | 45 | 0 | 0 | 0 | 5.8 |

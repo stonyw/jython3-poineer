@@ -320,8 +320,9 @@ final class PosixModule {
                         return PyInt.of(Fds.openFifo(target, read, write, (flags & 0x4) != 0));
                     }
                     int fd;
+                    int lock = (flags & 0x20) != 0 ? 2 : (flags & 0x10) != 0 ? 1 : 0;
                     try {
-                        fd = Fds.open(target, read, write, append, create, exclusive, truncate);
+                        fd = Fds.open(target, read, write, append, create, exclusive, truncate, lock);
                     } catch (IOException error) {
                         throw failure(error, path);
                     }

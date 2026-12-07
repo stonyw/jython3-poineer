@@ -437,7 +437,7 @@ frame locals 代理与行号/列号元数据仍有差异。切片 105 让 `local
 
 - `test.test_file_eintr` — FAILED，ran=18，F/E/S=0/18/0，块=18；主签名：`readline() must handle signals and not lose data.`
 - `test.test_os` — FAILED，ran=385，F/E/S=2/1/176，块=3；主签名：`NotImplementedError: sys.getrefcount of a mortal object (the JVM keeps no reference counts) is not implemented`
-- `test.test_posix` — FAILED，ran=180，F/E/S=19/0/130，块=19；主签名：`AssertionError: OSError not raised by open`
+- `test.test_posix` — FAILED，ran=180，F/E/S=17/0/129，块=17；主签名：`AssertionError: 'HAVE_...' not found in ()`（切片 115 前 19 块；`test_osexlock`/`test_osshlock` 转 ok，余 17 块全是 `TestPosixWeaklinking` 的 `_have_functions` 能力模型硬墙）
 - `test.test_select` — FAILED，ran=6，F/E/S=0/1/1，块=1；主签名：`AttributeError: module 'select' has no attribute 'poll'`（切片 104 让 `select.select` 按参考的 `seq2set` 在活列表上边转换 `fileno()` 边重读长度，`test_select_mutated` 转 ok；`poll` 仍按本簇说明有意缺席，只剩 `test_disallow_instantiation`）
 
 ### `inspect` 签名面（1 套 / 13 块）
@@ -640,5 +640,8 @@ expat 实体与错误处理。
 - `test_io` 的 `TextIOWrapper` 增量解码器/快照回放已在切片 114 收口（`tell`/`seek` 用参考的
   打包 cookie 与重放算法）；余下 39 块是析构/GC、`getsizeof` 与关机输出硬墙。
 - `test_socketserver` 之外的 `test_socket` 少量 fd/pid 行为（需逐条再核）。
-- `test_posix` 的 `test_osexlock`/`test_osshlock` 文件锁与 `TestPosixWeaklinking` 的
-  符号链接族（19 块，平台/`ctypes` 面，未在本轮逐条展开）。
+- `test_posix` 的 `test_osexlock`/`test_osshlock` 已在切片 115 收口（`O_EXLOCK`/`O_SHLOCK`
+  走进程内共享/独占锁表，随 fd 关闭释放）；余 17 块全是 `TestPosixWeaklinking`：`posix._have_functions`
+  有意为空（`dir_fd`/`follow_symlinks=False` 未实现，若填入 `HAVE_*AT` 会把虚假能力暴露给
+  `os.supports_dir_fd`/`supports_follow_symlinks`），而 macOS ≥ 10.10 的测试按 `sysconfig`
+  断言这些名字必须存在——属能力模型与构建元数据不一致的硬墙，不靠改 `_have_functions` 过关。
