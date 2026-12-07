@@ -481,7 +481,10 @@ final class Percent {
             }
             throw Slots.typeError(
                     "%%c requires an int or a unicode character, not %s",
-                    value.getType().filedName());
+                    // The reference spells this one with `%T`, the fully-qualified type name.
+                    value.getType() instanceof PyClass klass
+                            ? klass.fullyQualifiedName()
+                            : value.getType().filedName());
         }
         if (code.signum() < 0
                 || !Numbers.fitsInt(code)

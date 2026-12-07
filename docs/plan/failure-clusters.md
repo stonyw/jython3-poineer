@@ -383,17 +383,20 @@ TLS 的警告/异常类型、socket 的 pid/fd 行为、`os.geteuid` 等平台�
 - `test.test_socketserver` — FAILED，ran=27，F/E/S=0/2/7，块=2；主签名：`OSError: [Errno 47] Protocol family not supported`
 - `test.test_ssl` — FAILED，ran=207，F/E/S=35/11/32，块=46；主签名：`AssertionError: <Options.OP_NO_SSLv2: 0> != <Options.OP_LEGACY_SERVER_CONNECT: 4>`（切片 72 前为 58 块；M6-r 尾部复核 41→46，多出的是会话恢复/SNI 子进程面；余项是逐消息 hook、证书库/AIA、版本与 options 常量）
 
-### `sys`/`platform` 与构建元数据（7 套 / 51 块）
+### `sys`/`platform` 与构建元数据（7 套 / 47 块）
 
 `sys`/`platform`/`sysconfig`/`site` 的构建元数据与 CPython 安装布局不同；`array`、`descr`、`str` 的 sizeof/描述符断言也随之偏移。
 
 - `test.test_array` — FAILED，ran=893，F/E/S=14/0/14，块=14；主签名：`AssertionError: False is not true`
-- `test.test_descr` — FAILED，ran=163，F/E/S=4/2/10，块=6；主签名：`TypeError: __dict__ must be set to a dictionary, not a 'X'`
+- `test.test_descr` — FAILED，ran=163，F/E/S=1/3/10，块=4（切片 120 后）；主签名：
+  `TypeError: __dict__ must be set to a dictionary, not a 'X'`
 - `test.test_platform` — FAILED，ran=39，F/E/S=0/1/3，块=1；主签名：`AttributeError: module 'os' has no attribute 'fork'`
 - `test.test_site` — **OK**（切片 113 后，ran=43，skip=4）：`._pth` 文件语义、`PYTHONNOUSERSITE`
   与 `-I` 启动惰性导入（`atexit`/`_sre` 首次导入才建、`_abc` 自带 `WeakSet` 不拖入
   `_weakrefset`→`types`）已收口。
-- `test.test_str` — FAILED，ran=139，F/E/S=7/1/7，块=8；主签名：`OverflowError: cannot fit 'int' into an index-sized integer`（切片 86 后 E 2→1）
+- `test.test_str` — FAILED，ran=139，F/E/S=6/0/7，块=6（切片 120 后）；余项是
+  `raiseMemError` 的 C 布局、`free_after_iterating` 的引用计数与 `check_encoding_errors`
+  的子进程面
 - `test.test_sys` — FAILED，ran=103，F/E/S=11/5/35，块=16；主签名：`---`（切片 78 前为 19 块；`PYTHONIOENCODING` 的空 `errors` 段不再把 locale 的 `surrogateescape` 改成 `strict`，`test_c_locale_surrogateescape`／`test_posix_locale_surrogateescape` 转 ok；切片 113 后 `test_stdlib_dir` 转 ok。余下 16 块均为已具名硬墙：`SizeofTest`×3 的 C 布局、`test_original_unraisablehook_err`×2／`test_is_finalizing` 的 GC/终结、`test_jit_is_active`／`test_debugmallocstats` 的 `_testcapi`、`test_current_frames`／`test_current_exceptions`／`test_setrecursionlimit_to_depth` 的 JVM 栈与递归计数，以及 `test_ioencoding` 的 cp424 codec 缺口）
 - `test.test_sysconfig` — FAILED，ran=39，F/E/S=5/1/6，块=6；主签名：`FileNotFoundError: [Errno 2] No such file or directory: '/Users/stony/qoder/jython3-poineer/embedding/build...`
 
@@ -420,14 +423,15 @@ frame locals 代理与行号/列号元数据仍有差异。切片 105 让 `local
 - `test.test_sys_settrace` — FAILED，ran=448，F/E/S=6/0/10，块=6；主签名：`- (-1, 'return')`
 - `test.test_with` — FAILED，ran=54，F/E/S=1/0/0，块=1；主签名：`AssertionError: 834 != 833`
 
-### codec 注册表与编码表（3 套 / 24 块）
+### codec 注册表与编码表（3 套 / 22 块）
 
 编解码器的错误处理与状态、utf-16 截断、SAX 的编码名处理。切片 116 把 `test_codecs` 的 UTF-7
 代理对/移位状态机按参考 `PyUnicode_DecodeUTF7Stateful` 重写，并让 `unicode_escape`/`raw_unicode_escape`
 的 decode 走参考 clinic 签名（`final` 缺省 True、接受 `str`、无效转义告警），再补上
 `escape_decode` 的行连接：32 块降到 **16 块**。
 
-- `test.test_codeccallbacks` — FAILED，ran=44，F/E/S=5/6/0，块=11；主签名：`+ ('\\ud800\\udfff', 2)`
+- `test.test_codeccallbacks` — FAILED，ran=44，F/E/S=4/5/0，块=9（切片 120 后）；主签名：
+  `+ ('\\ud800\\udfff', 2)`（余项全是代理对同一性硬墙；转义解码的缓冲入参已收口）
 - `test.test_codecs` — FAILED，ran=288，F/E/S=10/0/14，块=10（切片 117 后）；主签名：
   `"[\uD800\uDC80]".encode(...) != ...`。10F 全是 JVM 字符串把代理对合成一个码点的同一性
   硬墙（§3.28）；切片 117 把增量 UTF-16 的高位代理携留、非 final 的 `ED A0..BF` 截断三元组
@@ -542,11 +546,11 @@ pty 设备数量限制、`fcntl` 缺失，以及 `pdb`/`pydoc` 的 JVM 崩溃。
 - `test.test_shutil` — FAILED，ran=225，F/E/S=0/8/81，块=8；主签名：`AttributeError: module 'posix' has no attribute '_COPYFILE_DATA'`
 - `test.test_tempfile` — FAILED，ran=121，F/E/S=4/6/8，块=10；主签名：`OSError: [Errno 66] Directory not empty: '/var/folders/ky/t_n222js0j30wpjbgkq6j0t00000gn/T/tmp6monyxw9'`
 
-### 编译器作用域/闭包（6 套 / 17 块）
+### 编译器作用域/闭包（5 套 / 16 块）
 
 `__class__` cell、推导式作用域、`super()` 与闭包的组合差异。
 
-- `test.test_class` — FAILED，ran=42，F/E/S=1/0/3，块=1；主签名：`+ []`
+- `test.test_class` — **OK**（切片 120 后，ran=42，skip=3）
 - `test.test_dictcomps` — FAILED，ran=10，F/E/S=2/0/0，块=2；主签名：`AssertionError: None != 144`
 - `test.test_dynamic` — FAILED，ran=11，F/E/S=1/1/0，块=2；主签名：`NameError: name 'next' is not defined. Did you mean: 'anext'?`
 - `test.test_listcomps` — FAILED，ran=66，F/E/S=2/6/0，块=8；主签名：`KeyError: 'a'`
@@ -671,3 +675,7 @@ expat 实体与错误处理。
   只转调 raw，不查缓冲层是否已关（参考 `_io._Buffered.readable` 只做 `CHECK_INITIALIZED`），
   关闭的 `FileIO`/`BytesIO` 仍由 raw 自己抛 ValueError。余 1E 需要 `os.pathconf_names` 与
   `os.pathconf`（含 `PC_PATH_MAX`），是普通缺口。
+- `str.format` 的键扫描（`[` 到下一个 `]`，不再平衡方括号）、嵌套规格的 `recursion_depth`
+  （`"{:0{:d}X}"` 允许、`"{0:{1:{2}}}"` 拒绝）、超长元素键的 `ValueError`、`%c` 的 `%T`
+  全限定类型名与转义解码的缓冲入参已在切片 120 收口；`test_str` 余 6 块、`test_class` 转 OK、
+  `test_descr` 余 4 块。

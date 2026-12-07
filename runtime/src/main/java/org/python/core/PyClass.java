@@ -552,4 +552,19 @@ public class PyClass extends PyType {
                 ? text.getValue() + "." + qualName.str()
                 : qualName.str();
     }
+
+    /**
+     * CPython's {@code %T}: {@link #qualifiedName()}, except that a class defined in {@code __main__}
+     * or {@code builtins} stays bare. Only the percent-format argument errors use this spelling; the
+     * rest of the runtime's messages quote {@code tp_name}, which is the bare name.
+     */
+    String fullyQualifiedName() {
+        if (module() instanceof PyStr text) {
+            String name = text.getValue();
+            if (!name.equals("__main__") && !name.equals("builtins")) {
+                return name + "." + qualName.str();
+            }
+        }
+        return qualName.str();
+    }
 }

@@ -91,6 +91,10 @@
 > 切片 119 后 `test_socket` 19→**11 块**（7F/12E→7F/4E；挂起连接上的 `getsockname()` 先
 > `finishConnect()`、负 `fileno` 报 `ValueError`；`test_socketserver` 2E、`test_httpservers` OK、
 > `test_ssl` 35F/11E 不变），表内为复跑值。
+> 切片 120 后 `test_str` 8→**6 块**（7F/1E→6F/0E；`str.format` 的键扫描/嵌套规格/大索引与
+> `%c` 的 `%T` 名收口），`test_codeccallbacks` 11→**9 块**（4F/5E，转义解码接受缓冲；余项
+> 全为代理对同一性硬墙），`test_descr` 6→**4 块**（1F/3E），`test_class` 1F→**OK**，
+> `test_format`（19 例）仍 OK；`test_codecs`（10F）、`test_tarfile`（1E）不变。表内为复跑值。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 238 / FAILED 128 / timeout 1 / crash 3 / no-summary 0。**
@@ -140,14 +144,14 @@
 | 35 | `test.test_capi` | FAILED | 134 | 0 | 1 | 133 | 2.8 |
 | 36 | `test.test_cext` | OK | 0 | 0 | 0 | 1 | 2.1 |
 | 37 | `test.test_charmapcodec` | OK | 4 | 0 | 0 | 0 | 1.7 |
-| 38 | `test.test_class` | FAILED | 42 | 1 | 0 | 3 | 2.1 |
+| 38 | `test.test_class` | OK | 42 | 0 | 0 | 3 | 2.1 |
 | 39 | `test.test_cmath` | OK | 33 | 0 | 0 | 1 | 2.5 |
 | 40 | `test.test_cmd` | OK | 5 | 0 | 0 | 1 | 4.4 |
 | 41 | `test.test_cmd_line` | FAILED | 79 | 13 | 4 | 12 | 102.5 |
 | 42 | `test.test_cmd_line_script` | FAILED | 49 | 2 | 0 | 0 | 59.9 |
 | 43 | `test.test_code` | FAILED | 37 | 8 | 142 | 5 | 6.3 |
 | 44 | `test.test_code_module` | OK | 18 | 0 | 0 | 0 | 2.8 |
-| 45 | `test.test_codeccallbacks` | FAILED | 44 | 5 | 6 | 0 | 2.2 |
+| 45 | `test.test_codeccallbacks` | FAILED | 44 | 4 | 5 | 0 | 2.2 |
 | 46 | `test.test_codecencodings_cn` | OK | 76 | 0 | 0 | 2 | 3.3 |
 | 47 | `test.test_codecencodings_hk` | OK | 19 | 0 | 0 | 0 | 2.4 |
 | 48 | `test.test_codecencodings_iso2022` | OK | 95 | 0 | 0 | 1 | 4.4 |
@@ -187,7 +191,7 @@
 | 82 | `test.test_decorators` | OK | 16 | 0 | 0 | 0 | 1.5 |
 | 83 | `test.test_defaultdict` | OK | 13 | 0 | 0 | 0 | 1.6 |
 | 84 | `test.test_deque` | FAILED | 82 | 1 | 0 | 1 | 6.9 |
-| 85 | `test.test_descr` | FAILED | 163 | 4 | 2 | 10 | 5.4 |
+| 85 | `test.test_descr` | FAILED | 163 | 1 | 3 | 10 | 5.4 |
 | 86 | `test.test_descrtut` | OK | 8 | 0 | 0 | 0 | 2.5 |
 | 87 | `test.test_dict` | FAILED | 122 | 3 | 0 | 1 | 3.8 |
 | 88 | `test.test_dictcomps` | FAILED | 10 | 2 | 0 | 0 | 2.6 |
@@ -378,7 +382,7 @@
 | 273 | `test.test_ssl` | FAILED | 207 | 35 | 11 | 32 | 44.1 |
 | 274 | `test.test_stat` | OK | 22 | 0 | 0 | 2 | 2.2 |
 | 275 | `test.test_statistics` | OK | 400 | 0 | 0 | 0 | 234.9 |
-| 276 | `test.test_str` | FAILED | 139 | 7 | 1 | 7 | 20.6 |
+| 276 | `test.test_str` | FAILED | 139 | 6 | 0 | 7 | 20.6 |
 | 277 | `test.test_strftime` | OK | 4 | 0 | 0 | 0 | 2.9 |
 | 278 | `test.test_string` | FAILED | 55 | 0 | 2 | 0 | 3.7 |
 | 279 | `test.test_string_literals` | OK | 20 | 0 | 0 | 0 | 2.2 |

@@ -9596,3 +9596,21 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     报 `ValueError: negative file descriptor`，不再落到 `_jy3_info` 的 `OSError: EBADF`。
   - 度量：`test_socket` 7F/12E（19 块）→ **7F/4E（11 块）**；`test_socketserver` 2E、
     `test_httpservers` OK、`test_ssl` 35F/11E 均与台账一致；全量 gate 绿（8m25s）。
+
+- M6-r 切片 120 完成（2026-12-07）：`str.format` 的字段名/嵌套规格与 `%c`、转义解码的缓冲入参
+  - `str.format` 的字段名扫描不再平衡方括号：键从 `[` 到**下一个** `]`（参考
+    `parse_field_name` 的写法），`"{[]}".format({"[": "a"})` 的基名是空、键是 `[`；
+    `{a]}` 一类 `]` 在键外仍是普通名字字符。
+  - 嵌套规格的递归按参考 `build_string` 的 `recursion_depth` 计：顶层字段 0、其规格里的字段 1、
+    再往里才是 2；`"{:0{:d}X}"` 允许，`"{0:{1:{2}}}"` 在展开第二层规格时报
+    `ValueError: Max string recursion exceeded`，且按渲染时的深度判定，外层字段的求值先发生。
+  - 元素键的十进制数字超过 `ssize_t` 时报 `ValueError: Too many decimal digits in format string`
+    （不再是 `OverflowError`）。
+  - `%c` 的参数错误按参考的 `%T` 用全限定类型名（`module.qualname`，`__main__`/`builtins`
+    除外）；其余消息仍用 `tp_name` 的裸名，避免把属性错误等消息改成全限定。
+  - `unicode_escape_decode`/`raw_unicode_escape_decode` 的 `data` 走
+    `PyMemoryView.bufferOctets`，`memoryview`/`array.array` 一类缓冲可解码。
+  - 度量：`test_str` 7F/1E（8 块）→ **6F/0E（6 块，余项全是 sizeof/引用计数/子进程硬墙）**，
+    `test_codeccallbacks` 5F/6E（11 块）→ **4F/5E（9 块，余项全是 §3.28 代理对同一性）**，
+    `test_descr` 4F/2E→**1F/3E**，`test_class` 1F→**OK**，`test_format`（19 例）仍 OK；
+    `test_codecs` 10F、`test_tarfile` 1E 不变；全量 gate 绿（8m30s）。

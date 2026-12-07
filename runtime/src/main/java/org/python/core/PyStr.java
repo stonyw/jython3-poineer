@@ -2240,7 +2240,7 @@ public class PyStr extends PyObject {
                 throw Slots.valueError("Single '{' encountered in format string");
             }
             int before = out.length();
-            out.append(renderField(parseField(0, false)));
+            out.append(renderField(parseField(0, false), 0));
             if (before == 0 && cursor == text.length()
                     && lastOperand instanceof PyStr operand
                     && lastPrinted.equals(operand.getValue())) {
@@ -2280,33 +2280,32 @@ public class PyStr extends PyObject {
         }
 
         /**
-         * The name text, up to the first {@code !}, {@code :} or {@code }} outside brackets.
+         * The name text, up to the first {@code !}, {@code :} or {@code }} outside an element key.
          *
-         * <p>A {@code ]} outside brackets is an ordinary name character — {@code '{a]}'} asks for
-         * the key {@code 'a]'} — and a bracket that never closes leaves the field unterminated.
+         * <p>A {@code ]} outside a key is an ordinary name character — {@code '{a]}'} asks for the
+         * keyword {@code 'a]'} — and a key runs from its {@code [} to the next {@code ]}: the
+         * reference does not balance them, so {@code '{[[]}'} names an empty base and the key
+         * {@code '['}. A key that never closes leaves the field unterminated.
          */
         private String fieldName(boolean inSpec) {
             int start = cursor;
-            int brackets = 0;
+            boolean key = false;
             while (cursor < text.length()) {
                 char code = text.charAt(cursor);
-                if (code == '[') {
-                    brackets++;
-                } else if (code == ']') {
-                    if (brackets > 0) {
-                        brackets--;
+                if (key) {
+                    if (code == ']') {
+                        key = false;
                     }
-                } else if (brackets == 0) {
-                    if (code == '!' || code == ':' || code == '}') {
-                        break;
-                    }
-                    if (code == '{') {
-                        throw Slots.valueError("unexpected '{' in field name");
-                    }
+                } else if (code == '[') {
+                    key = true;
+                } else if (code == '!' || code == ':' || code == '}') {
+                    break;
+                } else if (code == '{') {
+                    throw Slots.valueError("unexpected '{' in field name");
                 }
                 cursor++;
             }
-            if (cursor >= text.length() || brackets > 0) {
+            if (cursor >= text.length() || key) {
                 throw Slots.valueError(inSpec
                         ? "unmatched '{' in format spec"
                         : "expected '}' before end of string");
@@ -2314,8 +2313,17 @@ public class PyStr extends PyObject {
             return text.substring(start, cursor);
         }
 
-        /** A parsed field's value, converted and formatted. */
-        private String renderField(Field field) {
+        /**
+         * A parsed field's value, converted and formatted.
+         *
+         * <p>{@code depth} is the reference's {@code recursion_depth}: the top-level field is 0, a
+         * field inside its specification 1, and a field inside that specification would be 2 — one
+         * expansion is all {@code build_string} allows.
+         */
+        private String renderField(Field field, int depth) {
+            if (depth >= 2) {
+                throw Slots.valueError("Max string recursion exceeded");
+            }
             PyObject value = resolve(field.name);
             // The conversion character is judged only after the name has been resolved, so a missing
             // keyword is reported as missing rather than as a bad conversion.
@@ -2328,7 +2336,8 @@ public class PyStr extends PyObject {
             PyObject shown = field.conversion == 0
                     ? value
                     : PyStr.of(present(value, field.conversion));
-            String printed = ((PyStr) Formats.formatValue(shown, specText(field.spec))).getValue();
+            String printed =
+                    ((PyStr) Formats.formatValue(shown, specText(field.spec, depth))).getValue();
             // `!s` of a str is the same object, which is why CPython reuses it too; `!r` and `!a` never are.
             lastOperand = field.conversion == 0 || field.conversion == 's' ? value : null;
             lastPrinted = printed;
@@ -2347,7 +2356,7 @@ public class PyStr extends PyObject {
         }
 
         /** The specification with any fields inside it filled in first. */
-        private String specText(List<Object> pieces) {
+        private String specText(List<Object> pieces, int depth) {
             if (pieces == null) {
                 return "";
             }
@@ -2356,7 +2365,7 @@ public class PyStr extends PyObject {
                 if (piece instanceof String literal) {
                     out.append(literal);
                 } else {
-                    out.append(renderField((Field) piece));
+                    out.append(renderField((Field) piece, depth + 1));
                 }
             }
             return out.toString();
@@ -2465,7 +2474,9 @@ public class PyStr extends PyObject {
                 return PyStr.of(key);
             }
             if (!Numbers.fitsInt(index)) {
-                throw Slots.overflowError("cannot fit 'int' into an index-sized integer");
+                // An element key is parsed by the same routine as a field name: an index too large for
+                // ssize_t is refused as a format string, not as an index conversion.
+                throw Slots.valueError("Too many decimal digits in format string");
             }
             return PyInt.of(index);
         }
@@ -2521,9 +2532,6 @@ public class PyStr extends PyObject {
          * inner one. One level of nesting is all the grammar allows.
          */
         private List<Object> specification(int depth) {
-            if (depth >= 1) {
-                throw Slots.valueError("Max string recursion exceeded");
-            }
             cursor++;
             List<Object> pieces = new ArrayList<>();
             StringBuilder literal = new StringBuilder();

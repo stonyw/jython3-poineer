@@ -740,7 +740,7 @@ final class CodecsModule {
                     byte[] data = args[0] instanceof PyStr text
                             ? text.getValue().getBytes(
                                     java.nio.charset.StandardCharsets.UTF_8)
-                            : octets(args[0]);
+                            : PyMemoryView.bufferOctets(args[0]);
                     boolean last = args.length < 3 || Slots.truth(args[2]);
                     int complete = last ? data.length : Incremental.complete(canonical, data);
                     return PyTuple.of(
