@@ -76,6 +76,10 @@
 > `getsizeof`/关机输出硬墙；`test_codecs`（24F/8E）与 `test_unicodedata`（4F）不变。
 > 切片 115 后 `test_posix` 19→**17 块**（`test_osexlock`/`test_osshlock` 转 ok；余 17 块为
 > `TestPosixWeaklinking` 的 `_have_functions` 能力模型硬墙）；`test_os`（2F/1E）不变。
+> 切片 116 后 `test_codecs` 32→**16 块**（24F/8E→10F/6E；UTF-7 代理对/移位、`unicode_escape`
+> 与 `raw_unicode_escape` 的 `final` 缺省与 `str` 入参、无效转义告警、`escape_decode` 行连接
+> 均已收口；余 10F 为 UTF-16 代理对同一性硬墙，5E 为增量解码续读，1E 为 `readbuffer_encode`
+> 的 `array.array` 缓冲），表内为复跑值；`test_pickletools`/`test_ucn`/`test_source_encoding` 仍 OK。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 238 / FAILED 128 / timeout 1 / crash 3 / no-summary 0。**
@@ -144,7 +148,7 @@
 | 54 | `test.test_codecmaps_jp` | OK | 15 | 0 | 0 | 0 | 4.5 |
 | 55 | `test.test_codecmaps_kr` | OK | 9 | 0 | 0 | 0 | 4.1 |
 | 56 | `test.test_codecmaps_tw` | OK | 6 | 0 | 0 | 0 | 3.7 |
-| 57 | `test.test_codecs` | FAILED | 288 | 24 | 8 | 14 | 7.7 |
+| 57 | `test.test_codecs` | FAILED | 288 | 10 | 6 | 14 | 7.7 |
 | 58 | `test.test_codeop` | OK | 13 | 0 | 0 | 0 | 2.4 |
 | 59 | `test.test_collections` | FAILED | 116 | 1 | 0 | 0 | 22.3 |
 | 60 | `test.test_colorsys` | OK | 8 | 0 | 0 | 0 | 1.9 |

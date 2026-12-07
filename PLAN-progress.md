@@ -9536,3 +9536,25 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     ≥ 10.10 的测试按 `sysconfig` 的 `HAVE_*` 断言这些名字必须出现在 `_have_functions`，
     属分发能力模型与构建元数据不一致的硬墙，本轮不改 `_have_functions` 去“骗过”它。
   - 度量：`test_posix` 19F→17F（skip 129）；`test_os` 2F/1E 与台账一致，无回归。
+
+- M6-r 切片 116 完成（2026-12-07）：`test_codecs` 的 UTF-7 代理对与 unicode_escape 面收口
+  - `Decoder.utf7` 按参考 `PyUnicode_DecodeUTF7Stateful` 重写：`+` 后不是 Base64 字母时按
+    `ill-formed sequence` 拒绝并吞掉该 octet；shift 内遇到非 Base64 octet 时**先判**
+    `bits >= 6`（`partial character`）与低位非零（`non-zero padding`），不再把“恰好整字节
+    结束的 shift”误报成 `ill-formed`（`test_readline` 的长行 `\u3042` 由此转 ok）。
+  - 高位代理不再立即写出：等下一个 16 位单元，低半到达就合并成一个码点；shift 以直接
+    octet 结束时单独写出，否则丢弃。`b'a+2AE-b'` 保留 `\ud801`，而 `b'a+IKzYAQA-b'` 的
+    `partial character` 失败范围把它一起丢掉，`UTF7Test.test_lone_surrogates` 13 例全部转 ok。
+  - `_codecs.unicode_escape_decode` / `raw_unicode_escape_decode` 改按参考 clinic 签名：
+    `data` 接受 `str`（读作 UTF-8 octets），`final` 缺省为 **True**，截断转义因此按 strict
+    抛出，不再被增量前缀逻辑吞掉（`TypesTest.test_unicode_escape` 与两套 `test_decode_errors`）。
+  - `unicode-escape` 解码对无法识别的转义在整趟走完后发一次 `DeprecationWarning`：非八进制
+    首字符用 `"\\%c"`，三位八进制值超过 `0o377` 时用 `"\\%o"` 报“invalid octal escape
+    sequence”，与参考 `_PyUnicode_DecodeUnicodeEscapeStateful` 的通知一致（`test_decode_warnings`）。
+  - `_codecs.escape_decode` 补上反斜杠-换行的行连接（`case '\n': break`），
+    `EscapeDecodeTest.test_escape` 转 ok。
+  - 度量：`test_codecs` 24F/8E（32 块）→ **10F/6E（16 块）**；余 10F 是 UTF-16 代理对在
+    JVM 字符串里合成为一个码点的同一性硬墙（§3.28），5E 是增量解码器对不完整 UTF-16/
+    UTF-8-surrogatepass 序列的续读，1E 是 `readbuffer_encode` 未接受 `array.array` 缓冲。
+    `test_pickletools`（190 例）、`test_ucn`（18 例）、`test_source_encoding`（94 例）复跑
+    仍 OK；全量 `:runtime:test :front-native314:test :embedding:test` 绿（8m26s）。

@@ -163,6 +163,8 @@ final class CodecsModule {
         for (String[] codec : CODECS) {
             addCodec(module, codec[0], codec[1]);
         }
+        addEscapeDecode(module, "unicode_escape");
+        addEscapeDecode(module, "raw_unicode_escape");
         addExtendedDecode(module, "utf_16");
         addExtendedDecode(module, "utf_32");
 
@@ -718,6 +720,35 @@ final class CodecsModule {
                 }));
     }
 
+    /**
+     * {@code unicode_escape_decode} and {@code raw_unicode_escape_decode}: the two decode functions whose
+     * clinic signature differs from the rest.
+     *
+     * <p>Their {@code final} argument defaults to <em>true</em> ({@code Modules/_codecsmodule.c:491}), so a
+     * call without it answers the whole run and a truncated escape is the refusal the strict handler wants;
+     * the other decoders' {@code final} defaults to false. Their {@code data} also accepts a {@code str},
+     * read as its UTF-8 octets, which the bytes-only {@link #octets} helper does not.
+     */
+    private static void addEscapeDecode(PyModule module, String canonical) {
+        module.set(canonical + "_decode", PyNativeFunction.positional(
+                canonical + "_decode", args -> {
+                    Arguments.between(canonical + "_decode", args, null, 1, 3);
+                    String errors = args.length > 1 && args[1] != PyNone.INSTANCE
+                            ? Numbers.asText(args[1])
+                            : "strict";
+                    byte[] data = args[0] instanceof PyStr text
+                            ? text.getValue().getBytes(
+                                    java.nio.charset.StandardCharsets.UTF_8)
+                            : octets(args[0]);
+                    boolean last = args.length < 3 || Slots.truth(args[2]);
+                    int complete = last ? data.length : Incremental.complete(canonical, data);
+                    return PyTuple.of(
+                            PyStr.of(Decoder.decode(
+                                    java.util.Arrays.copyOf(data, complete), canonical, errors)),
+                            PyInt.of(complete));
+                }));
+    }
+
     /** {@code utf_16_ex_decode}: the text, how much was consumed, and the byte order it settled on. */
     private static void addExtendedDecode(PyModule module, String canonical) {
         module.set(canonical + "_ex_decode", PyNativeFunction.positional(
@@ -811,6 +842,11 @@ final class CodecsModule {
                 throw Slots.valueError("Trailing \\ in string");
             }
             int escape = data[at] & 0xFF;
+            if (escape == '\n') {
+                // A backslash-newline is a line continuation, dropped as the reference drops it.
+                at++;
+                continue;
+            }
             int direct = switch (escape) {
                 case 'n' -> '\n';
                 case 't' -> '\t';

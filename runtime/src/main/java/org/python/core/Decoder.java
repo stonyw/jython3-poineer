@@ -440,13 +440,14 @@ final class Decoder {
      * <p>Everything below {@code 0x80} is a character of its own except {@code +}; an octet from
      * {@code 0x80} up is {@code unexpected special character} wherever it stands. A {@code +} followed by
      * {@code -} is a literal {@code +}, a {@code +} at the very end of the input is nothing at all (the
-     * reference ignores it), and any other {@code +} opens a shift that {@link #utf7Shift} walks.
+     * reference ignores it), a {@code +} followed by anything outside the Base64 alphabet is
+     * {@code ill-formed sequence}, and any other {@code +} opens a shift that {@link #utf7Shift} walks.
      *
      * <p>The three sentences a shift can end with are the reference's own. {@code partial character in shift
      * sequence} is a leftover of six bits or more, {@code non-zero padding bits in shift sequence} a shorter
-     * leftover with a one in it, and {@code ill-formed sequence} a shift that ended before a single Base64
-     * octet — each range running from the {@code +} through the octet that ended the shift, which is why
-     * {@code b"+2A-"}'s complaint is {@code position 0-3} and not {@code 0-2}.
+     * leftover with a one in it, and {@code unterminated shift sequence} an input that stops with bits or a
+     * surrogate still in hand — each range running from the {@code +} through the octet that ended the
+     * shift, which is why {@code b"+2A-"}'s complaint is {@code position 0-3} and not {@code 0-2}.
      */
     private static void utf7(StringBuilder out, byte[] data, String errors) {
         String reported = "utf7";
@@ -470,12 +471,22 @@ final class Decoder {
                 at += 2;
                 continue;
             }
+            if (utf7Value(data[at + 1] & 0xff) < 0) {
+                // The octet behind the '+' is consumed by the refusal, as the reference's own `s++` does.
+                at = handled(errors, reported, data, out, at, at + 2, "ill-formed sequence");
+                continue;
+            }
             at = utf7Shift(out, data, errors, at);
         }
     }
 
     /**
      * One shift sequence, from the {@code +} at {@code plus} to the octet that ends it.
+     *
+     * <p>A high surrogate is never written on the spot: it waits for the low half behind it, is joined into
+     * one code point when that half arrives, and is written alone only when the shift ends on a direct octet
+     * — which is why {@code b"+2AE-"}'s answer keeps {@code \ud801} while {@code b"+2AEA-"}'s refusal range
+     * drops it.
      *
      * @return the position the walk resumes at, which is inside the shift only for a handler that forgave
      *     it — a strict walk never returns from a refusal
@@ -485,14 +496,9 @@ final class Decoder {
         int at = plus + 1;
         int buffer = 0;
         int bits = 0;
-        // A high surrogate is only flushed by a shift that ends inside its own input: the reference keeps
-        // one waiting for the low half, and an input that simply stops leaves it unterminated.
-        boolean pendingHigh = false;
+        int surrogate = 0;
         while (at < data.length) {
             int octet = data[at] & 0xff;
-            if (octet == '-') {
-                return utf7End(out, data, errors, plus, at, bits, buffer, reported);
-            }
             int six = utf7Value(octet);
             if (six >= 0) {
                 buffer = (buffer << 6) | six;
@@ -501,20 +507,32 @@ final class Decoder {
                 while (bits >= 16) {
                     bits -= 16;
                     int unit = (buffer >>> bits) & 0xffff;
-                    out.append((char) unit);
-                    pendingHigh = unit >= 0xD800 && unit <= 0xDBFF;
+                    buffer &= (1 << bits) - 1;
+                    if (surrogate != 0) {
+                        if (unit >= 0xDC00 && unit <= 0xDFFF) {
+                            out.appendCodePoint(
+                                    0x10000 + ((surrogate - 0xD800) << 10) + (unit - 0xDC00));
+                            surrogate = 0;
+                            continue;
+                        }
+                        out.append((char) surrogate);
+                        surrogate = 0;
+                    }
+                    if (unit >= 0xD800 && unit <= 0xDBFF) {
+                        surrogate = unit;
+                    } else {
+                        out.append((char) unit);
+                    }
                 }
                 continue;
             }
-            if (bits == 0) {
-                return handled(
-                        errors, reported, data, out, plus, at + 1, "ill-formed sequence");
-            }
+            // The shift is ending on this octet. Its leftover bits are judged before anything is written,
+            // and a pending surrogate survives only when the octet itself is direct.
             if (bits >= 6) {
                 return handled(
                         errors, reported, data, out, plus, at + 1, "partial character in shift sequence");
             }
-            if ((buffer & ((1 << bits) - 1)) != 0) {
+            if (bits > 0 && buffer != 0) {
                 return handled(
                         errors,
                         reported,
@@ -524,46 +542,20 @@ final class Decoder {
                         at + 1,
                         "non-zero padding bits in shift sequence");
             }
-            if (octet >= 0x80) {
-                return handled(
-                        errors, reported, data, out, at, at + 1, "unexpected special character");
+            if (surrogate != 0 && octet < 0x80 && octet != '+') {
+                out.append((char) surrogate);
             }
-            // A clean shift and an ordinary octet: the octet is direct and ends the shift only by not
-            // being part of the Base64 alphabet.
+            surrogate = 0;
+            if (octet == '-') {
+                return at + 1;
+            }
             return at;
         }
-        if (bits >= 6 || (bits > 0 && (buffer & ((1 << bits) - 1)) != 0) || pendingHigh) {
+        if (surrogate != 0 || bits >= 6 || (bits > 0 && buffer != 0)) {
             return handled(
                     errors, reported, data, out, plus, data.length, "unterminated shift sequence");
         }
         return data.length;
-    }
-
-    /** The two clean ways a shift can end: a {@code -} terminator, and the input running out. */
-    private static int utf7End(
-            StringBuilder out,
-            byte[] data,
-            String errors,
-            int plus,
-            int at,
-            int bits,
-            int buffer,
-            String reported) {
-        if (bits >= 6) {
-            return handled(
-                    errors, reported, data, out, plus, at + 1, "partial character in shift sequence");
-        }
-        if (bits > 0 && (buffer & ((1 << bits) - 1)) != 0) {
-            return handled(
-                    errors,
-                    reported,
-                    data,
-                    out,
-                    plus,
-                    at + 1,
-                    "non-zero padding bits in shift sequence");
-        }
-        return at + 1;
     }
 
     /** The modified-Base64 value of an octet, or -1 where the octet is not in the alphabet. */
@@ -646,6 +638,9 @@ final class Decoder {
      */
     private static void unicodeEscape(StringBuilder out, byte[] data, String errors) {
         String reported = "unicodeescape";
+        // The reference warns once per call, about the first escape it could not read, and the warning is
+        // emitted after the whole walk: a strict run that raises never reaches it.
+        int invalid = -1;
         for (int at = 0; at < data.length; ) {
             int octet = data[at] & 0xff;
             if (octet != '\\') {
@@ -669,7 +664,19 @@ final class Decoder {
                 continue;
             }
             if (escape >= '0' && escape <= '7') {
+                int from = at;
                 at = octal(out, data, at);
+                if (at - from == 4) {
+                    // Three octal digits whose value is above 0o377: the reference keeps the low bits and
+                    // warns about the spelling.
+                    int value = 0;
+                    for (int k = 0; k < 3; k++) {
+                        value = (value << 3) | (data[from + 1 + k] & 0xff) - '0';
+                    }
+                    if (value > 0xFF && invalid < 0) {
+                        invalid = value;
+                    }
+                }
                 continue;
             }
             if (escape == 'x' || escape == 'u' || escape == 'U') {
@@ -680,8 +687,24 @@ final class Decoder {
                 at = namedEscape(out, errors, reported, data, at);
                 continue;
             }
+            if (invalid < 0) {
+                invalid = escape;
+            }
             out.append((char) octet).append((char) escape);
             at += 2;
+        }
+        if (invalid > 0xFF) {
+            PyRuntime.warn(
+                    "\"\\" + Integer.toOctalString(invalid)
+                            + "\" is an invalid octal escape sequence. "
+                            + "Such sequences will not work in the future. ",
+                    "DeprecationWarning");
+        } else if (invalid >= 0) {
+            PyRuntime.warn(
+                    "\"\\" + (char) invalid
+                            + "\" is an invalid escape sequence. "
+                            + "Such sequences will not work in the future. ",
+                    "DeprecationWarning");
         }
     }
 
