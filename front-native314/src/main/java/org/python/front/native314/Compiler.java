@@ -5383,10 +5383,10 @@ public final class Compiler {
             if (fastHidden(name)) {
                 loadFastName(name);
             } else if (where == Symtable.CELL) {
-                builder.emit(Opcodes.LOAD_DEREF, scope.slot(name));
+                builder.emit(Opcodes.LOAD_DEREF, scope.derefSlot(name));
             } else if (scope.classBody && where == Symtable.FREE) {
                 builder.emit(Opcodes.LOAD_LOCALS);
-                builder.emit(Opcodes.LOAD_FROM_DICT_OR_DEREF, scope.slot(name));
+                builder.emit(Opcodes.LOAD_FROM_DICT_OR_DEREF, scope.derefSlot(name));
             } else if (where == Symtable.GLOBAL_EXPLICIT) {
                 // A name a nested scope declared `global` is the module's global even here, so the
                 // module body must not look it up in `locals` (`LOAD_NAME`).
@@ -5435,11 +5435,14 @@ public final class Compiler {
         }
         if (scope.classBody) {
             if (where == Symtable.CELL) {
-                builder.emit(Opcodes.STORE_DEREF, scope.slot(name));
+                // A body that writes a name it also hands to its methods (`nonlocal __class__;
+                // __class__ = 42`) writes through the free slot — the enclosing function's cell —
+                // while the class's own cell stays empty for the methods and `__classcell__`.
+                builder.emit(Opcodes.STORE_DEREF, scope.derefSlot(name));
             } else if (where == Symtable.FREE) {
                 // `nonlocal x` in a class body writes the enclosing function's cell, not the class
                 // dictionary, so the assignment must not go through `STORE_NAME`.
-                builder.emit(Opcodes.STORE_DEREF, scope.slot(name));
+                builder.emit(Opcodes.STORE_DEREF, scope.derefSlot(name));
             } else if (where == Symtable.GLOBAL_EXPLICIT) {
                 builder.emit(Opcodes.STORE_GLOBAL, builder.addName(name));
             } else {
@@ -5471,7 +5474,7 @@ public final class Compiler {
         }
         if (scope.classBody) {
             if (where == Symtable.CELL || where == Symtable.FREE) {
-                builder.emit(Opcodes.DELETE_DEREF, scope.slot(name));
+                builder.emit(Opcodes.DELETE_DEREF, scope.derefSlot(name));
             } else if (where == Symtable.GLOBAL_EXPLICIT) {
                 builder.emit(Opcodes.DELETE_GLOBAL, builder.addName(name));
             } else {

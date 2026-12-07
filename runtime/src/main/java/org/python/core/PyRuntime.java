@@ -3558,8 +3558,7 @@ public final class PyRuntime {
         if (frame == null) {
             return PyNone.INSTANCE;
         }
-        PyObject name = Slots.mappingGet(frame.globals(), PyStr.interned("__name__"));
-        return name == null ? PyNone.INSTANCE : name;
+        return frame.moduleName();
     }
 
     /**

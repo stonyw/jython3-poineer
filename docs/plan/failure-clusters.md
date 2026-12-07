@@ -443,7 +443,7 @@ frame locals 代理与行号/列号元数据仍有差异。切片 105 让 `local
 `PathFinder.invalidate_caches`、frozen importer 身份、pyc 分类/元数据，以及 `zipimport` 的 JVM 崩溃。切片 61 让目录/ZIP 入口经 `runpy` 找到 `__main__`，并让 `zipimport` 读取本运行时自己的缓存条目（`test_runpy.test_zipfile_compiled` 转 ok）。切片 71 补上 `PathFinder.invalidate_caches`（按参考清理相对/失败条目并交给 `importlib.metadata`）、`SourceFileLoader.is_package` 的“模块尾名不是 `__init__`”这一半、`_classify_pyc`（magic/长度/flags 检查）、相对路径的 `get_data`/`path_stats`/`_write_atomic`，以及源码 cookie 的 UTF-7 解码；`test_modulefinder` 17 块降到 **4 块**，`test_py_compile` 8 块清零、整套餐件转 OK。
 
 - `test.test_frozen` — FAILED，ran=3，F/E/S=2/0/0，块=2；主签名：`AssertionError: <_frozen_importlib_external.SourceFileLoader object at 0x3c54fab> is not <class '_frozen_im...`
-- `test.test_modulefinder` — FAILED，ran=17，F/E/S=3/1/0，块=4；3 个编码用例是 `dis._find_imports` 按 CPython 的内联缓存宽度跳过字节，而本运行时的字节码没有缓存位（D2），语句在 `CALL` 之后时 `IMPORT_NAME` 被跳过；1 个 `test_bytecode` 是 CPython marshal 载荷（硬墙），二者均见 `hard-walls-and-deviations.md` §3.24
+- `test.test_modulefinder` — FAILED，ran=17，F/E/S=3/1/0，块=4；3 个编码用例是 `dis._find_imports` 按 CPython 的内联缓存宽度跳过字节，而本运行时的字节码没有缓存位（D2），语句在 `CALL` 之后时 `IMPORT_NAME` 被跳过；1 个 `test_bytecode` 是 CPython marshal 载荷（硬墙），二者均见 `hard-walls-and-deviations.md` §3.24。切片 129 复核仍 3F/1E：`dis._find_imports(compile('import b_utf8'))` 单独可用，前面多一条 `CALL` 后即漏掉 `IMPORT_NAME`，`modulefinder` 只找到 `a_utf8` 且 `any_missing_maybe() == ([], [])`；根因在前端不发射内联缓存单元，按 D2 偏差登记，不在本切片改字节码布局
 - `test.test_runpy` — FAILED，ran=40，F/E/S=0/11/0，块=11；主签名：`FileNotFoundError: [Errno 2] No such file or directory: '/private/var/folders/ky/t_n222js0j30wpjbgkq6j0t000...`
 - `test.test_zipimport` — crash（Java 层终止），26.2s；主签名：`	at org.python.core.Interpreter.run(Interpreter.java:136)`
 
@@ -558,7 +558,7 @@ pty 设备数量限制、`fcntl` 缺失，以及 `pdb`/`pydoc` 的 JVM 崩溃。
 - `test.test_dynamic` — **OK**（切片 123 后，ran=11）：函数帧的 `f_builtins` 在建立时定下
 - `test.test_listcomps` — FAILED，ran=66，F/E/S=2/6/0，块=8；主签名：`KeyError: 'a'`
 - `test.test_scope` — **OK**（切片 123 复跑，ran=41）
-- `test.test_super` — FAILED，ran=40，F/E/S=1/2/0，块=3；主签名：`NameError: cannot access free variable '__class__' where it is not associated with a value in enclosing scope`；切片 127 复核：这是类体 `__class__` cell 的编译器作用域缺口（推导式/嵌套函数里的零参 `super`），不是 JVM 层硬墙，保留待后续切片
+- `test.test_super` — **OK**（切片 129 后，ran=40）：类体 `__class__` 的编译器作用域收口——类体 FREE 读取改用 `LOAD_FROM_DICT_OR_DEREF` 的 free 槽、CELL 读/写/删改用 `derefSlot`（`nonlocal __class__; __class__ = 42` 因此落在 free 槽），`propagateCells` 提前到 MRO 计算之前（参考 `type_new_set_classcell` 先于 `type_new_set_mro`），`Frame.firstArgument()` 只解引用 `co_localskinds` 标记的编译器 cell 槽（`X.meth(cell)` 不再把 cell 当 self）
 
 ### Java 宿主对象协议面（4 套 / 7 块）
 
@@ -571,7 +571,7 @@ pty 设备数量限制、`fcntl` 缺失，以及 `pdb`/`pydoc` 的 JVM 崩溃。
   `test_clear_dict_in_ref_cycle` 的 `__del__` GC 与 `test_module_finalization_at_shutdown`
   的关机输出，模块类型自带的 `__doc__` 与其子类的 `__slots__` 已收口
 - `test.test_raise` — FAILED，ran=37，F/E/S=0/1/0，块=1（切片 128 后）；主签名：`NotImplementedError: calling 'traceback' is not implemented`（`types.TracebackType(...)` 构造）；`raise ... from <class>` 的 `__new__` 返回非异常实例时已用参考的 `calling ... should have returned an instance of BaseException` 文案
-- `test.test_string` — FAILED，ran=55，F/E/S=0/2/0，块=2；主签名：`NotImplementedError: subclassing 'TemplateIter' is not implemented`
+- `test.test_string` — **OK**（切片 129 后，ran=55）：`string.templatelib` 的 `Template`/`Interpolation`/`TemplateIter` 与参考一样拒绝子类化（`Classes.refusesBase`），`class Sub(Template)` 由 `NotImplementedError` 改为参考的 `TypeError: type 'Template' is not an acceptable base type`
 
 ### XML 解析（pyexpat/minidom）（1 套 / 15 块）
 
@@ -651,7 +651,9 @@ expat 实体与错误处理。
   `test_genexps` 的元组身份复用、`test_pep646_syntax` 的星号下标；
 - `test_traceback` 的 `_testcapi`/颜色/位置与 `types.TracebackType` 构造；
 - `test_ssl` 的会话恢复/SNI/逐消息 hook/TLS 版本与 options 常量；
-- `test_socket` 的 pid/fd 与 peer 连接细节。
+- `test_socket` 的 pid/fd 与 peer 连接细节；
+- `test_modulefinder` 的 3 个编码用例：`dis` 按参考 `_inline_cache_entries` 跳过缓存字节，而本
+  前端不发射缓存单元（D2，§3.24），`CALL` 之后的 `IMPORT_NAME` 因此被漏扫。
 
 ### 5.4 仍有可能（普通实现缺口，已确认非硬墙）
 
@@ -685,6 +687,12 @@ expat 实体与错误处理。
   （`"{:0{:d}X}"` 允许、`"{0:{1:{2}}}"` 拒绝）、超长元素键的 `ValueError`、`%c` 的 `%T`
   全限定类型名与转义解码的缓冲入参已在切片 120 收口；`test_str` 余 6 块、`test_class` 转 OK、
   `test_descr` 余 4 块。
+- `test_super` 的 3 块已在切片 129 收口并转 OK（40 例）：类体 `__class__` 的 free 槽与 cell 槽
+  分开寻址、classcell 在 MRO 前填充、`firstArgument()` 只解引用编译器 cell 槽。
+- `test_string` 的 2 块已在切片 129 转 OK（55 例）：`Template`/`Interpolation`/`TemplateIter`
+  按参考拒绝子类化，报 `TypeError: type 'X' is not an acceptable base type`。
+- `test_metaclass` 的失败源于 `sys._getframemodulename()` 读活的 `__name__`；切片 129 改为
+  建帧时捕获（函数帧读 `__module__`、模块帧读建帧时的名字），套件按 1 例 OK 复跑。
 - `test_module` 的模块类型自带 `__doc__`（`type(sys).__dict__['__doc__']` 是 clinic 文本去掉
   参数表后的字符串）与其子类 `__slots__` 的描述符写入已在切片 122 收口；余 3 块里
   `NamespaceLoader` 的调用仍是普通缺口，`__del__` GC 与关机输出是硬墙。

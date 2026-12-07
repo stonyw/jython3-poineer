@@ -516,6 +516,12 @@ final class Classes {
                 // The three `_contextvars` types are declared without `Py_TPFLAGS_BASETYPE` too.
                 || kind == PyType.CONTEXT
                 || kind == PyType.CONTEXT_VAR
+                // `string.templatelib`'s three types are declared without a base type in the reference:
+                // `class Sub(Template)`, `class Sub(Interpolation)` and `class Sub(TemplateIter)` all
+                // answer `type 'X' is not an acceptable base type`.
+                || kind == PyType.TEMPLATE
+                || kind == PyType.INTERPOLATION
+                || kind == PyType.TEMPLATE_ITERATOR
                 || kind == PyType.CONTEXT_TOKEN;
     }
 
@@ -619,6 +625,12 @@ final class Classes {
             checkUtf8(stated.getValue());
             kind.documented(stated.getValue());
         }
+        // `type_new_set_classcell` and `type_new_set_classdictcell` run before `type_new_set_mro`: the
+        // class the cell names is the one being built, and a metatype's `mro()` may call a method from
+        // the body that reads `__class__` — `test___class___mro` does exactly that. They still run
+        // before the members are filed, so a class that names one of the two cells in `__slots__` ends
+        // with the member descriptor under that name rather than the cell.
+        propagateCells(dict, kind);
         // `type_new_set_mro`: the order is the metatype's `mro()` when that is not `type`'s, which is what
         // makes `PerverseMetaType`'s reversed order the one `X.__mro__` answers with. The order stays
         // unfiled while that call runs — CPython's `tp_mro` is still NULL — so `cls.__mro__` is `None`
@@ -644,7 +656,6 @@ final class Classes {
         // `type_new_set_classcell` runs before the members are filed, so a class that names one of the
         // two cells in `__slots__` ends with the member descriptor under that name rather than the cell:
         // the cell is filled and taken out of the dictionary first.
-        propagateCells(dict, kind);
         addSlotDescriptors(kind, dict);
         // A field the body declared under the name `__doc__` is already a member descriptor here, and it
         // is what the name must keep: `_SpecialForm` stores its own sentence through that slot, and the

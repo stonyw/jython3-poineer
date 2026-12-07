@@ -23,6 +23,15 @@ public final class Frame {
      */
     private final PyObject globals;
     /**
+     * {@code __name__} as the frame found it on entry, for {@code sys._getframemodulename}.
+     *
+     * <p>CPython answers that call from the frame's function, whose {@code __module__} was captured when
+     * the function was made; a module-level frame has no function and answers with the name the module
+     * started under. Reading the live dictionary would otherwise report a rename — which is how
+     * {@code test_metaclass} renames itself before {@code unittest.main()} runs.
+     */
+    private final PyObject moduleName;
+    /**
      * {@code f_builtins}: the mapping a global miss is answered from, fixed when the frame is built.
      *
      * <p>A function call hands its own captured builtins over; a module or an {@code exec} frame reads
@@ -196,6 +205,7 @@ public final class Frame {
             PyObject builtins) {
         this.code = code;
         this.globals = globals;
+        this.moduleName = moduleNameIn(globals);
         this.locals = locals;
         this.namespace = namespace;
         this.slots = slots;
@@ -237,6 +247,29 @@ public final class Frame {
         }
         Frame creator = Interpreter.currentFrame();
         return creator != null ? creator.builtins() : PyRuntime.builtins();
+    }
+
+    /** {@code __name__} from the raw dictionary, read once when the frame is built. */
+    private static PyObject moduleNameIn(PyObject globals) {
+        PyStr name = PyStr.interned("__name__");
+        if (globals instanceof PyDict dict) {
+            return dict.get(name);
+        }
+        if (globals instanceof PyDictInstance instance) {
+            return instance.entries().get(name);
+        }
+        return null;
+    }
+
+    /**
+     * {@code sys._getframemodulename} for this frame: the function's {@code __module__}, which was
+     * captured when the function was made, or the name this module frame started under.
+     */
+    PyObject moduleName() {
+        if (function != null) {
+            return Slots.getAttr(function, "__module__");
+        }
+        return moduleName == null ? PyNone.INSTANCE : moduleName;
     }
 
     /** The mapping {@code LOAD_NAME} and {@code STORE_NAME} address, or null when there is none. */
@@ -717,10 +750,24 @@ public final class Frame {
      * self} into a variable used by a nested function still hands it over. An emptied cell reads back
      * null like a deleted slot, which is why the caller asks rather than assuming a frame with a
      * parameter has a value in it.
+     *
+     * <p>Only a parameter the compiler made a cell is stored as one: an ordinary {@code cell} value
+     * passed as the argument is a value like any other, and dereferencing it here would hand the
+     * callee its contents instead — which is exactly what {@code test_cell_as_self} catches by
+     * calling a method with a closure cell as {@code self}.
      */
     PyObject firstArgument() {
         PyObject value = slots[0];
-        return value instanceof PyCell cell ? cell.value() : value;
+        if (value instanceof PyCell cell && isCellSlot(0)) {
+            return cell.value();
+        }
+        return value;
+    }
+
+    /** Whether the slot at {@code index} is one {@code MAKE_CELL} turned into a cell. */
+    private boolean isCellSlot(int index) {
+        PyBytes kinds = code.localKinds();
+        return index < kinds.size() && (kinds.byteAt(index) & 0x40) != 0;
     }
 
     /**

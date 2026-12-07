@@ -9730,3 +9730,38 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 度量：`test_raise` 1F/2E（3 块）→ **0F/1E（1 块）**，`test_class_cause_nonexception_result`
     转 ok；余项只有 `TracebackType(...)` 构造未实现。`test_exceptions` 2F/0E（113 例）与基线
     一致；全量 gate 绿（8m48s）。
+
+- M6-r 切片 129 完成（2026-12-07）：类体 `__class__` 作用域、模板基类与帧模块名
+  - `test_string` 的 2E 来自 `class Sub(Template)`/`TemplateIter` 的
+    `NotImplementedError: subclassing ... is not implemented`；参考对 `string.templatelib`
+    的 `Template`/`Interpolation`/`TemplateIter` 都拒绝子类化，报
+    `TypeError: type 'Template' is not an acceptable base type`。`Classes.refusesBase`
+    补上 `PyType.TEMPLATE`/`INTERPOLATION`/`TEMPLATE_ITERATOR`。`test_string`
+    0F/2E → **OK（55 例）**。
+  - `test_super` 的 3 块（1F/2E）是类体 `__class__` cell 的编译器作用域：
+    - 类体里 `x = __class__` 的 FREE 读取以前取 cell 槽（空），改为 `LOAD_LOCALS` +
+      `LOAD_FROM_DICT_OR_DEREF, scope.derefSlot(name)`；CELL 的读/写/删也改用
+      `derefSlot`，`nonlocal __class__; __class__ = 42` 的写入因此落在 free 槽，而类体
+      自己的 cell 留给方法与 `__classcell__`。
+    - classcell 必须在 MRO 计算之前填充（参考 `type_new_set_classcell` 先于
+      `type_new_set_mro`），`propagateCells` 提前到 mro 之前；`test___class___mro`
+      不再 `NameError`。
+    - `test_cell_as_self`：`Frame.firstArgument()` 以前把任何 cell 槽都解引用，普通实参
+      恰好是 cell 对象时 `X.meth(cell)` 被当成 self；现在只有 `co_localskinds` 标记为
+      编译器 cell（0x40）的 0 号槽才解引用。`test_super` 1F/2E → **OK（40 例）**。
+  - `test_metaclass` 的失败是 `DocTestFinder` 报
+    `ValueError: ... name must be given when obj.__name__ doesn't exist: <class 'NoneType'>`：
+    套件在 `unittest.main()` 前把 `__name__` 改成 `test.test_metaclass`，而
+    `sys._getframemodulename()` 读的是活的 `f_globals['__name__']`，`_normalize_module`
+    于是找不到该名字。参考按函数 def 时捕获的 `__module__`（或模块帧建帧时捕获的名字）
+    回答。`Frame` 新增 `moduleName` 字段并在构造函数里从 globals 捕获，
+    `PyRuntime._getframemodulename` 改走 `frame.moduleName()`（有函数时读
+    `__module__`）。与 CPython 的 rename 探针对照一致，`test_metaclass` **OK（1 例）**。
+  - `test_modulefinder` 仍 3F/1E（不变）：3 个编码用例是 `dis._find_imports` 按 CPython
+    的 `_inline_cache_entries` 在 `CALL` 之后跳过并不存在的缓存槽，把紧随的
+    `IMPORT_NAME` 一并丢掉；本运行时的字节码没有缓存单元（D2）。探针确认单独
+    `dis._find_imports(compile('import b_utf8'))` 可用、前面多一条 `CALL` 即漏扫，
+    `modulefinder` 只找到 `a_utf8`。属已登记偏差，不在本切片改前端字节码布局；1 个
+    `test_bytecode` 仍是 CPython marshal 载荷硬墙。
+  - 回归面：`test_class`/`test_types`/`test_scope` 仍 OK，`test_descr`（1F/3E）、
+    `test_listcomps`（2F/6E）与基线一致；全量 gate 绿（8m47s）。

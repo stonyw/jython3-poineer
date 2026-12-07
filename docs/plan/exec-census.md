@@ -123,6 +123,11 @@
 > `__new__` 返回非异常实例时改用参考的 `calling ... should have returned an instance of
 > BaseException` 文案，余项为 `TracebackType(...)` 构造未实现），
 > `test_exceptions`（2F/0E）不变。
+> 切片 129 后 `test_string`（0F/2E）、`test_super`（1F/2E）→ **OK**：`Template`/
+> `TemplateIter`/`Interpolation` 按参考拒绝子类化；类体 `__class__` 的 free/cell 槽分别
+> 寻址、classcell 在 MRO 前填充、`firstArgument()` 只解引用编译器 cell 槽。
+> `test_metaclass` 仍 OK（`sys._getframemodulename` 改读建帧时捕获的模块名）；
+> `test_modulefinder` 3F/1E 不变（`dis` 内联缓存偏差 D2）。
 >
 > **370 套：OK 238 / FAILED 128 / timeout 1 / crash 3 / no-summary 0。**
 > 导入级：ok 370 / err 63（err 为缺 C 模块、平台专属或模块自身 skip 条件，见
@@ -411,7 +416,7 @@
 | 275 | `test.test_statistics` | OK | 400 | 0 | 0 | 0 | 234.9 |
 | 276 | `test.test_str` | FAILED | 139 | 6 | 0 | 7 | 20.6 |
 | 277 | `test.test_strftime` | OK | 4 | 0 | 0 | 0 | 2.9 |
-| 278 | `test.test_string` | FAILED | 55 | 0 | 2 | 0 | 3.7 |
+| 278 | `test.test_string` | OK | 55 | 0 | 0 | 0 | 3.7 |
 | 279 | `test.test_string_literals` | OK | 20 | 0 | 0 | 0 | 2.2 |
 | 280 | `test.test_stringprep` | OK | 1 | 0 | 0 | 0 | 1.7 |
 | 281 | `test.test_strptime` | FAILED | 57 | 6 | 0 | 48 | 3.1 |
@@ -420,7 +425,7 @@
 | 284 | `test.test_structseq` | OK | 25 | 0 | 0 | 0 | 4.2 |
 | 285 | `test.test_subclassinit` | OK | 17 | 0 | 0 | 0 | 1.7 |
 | 286 | `test.test_sundry` | OK | 1 | 0 | 0 | 0 | 2.2 |
-| 287 | `test.test_super` | FAILED | 40 | 1 | 2 | 0 | 2.7 |
+| 287 | `test.test_super` | OK | 40 | 0 | 0 | 0 | 2.7 |
 | 288 | `test.test_support` | OK | 72 | 0 | 0 | 4 | 76.0 |
 | 289 | `test.test_symtable` | OK | 36 | 0 | 0 | 0 | 2.6 |
 | 290 | `test.test_syntax` | FAILED | 48 | 1 | 0 | 0 | 4.7 |
