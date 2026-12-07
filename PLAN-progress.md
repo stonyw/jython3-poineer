@@ -9504,3 +9504,22 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 度量：`test_site` 6→**0**（43 例 OK，skip=4）；`test_abc` OK、`test_atexit` OK、
     `test_importlib` OK、`test_builtin` 仍 1 块、`test_sys` 12F/5E→11F/5E（`test_stdlib_dir`
     转 ok）、`test_re` 12F/4E 不变。
+
+- M6-r 切片 114 完成（2026-12-07）：`test_io` 文本层增量 codec 的 tell/seek 收口
+  - `_io` 文本流不再逐块调用注册 codec 的 `CodecInfo.decode`，而是像参考一样持有该 codec 的
+    `incrementaldecoder`（懒建，`errors`/`encoding` 变化时丢弃重建）；只有 codec 不提供
+    incremental decoder 时才回退到无状态 `decode`。
+  - 每次读块前抓取 decoder 的 `getstate()`：`(dec_buffer, dec_flags)` 与即将喂入的 octets
+    合成为 `snapshot`。`tell()` 按 `_io_TextIOWrapper_tell_impl` 的“回退—单字节前推”算法
+    找安全起点，返回参考格式的整数 cookie：21 字节小端打包
+    `start_pos(8) + dec_flags(4) + bytes_to_feed(4) + chars_to_skip(4) + need_eof(1)`。
+    `seek()` 解包后回退、`setstate((b'', flags))`（起点且 flags=0 时 `reset()`）、重放字节并
+    跳过已消费字符。
+  - 重入安全：`tell()` 先把 snapshot 抓进局部变量再调用 decoder；`resetDecoder()` 对 seek
+    只 `reset()` 现有 decoder 而不置空，避免 `getstate()` 内重入 `seek(0)` 把 tell 正在用的
+    decoder/snapshot 释放（`test_reentrant_seek_during_tell`）。
+  - 度量：`test_io` 39 块不变（28F/11E/20S），但 `test_seek_and_tell`、
+    `test_multibyte_seek_and_tell`、`test_reentrant_seek_during_tell` 全部转 ok；剩余 39 块全是
+    析构/GC/`sys.getsizeof`/关机输出硬墙，台账里的“活导出 resize”在当前 `test_io` 已无失败项
+    （`test_buffer_freeing` 是 `getsizeof` 硬墙，不是缓冲导出）。`test_codecs` 24F/8E、
+    `test_unicodedata` 4F 与台账一致。

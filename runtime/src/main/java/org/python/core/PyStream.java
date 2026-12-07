@@ -3,6 +3,7 @@ package org.python.core;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.math.BigInteger;
 import java.util.Arrays;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -182,6 +183,29 @@ public final class PyStream extends PyIterator {
      * stream stop encoding. The read and write loops ask this value's own {@code decode}/{@code encode}.
      */
     private PyObject codecInfo;
+
+    /**
+     * The registry codec's incremental decoder, when it supplies one.
+     *
+     * <p>{@code _io} always owns an incremental decoder, not a stateless {@code decode} function: a
+     * codec may know how to carry a half character from one chunk to the next and may answer nothing
+     * through {@code CodecInfo.decode}. The decoder is built lazily and thrown away whenever the
+     * encoding, the handler or the newline changes, which is what {@link #resetDecoder} does.
+     */
+    private PyObject incrementalDecoder;
+
+    /** The reference's {@code snapshot}: the bytes the last chunk handed the decoder, and its flags. */
+    private byte[] snapshotBytes;
+    private int snapshotFlags;
+
+    /**
+     * What a stateful decoder's {@code tell} cookie carries: the fields of {@code cookie_type} in
+     * {@code _io/textio.c}, packed into one integer the way {@code textiowrapper_build_cookie} packs
+     * them (little-endian, 8 + 4 + 4 + 4 + 1 bytes).
+     */
+    private record SeekCookie(long startPos, int decFlags, int bytesToFeed, int charsToSkip,
+                              boolean needEof) {
+    }
 
     /**
      * Whether the decoder has yet to see its first octet, which is when the BOM of {@code utf-8-sig} and of
@@ -487,6 +511,9 @@ public final class PyStream extends PyIterator {
     private String codecOrRefuse(String encoding) {
         try {
             codecInfo = null;
+            incrementalDecoder = null;
+            snapshotBytes = null;
+            snapshotFlags = 0;
             return Encoder.codec(encoding);
         } catch (PyRaise unknown) {
             PyObject info;
@@ -511,6 +538,9 @@ public final class PyStream extends PyIterator {
             // `_PyCodec_LookupTextEncoding` returns the codec info; the read and write loops hand this
             // value back to the registry's own `decode`/`encode`.
             codecInfo = info;
+            incrementalDecoder = null;
+            snapshotBytes = null;
+            snapshotFlags = 0;
             return encoding;
         }
     }
@@ -528,6 +558,72 @@ public final class PyStream extends PyIterator {
                 ? Decoder.registered(codecInfo, input, encoding, errors)
                 : Decoder.decode(input, name, errors);
     }
+
+    /** Builds the registry codec's incremental decoder once, or leaves null when it supplies none. */
+    private void ensureIncrementalDecoder() {
+        if (incrementalDecoder != null || codecInfo == null) {
+            return;
+        }
+        PyObject factory = Slots.getAttr(codecInfo, "incrementaldecoder");
+        if (factory == PyNone.INSTANCE) {
+            return;
+        }
+        incrementalDecoder = Slots.call(
+                factory,
+                new PyObject[] {PyStr.of(errors == null ? "strict" : errors)},
+                null);
+    }
+
+    /** One call to the incremental decoder's {@code decode}, independent of newline translation. */
+    private String decodeWithDecoder(byte[] input, boolean atEnd) {
+        PyObject answer = Slots.call(
+                Slots.getAttr(incrementalDecoder, "decode"),
+                new PyObject[] {PyBytes.wrap(input), PyBool.of(atEnd)},
+                null);
+        if (!(answer instanceof PyStr text)) {
+            throw Slots.typeError(
+                    "'%s' decoder returned '%s' instead of 'str'; "
+                            + "use codecs.decode() to decode to arbitrary types",
+                    encoding, answer.getType().name());
+        }
+        return text.getValue();
+    }
+
+    /** {@code decoder.getstate()}, which every incremental decoder must answer. */
+    private PyObject decoderState() {
+        ensureIncrementalDecoder();
+        return Slots.call(Slots.getAttr(incrementalDecoder, "getstate"), new PyObject[0], null);
+    }
+
+    /** The {@code (bytes, int)} an incremental decoder's state has to be, unpacked. */
+    private static byte[] stateBytes(PyObject state) {
+        PyObject buffer = Slots.getItem(state, PyInt.of(0));
+        if (!(buffer instanceof PyBytes bytes)) {
+            throw Slots.typeError(
+                    "illegal decoder state: the first item should be a bytes object, not '%s'",
+                    buffer.getType().name());
+        }
+        return bytes.getValue();
+    }
+
+    private static int stateFlags(PyObject state) {
+        return Numbers.cInteger(Slots.getItem(state, PyInt.of(1)));
+    }
+
+    /** {@code _textiowrapper_decoder_setstate}: reset at the start, restore the flags elsewhere. */
+    private void setDecoderState(int flags, long startPos) {
+        ensureIncrementalDecoder();
+        if (startPos == 0 && flags == 0) {
+            Slots.call(Slots.getAttr(incrementalDecoder, "reset"), new PyObject[0], null);
+        } else {
+            PyTuple state = PyTuple.of(PyBytes.wrap(EMPTY_OCTETS), PyInt.of(flags));
+            Slots.call(
+                    Slots.getAttr(incrementalDecoder, "setstate"),
+                    new PyObject[] {state},
+                    null);
+        }
+    }
+
 
     /** The writing stream's opening path: the encoder's octets straight into the descriptor. */
     private void writeTextToDescriptor(String text) {
@@ -777,6 +873,8 @@ public final class PyStream extends PyIterator {
         }
         if (newErrors != null) {
             errors = newErrors;
+            // The handler is bound when the decoder is built, so a new one is needed.
+            incrementalDecoder = null;
             resetDecoder();
         } else if (newEncoding != null) {
             errors = "strict";
@@ -1002,6 +1100,13 @@ public final class PyStream extends PyIterator {
         carried = new byte[0];
         atStart = true;
         utf16Big = false;
+        // A seek resets the decoder object rather than dropping it: a reentrant seek from inside
+        // `getstate()` must not free the decoder `tell` is still using.
+        if (incrementalDecoder != null) {
+            Slots.call(Slots.getAttr(incrementalDecoder, "reset"), new PyObject[0], null);
+        }
+        snapshotBytes = null;
+        snapshotFlags = 0;
     }
 
     /** One of {@code reconfigure}'s three string keywords, or null where the program passed none or None. */
@@ -1312,6 +1417,23 @@ public final class PyStream extends PyIterator {
         byte[] octets = readOctets(Math.max(chunkSize, wanted));
         boolean atEnd = octets.length == 0;
         hasDecoded = !atEnd;
+        // The reference snapshots the decoder's state before the chunk and keeps the bytes it is about
+        // to decode, so `tell` can find a safe start point. The incremental decoder owns its half
+        // character, so the snapshot is that buffer followed by the new octets.
+        int snapshotFlag = 0;
+        byte[] snapshot = null;
+        if (codecInfo != null) {
+            ensureIncrementalDecoder();
+            if (incrementalDecoder != null) {
+                PyObject state = decoderState();
+                byte[] held = stateBytes(state);
+                snapshotFlag = stateFlags(state);
+                snapshot = Arrays.copyOf(held, held.length + octets.length);
+                System.arraycopy(octets, 0, snapshot, held.length, octets.length);
+                snapshotBytes = snapshot;
+                snapshotFlags = snapshotFlag;
+            }
+        }
         String decoded = decode(octets, atEnd);
         // `settle` prepends the previous chunk's held '\r' and withholds this chunk's trailing one;
         // the mapping text has to agree with what the program can see, so the same two edits apply.
@@ -1321,7 +1443,7 @@ public final class PyStream extends PyIterator {
         if (holdsReturn() && !atEnd && map.endsWith("\r")) {
             map = map.substring(0, map.length() - 1);
         }
-        chunkInputLength = carriedBefore + (long) octets.length;
+        chunkInputLength = snapshot != null ? snapshot.length : carriedBefore + (long) octets.length;
         chunkMapText = map;
         chunkMapSkipFirst = prependReturn;
         chunkMapValid = true;
@@ -1507,6 +1629,14 @@ public final class PyStream extends PyIterator {
      * decides its byte order from the first two octets, or reads little-endian when they are not a mark.
      */
     private String decode(byte[] octets, boolean atEnd) {
+        if (codecInfo != null) {
+            ensureIncrementalDecoder();
+            if (incrementalDecoder != null) {
+                // The decoder carries its own half character; there is nothing to hold here.
+                carried = new byte[0];
+                return decodeWithDecoder(octets, atEnd);
+            }
+        }
         byte[] input = octets;
         if (carried.length != 0) {
             input = Arrays.copyOf(carried, carried.length + octets.length);
@@ -1762,10 +1892,152 @@ public final class PyStream extends PyIterator {
         // position; a flush that detaches the stream is refused by the `buffer` access below.
         flushSelf();
         long position = Numbers.cLong(askBuffer("tell", new PyObject[0]));
+        if (codecInfo != null && incrementalDecoder != null && snapshotBytes != null) {
+            // Own the snapshot before the first decoder call: a reentrant seek may drop it.
+            return decoderCookie(position, snapshotBytes, snapshotFlags, pendingUsed);
+        }
         if (!chunkMapValid) {
             return PyInt.of(position - carried.length);
         }
         return PyInt.of(position - chunkInputLength + octetsBefore(pendingUsed));
+    }
+
+    /**
+     * The opaque cookie a stateful decoder needs: a safe start point before the cursor, the decoder
+     * flags there, and how many bytes and characters a {@code seek} must replay.
+     *
+     * <p>Transcribed from {@code _io_TextIOWrapper_tell_impl}. The first pass walks back by the
+     * estimated octet count until the decoder holds nothing between chunks; the second feeds one
+     * octet at a time to find the last safe point before the cursor. The decoder is left exactly as it
+     * was found, because {@code tell} must not consume anything.
+     */
+    private PyObject decoderCookie(long position, byte[] input, int startFlags, int skipChars) {
+        long startPos = position - input.length;
+        int decFlags = startFlags;
+        int charsToSkip = skipChars;
+        PyObject savedState = decoderState();
+        try {
+            if (charsToSkip == 0) {
+                return packCookie(new SeekCookie(startPos, decFlags, 0, 0, false));
+            }
+            long skipBytes = (long) (bytesPerChar * charsToSkip);
+            long skipBack = 1;
+            int charsDecoded;
+            while (skipBytes > 0) {
+                setDecoderState(decFlags, startPos);
+                charsDecoded = characters(decodeSlice(input, 0, (int) skipBytes, false));
+                if (charsDecoded <= charsToSkip) {
+                    PyObject state = decoderState();
+                    int held = stateBytes(state).length;
+                    if (held == 0) {
+                        decFlags = stateFlags(state);
+                        charsToSkip -= charsDecoded;
+                        break;
+                    }
+                    skipBytes -= held;
+                    skipBack = 1;
+                } else {
+                    skipBytes -= skipBack;
+                    skipBack *= 2;
+                }
+            }
+            if (skipBytes <= 0) {
+                skipBytes = 0;
+                setDecoderState(decFlags, startPos);
+            }
+            startPos += skipBytes;
+            if (charsToSkip == 0) {
+                return packCookie(new SeekCookie(startPos, decFlags, 0, 0, false));
+            }
+            charsDecoded = 0;
+            int at = (int) skipBytes;
+            int bytesToFeed = 0;
+            int needEof = 0;
+            while (at < input.length) {
+                charsDecoded += characters(decodeSlice(input, at, 1, false));
+                bytesToFeed++;
+                PyObject state = decoderState();
+                int held = stateBytes(state).length;
+                if (held == 0 && charsDecoded <= charsToSkip) {
+                    startPos += bytesToFeed;
+                    charsToSkip -= charsDecoded;
+                    decFlags = stateFlags(state);
+                    bytesToFeed = 0;
+                    charsDecoded = 0;
+                }
+                if (charsDecoded >= charsToSkip) {
+                    break;
+                }
+                at++;
+            }
+            if (at == input.length) {
+                charsDecoded += characters(decodeWithDecoder(EMPTY_OCTETS, true));
+                needEof = 1;
+                if (charsDecoded < charsToSkip) {
+                    throw Slots.osError("can't reconstruct logical file position");
+                }
+            }
+            return packCookie(new SeekCookie(
+                    startPos, decFlags, bytesToFeed, charsToSkip, needEof != 0));
+        } finally {
+            Slots.call(
+                    Slots.getAttr(incrementalDecoder, "setstate"),
+                    new PyObject[] {savedState},
+                    null);
+        }
+    }
+
+    /** A slice of the snapshot handed to the decoder, copied so the wrapper cannot observe the array. */
+    private String decodeSlice(byte[] input, int offset, int length, boolean atEnd) {
+        return decodeWithDecoder(
+                Arrays.copyOfRange(input, offset, offset + length), atEnd);
+    }
+
+    /** {@code textiowrapper_build_cookie}: the five fields as one unsigned little-endian integer. */
+    private static PyObject packCookie(SeekCookie cookie) {
+        byte[] buffer = new byte[21];
+        putLittle(buffer, 0, cookie.startPos(), 8);
+        putLittle(buffer, 8, cookie.decFlags(), 4);
+        putLittle(buffer, 12, cookie.bytesToFeed(), 4);
+        putLittle(buffer, 16, cookie.charsToSkip(), 4);
+        buffer[20] = (byte) (cookie.needEof() ? 1 : 0);
+        // BigInteger reads its array big-endian; the cookie is little-endian.
+        byte[] bigEndian = new byte[buffer.length];
+        for (int i = 0; i < buffer.length; i++) {
+            bigEndian[i] = buffer[buffer.length - 1 - i];
+        }
+        return PyInt.of(new BigInteger(1, bigEndian));
+    }
+
+    /** {@code textiowrapper_parse_cookie}; any small integer is a cookie whose tail fields are zero. */
+    private static SeekCookie unpackCookie(PyInt value) {
+        byte[] raw = value.getValue().toByteArray();
+        byte[] buffer = new byte[21];
+        byte fill = value.getValue().signum() < 0 ? (byte) 0xFF : 0;
+        for (int i = 0; i < buffer.length; i++) {
+            int from = raw.length - 1 - i;
+            buffer[i] = from >= 0 ? raw[from] : fill;
+        }
+        return new SeekCookie(
+                littleLong(buffer, 0, 8),
+                (int) littleLong(buffer, 8, 4),
+                (int) littleLong(buffer, 12, 4),
+                (int) littleLong(buffer, 16, 4),
+                buffer[20] != 0);
+    }
+
+    private static void putLittle(byte[] target, int offset, long value, int length) {
+        for (int i = 0; i < length; i++) {
+            target[offset + i] = (byte) (value >>> (8 * i));
+        }
+    }
+
+    private static long littleLong(byte[] source, int offset, int length) {
+        long value = 0;
+        for (int i = 0; i < length; i++) {
+            value |= (source[offset + i] & 0xFFL) << (8 * i);
+        }
+        return value;
     }
 
     /**
@@ -1851,13 +2123,25 @@ public final class PyStream extends PyIterator {
         if (whence < 0 || whence > 2) {
             throw Slots.valueError("invalid whence (%d, should be 0, 1 or 2)", whence);
         }
-        long cookie = Numbers.cLong(args[0]);
-        if (whence == 1 && cookie != 0) {
-            throw Slots.unsupportedOperation("can't do nonzero cur-relative seeks");
+        if (!(args[0] instanceof PyInt cookieValue)) {
+            throw Slots.typeError("an integer is required");
         }
-        if (whence == 2 && cookie != 0) {
-            throw Slots.unsupportedOperation("can't do nonzero end-relative seeks");
+        SeekCookie parsed = unpackCookie(cookieValue);
+        boolean stateful = parsed.decFlags() != 0
+                || parsed.bytesToFeed() != 0
+                || parsed.charsToSkip() != 0
+                || parsed.needEof();
+        if (whence != 0 && (stateful || parsed.startPos() != 0)) {
+            // A stateful decoder's cookie can never compare equal to zero.
+            throw Slots.unsupportedOperation(
+                    whence == 1
+                            ? "can't do nonzero cur-relative seeks"
+                            : "can't do nonzero end-relative seeks");
         }
+        if (stateful) {
+            return seekDecoderCookie(parsed);
+        }
+        long cookie = parsed.startPos();
         // `_io_TextIOWrapper_seek_impl` flushes this object first (`_PyFile_Flush`), so the bytes the
         // text layer still holds reach the buffer before the position below moves — and a flush that
         // detaches the stream leaves the guard below to refuse.
@@ -1877,6 +2161,45 @@ public final class PyStream extends PyIterator {
         // `_textiowrapper_seek` re-arms the telling position, which is what lets `tell` answer again.
         telling = seekableLayer;
         return tellAnswer();
+    }
+
+    /**
+     * {@code seek} to a stateful decoder's cookie: go back to the safe start point, restore the
+     * decoder, replay the octets it covers, and skip the characters the cursor had taken.
+     *
+     * <p>Transcribed from the tuple branch of {@code _io_TextIOWrapper_seek_impl}; the cookie is
+     * {@code (start_pos, dec_flags, bytes_to_feed, chars_to_skip, need_eof)}.
+     */
+    private PyObject seekDecoderCookie(SeekCookie cookie) {
+        long startPos = cookie.startPos();
+        int decFlags = cookie.decFlags();
+        int bytesToFeed = cookie.bytesToFeed();
+        int charsToSkip = cookie.charsToSkip();
+        boolean needEof = cookie.needEof();
+        flushSelf();
+        askBuffer("seek", new PyObject[] {PyInt.of(startPos), PyInt.of(0)});
+        replacePending("");
+        chunkMapValid = false;
+        hasDecoded = false;
+        setDecoderState(decFlags, startPos);
+        if (charsToSkip != 0) {
+            byte[] input = octetsOf(
+                    askBuffer("read", new PyObject[] {PyInt.of(bytesToFeed)}), "read");
+            snapshotBytes = input;
+            snapshotFlags = decFlags;
+            String decoded = decodeWithDecoder(input, needEof);
+            replacePending(decoded);
+            if (characters(decoded) < charsToSkip) {
+                throw Slots.osError("can't restore logical file position");
+            }
+            pendingUsed = charsToSkip;
+        } else {
+            snapshotBytes = EMPTY_OCTETS;
+            snapshotFlags = decFlags;
+        }
+        fixEncoderState();
+        telling = seekableLayer;
+        return packCookie(cookie);
     }
 
     private static final Members METHODS = Members.of(TYPE)

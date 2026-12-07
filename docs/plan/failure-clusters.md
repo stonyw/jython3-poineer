@@ -364,7 +364,7 @@ buffer 协议写穿语义（`array.array` 仍是只读目标）、`sys.exc_info(
 
 - `test.test_buffer` — FAILED，ran=95，F/E/S=5/3/80，块=8；主签名：`TypeError: memoryview: a bytes-like object is required, not 'WhatToRelease'`（切片 107 复跑 5F/3E；余项是 buffer 写穿与活导出语义）
 - `test.test_fileio` — **OK**，ran=100（切片 107 后）；原 5 块（`AttributeError: '_io.FileIO' object has no attribute '_blksize'`、`_finalizing` 类型、子类 repr、构造失败未放弃 fd）
-- `test.test_io` — FAILED，ran=675，F/E/S=27/12/13，块=39；主签名：`+ [1, 2, 3]`（切片 107 复跑；余下为析构/GC、BufferError 与文本层增量 codec）
+- `test.test_io` — FAILED，ran=675，F/E/S=28/11/20，块=39；主签名：`+ [1, 2, 3]`（切片 114 复跑；增量 codec 的 `test_seek_and_tell`/`test_multibyte_seek_and_tell`/`test_reentrant_seek_during_tell` 已转 ok，余下 39 块全部是析构/GC、`sys.getsizeof` 与关机输出硬墙；台账旧的“活导出 resize”在当前套件已无失败项）
 - `test.test_mmap` — FAILED，ran=53，F/E/S=0/2/11，块=2；主签名：`OverflowError: mmap length is too large`
 - `test.test_struct` — FAILED，ran=44，F/E/S=3/2/2，块=5；主签名：`TypeError: object.__new__(_struct.Struct) is not safe, use _struct.Struct.__new__()`
 
@@ -637,7 +637,8 @@ expat 实体与错误处理。
 - `test_builtin` 的 `exec(..., closure=...)` 已在切片 112 收口（cell/free 槽序按参考排序），余 1 块是
   关机时 `__del__` 输出丢失的终结硬墙。
 - `test_site` 的 `PYTHONNOUSERSITE`、`._pth` 文件语义与启动惰性导入已在切片 113 清零（43 例 OK）。
-- `test_io` 的 `TextIOWrapper` 增量解码器/快照回放与 `BytesIO` 活导出 resize（部分）。
+- `test_io` 的 `TextIOWrapper` 增量解码器/快照回放已在切片 114 收口（`tell`/`seek` 用参考的
+  打包 cookie 与重放算法）；余下 39 块是析构/GC、`getsizeof` 与关机输出硬墙。
 - `test_socketserver` 之外的 `test_socket` 少量 fd/pid 行为（需逐条再核）。
 - `test_posix` 的 `test_osexlock`/`test_osshlock` 文件锁与 `TestPosixWeaklinking` 的
   符号链接族（19 块，平台/`ctypes` 面，未在本轮逐条展开）。

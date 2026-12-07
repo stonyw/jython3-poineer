@@ -71,6 +71,9 @@
 > 切片 113 后 `test_site` 6→**0** 转 OK（`._pth`/`PYTHONNOUSERSITE`/惰性 `atexit`/`_sre`/
 > `_abc` 自带 `WeakSet`），并复跑 `test_abc`（OK）、`test_atexit`（OK）、`test_importlib`（OK）、
 > `test_builtin`（1 块）、`test_sys`（11F/5E）、`test_re`（12F/4E）；表内为复跑值。
+> 切片 114 后 `test_io` 的增量 codec 族（`test_seek_and_tell`/`test_multibyte_seek_and_tell`/
+> `test_reentrant_seek_during_tell`）转 ok，块数仍 39（28F/11E/20S），余项全为析构/GC/
+> `getsizeof`/关机输出硬墙；`test_codecs`（24F/8E）与 `test_unicodedata`（4F）不变。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 238 / FAILED 128 / timeout 1 / crash 3 / no-summary 0。**
@@ -244,7 +247,7 @@
 | 159 | `test.test_int` | OK | 52 | 0 | 0 | 5 | 13.2 |
 | 160 | `test.test_int_literal` | OK | 6 | 0 | 0 | 0 | 1.5 |
 | 161 | `test.test_interpreters` | OK | 5 | 0 | 0 | 5 | 1.9 |
-| 162 | `test.test_io` | FAILED | 675 | 27 | 12 | 13 | 74.7 |
+| 162 | `test.test_io` | FAILED | 675 | 28 | 11 | 20 | 81.7 |
 | 163 | `test.test_ipaddress` | OK | 211 | 0 | 0 | 0 | 2.7 |
 | 164 | `test.test_isinstance` | OK | 23 | 0 | 0 | 4 | 1.8 |
 | 165 | `test.test_iter` | FAILED | 57 | 3 | 0 | 0 | 2.2 |
