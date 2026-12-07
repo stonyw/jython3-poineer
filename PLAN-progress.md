@@ -9717,3 +9717,16 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
     剩余是 `Maybe you meant '=='` 7、`positional patterns follow keyword patterns` 4、
     `Type parameter list cannot be empty` 3 等分散项）；`test_grammar` 75 例、`test_compile`
     28F/2E 均与基线一致；全量 gate 绿（8m46s）。
+
+- M6-r 切片 128 完成（2026-12-07）：`raise ... from <class>` 的实例化失败用参考措辞
+  - `asException` 在 `value` 是 `BaseException` 子类时会无参实例化；若 `__new__` 返回的不是
+    异常实例（`class ConstructMortal(BaseException): def __new__(...): return ["mortal"]`），
+    以前落到外层统一的 `exception causes must derive from BaseException`。参考的
+    `_PyErr_CreateException` 报的是
+    `calling <class '...'> should have returned an instance of BaseException, not <class 'list'>`。
+    现在该分支抛 `TypeError("calling %s should have returned an instance of BaseException,
+    not %s", type.repr(), instance.getType().repr())`，与 `PyGenerator` 里同类判断一致；
+    非类值仍用原来的 refusal 文案。
+  - 度量：`test_raise` 1F/2E（3 块）→ **0F/1E（1 块）**，`test_class_cause_nonexception_result`
+    转 ok；余项只有 `TracebackType(...)` 构造未实现。`test_exceptions` 2F/0E（113 例）与基线
+    一致；全量 gate 绿（8m48s）。

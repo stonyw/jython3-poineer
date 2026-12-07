@@ -2531,6 +2531,11 @@ public final class Interpreter {
             if (instance instanceof PyBaseException exception) {
                 return exception;
             }
+            // `_PyErr_CreateException` names the class and what its __new__ answered; the
+            // "exception causes must derive" wording is for a value that was never a class.
+            throw Slots.typeError(
+                    "calling %s should have returned an instance of BaseException, not %s",
+                    type.repr(), instance.getType().repr());
         }
         throw Slots.typeError(refusal);
     }

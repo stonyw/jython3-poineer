@@ -119,6 +119,10 @@
 > operator`、import 目标提示、`Invalid star expression`；行内仍是 1 个 doctest F），
 > `test_grammar`（75 例）与 `test_compile`（28F/2E）不变。
 > 其余仍是本次普查基线。
+> 切片 128 后 `test_raise` 3→**1 块**（1F/2E→0F/1E；`raise ... from <class>` 的
+> `__new__` 返回非异常实例时改用参考的 `calling ... should have returned an instance of
+> BaseException` 文案，余项为 `TracebackType(...)` 构造未实现），
+> `test_exceptions`（2F/0E）不变。
 >
 > **370 套：OK 238 / FAILED 128 / timeout 1 / crash 3 / no-summary 0。**
 > 导入级：ok 370 / err 63（err 为缺 C 模块、平台专属或模块自身 skip 条件，见
@@ -370,7 +374,7 @@
 | 238 | `test.test_pyrepl` | FAILED | 62 | 0 | 6 | 15 | 2.5 |
 | 239 | `test.test_queue` | OK | 164 | 0 | 0 | 6 | 24.5 |
 | 240 | `test.test_quopri` | OK | 11 | 0 | 0 | 0 | 3.4 |
-| 241 | `test.test_raise` | FAILED | 37 | 1 | 2 | 0 | 1.7 |
+| 241 | `test.test_raise` | FAILED | 37 | 0 | 1 | 0 | 1.7 |
 | 242 | `test.test_random` | FAILED | 116 | 0 | 1 | 3 | 2.5 |
 | 243 | `test.test_range` | OK | 29 | 0 | 0 | 0 | 2.9 |
 | 244 | `test.test_re` | FAILED | 166 | 12 | 4 | 4 | 2.7 |

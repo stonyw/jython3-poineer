@@ -33,7 +33,7 @@
 | 21 | pty/终端/调试与 REPL | 5 | 24 | 13 | 11 | FAILED×3, crash×2 |
 | 22 | 文件系统语义 | 2 | 13 | 3 | 10 | FAILED×2 |
 | 23 | 编译器作用域/闭包 | 2 | 11 | 3 | 8 | FAILED×2 |
-| 24 | Java 宿主对象协议面 | 4 | 9 | 4 | 5 | FAILED×4 |
+| 24 | Java 宿主对象协议面 | 4 | 7 | 3 | 4 | FAILED×4 |
 | 25 | XML 解析（pyexpat/minidom） | 1 | 15 | 13 | 2 | FAILED×1 |
 | 26 | 数值/比较/哈希语义 | 2 | 5 | 2 | 3 | FAILED×1, timeout×1 |
 | 27 | typing/PEP 695 类型对象 | 1 | 1 | 1 | 0 | FAILED×1 |
@@ -560,7 +560,7 @@ pty 设备数量限制、`fcntl` 缺失，以及 `pdb`/`pydoc` 的 JVM 崩溃。
 - `test.test_scope` — **OK**（切片 123 复跑，ran=41）
 - `test.test_super` — FAILED，ran=40，F/E/S=1/2/0，块=3；主签名：`NameError: cannot access free variable '__class__' where it is not associated with a value in enclosing scope`；切片 127 复核：这是类体 `__class__` cell 的编译器作用域缺口（推导式/嵌套函数里的零参 `super`），不是 JVM 层硬墙，保留待后续切片
 
-### Java 宿主对象协议面（4 套 / 9 块）
+### Java 宿主对象协议面（4 套 / 7 块）
 
 宿主对象的方法绑定、`__qualname__`、内建类型的子类化限制。
 
@@ -570,7 +570,7 @@ pty 设备数量限制、`fcntl` 缺失，以及 `pdb`/`pydoc` 的 JVM 崩溃。
   `NotImplementedError: calling 'NamespaceLoader' is not implemented`；余项是
   `test_clear_dict_in_ref_cycle` 的 `__del__` GC 与 `test_module_finalization_at_shutdown`
   的关机输出，模块类型自带的 `__doc__` 与其子类的 `__slots__` 已收口
-- `test.test_raise` — FAILED，ran=37，F/E/S=1/2/0，块=3；主签名：`AttributeError: 'NoneType' object has no attribute 'exc_type'`
+- `test.test_raise` — FAILED，ran=37，F/E/S=0/1/0，块=1（切片 128 后）；主签名：`NotImplementedError: calling 'traceback' is not implemented`（`types.TracebackType(...)` 构造）；`raise ... from <class>` 的 `__new__` 返回非异常实例时已用参考的 `calling ... should have returned an instance of BaseException` 文案
 - `test.test_string` — FAILED，ran=55，F/E/S=0/2/0，块=2；主签名：`NotImplementedError: subclassing 'TemplateIter' is not implemented`
 
 ### XML 解析（pyexpat/minidom）（1 套 / 15 块）
@@ -706,3 +706,7 @@ expat 实体与错误处理。
   `'not' after an operator must be parenthesized`、`import ... from ...` 提示与 `as` 目标
   种类、`Invalid star expression`，doctest 失败例 121→51；余项是分散的单条措辞
   （`Maybe you meant '=='` 7、模式/类型参数各 3–4 条），仍可继续逐条收。
+- `test_raise` 的 `raise ... from <class>` 已在切片 128 对齐参考措辞：类的 `__new__` 返回
+  非异常实例时，`_PyErr_CreateException` 报 `calling <class ...> should have returned an
+  instance of BaseException, not <class ...>`；余下唯一块是 `types.TracebackType(...)`
+  构造未实现。
