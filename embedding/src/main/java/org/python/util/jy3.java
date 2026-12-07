@@ -321,6 +321,19 @@ public final class jy3 {
         String pycachePrefix = null;
         boolean pycacheSpecified = false;
         String pycacheValue = null;
+        // An embeddable installation ships a `<executable>._pth` beside the launcher: the start
+        // script names it here, and its lines replace the whole import path. Reading it before the
+        // switches are published is what lets it force isolated mode, the way the reference's path
+        // configuration does.
+        PthFile pth = PthFile.read(System.getProperty("jy3.pth", ""));
+        if (pth != null) {
+            pthFile = pth;
+            ignoreEnvironment = true;
+            isolated = true;
+            if (!pth.importSite()) {
+                noSite = true;
+            }
+        }
 
         options:
         while (at < args.length) {
@@ -719,6 +732,14 @@ public final class jy3 {
                 }
             } else {
                 utf8Mode = posixLocale();
+            }
+        }
+        // `PYTHONNOUSERSITE` is the environment's spelling of `-s`, and `-E`/`-I` are what keep it
+        // out; the reference folds it into the same flag `site` reads.
+        if (!ignoreEnvironment) {
+            String envValue = System.getenv("PYTHONNOUSERSITE");
+            if (envValue != null && !envValue.isEmpty()) {
+                noUserSite = true;
             }
         }
         // The command line as the process received it: the launcher's own path first, then every
@@ -1468,15 +1489,64 @@ public final class jy3 {
     }
 
     /**
+     * The `<executable>._pth` configuration the start script found, or null.
+     *
+     * <p>An embeddable installation puts a file beside the launcher whose lines are the entire
+     * import path, with no standard library and no environment in it. The reference reads it before
+     * any code runs and also sets {@code isolated} and {@code ignore_environment}; the start script
+     * passes its own path in {@code jy3.pth}, because only the shell knows which file was invoked.
+     */
+    private record PthFile(List<String> directories, boolean importSite) {
+
+        static PthFile read(String file) {
+            if (file == null || file.isEmpty()) {
+                return null;
+            }
+            Path path = Path.of(file);
+            if (!Files.isRegularFile(path)) {
+                return null;
+            }
+            List<String> lines;
+            try {
+                lines = Files.readAllLines(path, StandardCharsets.UTF_8);
+            } catch (IOException unreadable) {
+                return null;
+            }
+            Path base = path.toAbsolutePath().getParent();
+            List<String> directories = new ArrayList<>();
+            boolean importSite = false;
+            for (String line : lines) {
+                if (line.isEmpty() || line.startsWith("#")) {
+                    continue;
+                }
+                if (line.equals("import site")) {
+                    importSite = true;
+                    continue;
+                }
+                directories.add(base.resolve(line).normalize().toString());
+            }
+            return new PthFile(List.copyOf(directories), importSite);
+        }
+    }
+
+    /** The parsed `._pth` file for this run, or null when the launcher found none. */
+    private static PthFile pthFile;
+
+    /**
      * {@code PYTHONPATH} and the standard library, in that order: what {@code sys.path} holds before
      * {@code site} runs and before the program's own first entry is inserted.
      *
-     * <p>{@code site-packages} is deliberately absent: {@code site.addsitepackages} adds it, and so
-     * do the {@code .pth} files inside it, which is why {@code -S} now means what it says. {@code -E}
+     * <p>{@code site-packages} is deliberately absent: {@code site.addsitepackages} adds it, and so do
+     * the {@code .pth} files inside it, which is why {@code -S} now means what it says. {@code -E}
      * and {@code -I} keep {@code PYTHONPATH} out of the result.
      */
     private static List<String> importPath(
             PyRuntime.CommandLine switches, Layout layout) {
+        if (pthFile != null) {
+            // The file is the whole path: the environment, the installation and the working
+            // directory contribute nothing.
+            return pthFile.directories();
+        }
         List<String> directories = new ArrayList<>();
         if (!switches.ignoreEnvironment()) {
             String fromEnvironment = System.getenv("PYTHONPATH");

@@ -111,6 +111,14 @@ tasks.named<org.gradle.jvm.application.tasks.CreateStartScripts>("startScripts")
             |        APP_HOME="${'$'}JY3_BASE_PREFIX"
             |    fi
             |fi
+            |# An embeddable installation's <executable>._pth file replaces the whole import path; the
+            |# launcher reads it and also turns on isolated mode, as the reference does. Only the shell
+            |# knows which file was invoked, so its path travels in a property.
+            |JY3_PTH=""
+            |JY3_PTH_FILE="${'$'}JY3_INVOKED_HOME/${'$'}( basename "${'$'}0" )._pth"
+            |if [ -f "${'$'}JY3_PTH_FILE" ]; then
+            |    JY3_PTH="${'$'}JY3_PTH_FILE"
+            |fi
             |""".trimMargin()
         script.writeText(
                 text.replace(appHome, appHome + "\n" + venv)
@@ -120,6 +128,7 @@ tasks.named<org.gradle.jvm.application.tasks.CreateStartScripts>("startScripts")
                                         + "        \"-Djy3.base_prefix=\$JY3_BASE_PREFIX\" \\\n"
                                         + "        \"-Djy3.executable=\$JY3_EXECUTABLE\" \\\n"
                                         + "        \"-Djy3.base_executable=\$JY3_BASE_EXECUTABLE\" \\\n"
+                                        + "        \"-Djy3.pth=\$JY3_PTH\" \\\n"
                                         + anchor
                         )
         )

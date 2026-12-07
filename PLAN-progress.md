@@ -9485,3 +9485,22 @@ cannot raise"）；(b) `__spec__ is None` 且 `__name__ == '__main__'` 时直接
   - 度量：`test_builtin` 2→**1 块**（仅 `test_cleanup` 关机终结硬墙）；`test_compile`
     29F→**28F**；`test_peepholer` 96F→**94F**；`test_code`（8F/142E）、`test_dis`（83F）、
     `test_generators`（4F/2E）、`test_coroutines`（8F/10E）、`test_scope`（OK）不变。
+
+- M6-r 切片 113 完成（2026-12-07）：`test_site` 清零（`._pth`/`PYTHONNOUSERSITE`/启动惰性导入）
+  - `embedding` 的 `jy3` 记住 `-Djy3.pth=<file>`：按参考 `._pth` 语义逐行替换整个
+    `sys.path`（相对路径以可执行文件目录解析、`#` 注释与空行跳过、`import site` 触发行），
+    并强制 `isolated=1`/`ignore_environment=1`；无 `import site` 时置 `no_site=1`。
+    `startScripts` 生成的启动脚本在可执行文件旁查找 `<basename>._pth` 并传入该属性。
+  - `PYTHONNOUSERSITE` 非空等价于 `-s`（写 `sys.flags.no_user_site`），但被 `-E`/`-I`
+    忽略；`site.py` 仍只读 `sys.flags.no_user_site`。
+  - 启动惰性化：`atexit` 与 `_sre` 不再在 `PyRuntime` 初始化时创建并登记，改由
+    `builtinModule` 首次导入时构建（`atexit` 每次驱逐后重建、回调状态共享；`_sre` 登记进
+    `builtinModules` 表），`sys.builtin_module_names` 补 `_sre` 与 `itertools`。
+  - `-I` 启动不得携带 `types`：根因是 `abc` → `_abc` → 某次 `issubclass` 让负缓存版本失效时
+    Java 端 `newWeakSet()` 去 `import _weakrefset`，而 `_weakrefset.py` 顶层
+    `from types import GenericAlias`。`abc-bootstrap.py` 改为内置最小 `WeakSet`（只依赖
+    `_weakref.ref`），`AbcModule.newWeakSet()` 改用该 bootstrap 类，不再导入 `_weakrefset`；
+    `types` 与 `_weakrefset` 均从 `-I` 启动模块集消失。
+  - 度量：`test_site` 6→**0**（43 例 OK，skip=4）；`test_abc` OK、`test_atexit` OK、
+    `test_importlib` OK、`test_builtin` 仍 1 块、`test_sys` 12F/5E→11F/5E（`test_stdlib_dir`
+    转 ok）、`test_re` 12F/4E 不变。

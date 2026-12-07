@@ -377,16 +377,18 @@ TLS 的警告/异常类型、socket 的 pid/fd 行为、`os.geteuid` 等平台�
 - `test.test_socketserver` — FAILED，ran=27，F/E/S=0/2/7，块=2；主签名：`OSError: [Errno 47] Protocol family not supported`
 - `test.test_ssl` — FAILED，ran=207，F/E/S=35/11/32，块=46；主签名：`AssertionError: <Options.OP_NO_SSLv2: 0> != <Options.OP_LEGACY_SERVER_CONNECT: 4>`（切片 72 前为 58 块；M6-r 尾部复核 41→46，多出的是会话恢复/SNI 子进程面；余项是逐消息 hook、证书库/AIA、版本与 options 常量）
 
-### `sys`/`platform` 与构建元数据（7 套 / 58 块）
+### `sys`/`platform` 与构建元数据（7 套 / 51 块）
 
 `sys`/`platform`/`sysconfig`/`site` 的构建元数据与 CPython 安装布局不同；`array`、`descr`、`str` 的 sizeof/描述符断言也随之偏移。
 
 - `test.test_array` — FAILED，ran=893，F/E/S=14/0/14，块=14；主签名：`AssertionError: False is not true`
 - `test.test_descr` — FAILED，ran=163，F/E/S=4/2/10，块=6；主签名：`TypeError: __dict__ must be set to a dictionary, not a 'X'`
 - `test.test_platform` — FAILED，ran=39，F/E/S=0/1/3，块=1；主签名：`AttributeError: module 'os' has no attribute 'fork'`
-- `test.test_site` — FAILED，ran=43，F/E/S=6/0/4，块=6；主签名：`AssertionError: 1 != 0 : User site still added to path with PYTHONNOUSERSITE`
+- `test.test_site` — **OK**（切片 113 后，ran=43，skip=4）：`._pth` 文件语义、`PYTHONNOUSERSITE`
+  与 `-I` 启动惰性导入（`atexit`/`_sre` 首次导入才建、`_abc` 自带 `WeakSet` 不拖入
+  `_weakrefset`→`types`）已收口。
 - `test.test_str` — FAILED，ran=139，F/E/S=7/1/7，块=8；主签名：`OverflowError: cannot fit 'int' into an index-sized integer`（切片 86 后 E 2→1）
-- `test.test_sys` — FAILED，ran=103，F/E/S=12/5/35，块=17；主签名：`---`（切片 78 前为 19 块；`PYTHONIOENCODING` 的空 `errors` 段不再把 locale 的 `surrogateescape` 改成 `strict`，`test_c_locale_surrogateescape`／`test_posix_locale_surrogateescape` 转 ok。余下 17 块均为已具名硬墙：`SizeofTest`×3 的 C 布局、`test_original_unraisablehook_err`×2／`test_is_finalizing` 的 GC/终结、`test_jit_is_active`／`test_debugmallocstats` 的 `_testcapi`、`test_current_frames`／`test_current_exceptions`／`test_setrecursionlimit_to_depth` 的 JVM 栈与递归计数、`test_stdlib_dir` 的安装布局，以及 `test_ioencoding` 的 cp424 codec 缺口）
+- `test.test_sys` — FAILED，ran=103，F/E/S=11/5/35，块=16；主签名：`---`（切片 78 前为 19 块；`PYTHONIOENCODING` 的空 `errors` 段不再把 locale 的 `surrogateescape` 改成 `strict`，`test_c_locale_surrogateescape`／`test_posix_locale_surrogateescape` 转 ok；切片 113 后 `test_stdlib_dir` 转 ok。余下 16 块均为已具名硬墙：`SizeofTest`×3 的 C 布局、`test_original_unraisablehook_err`×2／`test_is_finalizing` 的 GC/终结、`test_jit_is_active`／`test_debugmallocstats` 的 `_testcapi`、`test_current_frames`／`test_current_exceptions`／`test_setrecursionlimit_to_depth` 的 JVM 栈与递归计数，以及 `test_ioencoding` 的 cp424 codec 缺口）
 - `test.test_sysconfig` — FAILED，ran=39，F/E/S=5/1/6，块=6；主签名：`FileNotFoundError: [Errno 2] No such file or directory: '/Users/stony/qoder/jython3-poineer/embedding/build...`
 
 ### 子进程与解释器 flag（5 套 / 27 块）
@@ -591,11 +593,11 @@ expat 实体与错误处理。
 | 1. CPython 私有/内部 API 与字节码内省 | `test_marshal`(1)、`test_dis`(83)、`test_traceback`(98)、`test_monitoring`(79)、`test_opcache`(51)、`test_peepholer`(219)、`test_code`(150)、`test_concurrent_futures`(9)、`test_positional_only_arg`(1) | **1 处降级 + 2 处改归因**：`test_marshal` 为普通 marshal 缺口（切片 109–111 已收口至前端常量折叠 1 块），降级；“positional_only” 的折叠已实现，残项是 `dis` 的内联缓存视图；“concurrent_futures” 9 个导入错误确认来自 sub-interpreter，核实为结构不可做。其余 `_testcapi`/`_testinternalcapi` 探针与 `TracebackType` 探针核实为硬墙。 |
 | 2. 单套件残余 | `test_exceptions`(2)、`test_dataclasses`(9)、`test_re`(16)、`test_functools`(4)、`test_generators`(6)、`test_genexps`(1)、`test_pep646_syntax`(1)、`test_email`(1)、`test_apple`(1) | 核实：`TestSlots` 弱引用、`java.util.regex` 栈、doctest 的元组身份/星号下标、历史时区缩写、UTF-16 代理对均是已具名偏差或硬墙；D1 后 `test_exceptions` 4→2。 |
 | 3. 引用计数/弱引用/确定性终结 | `test_finalization`(1)、`test_gc`(37)、`test_threading`(26)、`test_trace`(9)、`test_enumerate`(8)、`test_memoryview`(20)、`test_weakref`(37) | 核实：D1 的 `FinalizeTrigger` 把 `test_finalization` 13→1、`test_gc` 40→37；余项是 `gc.get_objects`/`gc.get_referrers`、`gc.collect()` 计数、弱引用时序与 `getrefcount`，结构不可做。 |
-| 4. async/await | `test_asyncio`(87)、`test_coroutines`(18)、`test_asyncgen`(5)、`test_builtin`(2) | **台账修正**：`test_asyncio` 复跑 106→87（汇总完整，但进程在 `test_subprocess` 的 SIGHUP 子进程上不退出）；`test_builtin` 4→2，`test_compile` 的两个 `optimize` subtest 已在切片 108 转 ok。余项是 future 回调次数、subprocess 信号与 finalizer 时序。 |
+| 4. async/await | `test_asyncio`(87)、`test_coroutines`(18)、`test_asyncgen`(5)、`test_builtin`(1) | **台账修正**：`test_asyncio` 复跑 106→87（汇总完整，但进程在 `test_subprocess` 的 SIGHUP 子进程上不退出）；`test_builtin` 4→1（切片 108 的 `optimize` 折叠、切片 112 的 closure 槽序），余下 1 块是关机终结硬墙。余项是 future 回调次数、subprocess 信号与 finalizer 时序。 |
 | 5. pickle 协议 | `test_ordered_dict`(23)、`test_pickle`(28)、`test_memoryio`(7)、`test_iter`(3)、`test_collections`(1)、`test_picklebuffer`(1) | 核实为主：`ordered_dict` 的 23 块依赖把 `OrderedDict` 做成 dict 子类（结构不可做）；`pickle` 的 reducer 环/weakref 与 `memoryio` 的 copy-on-write 引用计数是硬墙；`iter` 4→3、`memoryio` 6→7 为复跑修正。 |
 | 6. I/O 与 buffer | `test_fileio`(0)、`test_io`(39)、`test_buffer`(8)、`test_struct`(5)、`test_mmap`(2) | **1 处降级并已修**：`test_fileio` 的 5 块（`_blksize`、`_finalizing` 类型、子类 repr、构造失败未放弃 fd）全是普通缺口，切片 107 清零整套转 OK；`test_io` 53→39，余项是析构/GC、`BytesIO` 活导出 resize 与增量 codec，核实为硬墙/具名偏差。 |
 | 7. socket/TLS | `test_httpservers`(0)、`test_socket`(19)、`test_ssl`(46)、`test_socketserver`(2) | **1 处降级并已修**：`test_httpservers` 唯一一块是 `os.geteuid` 缺失，切片 108 补上 POSIX 身份五元组后转 OK；`socketserver` 的 AF_UNIX 数据报与 `ssl` 的会话/SNI/逐消息 hook 核实为结构不可做/具名偏差；`test_ssl` 复跑 41→46 为台账修正。 |
-| 8. `sys`/`platform` 与构建元数据 | `test_platform`(1)、`test_site`(6)、`test_sys`(17)、`test_str`(8)、`test_array`(14)、`test_descr`(6)、`test_sysconfig`(6) | 核实：`os.fork`、C 布局 `sizeof`、JVM 栈/递归计数、安装布局是硬墙；`site` 的 6 块是 launcher 的 `._pth`/`PYTHONNOUSERSITE`/惰性内建注册，属普通缺口但未在本轮投入（见 5.3）。 |
+| 8. `sys`/`platform` 与构建元数据 | `test_platform`(1)、`test_site`(0)、`test_sys`(16)、`test_str`(8)、`test_array`(14)、`test_descr`(6)、`test_sysconfig`(6) | 核实：`os.fork`、C 布局 `sizeof`、JVM 栈/递归计数、安装布局是硬墙；`test_site` 的 6 块（launcher 的 `._pth`/`PYTHONNOUSERSITE`/惰性内建注册）已在切片 113 清零并转 OK。 |
 
 ### 5.2 结构不可做（硬墙，不再投入）
 
@@ -611,9 +613,9 @@ expat 实体与错误处理。
   `test_asyncgen` 5、`test_asyncio` 87 中的回调次数项。
 - fork/子进程与信号：`test_platform` 1（`os.fork`）、`test_cmd_line` 17、
   `test_cmd_line_script` 2、`test_cprofile` 2、`test_socketserver` 2（AF_UNIX 数据报）。
-- C 布局/`sizeof` 与 dict 子类：`test_sys` 17 中的 3 块、`test_array` 14、`test_descr` 6、
+- C 布局/`sizeof` 与 dict 子类：`test_sys` 16 中的 3 块、`test_array` 14、`test_descr` 6、
   `test_str` 8、`test_dataclasses` 9、`test_ordered_dict` 23。
-- launcher 路径/安装布局：`test_site` 6、`test_sysconfig` 6、`test_venv` 1。
+- launcher 路径/安装布局：`test_sysconfig` 6、`test_venv` 1。
 - 宿主引擎差异：`test_re` 16（`java.util.regex`）、`test_htmlparser` 1、
   `test_http_cookies` 2、`test_email` 1、`test_apple` 1。
 
@@ -624,9 +626,7 @@ expat 实体与错误处理。
   `test_genexps` 的元组身份复用、`test_pep646_syntax` 的星号下标；
 - `test_traceback` 的 `_testcapi`/颜色/位置与 `types.TracebackType` 构造；
 - `test_ssl` 的会话恢复/SNI/逐消息 hook/TLS 版本与 options 常量；
-- `test_socket` 的 pid/fd 与 peer 连接细节；
-- `test_site` 的 `._pth` 与启动惰性导入（本运行时把内建模块在启动时登记进
-  `sys.modules`，`PYTHONNOUSERSITE` 也未进入 `sys.path` 计算）。
+- `test_socket` 的 pid/fd 与 peer 连接细节。
 
 ### 5.4 仍有可能（普通实现缺口，已确认非硬墙）
 
@@ -636,7 +636,7 @@ expat 实体与错误处理。
   set 变更检测均已收口。
 - `test_builtin` 的 `exec(..., closure=...)` 已在切片 112 收口（cell/free 槽序按参考排序），余 1 块是
   关机时 `__del__` 输出丢失的终结硬墙。
-- `test_site` 的 `PYTHONNOUSERSITE`、`._pth` 文件语义与启动惰性导入（6）。
+- `test_site` 的 `PYTHONNOUSERSITE`、`._pth` 文件语义与启动惰性导入已在切片 113 清零（43 例 OK）。
 - `test_io` 的 `TextIOWrapper` 增量解码器/快照回放与 `BytesIO` 活导出 resize（部分）。
 - `test_socketserver` 之外的 `test_socket` 少量 fd/pid 行为（需逐条再核）。
 - `test_posix` 的 `test_osexlock`/`test_osshlock` 文件锁与 `TestPosixWeaklinking` 的

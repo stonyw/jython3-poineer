@@ -68,6 +68,9 @@
 > 切片 109/110/111 后 `test_marshal` 复跑（35→21→1 块），表内为复跑值（F/E=1/0）。
 > 切片 112 后 `test_builtin`（2→1 块）、`test_compile`（29→28）、`test_peepholer`
 > （96→94）复跑，表内为复跑值；`test_code`（8F/142E）与 `test_dis`（83F）不变。
+> 切片 113 后 `test_site` 6→**0** 转 OK（`._pth`/`PYTHONNOUSERSITE`/惰性 `atexit`/`_sre`/
+> `_abc` 自带 `WeakSet`），并复跑 `test_abc`（OK）、`test_atexit`（OK）、`test_importlib`（OK）、
+> `test_builtin`（1 块）、`test_sys`（11F/5E）、`test_re`（12F/4E）；表内为复跑值。
 > 其余仍是本次普查基线。
 >
 > **370 套：OK 238 / FAILED 128 / timeout 1 / crash 3 / no-summary 0。**
@@ -344,7 +347,7 @@
 | 262 | `test.test_shlex` | OK | 45 | 0 | 0 | 0 | 4.4 |
 | 263 | `test.test_shutil` | FAILED | 225 | 0 | 8 | 81 | 3.5 |
 | 264 | `test.test_signal` | FAILED | 57 | 2 | 0 | 38 | 6.1 |
-| 265 | `test.test_site` | FAILED | 43 | 6 | 0 | 4 | 27.5 |
+| 265 | `test.test_site` | OK | 43 | 0 | 0 | 4 | 20.5 |
 | 266 | `test.test_slice` | OK | 11 | 0 | 0 | 0 | 2.3 |
 | 267 | `test.test_smtplib` | OK | 85 | 0 | 0 | 0 | 4.1 |
 | 268 | `test.test_smtpnet` | OK | 8 | 0 | 0 | 0 | 19.7 |
@@ -370,7 +373,7 @@
 | 288 | `test.test_support` | OK | 72 | 0 | 0 | 4 | 76.0 |
 | 289 | `test.test_symtable` | OK | 36 | 0 | 0 | 0 | 2.6 |
 | 290 | `test.test_syntax` | FAILED | 48 | 1 | 0 | 0 | 4.7 |
-| 291 | `test.test_sys` | FAILED | 103 | 12 | 5 | 35 | 30.7 |
+| 291 | `test.test_sys` | FAILED | 103 | 11 | 5 | 35 | 30.7 |
 | 292 | `test.test_sys_setprofile` | FAILED | 29 | 2 | 0 | 0 | 2.2 |
 | 293 | `test.test_sys_settrace` | FAILED | 448 | 6 | 0 | 10 | 5.1 |
 | 294 | `test.test_sysconfig` | FAILED | 39 | 5 | 1 | 6 | 12.2 |

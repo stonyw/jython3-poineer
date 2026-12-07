@@ -51,6 +51,7 @@ public final class PyRuntime {
                 "_codecs_kr", "_codecs_tw", "_codecs_iso2022", "errno", "math", "time", "posix", "termios",
                 "_collections",
                 "unicodedata", "resource", "_typing", "_testinternalcapi", "_warnings", "_operator",
+                "_sre",
                 "_csv", "_stat", "_symtable", "_json", "_statistics", "_functools", "_queue", "zxJDBC",
                 "_elementtree", "_sysconfig", "_suggestions", "cmath", "_bisect", "_heapq", "_uuid", "_hmac",
                 "_locale", "_asyncio", "_scproxy", "_pickle", "_lsprof", "_zoneinfo"};
@@ -407,9 +408,8 @@ public final class PyRuntime {
         // standard-library module written in Python run on top of this runtime's own machinery.
         PyModule itertoolsModule = Itertools.newModule();
         PyModule threadModule = ThreadModule.newModule();
-        // `logging` registers a shutdown function with it at module scope, which is the first import of
-        // it on the road to `test.support`.
-        PyModule atexitModule = AtexitModule.newModule();
+        // `atexit` is not filed at startup: the reference builds it on first import, and a startup
+        // with `-S` must not show it in `sys.modules`. `builtinModule` builds it on demand.
         // `test.support.import_helper` imports it at module scope; what it asks for is answered
         // against this runtime's own module tables.
         PyModule impModule = ImpModule.newModule();
@@ -458,7 +458,8 @@ public final class PyRuntime {
         PyModule timeModule = TimeModule.newModule();
         // The two modules `re` needs before any of its own Python code can run: the engine boundary
         // and the one decorator `re/__init__.py` imports at module scope.
-        PyModule sreModule = SreModule.newModule();
+        // `_sre` is not filed at startup either: `re` imports it when it needs the engine, and a
+        // startup must not carry the name. `builtinModule` builds and keeps it on demand.
         // The one module `warnings` needs at module scope, under both the private and the public
         // name: `_py_warnings` asks for `_contextvars` and a program imports `contextvars`.
         PyModule contextvarsModule = ContextvarsModule.newModule();
@@ -543,7 +544,6 @@ public final class PyRuntime {
         modules.put(PyStr.interned("_weakref"), weakrefModule);
         modules.put(PyStr.interned("itertools"), itertoolsModule);
         modules.put(PyStr.interned("_thread"), threadModule);
-        modules.put(PyStr.interned("atexit"), atexitModule);
         modules.put(PyStr.interned("_imp"), impModule);
         modules.put(PyStr.interned("_random"), randomModule);
         modules.put(PyStr.interned("unicodedata"), unicodeDataModule);
@@ -583,7 +583,6 @@ public final class PyRuntime {
         modules.put(PyStr.interned("_operator"), operatorModule);
         modules.put(PyStr.interned("math"), mathModule);
         modules.put(PyStr.interned("time"), timeModule);
-        modules.put(PyStr.interned("_sre"), sreModule);
         // `functools` itself is deliberately not filed: a reachable standard library supplies its
         // `functools.py`, and only a run with no such library reaches `rebuild`'s built-in shape.
         // The `_functools` accelerator it imports is filed above, so that module's C-level `partial`
@@ -651,7 +650,6 @@ public final class PyRuntime {
         belongTo(weakrefModule);
         belongTo(itertoolsModule);
         belongTo(threadModule);
-        belongTo(atexitModule);
         belongTo(impModule);
         belongTo(randomModule);
         belongTo(unicodeDataModule);
@@ -668,7 +666,6 @@ public final class PyRuntime {
         belongTo(codecsModule);
         belongTo(mathModule);
         belongTo(timeModule);
-        belongTo(sreModule);
         belongTo(contextvarsModule);
         belongTo(marshalModule);
         belongTo(posixModule);
@@ -1222,7 +1219,14 @@ public final class PyRuntime {
         // `AtexitModule`'s interpreter-level list, so the new module object and the old one register
         // into the same queue, exactly as the reference's interpreter state does.
         if (name.equals("atexit")) {
-            return AtexitModule.newModule();
+            PyModule fresh = AtexitModule.newModule();
+            belongTo(fresh);
+            return fresh;
+        }
+        if (name.equals("_sre")) {
+            PyModule fresh = SreModule.newModule();
+            belongTo(fresh);
+            return keep(fresh, name);
         }
         return null;
     }
@@ -2757,6 +2761,7 @@ public final class PyRuntime {
                         PyStr.of("_string"),
                         PyStr.of("_types"),
                         PyStr.of("_weakref"),
+                        PyStr.of("itertools"),
                         PyStr.of("posix"),
                         PyStr.of("_collections"),
                         PyStr.of("gc"),
@@ -2768,6 +2773,7 @@ public final class PyRuntime {
                         PyStr.of("resource"),
                         PyStr.of("_posixsubprocess"),
                         PyStr.of("select"),
+                        PyStr.of("_sre"),
                         PyStr.of("_typing")));
         sys.set("defaultencoding", PyStr.of("utf-8"));
         // `traceback.TracebackException` asks this before it suggests a forgotten import, and the report

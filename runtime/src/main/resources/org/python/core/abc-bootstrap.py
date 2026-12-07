@@ -8,7 +8,45 @@ installed from Java in `AbcModule`, because the reference's are C, must not leav
 Python frame, and registration also writes the type's pattern flags.
 """
 
-from _weakrefset import WeakSet
+from _weakref import ref
+
+
+class WeakSet:
+    """The part of `_weakrefset.WeakSet` the ABC state needs, and no more.
+
+    The reference's `_abc` is C and keeps its registries in its own weak sets, so
+    importing `abc` does not drag in `_weakrefset` — and through it `types`, which
+    a startup with `-I` must not carry. This class is a weak set over one dict,
+    with the same `add`/`clear`/`__contains__`/`__iter__` surface the helpers and
+    the Java checking functions use.
+    """
+
+    def __init__(self):
+        self.data = {}
+
+    def add(self, item):
+        key = id(item)
+
+        def gone(_reference, data=self.data, key=key):
+            data.pop(key, None)
+
+        self.data[key] = ref(item, gone)
+
+    def __contains__(self, item):
+        entry = self.data.get(id(item))
+        return entry is not None and entry() is item
+
+    def __iter__(self):
+        for entry in list(self.data.values()):
+            item = entry()
+            if item is not None:
+                yield item
+
+    def __len__(self):
+        return sum(1 for entry in self.data.values() if entry() is not None)
+
+    def clear(self):
+        self.data.clear()
 
 _counter = 0
 

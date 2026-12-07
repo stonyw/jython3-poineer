@@ -239,10 +239,16 @@ final class AbcModule {
         Slots.call(Slots.getAttr(weakSet, "add"), new PyObject[] {value}, null);
     }
 
-    /** A fresh {@code _weakrefset.WeakSet}, which is what the reference's sets are underneath. */
+    /**
+     * A fresh weak set: the bootstrap's own {@code WeakSet}, not {@code _weakrefset}'s.
+     *
+     * <p>The reference's {@code _abc} is C and keeps its registries in its own weak sets, so neither
+     * importing nor using it drags in {@code _weakrefset} — and through it {@code types}, which an
+     * isolated startup must not carry. The bootstrap's class has the same {@code add} surface these
+     * helpers use; see {@code abc-bootstrap.py}.
+     */
     private static PyObject newWeakSet() {
-        PyModule weakrefset = (PyModule) PyRuntime.importModule("_weakrefset");
-        return Slots.call(weakrefset.get("WeakSet"), new PyObject[0], null);
+        return Slots.call(module.get("WeakSet"), new PyObject[0], null);
     }
 
     /** The module's invalidation counter, which {@code abc.register()} advances. */
